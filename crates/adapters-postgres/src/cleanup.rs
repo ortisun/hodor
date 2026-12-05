@@ -10,7 +10,7 @@ use crate::federation::PgPendingAuthorizationStore;
 use crate::oauth_access_token::PgAccessTokenRecordStore;
 use crate::uow::PgUnitOfWork;
 use hodor_federation::api::PendingAuthorizationStore as _;
-use hodor_kernel::{DomainError, TenantContext, TenantId, Timestamp, UnitOfWork as _};
+use hodor_kernel::{DomainError, TenantContext, TenantId, Timestamp, UnitOfWork as _, UserId};
 use hodor_oauth::api::AccessTokenRecordStore as _;
 use sqlx::PgPool;
 use sqlx::types::Uuid;
@@ -542,5 +542,69 @@ impl ExpiredRowCleanup {
             report.removed += removed;
         }
         Ok(report)
+    }
+}
+
+/// Finds the persons whose deletion, which they asked for, is due: see
+/// `docs/architecture/contexts/identity.md`, "Deletion asked by the
+/// person". The identity context removes each, after reading again in the
+/// tenant's unit of work that the deletion is still due.
+#[derive(Debug, Clone)]
+pub struct DueAccountDeletions {
+    platform: PgPool,
+}
+
+impl DueAccountDeletions {
+    /// `platform` must connect as a member of `hodor_platform`; it is used
+    /// only to find the persons, never to change them.
+    #[must_use]
+    pub const fn new(platform: PgPool) -> Self {
+        Self { platform }
+    }
+
+    /// The persons whose deletion was due at `now`, at most `batch` in each
+    /// tenant, the longest due first, for at most 100 tenants.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be reached.
+    pub async fn due(
+        &self,
+        now: Timestamp,
+        batch: u32,
+    ) -> Result<Vec<(TenantContext, Vec<UserId>)>, DomainError> {
+        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            r#"SELECT tenant_id, id FROM (
+                   SELECT tenant_id, id, deletion_due_at,
+                          row_number() OVER (
+                              PARTITION BY tenant_id ORDER BY deletion_due_at, id
+                          ) AS place,
+                          dense_rank() OVER (ORDER BY tenant_id) AS tenant_place
+                   FROM identity."user"
+                   WHERE deletion_due_at <= $1
+               ) AS due
+               WHERE place <= $2 AND tenant_place <= $3
+               ORDER BY tenant_id, deletion_due_at, id"#,
+        )
+        .bind(now)
+        .bind(i64::from(batch))
+        .bind(TENANTS_PER_PASS)
+        .fetch_all(&self.platform)
+        .await
+        .map_err(|error| crate::uow::database_error(&error))?;
+
+        let mut due: Vec<(TenantContext, Vec<UserId>)> = Vec::new();
+        for (tenant_id, user_id) in rows {
+            let tenant = TenantId::from_uuid(tenant_id);
+            let user = UserId::from_uuid(user_id);
+            match due.last_mut() {
+                Some((context, users)) if context.tenant_id() == tenant => users.push(user),
+                // The tenant comes from a stored row, not from any request:
+                // the worker's job loader is one of the places allowed to
+                // establish a tenant context.
+                _ => due.push((TenantContext::assume(tenant), vec![user])),
+            }
+        }
+        Ok(due)
     }
 }

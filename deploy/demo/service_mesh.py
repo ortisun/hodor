@@ -53,7 +53,9 @@ SERVER = f"http://localhost:{PORT}"
 os.environ["HODOR_URL"] = SERVER
 os.environ["HODOR_MAIL_URL"] = f"http://localhost:{MAIL_PORT}"
 
-from demo import Browser, Failed, check, link_from_message, request, shown, step, until  # noqa: E402
+from demo import (  # noqa: E402
+    Browser, Failed, check, ended_signed_in, from_the_link, link_from_message, request, shown, step, until
+)
 from external_identities import completed, post_form, query_of  # noqa: E402
 from strong_authentication import REDIRECT_URI, Application, decode  # noqa: E402
 from workload_identity import Cluster, lines_of, released  # noqa: E402
@@ -479,9 +481,9 @@ def a_person(cluster, admin, address):
     asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     _, token = link_from_message(address, tenant)
-    done = request("POST", f"{SERVER}/t/{tenant}/interaction/registration/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, f"{address} registered with a password, from the link in the mailbox")
+    browser, done = from_the_link(tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done),
+          f"{address} registered with a password, from the link in the mailbox, signed in")
     browser = Browser()
     check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signs in")
     return browser, browser.call("GET", f"/t/{tenant}/interaction/session").json()["user_id"]

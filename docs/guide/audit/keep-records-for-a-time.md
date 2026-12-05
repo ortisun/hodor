@@ -4,10 +4,17 @@ Choose how long the tenant keeps its audit records and its ended sessions. By de
 
 ## Before you begin
 
-- An administrator with the permission `audit:write`, which the role `tenant_administrator` holds, or `hodor-cli` with `HODOR_DATABASE_URL`.
+- An administrator with the permission `audit:write`, which the role `tenant_administrator` holds, or `hodor-cli` with `HODOR_DATABASE_URL`. In the console, a sign-in of the last five minutes.
 - If the records you are about to remove matter, [export them](export-and-verify-the-audit-log.md) first. Removed records cannot be brought back.
 
 ## To set the retention
+
+#### With the administration console
+
+1. Under **Settings**, choose **Tenant settings**.
+2. On the card **Retention**, choose **Change**.
+3. Set **Keep audit records**, forever or a number of days from 30 to 3650, and **Keep ended sessions**, as the installation keeps them or a number of days from 0 to 3650.
+4. Type the tenant's slug to confirm, and choose **Save retention**.
 
 #### With hodor-cli
 

@@ -70,7 +70,14 @@ async fn endpoints_and_deliveries_are_managed_from_the_command_line() {
 
     let catalog = tool.said(&["webhook", "event-types"]);
     assert!(catalog.lines().any(|line| line == "session.started"));
-    assert!(catalog.lines().all(|line| !line.starts_with("webhooks.")));
+    // Of the context's own events, only an alert is published.
+    assert_eq!(
+        catalog
+            .lines()
+            .filter(|line| line.starts_with("webhooks."))
+            .collect::<Vec<_>>(),
+        ["webhooks.alert_raised"]
+    );
 
     let address = format!("http://{RECEIVER}/hodor");
     let add = [
@@ -300,5 +307,211 @@ async fn endpoints_and_deliveries_are_managed_from_the_command_line() {
             "webhooks.redelivery_requested",
             "webhooks.endpoint_removed",
         ]
+    );
+}
+
+#[tokio::test]
+async fn alerts_and_audit_streams_are_managed_from_the_command_line() {
+    let database = TestDatabase::start().await;
+    let tool = Tool {
+        database: &database,
+        keys: Some(format!("test:{}", SecretKeys::generate(&OsRandom).expose())),
+    };
+    let without_keys = Tool {
+        database: &database,
+        keys: None,
+    };
+    for slug in ["acme", "globex"] {
+        tool.said(&["tenant", "create", "--slug", slug, "--name", slug]);
+    }
+
+    let fresh = tool.said(&["webhook", "alerts", "--tenant", "acme"]);
+    assert_eq!(
+        fresh.lines().collect::<Vec<_>>(),
+        [
+            "administrator_role_given high on",
+            "key_revoked high on",
+            "policy_published medium on",
+            "break_glass_account_used high on",
+            "posture_worsened medium on",
+        ]
+    );
+    let set = without_keys.said(&[
+        "webhook",
+        "set-alerts",
+        "--tenant",
+        "acme",
+        "--contact",
+        "security@acme.example",
+        "--off",
+        "policy_published",
+    ]);
+    assert_eq!(set.lines().next(), Some("contact security@acme.example"));
+    assert!(set.contains("policy_published medium off"));
+    assert_eq!(tool.said(&["webhook", "alerts", "--tenant", "acme"]), set);
+    assert!(
+        !tool
+            .said(&["webhook", "alerts", "--tenant", "globex"])
+            .contains("contact ")
+    );
+    tool.refused(
+        &[
+            "webhook",
+            "set-alerts",
+            "--tenant",
+            "acme",
+            "--off",
+            "everything",
+        ],
+        "webhooks.alert_unknown",
+    );
+
+    // Syslog needs no keys; JSON lines needs them for its secret.
+    let syslog = without_keys.said(&[
+        "webhook",
+        "add-stream",
+        "--tenant",
+        "acme",
+        "--format",
+        "syslog",
+        "--address",
+        RECEIVER,
+    ]);
+    let syslog_id = value(&syslog, "created")
+        .split(' ')
+        .next()
+        .expect("an identifier")
+        .to_owned();
+    assert!(
+        syslog.starts_with(&format!("created {syslog_id} syslog ")),
+        "{syslog}"
+    );
+    assert!(!syslog.contains("secret "));
+    let address = format!("http://{RECEIVER}/stream");
+    without_keys.refused(
+        &[
+            "webhook",
+            "add-stream",
+            "--tenant",
+            "acme",
+            "--format",
+            "json_lines",
+            "--address",
+            &address,
+        ],
+        "secret.keys_missing",
+    );
+    let json_lines = tool.said(&[
+        "webhook",
+        "add-stream",
+        "--tenant",
+        "acme",
+        "--format",
+        "json_lines",
+        "--address",
+        &address,
+        "--description",
+        "Our security event management system",
+    ]);
+    assert!(value(&json_lines, "secret").starts_with("whsec_"));
+    let json_lines_id = value(&json_lines, "created")
+        .split(' ')
+        .next()
+        .expect("an identifier")
+        .to_owned();
+    tool.refused(
+        &[
+            "webhook",
+            "add-stream",
+            "--tenant",
+            "acme",
+            "--format",
+            "syslog",
+            "--address",
+            "localhost:6514",
+        ],
+        "webhooks.audit_stream_address_forbidden",
+    );
+
+    let listed = tool.said(&["webhook", "streams", "--tenant", "acme"]);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].starts_with(&format!("{syslog_id} syslog delivering ")));
+    assert!(lines[1].starts_with(&format!("{json_lines_id} json_lines delivering ")));
+    assert_eq!(tool.said(&["webhook", "streams", "--tenant", "globex"]), "");
+
+    let rotated = tool.said(&[
+        "webhook",
+        "rotate-stream-secret",
+        "--tenant",
+        "acme",
+        "--id",
+        &json_lines_id,
+        "--overlap-hours",
+        "2",
+    ]);
+    assert!(value(&rotated, "secret").starts_with("whsec_"));
+    value(&rotated, "previous-until");
+    tool.refused(
+        &[
+            "webhook",
+            "rotate-stream-secret",
+            "--tenant",
+            "acme",
+            "--id",
+            &syslog_id,
+        ],
+        "webhooks.audit_stream_without_secret",
+    );
+    assert_eq!(
+        tool.said(&[
+            "webhook",
+            "retry-stream",
+            "--tenant",
+            "acme",
+            "--id",
+            &syslog_id
+        ]),
+        format!("due {syslog_id}")
+    );
+    // Another tenant's stream is not found.
+    tool.refused(
+        &[
+            "webhook",
+            "retry-stream",
+            "--tenant",
+            "globex",
+            "--id",
+            &syslog_id,
+        ],
+        "webhooks.audit_stream_not_found",
+    );
+    tool.refused(
+        &[
+            "webhook",
+            "remove-stream",
+            "--tenant",
+            "globex",
+            "--id",
+            &syslog_id,
+        ],
+        "webhooks.audit_stream_not_found",
+    );
+    assert_eq!(
+        tool.said(&[
+            "webhook",
+            "remove-stream",
+            "--tenant",
+            "acme",
+            "--id",
+            &json_lines_id
+        ]),
+        format!("removed {json_lines_id}")
+    );
+    assert_eq!(
+        tool.said(&["webhook", "streams", "--tenant", "acme"])
+            .lines()
+            .count(),
+        1
     );
 }

@@ -3,6 +3,7 @@
 //! policy Hodor ships (`deploy/openbao/hodor-policy.hcl`) and an AppRole
 //! that gives it. Hodor signs in with that AppRole, as it would anywhere.
 
+use hodor_adapters_crypto::testing::SigningKey;
 use hodor_adapters_crypto::{AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys};
 use hodor_adapters_http::{OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::{OpenBaoKeyProvider, OpenBaoLogin, OpenBaoSettings};
@@ -210,6 +211,7 @@ fn local() -> Arc<LocalKeyProvider> {
 async fn the_openbao_provider_passes_the_contract_of_a_key_provider() {
     let bao = OpenBao::start(false).await;
     let provider = bao.provider();
+    let apple = SigningKey::p256();
     run_provider_contract(ProviderPorts {
         provider: &provider,
         verifier: &AwsLcVerifier,
@@ -221,8 +223,63 @@ async fn the_openbao_provider_passes_the_contract_of_a_key_provider() {
         ],
         data: false,
         encryption: None,
+        import: Some((&Secret::new(apple.pkcs8()), &apple.public_key())),
     })
     .await;
+}
+
+#[tokio::test]
+async fn an_imported_key_is_in_transit_not_exportable_and_signs_only_there() {
+    let bao = OpenBao::start(false).await;
+    let provider = bao.provider();
+    let tenant = tenant();
+    let apple = SigningKey::p256();
+    let id = KeyVersionId::generate();
+    let imported = provider
+        .import(
+            &tenant,
+            id,
+            KeyAlgorithm::Es256,
+            &Secret::new(apple.pkcs8()),
+        )
+        .await
+        .expect("imported");
+    let name = OpenBaoKeyProvider::key_name(&tenant, id);
+    assert_eq!(
+        imported.material.as_bytes(),
+        format!("openbao:1:{name}:ES256").as_bytes()
+    );
+    let (status, read) = bao.root_read(&format!("hodor-transit/keys/{name}")).await;
+    assert_eq!(status, 200);
+    let data = &read["data"];
+    assert_eq!(data["type"], "ecdsa-p256");
+    assert_eq!(data["exportable"], false);
+    assert_eq!(data["allow_plaintext_backup"], false);
+    assert_eq!(data["imported_key"], true);
+    assert_eq!(data["latest_version"], 1);
+
+    // Importing under a name already taken is refused by OpenBao, and a
+    // document that is not a key never reaches it.
+    let again = provider
+        .import(
+            &tenant,
+            id,
+            KeyAlgorithm::Es256,
+            &Secret::new(SigningKey::p256().pkcs8()),
+        )
+        .await
+        .expect_err("the name is taken");
+    assert_ne!(again.code(), "keys.unusable");
+    let token = bao.hodor_token().await;
+    let (status, answer) = bao
+        .request(
+            &token,
+            "GET",
+            &format!("hodor-transit/export/signing-key/{name}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 403, "{answer}");
 }
 
 #[tokio::test]
@@ -329,6 +386,35 @@ async fn hodors_policy_never_lets_the_private_part_of_a_key_out() {
             "POST",
             format!("hodor-transit/keys/{other}"),
             Some(json!({"type": "ed25519", "exportable": true})),
+        ),
+        // An import asking for anything but a key on P-256 that stays
+        // inside.
+        (
+            "POST",
+            format!("hodor-transit/keys/{other}/import"),
+            Some(json!({"ciphertext": "AAAA", "type": "ecdsa-p256", "exportable": true})),
+        ),
+        (
+            "POST",
+            format!("hodor-transit/keys/{other}/import"),
+            Some(
+                json!({"ciphertext": "AAAA", "type": "ecdsa-p256", "allow_plaintext_backup": true}),
+            ),
+        ),
+        (
+            "POST",
+            format!("hodor-transit/keys/{other}/import"),
+            Some(json!({"ciphertext": "AAAA", "type": "rsa-2048"})),
+        ),
+        (
+            "POST",
+            format!("hodor-transit/keys/{other}/import"),
+            Some(json!({"ciphertext": "AAAA", "type": "ecdsa-p256", "hash_function": "SHA1"})),
+        ),
+        (
+            "POST",
+            format!("hodor-transit/keys/{name}/import_version"),
+            Some(json!({"ciphertext": "AAAA"})),
         ),
         (
             "POST",

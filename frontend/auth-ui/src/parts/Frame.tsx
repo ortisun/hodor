@@ -4,6 +4,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import type { Messages } from "../messages";
+import { PreferenceFields } from "./Preferences";
 
 interface FrameProps {
   tenant: string;
@@ -13,9 +14,9 @@ interface FrameProps {
 }
 
 /**
- * What every page has: the card, the tenant and the heading. When the
- * heading changes it takes focus, so that a screen reader announces what
- * is now shown.
+ * What every page has: the card, the tenant, the heading, and at its end
+ * the language and the appearance to choose. When the heading changes it
+ * takes focus, so that a screen reader announces what is now shown.
  */
 export function Frame({ tenant, title, text, children }: FrameProps) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -40,6 +41,7 @@ export function Frame({ tenant, title, text, children }: FrameProps) {
               </Heading>
             </VStack>
             {children}
+            <PreferenceFields text={text} />
           </VStack>
         </Card>
       </section>

@@ -16,7 +16,7 @@ model are described in [the application layer](../application/EGM.md).
 - `UserKind`: `Human`, `ServiceAccount`, `Agent`. `as_str()` gives `human`, `service_account`, `agent`; `from_stored(&str)` reads them back.
 - `UserStatus`: `Pending`, `Active`, `Suspended`, `Deactivated`, `Deleted`. `as_str()` gives `pending`, `active`, `suspended`, `deactivated`, `deleted`; `from_stored(&str)` reads them back.
 - `Profile { display_name: Option<String>, locale: Option<String> }`, with `Profile::MAX_DISPLAY_NAME_LENGTH = 200`.
-- `UserSnapshot`: the stored state (`id`, `kind`, `status`, `status_reason`, `profile`, `claims` (a `StandardClaims`, empty for a workload), `attributes` (an `AttributeValues`, empty for a workload), `identifiers` oldest first, `created_at`, `updated_at`, `version` for optimistic locking).
+- `UserSnapshot`: the stored state (`id`, `kind`, `status`, `status_reason`, `profile`, `claims` (a `StandardClaims`, empty for a workload), `attributes` (an `AttributeValues`, empty for a workload), `identifiers` oldest first, `deletion_due_at` (when a deletion the person asked for is carried out, `None` when none is due), `created_at`, `updated_at`, `version` for optimistic locking).
 - `User`, with `User::MAX_IDENTIFIERS = 10`:
   - `create(kind, identifiers: Vec<NormalizedIdentifier>, profile, confirmed, now) -> (User, Vec<UserEvent>)`.
   - `from_snapshot`, `snapshot`, `id`, `kind`, `status`, `identifiers`.
@@ -29,6 +29,7 @@ model are described in [the application layer](../application/EGM.md).
   - `change_claims(claims: StandardClaims, now) -> Option<UserEvent>`: replaces the standard claims as a whole, after `StandardClaims::checked`; `None` when they are what the user already has.
   - `change_own_claims(claims, now) -> Option<UserEvent>`: as `change_claims`, for claims the person gives on the account page. Whatever `phone_number_verified` they hold is replaced: the number stays verified only when it is, once normalized, the number already kept and that one was verified.
   - `change_attributes(values: AttributeValues, now) -> Option<UserEvent>`: replaces the custom attributes with values the schema already checked; `None` when unchanged. A workload is refused with `identity.workload_attributes_refused`. `mark_deleted` erases them with the standard claims.
+  - Deletion asked by the person: `request_deletion(due_at, now) -> UserEvent` (`DeletionRequested`), `cancel_deletion(now) -> Option<UserEvent>` (`DeletionCancelled`, or `None` and no change when none is due), `deletion_due_at()`, and `deletion_is_due(now)`, true when a deletion is due at or before `now` and the user is not `Deleted`.
   - Queries: `identifier_matching(&NormalizedIdentifier)`, `primary_identifier(IdentifierKind)`.
 
 ### `claims.rs`
@@ -75,6 +76,19 @@ A tenant's custom attributes (`docs/architecture/contexts/identity.md`, "Custom 
 - `AttributeEvent`: `Defined { name, type }` (`identity.attribute_defined`), `Changed { name }` (`identity.attribute_changed`), `Removed { name, values_removed }` (`identity.attribute_removed`).
 - The list `CUSTOM_ATTRIBUTES` (filters `type`, `editable_by`, `required`; orders `name`, `created_at`, `updated_at`; a search on the name or the display name) with `attribute_value`, `attribute_matches`, `attribute_named`.
 
+### `break_glass.rs`
+
+A person marked as one of the tenant's break-glass accounts, with the uses counted since the mark was set (`docs/architecture/contexts/identity.md`, "Break-glass accounts"; Decision 0117).
+
+- Bounds: `MAX_BREAK_GLASS_ACCOUNTS` = 10 per tenant, `LONGEST_BREAK_GLASS_REASON` = 500 characters.
+- `BreakGlassUse`: `SignIn`, `StepUp`, `AccessToken`; `as_str()` gives `sign_in`, `step_up`, `access_token`.
+- `BreakGlassAccountSnapshot { user_id, reason, marked_at, marked_by: Actor, uses, first_used_at, last_used_at }`.
+- `BreakGlassAccount`:
+  - `mark(&User, reason, by, now) -> (Self, BreakGlassEvent)`: a Deleted user is `NotFound` `identity.user_not_found`; a service account or an agent is `Invalid` `identity.break_glass_account_not_a_person`; the reason is trimmed and 1 to 500 characters (`Invalid` `identity.break_glass_reason_invalid`). Marking again starts the count from nothing.
+  - `used(self, how, session_id, now) -> (Self, BreakGlassEvent)`: one more use; the first use is kept.
+  - `unmarked() -> BreakGlassEvent`, `user_id`, `was_used`, `snapshot`, `from_snapshot`.
+- `BreakGlassEvent`, untagged: `Marked { user_id, reason }` (`identity.break_glass_account_marked`), `Unmarked { user_id }` (`identity.break_glass_account_unmarked`), `Used { user_id, how, session_id }` with `session_id` left out when there is none (`identity.break_glass_account_used`). The use is the event an alert of Issue-172 is to follow.
+
 ### Domain events (`event.rs`)
 
 `UserEvent` implements `hodor_kernel::DomainEvent` and serializes untagged.
@@ -94,6 +108,9 @@ A tenant's custom attributes (`docs/architecture/contexts/identity.md`, "Custom 
 | `PrimaryIdentifierChanged` | `user_id`, `identifier_id`, `identifier_kind` | `identity.primary_identifier_changed` |
 | `ProfileChanged` | `user_id` | `identity.profile_changed` |
 | `AttributesChanged` | `user_id` | `identity.attributes_changed` |
+| `DeletionRequested` | `user_id`, `due_at` | `identity.deletion_requested` |
+| `DeletionCancelled` | `user_id` | `identity.deletion_cancelled` |
+| `PersonalDataExported` | `user_id`; the actor is whoever exported, the person or an administrator | `identity.personal_data_exported` |
 
 ## Invariants
 
@@ -104,8 +121,9 @@ A tenant's custom attributes (`docs/architecture/contexts/identity.md`, "Custom 
   - `reactivate`: `Suspended` to `Active`.
   - `deactivate`: `Pending`, `Active` or `Suspended` to `Deactivated`.
   - `restore`: `Deactivated` to `Active`. A `Human` with no identifier left cannot be restored (`Invalid` `identity.identifier_required`).
-  - `mark_deleted`: `Deactivated` to `Deleted`. Clears every login identifier, resets the profile to `Profile::default()` and the claims to `StandardClaims::default()`; only the user identifier remains.
+  - `mark_deleted`: `Deactivated` to `Deleted`. Clears the deletion due, every login identifier, resets the profile to `Profile::default()` and the claims to `StandardClaims::default()`; only the user identifier remains.
   - Leaving `Suspended` clears `status_reason` (`User::transition`).
+  - `request_deletion` is for an `Active` `Human` with no deletion due already; anything else fails with `Conflict` `identity.invalid_transition`. It changes no status.
 - `User::create`: a `Human` needs at least one identifier (`Invalid` `identity.identifier_required`). The user starts `Active` when `confirmed`, otherwise `Pending`. Its `UserId` is generated, its version starts at 0, and it emits `Created` followed by one `IdentifierAdded` per identifier.
 - A `Deleted` user cannot change: `add_identifier`, `verify_identifier`, `choose_primary`, `remove_identifier`, `change_profile` and `change_claims` fail with `Conflict` `identity.invalid_transition` (`User::require_not_deleted`).
 - Login identifiers (`User` methods):

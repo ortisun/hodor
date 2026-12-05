@@ -5,17 +5,30 @@
 //! faithful stand-in in the use case tests.
 
 use crate::api::{
+    AcceptFinding, PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay, PostureStore,
+};
+use crate::api::{
     AuditChainEnd, Bound, ClaimId, Counter, DirectoryEntry, Fingerprint, IdempotencyKey,
     IdempotencyStore, LimitedEndpoint, LockHolderId, NewClaim, ReportSigner, RequestLimiter,
     ResourceLocks, Slug, StoredClaim, StoredKey, Tenant, TenantDirectory, TenantPurge,
     TenantPurgeStore, TenantRepository, TenantStatus, Window, compact_report, report_signing_input,
 };
+use crate::api::{
+    EndedBy, SupportGrant, SupportGrantId, SupportGrantStore, SupportRequest,
+    support_grant_not_found,
+};
 use hodor_kernel::{
-    DomainError, PublicKey, SealedSecret, SignatureAlgorithm, SignatureVerifier, TenantContext,
-    TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Actor, DomainError, PublicKey, SealedSecret, SignatureAlgorithm, SignatureVerifier,
+    TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+mod domains;
+pub use domains::{
+    DomainStorePorts, FakeResolver, InMemoryDomains, claimed_domain, in_memory_domains,
+    run_domain_contract,
+};
 
 /// Tenants kept in memory, implementing both ports. A tenant whose row is
 /// purged stays in the directory as deleted, as the directory of
@@ -1262,4 +1275,867 @@ pub fn in_memory_purge(
         digest: Arc::new(hodor_kernel::random::testing::FakeDigest),
         clock,
     })
+}
+
+/// Support grants kept in memory, each under the tenant it reaches.
+#[derive(Debug, Clone)]
+pub struct InMemorySupportGrants {
+    rows: Arc<Mutex<BTreeMap<(TenantId, SupportGrantId), SupportGrant>>>,
+    /// How many more calls succeed; `usize::MAX` for all of them.
+    calls_left: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Default for InMemorySupportGrants {
+    fn default() -> Self {
+        Self {
+            rows: Arc::default(),
+            calls_left: Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX)),
+        }
+    }
+}
+
+impl InMemorySupportGrants {
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, SupportGrantId), SupportGrant>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Makes every later call fail, as storage that is down does, until
+    /// [`InMemorySupportGrants::recover`].
+    pub fn fail(&self) {
+        self.fail_after(0);
+    }
+
+    /// Lets `calls` more calls succeed, then fails every later one.
+    pub fn fail_after(&self, calls: usize) {
+        self.calls_left
+            .store(calls, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Ends what [`InMemorySupportGrants::fail`] started.
+    pub fn recover(&self) {
+        self.calls_left
+            .store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn check(&self) -> Result<(), DomainError> {
+        use std::sync::atomic::Ordering;
+        let taken = self
+            .calls_left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
+                usize::MAX => Some(left),
+                0 => None,
+                _ => Some(left - 1),
+            });
+        if taken.is_err() {
+            return Err(DomainError::new(
+                hodor_kernel::ErrorKind::Unavailable,
+                "storage.unavailable",
+                "storage is unavailable",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn grant_with_version(grant: &SupportGrant, version: u32) -> SupportGrant {
+    let mut snapshot = grant.snapshot().clone();
+    snapshot.version = version;
+    SupportGrant::from_snapshot(snapshot)
+}
+
+#[async_trait::async_trait]
+impl SupportGrantStore for InMemorySupportGrants {
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError> {
+        self.check()?;
+        self.rows()
+            .insert((uow.tenant().tenant_id(), grant.id()), grant.clone());
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError> {
+        self.check()?;
+        let key = (uow.tenant().tenant_id(), grant.id());
+        let mut rows = self.rows();
+        let stored = rows.get(&key).ok_or_else(support_grant_not_found)?;
+        if stored.snapshot().version != grant.snapshot().version {
+            return Err(DomainError::conflict(
+                "tenant.support_grant_modified_concurrently",
+                "the support grant was changed by someone else; reload and try again",
+            ));
+        }
+        rows.insert(key, grant_with_version(grant, grant.snapshot().version + 1));
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: SupportGrantId,
+    ) -> Result<Option<SupportGrant>, DomainError> {
+        self.check()?;
+        Ok(self.rows().get(&(uow.tenant().tenant_id(), id)).cloned())
+    }
+
+    async fn list(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        limit: usize,
+    ) -> Result<Vec<SupportGrant>, DomainError> {
+        self.check()?;
+        let tenant = uow.tenant().tenant_id();
+        let mut grants: Vec<SupportGrant> = self
+            .rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, grant)| grant.clone())
+            .collect();
+        grants.sort_by_key(|grant| std::cmp::Reverse((grant.snapshot().requested_at, grant.id())));
+        grants.truncate(limit);
+        Ok(grants)
+    }
+}
+
+/// The ports under test for support grants.
+#[derive(Clone)]
+pub struct SupportGrantPorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The store under test.
+    pub grants: &'a dyn SupportGrantStore,
+}
+
+impl std::fmt::Debug for SupportGrantPorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SupportGrantPorts").finish_non_exhaustive()
+    }
+}
+
+impl SupportGrantPorts<'_> {
+    async fn insert(&self, tenant: &TenantContext, grant: &SupportGrant) {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.grants
+            .insert(uow.as_mut(), grant)
+            .await
+            .expect("insert");
+        uow.commit().await.expect("commit");
+    }
+
+    async fn update(
+        &self,
+        tenant: &TenantContext,
+        grant: &SupportGrant,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.grants.update(uow.as_mut(), grant).await?;
+        uow.commit().await
+    }
+
+    async fn get(&self, tenant: &TenantContext, id: SupportGrantId) -> Option<SupportGrant> {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.grants.get(uow.as_mut(), id).await.expect("get")
+    }
+
+    async fn list(&self, tenant: &TenantContext, limit: usize) -> Vec<SupportGrant> {
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.grants.list(uow.as_mut(), limit).await.expect("list")
+    }
+}
+
+/// A grant asked at `at`, as a platform administrator asks it.
+#[must_use]
+pub fn support_grant(at: Timestamp) -> SupportGrant {
+    SupportGrant::request(
+        SupportRequest {
+            requested_by: UserId::generate(),
+            requester: "support@hodor.example".to_owned(),
+            reason: "Ticket 4512: ana cannot sign in; é".to_owned(),
+            scope: vec!["users:read".to_owned(), "audit:read".to_owned()],
+            minutes: 60,
+        },
+        at,
+    )
+    .expect("a valid request")
+    .0
+}
+
+/// Runs the contract of the stores of support grants. Each case uses
+/// tenants of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_support_grant_contract(ports: SupportGrantPorts<'_>) {
+    a_grant_is_stored_and_loaded_unchanged(&ports).await;
+    an_answered_and_ended_grant_is_stored_with_a_higher_version(&ports).await;
+    a_stale_change_of_a_grant_is_refused(&ports).await;
+    grants_are_listed_newest_first_up_to_the_limit(&ports).await;
+    a_grant_stays_in_the_tenant_it_reaches(&ports).await;
+}
+
+async fn a_grant_is_stored_and_loaded_unchanged(ports: &SupportGrantPorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let grant = support_grant(MOMENT);
+    ports.insert(&tenant, &grant).await;
+    assert_eq!(ports.get(&tenant, grant.id()).await, Some(grant));
+    assert_eq!(ports.get(&tenant, SupportGrantId::generate()).await, None);
+}
+
+async fn an_answered_and_ended_grant_is_stored_with_a_higher_version(
+    ports: &SupportGrantPorts<'_>,
+) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let mut grant = support_grant(MOMENT);
+    ports.insert(&tenant, &grant).await;
+    let answered_at = MOMENT + time::Duration::minutes(5);
+    grant
+        .approve(Actor::User(UserId::generate()), answered_at)
+        .expect("approved");
+    ports.update(&tenant, &grant).await.expect("update");
+    let stored = ports.get(&tenant, grant.id()).await.expect("stored");
+    assert_eq!(stored, grant_with_version(&grant, 1));
+
+    let mut ended = stored;
+    ended
+        .end(Actor::System, EndedBy::Tenant, answered_at)
+        .expect("ended");
+    ports.update(&tenant, &ended).await.expect("update");
+    assert_eq!(
+        ports.get(&tenant, grant.id()).await,
+        Some(grant_with_version(&ended, 2))
+    );
+}
+
+async fn a_stale_change_of_a_grant_is_refused(ports: &SupportGrantPorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let grant = support_grant(MOMENT);
+    ports.insert(&tenant, &grant).await;
+    let mut first = grant.clone();
+    first.deny(Actor::System, MOMENT).expect("denied");
+    ports.update(&tenant, &first).await.expect("first");
+    let mut second = grant;
+    second.approve(Actor::System, MOMENT).expect("approved");
+    let error = ports.update(&tenant, &second).await.expect_err("stale");
+    assert_eq!(error.code(), "tenant.support_grant_modified_concurrently");
+    let missing = ports
+        .update(&tenant, &support_grant(MOMENT))
+        .await
+        .expect_err("no such grant");
+    assert_eq!(missing.code(), "tenant.support_grant_not_found");
+}
+
+async fn grants_are_listed_newest_first_up_to_the_limit(ports: &SupportGrantPorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let grants: Vec<SupportGrant> = (0..3)
+        .map(|hours| support_grant(MOMENT + time::Duration::hours(hours)))
+        .collect();
+    for grant in &grants {
+        ports.insert(&tenant, grant).await;
+    }
+    assert_eq!(
+        ports.list(&tenant, 10).await,
+        vec![grants[2].clone(), grants[1].clone(), grants[0].clone()]
+    );
+    assert_eq!(
+        ports.list(&tenant, 2).await,
+        vec![grants[2].clone(), grants[1].clone()]
+    );
+}
+
+async fn a_grant_stays_in_the_tenant_it_reaches(ports: &SupportGrantPorts<'_>) {
+    let acme = TenantContext::assume(TenantId::generate());
+    let globex = TenantContext::assume(TenantId::generate());
+    let grant = support_grant(MOMENT);
+    ports.insert(&acme, &grant).await;
+    assert_eq!(ports.get(&globex, grant.id()).await, None);
+    assert!(ports.list(&globex, 10).await.is_empty());
+    let mut approved = grant.clone();
+    approved.approve(Actor::System, MOMENT).expect("approved");
+    let error = ports
+        .update(&globex, &approved)
+        .await
+        .expect_err("acme's grant");
+    assert_eq!(error.code(), "tenant.support_grant_not_found");
+    assert_eq!(ports.get(&acme, grant.id()).await, Some(grant));
+}
+
+/// The use cases of support grants over in-memory ports.
+#[must_use]
+pub fn in_memory_support_grants(
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    grants: InMemorySupportGrants,
+    tenants: InMemoryTenants,
+    clock: Arc<dyn hodor_kernel::Clock>,
+) -> crate::api::SupportGrantService {
+    crate::api::SupportGrantService::new(units_of_work, Arc::new(grants), Arc::new(tenants), clock)
+}
+
+/// The acceptances and the days of tenants' postures, kept in memory.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryPosture {
+    acceptances: Arc<Mutex<BTreeMap<(TenantId, PostureAcceptanceId), PostureAcceptance>>>,
+    days: Arc<Mutex<BTreeMap<(TenantId, time::Date), PostureDay>>>,
+}
+
+impl InMemoryPosture {
+    fn acceptance_rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, PostureAcceptanceId), PostureAcceptance>>
+    {
+        self.acceptances.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn day_rows(&self) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, time::Date), PostureDay>> {
+        self.days.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[async_trait::async_trait]
+impl PostureStore for InMemoryPosture {
+    async fn insert_acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        acceptance: &PostureAcceptance,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.acceptance_rows();
+        if rows.iter().any(|((owner, _), stored)| {
+            *owner == tenant && stored.names(acceptance.check(), acceptance.object_id())
+        }) {
+            return Err(DomainError::conflict(
+                "tenant.posture_acceptance_exists",
+                "the finding already has an acceptance",
+            ));
+        }
+        rows.insert((tenant, acceptance.id()), acceptance.clone());
+        Ok(())
+    }
+
+    async fn acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: PostureAcceptanceId,
+    ) -> Result<Option<PostureAcceptance>, DomainError> {
+        Ok(self
+            .acceptance_rows()
+            .get(&(uow.tenant().tenant_id(), id))
+            .cloned())
+    }
+
+    async fn acceptance_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        check: PostureCheck,
+        object_id: &str,
+    ) -> Result<Option<PostureAcceptance>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .acceptance_rows()
+            .iter()
+            .find(|((owner, _), stored)| *owner == tenant && stored.names(check, object_id))
+            .map(|(_, stored)| stored.clone()))
+    }
+
+    async fn acceptances(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<PostureAcceptance>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut listed: Vec<PostureAcceptance> = self
+            .acceptance_rows()
+            .iter()
+            .filter(|((owner, _), _)| *owner == tenant)
+            .map(|(_, stored)| stored.clone())
+            .collect();
+        listed.sort_by_key(|acceptance| {
+            std::cmp::Reverse((acceptance.snapshot().accepted_at, acceptance.id()))
+        });
+        Ok(listed)
+    }
+
+    async fn remove_acceptance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: PostureAcceptanceId,
+    ) -> Result<bool, DomainError> {
+        Ok(self
+            .acceptance_rows()
+            .remove(&(uow.tenant().tenant_id(), id))
+            .is_some())
+    }
+
+    async fn remove_acceptances_ended(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        before: Timestamp,
+    ) -> Result<u64, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.acceptance_rows();
+        let before_count = rows.len();
+        rows.retain(|(owner, _), stored| *owner != tenant || stored.snapshot().expires_at > before);
+        Ok((before_count - rows.len()) as u64)
+    }
+
+    async fn lock_posture(&self, _uow: &mut dyn UnitOfWork) -> Result<(), DomainError> {
+        // In memory, every change applies at once: nothing to hold.
+        Ok(())
+    }
+
+    async fn latest_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: time::Date,
+    ) -> Result<Option<PostureDay>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .day_rows()
+            .iter()
+            .filter(|((owner, date), _)| *owner == tenant && *date <= day)
+            .map(|(_, kept)| kept.clone())
+            .next_back())
+    }
+
+    async fn keep_day(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        day: &PostureDay,
+        oldest: time::Date,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.day_rows();
+        rows.insert((tenant, day.day), day.clone());
+        rows.retain(|(owner, date), _| *owner != tenant || *date >= oldest);
+        Ok(())
+    }
+
+    async fn days(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: time::Date,
+        until: time::Date,
+    ) -> Result<Vec<PostureDay>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .day_rows()
+            .iter()
+            .filter(|((owner, date), _)| *owner == tenant && *date >= from && *date < until)
+            .map(|(_, day)| day.clone())
+            .collect())
+    }
+}
+
+/// The ports under test for the posture.
+#[derive(Clone)]
+pub struct PosturePorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The store under test.
+    pub store: &'a dyn PostureStore,
+}
+
+impl std::fmt::Debug for PosturePorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PosturePorts").finish_non_exhaustive()
+    }
+}
+
+/// An acceptance of the finding of `check` about `object_id`, given at
+/// `at` for `days`.
+#[must_use]
+pub fn posture_acceptance(
+    check: PostureCheck,
+    object_id: &str,
+    at: Timestamp,
+    days: u32,
+) -> PostureAcceptance {
+    PostureAcceptance::accept(
+        AcceptFinding {
+            check: check.name().to_owned(),
+            object_id: object_id.to_owned(),
+            reason: "Retired in January; é".to_owned(),
+            days,
+        },
+        Actor::User(UserId::generate()),
+        at,
+    )
+    .expect("a valid acceptance")
+    .0
+}
+
+/// A day's row of a posture with two failing checks, computed at `at`.
+#[must_use]
+pub fn posture_day(at: Timestamp, score: u8) -> PostureDay {
+    PostureDay {
+        day: at.date(),
+        score,
+        high: 2,
+        medium: 1,
+        low: 0,
+        accepted: 3,
+        failing: vec![
+            PostureCheck::AdministratorWithoutPhishingResistantFactor,
+            PostureCheck::ClientWeakenedSetting,
+        ],
+        computed_at: at,
+    }
+}
+
+/// Runs the contract of the stores of the posture. Each case uses tenants
+/// of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_posture_contract(ports: PosturePorts<'_>) {
+    an_acceptance_is_stored_found_and_removed(&ports).await;
+    a_finding_has_one_acceptance_at_most(&ports).await;
+    acceptances_that_ended_are_removed_from_a_moment(&ports).await;
+    a_day_is_kept_replaced_and_the_oldest_removed(&ports).await;
+    the_latest_day_on_or_before_a_day_is_found(&ports).await;
+    acceptances_and_days_stay_in_their_tenant(&ports).await;
+}
+
+async fn an_acceptance_is_stored_found_and_removed(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    let second = posture_acceptance(
+        PostureCheck::ClientSecretExpiring,
+        "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f",
+        MOMENT + time::Duration::hours(1),
+        90,
+    );
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for acceptance in [&first, &second] {
+        ports
+            .store
+            .insert_acceptance(uow.as_mut(), acceptance)
+            .await
+            .expect("insert");
+    }
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .acceptance(uow.as_mut(), first.id())
+            .await
+            .expect("get"),
+        Some(first.clone())
+    );
+    assert_eq!(
+        ports
+            .store
+            .acceptance_of(uow.as_mut(), PostureCheck::BindingFailsOpen, "https://api")
+            .await
+            .expect("of"),
+        Some(first.clone())
+    );
+    assert_eq!(
+        ports
+            .store
+            .acceptance_of(
+                uow.as_mut(),
+                PostureCheck::ClientSecretExpiring,
+                "https://api"
+            )
+            .await
+            .expect("of"),
+        None
+    );
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![second.clone(), first.clone()]
+    );
+    assert!(
+        ports
+            .store
+            .remove_acceptance(uow.as_mut(), first.id())
+            .await
+            .expect("remove")
+    );
+    assert!(
+        !ports
+            .store
+            .remove_acceptance(uow.as_mut(), first.id())
+            .await
+            .expect("remove again")
+    );
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![second]
+    );
+}
+
+async fn a_finding_has_one_acceptance_at_most(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    let again = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 30);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .store
+        .insert_acceptance(uow.as_mut(), &first)
+        .await
+        .expect("insert");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let error = ports
+        .store
+        .insert_acceptance(uow.as_mut(), &again)
+        .await
+        .expect_err("a second acceptance of one finding");
+    assert_eq!(error.code(), "tenant.posture_acceptance_exists");
+}
+
+async fn acceptances_that_ended_are_removed_from_a_moment(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let short = posture_acceptance(PostureCheck::BindingFailsOpen, "a", MOMENT, 1);
+    let long = posture_acceptance(PostureCheck::BindingFailsOpen, "b", MOMENT, 2);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for acceptance in [&short, &long] {
+        ports
+            .store
+            .insert_acceptance(uow.as_mut(), acceptance)
+            .await
+            .expect("insert");
+    }
+    let removed = ports
+        .store
+        .remove_acceptances_ended(uow.as_mut(), MOMENT + time::Duration::days(1))
+        .await
+        .expect("remove");
+    assert_eq!(removed, 1);
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![long]
+    );
+}
+
+async fn a_day_is_kept_replaced_and_the_oldest_removed(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_day(MOMENT + time::Duration::hours(1), 60);
+    let later_that_day = posture_day(MOMENT + time::Duration::hours(5), 70);
+    let next_day = posture_day(MOMENT + time::Duration::days(1), 80);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for day in [&first, &later_that_day, &next_day] {
+        ports
+            .store
+            .keep_day(uow.as_mut(), day, first.day)
+            .await
+            .expect("keep");
+    }
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let from = first.day;
+    let until = next_day.day + time::Duration::days(1);
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), from, until)
+            .await
+            .expect("days"),
+        vec![later_that_day.clone(), next_day.clone()]
+    );
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), from, next_day.day)
+            .await
+            .expect("days"),
+        vec![later_that_day]
+    );
+    let much_later = posture_day(MOMENT + time::Duration::days(40), 90);
+    ports
+        .store
+        .keep_day(
+            uow.as_mut(),
+            &much_later,
+            next_day.day + time::Duration::days(1),
+        )
+        .await
+        .expect("keep");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), from, much_later.day + time::Duration::days(1))
+            .await
+            .expect("days"),
+        vec![much_later]
+    );
+}
+
+async fn the_latest_day_on_or_before_a_day_is_found(ports: &PosturePorts<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let first = posture_day(MOMENT + time::Duration::hours(1), 60);
+    let third = posture_day(MOMENT + time::Duration::days(2), 80);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports.store.lock_posture(uow.as_mut()).await.expect("lock");
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), first.day)
+            .await
+            .expect("latest"),
+        None
+    );
+    for day in [&first, &third] {
+        ports
+            .store
+            .keep_day(uow.as_mut(), day, first.day)
+            .await
+            .expect("keep");
+    }
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), first.day)
+            .await
+            .expect("latest"),
+        Some(first.clone())
+    );
+    let second_day = first.day + time::Duration::days(1);
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), second_day)
+            .await
+            .expect("latest"),
+        Some(first.clone())
+    );
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), third.day + time::Duration::days(9))
+            .await
+            .expect("latest"),
+        Some(third)
+    );
+    let other = TenantContext::assume(TenantId::generate());
+    let mut uow = ports.units_of_work.begin(&other).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .latest_day(uow.as_mut(), second_day)
+            .await
+            .expect("latest"),
+        None,
+        "another tenant's days are not found"
+    );
+}
+
+async fn acceptances_and_days_stay_in_their_tenant(ports: &PosturePorts<'_>) {
+    let acme = TenantContext::assume(TenantId::generate());
+    let globex = TenantContext::assume(TenantId::generate());
+    let acceptance = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    let day = posture_day(MOMENT, 40);
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    ports
+        .store
+        .insert_acceptance(uow.as_mut(), &acceptance)
+        .await
+        .expect("insert");
+    ports
+        .store
+        .keep_day(uow.as_mut(), &day, day.day)
+        .await
+        .expect("keep");
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&globex).await.expect("begin");
+    assert_eq!(
+        ports
+            .store
+            .acceptance(uow.as_mut(), acceptance.id())
+            .await
+            .expect("get"),
+        None
+    );
+    assert_eq!(
+        ports
+            .store
+            .acceptance_of(uow.as_mut(), PostureCheck::BindingFailsOpen, "https://api")
+            .await
+            .expect("of"),
+        None
+    );
+    assert!(
+        ports
+            .store
+            .acceptances(uow.as_mut())
+            .await
+            .expect("list")
+            .is_empty()
+    );
+    assert!(
+        !ports
+            .store
+            .remove_acceptance(uow.as_mut(), acceptance.id())
+            .await
+            .expect("remove")
+    );
+    assert_eq!(
+        ports
+            .store
+            .remove_acceptances_ended(uow.as_mut(), MOMENT + time::Duration::days(365))
+            .await
+            .expect("remove ended"),
+        0
+    );
+    assert!(
+        ports
+            .store
+            .days(uow.as_mut(), day.day, day.day + time::Duration::days(1))
+            .await
+            .expect("days")
+            .is_empty()
+    );
+    let other = posture_acceptance(PostureCheck::BindingFailsOpen, "https://api", MOMENT, 7);
+    ports
+        .store
+        .insert_acceptance(uow.as_mut(), &other)
+        .await
+        .expect("the same finding in another tenant");
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&acme).await.expect("begin");
+    assert_eq!(
+        ports.store.acceptances(uow.as_mut()).await.expect("list"),
+        vec![acceptance]
+    );
+    assert_eq!(
+        ports
+            .store
+            .days(uow.as_mut(), day.day, day.day + time::Duration::days(1))
+            .await
+            .expect("days"),
+        vec![day]
+    );
+}
+
+/// The posture's service over the in-memory ports.
+#[must_use]
+pub fn in_memory_posture(
+    units_of_work: Arc<dyn UnitOfWorkFactory>,
+    store: InMemoryPosture,
+    tenants: InMemoryTenants,
+    clock: Arc<dyn hodor_kernel::Clock>,
+) -> crate::api::PostureService {
+    crate::api::PostureService::new(units_of_work, Arc::new(store), Arc::new(tenants), clock)
 }

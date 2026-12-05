@@ -16,25 +16,30 @@
 
 use crate::claims::ClaimsBody;
 use crate::interaction::{
-    CSRF_HEADER, SESSION_COOKIE, cookie, csrf_token, refuse_other_origins, same,
+    CSRF_HEADER, SESSION_COOKIE, SIGN_IN_COOKIE_SECONDS, cookie, csrf_token, refuse_other_origins,
+    same, set_cookie, sign_in_cookie,
 };
 use crate::problem::Problem;
+use crate::request::ClientAddress;
 use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, RawQuery, State};
 use axum::http::StatusCode;
 use axum::http::header::{self, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router, middleware};
 use hodor_audit::api::AuditService;
-use hodor_authentication::api::FactorService;
+use hodor_authentication::api::{
+    AuthenticationService, FactorService, RECENT_SIGN_IN, StepUp, StepUpRequest, signed_in_recently,
+};
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
 use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
 use hodor_federation::api::{
-    ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings, FederationService,
-    IdentityProvider, ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
-    callback_address, saml_metadata_address,
+    AppleSettings, ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings,
+    FederationService, IdentityProvider, MicrosoftSettings, ProviderId, ProviderKind,
+    ProviderSettings, ProviderStatus, SamlSettings, callback_address, form_post_address,
+    saml_metadata_address,
 };
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, User, UserKind};
 use hodor_kernel::{
@@ -43,7 +48,10 @@ use hodor_kernel::{
 };
 use hodor_keys::api::{KeyAlgorithm, KeyService, KeyUse, KeyVersion, KeyVersionId, RotationPolicy};
 use hodor_oauth::api::{ApplicationService, ClientId, ConsentActor, ConsentService};
-use hodor_session::api::{Session, SessionId, SessionService};
+use hodor_session::api::{
+    AdministratorRequirement, AdministratorSession, AdministratorSessionService, Assurance,
+    ClientInfo, Session, SessionId, SessionService,
+};
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
     BreachedUnreachable, Deprovisioning, DpopPolicy, EmailSignInPolicy, PasswordPolicy,
@@ -55,16 +63,20 @@ use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 
 mod access_lists;
+mod alerts;
 mod applications;
 mod attributes;
 mod audit;
+mod audit_streams;
 mod authorization;
+mod break_glass;
 mod certificate_authority;
 mod claim_mappers;
 mod client_certificate_authorities;
 mod client_registration;
 mod conventions;
 mod decisions;
+mod domains;
 mod factors;
 mod groups;
 mod organizations;
@@ -72,12 +84,15 @@ mod people;
 mod posture;
 mod request_limits;
 mod retention;
+mod routing;
+mod support_grants;
 mod tenants;
 mod trust_domains;
 mod webhooks;
 mod workloads;
 
 pub use certificate_authority::CERTIFICATE_AUTHORITY_AUDIENCE;
+pub use posture::record_posture;
 
 /// The OpenAPI document of the interface, as served at `/openapi.json`.
 pub const ADMIN_OPENAPI: &str = include_str!("../openapi/admin-v1.json");
@@ -119,6 +134,7 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::UsersWrite,
     ),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
+    ("GET", "/users/{user_id}/export", Permission::UsersExport),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
     (
         "DELETE",
@@ -155,7 +171,17 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("GET", "/audit-chain", Permission::AuditRead),
     ("GET", "/retention", Permission::AuditRead),
     ("PUT", "/retention", Permission::AuditWrite),
+    ("GET", "/posture", Permission::AuditRead),
     ("GET", "/posture/findings", Permission::AuditRead),
+    ("GET", "/posture/signals", Permission::AuditRead),
+    ("GET", "/posture/changes", Permission::AuditRead),
+    ("GET", "/posture/acceptances", Permission::AuditRead),
+    ("POST", "/posture/acceptances", Permission::PostureWrite),
+    (
+        "DELETE",
+        "/posture/acceptances/{acceptance_id}",
+        Permission::PostureWrite,
+    ),
     (
         "GET",
         "/identity-providers",
@@ -189,6 +215,23 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     (
         "POST",
         "/identity-providers/{provider_id}:enable",
+        Permission::IdentityProvidersWrite,
+    ),
+    ("GET", "/routing-rules", Permission::IdentityProvidersRead),
+    ("POST", "/routing-rules", Permission::IdentityProvidersWrite),
+    (
+        "GET",
+        "/routing-rules/{rule_id}",
+        Permission::IdentityProvidersRead,
+    ),
+    (
+        "PUT",
+        "/routing-rules/{rule_id}",
+        Permission::IdentityProvidersWrite,
+    ),
+    (
+        "DELETE",
+        "/routing-rules/{rule_id}",
         Permission::IdentityProvidersWrite,
     ),
     ("GET", "/keys/{key_set}", Permission::KeysRead),
@@ -430,6 +473,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("PUT", "/second-factor-policy", Permission::UsersWrite),
     ("GET", "/registration-policy", Permission::UsersRead),
     ("PUT", "/registration-policy", Permission::UsersWrite),
+    ("GET", "/administrator-sessions", Permission::UsersRead),
+    ("PUT", "/administrator-sessions", Permission::UsersWrite),
     ("GET", "/scim-deprovisioning", Permission::UsersRead),
     ("PUT", "/scim-deprovisioning", Permission::UsersWrite),
     ("GET", "/breached-passwords", Permission::UsersRead),
@@ -750,6 +795,30 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/webhook-deliveries/{delivery_id}:redeliver",
         Permission::WebhooksWrite,
     ),
+    ("GET", "/alerts", Permission::WebhooksRead),
+    ("PUT", "/alerts", Permission::WebhooksWrite),
+    ("GET", "/audit-streams", Permission::WebhooksRead),
+    ("POST", "/audit-streams", Permission::WebhooksWrite),
+    (
+        "GET",
+        "/audit-streams/{audit_stream_id}",
+        Permission::WebhooksRead,
+    ),
+    (
+        "DELETE",
+        "/audit-streams/{audit_stream_id}",
+        Permission::WebhooksWrite,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:retry",
+        Permission::WebhooksWrite,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:rotate-secret",
+        Permission::WebhooksWrite,
+    ),
     (
         "GET",
         "/service-accounts/{service_account_id}/api-keys",
@@ -790,12 +859,74 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}",
         Permission::WorkloadsWrite,
     ),
+    ("GET", "/users/{user_id}/break-glass", Permission::UsersRead),
+    (
+        "PUT",
+        "/users/{user_id}/break-glass",
+        Permission::UsersWrite,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/break-glass",
+        Permission::UsersWrite,
+    ),
+    ("GET", "/break-glass-accounts", Permission::UsersRead),
+    ("GET", "/domains", Permission::DomainsRead),
+    ("POST", "/domains", Permission::DomainsWrite),
+    ("GET", "/domains/{domain_id}", Permission::DomainsRead),
+    ("DELETE", "/domains/{domain_id}", Permission::DomainsWrite),
+    (
+        "POST",
+        "/domains/{domain_id}:verify",
+        Permission::DomainsWrite,
+    ),
+    ("GET", "/support-grants", Permission::SupportGrantsRead),
+    (
+        "GET",
+        "/support-grants/{grant_id}",
+        Permission::SupportGrantsRead,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:approve",
+        Permission::SupportGrantsWrite,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:deny",
+        Permission::SupportGrantsWrite,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:end",
+        Permission::SupportGrantsWrite,
+    ),
     // Served only in the system tenant.
     ("DELETE", "/tenants/{slug}", Permission::TenantsWrite),
     (
         "GET",
         "/tenants/{slug}/purge-report",
         Permission::TenantsRead,
+    ),
+    (
+        "POST",
+        "/tenants/{slug}/support-grants",
+        Permission::SupportGrantsWrite,
+    ),
+    (
+        "GET",
+        "/tenants/{slug}/support-grants",
+        Permission::SupportGrantsRead,
+    ),
+    (
+        "GET",
+        "/tenants/{slug}/support-grants/{grant_id}",
+        Permission::SupportGrantsRead,
+    ),
+    (
+        "POST",
+        "/tenants/{slug}/support-grants/{grant_id}:withdraw",
+        Permission::SupportGrantsWrite,
     ),
 ];
 
@@ -886,6 +1017,18 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "POST",
         "/identity-providers/{provider_id}:enable",
         "/identity-providers/{provider_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/routing-rules/{rule_id}",
+        "/routing-rules/{rule_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/routing-rules/{rule_id}",
+        "/routing-rules/{rule_id}",
         IfMatch::Taken,
     ),
     (
@@ -1039,6 +1182,12 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     ("PUT", "/session-policy", "/session-policy", IfMatch::Taken),
+    (
+        "PUT",
+        "/administrator-sessions",
+        "/administrator-sessions",
+        IfMatch::Taken,
+    ),
     (
         "PUT",
         "/second-factor-policy",
@@ -1229,6 +1378,73 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "/webhook-endpoints/{endpoint_id}",
         IfMatch::Taken,
     ),
+    ("PUT", "/alerts", "/alerts", IfMatch::Taken),
+    (
+        "DELETE",
+        "/audit-streams/{audit_stream_id}",
+        "/audit-streams/{audit_stream_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:retry",
+        "/audit-streams/{audit_stream_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/audit-streams/{audit_stream_id}:rotate-secret",
+        "/audit-streams/{audit_stream_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/users/{user_id}/break-glass",
+        "/users/{user_id}/break-glass",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/break-glass",
+        "/users/{user_id}/break-glass",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/domains/{domain_id}",
+        "/domains/{domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/domains/{domain_id}:verify",
+        "/domains/{domain_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:approve",
+        "/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:deny",
+        "/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/support-grants/{grant_id}:end",
+        "/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/tenants/{slug}/support-grants/{grant_id}:withdraw",
+        "/tenants/{slug}/support-grants/{grant_id}",
+        IfMatch::Taken,
+    ),
 ];
 
 /// Every other change, with the reason it takes no `If-Match`: a creation,
@@ -1278,6 +1494,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/users", "a creation"),
     ("POST", "/identity-providers", "a creation"),
+    ("POST", "/routing-rules", "a creation"),
     ("POST", "/trust-domains", "a creation"),
     ("POST", "/certificate-authority", "a creation"),
     ("POST", "/certificate-authority/intermediates", "a creation"),
@@ -1379,6 +1596,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ("POST", "/service-accounts", "a creation"),
     ("POST", "/agents", "a creation"),
     ("POST", "/webhook-endpoints", "a creation"),
+    ("POST", "/audit-streams", "a creation"),
     (
         "POST",
         "/webhook-deliveries/{delivery_id}:redeliver",
@@ -1410,6 +1628,101 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "/agents/{agent_id}/api-keys/{api_key_id}:rotate",
         "an entry of a list",
     ),
+    ("POST", "/domains", "a creation"),
+    ("POST", "/tenants/{slug}/support-grants", "a creation"),
+    ("POST", "/posture/acceptances", "a creation"),
+    (
+        "DELETE",
+        "/posture/acceptances/{acceptance_id}",
+        "an entry of a list",
+    ),
+];
+
+/// The operations that need a sign-in of the last five minutes through
+/// the console interface (Requirement-Console-03): those of the actions of
+/// level 2 and above of the console's catalog, and those the design ranks
+/// at level 3 and above that the console does not offer yet. Written as
+/// [`ADMIN_OPERATIONS`] writes them. A test holds the console's catalog to
+/// this table. See `docs/api/console-interface.md`, "Operations that need
+/// a recent sign-in", and Decision 0115.
+pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
+    ("POST", "/users/{user_id}:suspend"),
+    ("DELETE", "/users/{user_id}"),
+    ("PUT", "/users/{user_id}/password"),
+    ("POST", "/users/{user_id}:change-email"),
+    (
+        "DELETE",
+        "/users/{user_id}/factors/authenticator-application",
+    ),
+    ("DELETE", "/users/{user_id}/factors/keys/{key_id}"),
+    ("DELETE", "/users/{user_id}/factors/recovery-codes"),
+    ("DELETE", "/custom-attributes/{name}"),
+    ("PUT", "/users/{user_id}/break-glass"),
+    ("DELETE", "/users/{user_id}/break-glass"),
+    ("POST", "/support-grants/{grant_id}:approve"),
+    ("DELETE", "/domains/{domain_id}"),
+    ("POST", "/identity-providers/{provider_id}:disable"),
+    ("DELETE", "/routing-rules/{rule_id}"),
+    ("POST", "/applications/{application_id}:disable"),
+    ("POST", "/clients/{client_id}:disable"),
+    ("POST", "/clients/{client_id}/secrets"),
+    ("DELETE", "/clients/{client_id}/secrets/{secret_id}"),
+    ("DELETE", "/client-certificate-authorities/{authority_id}"),
+    ("POST", "/role-assignments"),
+    ("POST", "/role-assignments:revoke"),
+    ("DELETE", "/resource-servers/{resource_server_id}/binding"),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/roles/{role}",
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/permissions/{permission}",
+    ),
+    ("PUT", "/client-registration"),
+    ("PUT", "/pushed-authorization-requests"),
+    ("PUT", "/dpop"),
+    ("PUT", "/backchannel-authentication"),
+    ("PUT", "/decision-log"),
+    ("DELETE", "/groups/{group_id}"),
+    ("DELETE", "/organizations/{organization_id}"),
+    ("DELETE", "/organizations/{organization_id}/units/{unit_id}"),
+    ("POST", "/service-accounts/{service_account_id}:disable"),
+    ("DELETE", "/service-accounts/{service_account_id}"),
+    (
+        "DELETE",
+        "/service-accounts/{service_account_id}/api-keys/{api_key_id}",
+    ),
+    ("POST", "/agents/{agent_id}:disable"),
+    ("DELETE", "/agents/{agent_id}"),
+    ("DELETE", "/agents/{agent_id}/api-keys/{api_key_id}"),
+    ("POST", "/webhook-endpoints/{endpoint_id}:rotate-secret"),
+    ("DELETE", "/webhook-endpoints/{endpoint_id}"),
+    ("PUT", "/alerts"),
+    ("POST", "/audit-streams"),
+    ("DELETE", "/audit-streams/{audit_stream_id}"),
+    ("POST", "/audit-streams/{audit_stream_id}:rotate-secret"),
+    ("DELETE", "/trust-domains/{trust_domain_id}"),
+    ("POST", "/keys/{key_set}:rotate"),
+    ("POST", "/keys/{key_set}/versions/{version_id}:revoke"),
+    ("POST", "/certificate-authority:install"),
+    ("DELETE", "/certificate-authority"),
+    (
+        "POST",
+        "/certificate-authority/intermediates/{intermediate_id}:withdraw",
+    ),
+    ("PUT", "/password-policy"),
+    ("PUT", "/session-policy"),
+    ("PUT", "/second-factor-policy"),
+    ("PUT", "/registration-policy"),
+    ("PUT", "/breached-passwords"),
+    ("PUT", "/assurance-levels"),
+    ("PUT", "/administrator-sessions"),
+    ("PUT", "/retention"),
+    ("POST", "/posture/acceptances"),
+    ("GET", "/audit-records/export"),
+    ("GET", "/users/{user_id}/export"),
+    ("DELETE", "/tenants/{slug}"),
 ];
 
 /// What the administration handlers need.
@@ -1485,6 +1798,12 @@ pub struct AdminState {
     /// The tenant's webhook endpoints and their deliveries. `None` when
     /// this installation has no keys to seal their secrets with.
     pub webhooks: Option<hodor_webhooks::api::WebhookService>,
+    /// The tenant's choices of alerts: its security contacts and the
+    /// alerts it turned off (Decision 0121).
+    pub alerts: hodor_webhooks::api::AlertService,
+    /// The tenant's audit streams to a security event management system
+    /// (Decision 0121).
+    pub audit_streams: hodor_webhooks::api::AuditStreamService,
     /// The API keys of service accounts and agents.
     pub api_keys: ApiKeyService,
     /// The answers to backchannel authentication requests, which the
@@ -1502,6 +1821,21 @@ pub struct AdminState {
     /// Changing a person's address through a link sent to it, and giving
     /// a temporary password.
     pub accounts: hodor_authentication::api::AccountService,
+    /// The tenant's break-glass accounts.
+    pub break_glass: hodor_identity::api::BreakGlassService,
+    /// The support grants asked of the tenant, those the system tenant
+    /// asks of others, and the reads through them.
+    pub support_grants: hodor_tenant::api::SupportGrantService,
+    /// The domains the tenant claims and proves.
+    pub domains: hodor_tenant::api::DomainService,
+    /// The routing rules, which choose the providers a sign-in is offered
+    /// and whether Hodor's own ways are allowed.
+    pub routing: hodor_federation::api::RoutingService,
+    /// The acceptances of the findings of the security posture and the
+    /// score of each day.
+    pub posture: hodor_tenant::api::PostureService,
+    /// The export of a person's data, which every installation makes.
+    pub personal_data: crate::personal_data::PersonalData,
 }
 
 /// What the console interface needs on top of the administration
@@ -1514,6 +1848,12 @@ pub struct ConsoleState {
     pub digest: Arc<dyn Digest>,
     /// For telling how old a sign-in is.
     pub clock: Arc<dyn Clock>,
+    /// The console's own record of an administrator's use of it, beside
+    /// the person's session.
+    pub administrators: AdministratorSessionService,
+    /// Starting the step-up through which a person proves who they are
+    /// again inside the console.
+    pub authentication: AuthenticationService,
 }
 
 impl std::fmt::Debug for ConsoleState {
@@ -1522,15 +1862,13 @@ impl std::fmt::Debug for ConsoleState {
     }
 }
 
-/// How long after a sign-in the console interface still answers for it,
-/// whatever the tenant allows its users.
-pub const CONSOLE_SESSION_HOURS: i64 = 12;
-
 /// How the console interface knows who is asking.
 #[derive(Clone)]
 struct BySession {
     digest: Arc<dyn Digest>,
     clock: Arc<dyn Clock>,
+    administrators: AdministratorSessionService,
+    authentication: AuthenticationService,
 }
 
 /// The state of the handlers: the same for both interfaces, with the way
@@ -1569,6 +1907,7 @@ fn shared_routes() -> Router<Shared> {
         )
         .route("/users/{user}/claims", put(replace_user_claims))
         .route("/users/{user}/sessions", get(list_user_sessions))
+        .route("/users/{user}/export", get(people::export_user))
         .route("/users/{user}/consents", get(list_user_consents))
         .route(
             "/users/{user}/backchannel-authentication-requests",
@@ -1652,11 +1991,17 @@ fn shared_routes() -> Router<Shared> {
         .merge(posture::routes())
         .merge(workloads::routes())
         .merge(webhooks::routes())
+        .merge(alerts::routes())
+        .merge(audit_streams::routes())
         .merge(trust_domains::routes())
         .merge(request_limits::routes())
         .merge(tenants::routes())
         .merge(audit::routes())
         .merge(retention::routes())
+        .merge(break_glass::routes())
+        .merge(support_grants::routes())
+        .merge(domains::routes())
+        .merge(routing::routes())
 }
 
 /// One assurance level, as the interface writes it.
@@ -2244,10 +2589,13 @@ pub fn console_routes(state: ConsoleState) -> Router {
         by_session: Some(BySession {
             digest: state.digest,
             clock: state.clock,
+            administrators: state.administrators,
+            authentication: state.authentication,
         }),
     };
     with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/me", get(me))
+        .route("/step-up", post(step_up))
         // Cookies are sent by the browser whoever asks, so a request that
         // changes something must come from this origin.
         .layer(middleware::from_fn(refuse_other_origins))
@@ -2292,6 +2640,14 @@ fn document_without_authority() -> &'static str {
                 "IntermediateWithdrawal",
             ] {
                 schemas.remove(schema);
+            }
+            // The permissions a support grant may hold name the authority's
+            // too.
+            if let Some(permissions) = schemas
+                .get_mut("SupportGrantRequest")
+                .and_then(|schema| schema["properties"]["scope"]["items"]["enum"].as_array_mut())
+            {
+                permissions.retain(|name| !name.as_str().is_some_and(of_the_authority));
             }
         }
         serde_json::to_string_pretty(&document).unwrap_or_else(|_| ADMIN_OPENAPI.to_owned())
@@ -2369,13 +2725,27 @@ async fn authorize(
     if let Some(caller) = conventions::authorized(method, path) {
         return Ok(caller);
     }
-    let (user_id, key) = match &state.by_session {
-        None => by_token(state, tenant, headers).await?,
+    let (user_id, key, signed_in_at) = match &state.by_session {
+        None => {
+            let (user_id, key) = by_token(state, tenant, headers).await?;
+            (user_id, key, None)
+        }
         Some(by_session) => {
             let person = by_session
                 .recognize(state, tenant, headers, method != "GET")
                 .await?;
-            (person.session.user_id(), None)
+            match by_session.admit(state, tenant, &person).await? {
+                ConsoleSession::Active { .. } => {}
+                ConsoleSession::ReauthenticationRequired { phishing_resistant } => {
+                    return Err(reauthentication_required(phishing_resistant));
+                }
+                ConsoleSession::EnrollmentRequired => return Err(enrollment_required()),
+            }
+            (
+                person.session.user_id(),
+                None,
+                Some(person.session.snapshot().signed_in_at),
+            )
         }
     };
     let permission = ADMIN_OPERATIONS
@@ -2395,10 +2765,64 @@ async fn authorize(
     if !decision.is_allowed() {
         return Err(forbidden());
     }
+    // Checked after the permission, so that a person who may not act
+    // learns nothing more. The administration interface's tokens and keys
+    // carry no sign-in, and are not asked.
+    if let (Some(signed_in_at), Some(by_session)) = (signed_in_at, &state.by_session)
+        && needs_recent_authentication(method, path)
+        && !signed_in_recently(signed_in_at, by_session.clock.now())
+    {
+        return Err(step_up_required());
+    }
     Ok(Caller {
         actor: Actor::User(user_id),
         correlation_id: CorrelationId::generate(),
     })
+}
+
+/// Whether an operation, as [`ADMIN_OPERATIONS`] writes it, is one of
+/// [`ADMIN_RECENT_AUTHENTICATION`].
+fn needs_recent_authentication(method: &str, path: &str) -> bool {
+    ADMIN_RECENT_AUTHENTICATION
+        .iter()
+        .any(|(m, p)| *m == method && *p == path)
+}
+
+/// No administrator session is in force, and the person may prove who
+/// they are again through a step-up.
+fn reauthentication_required(phishing_resistant: bool) -> Box<Response> {
+    let mut problem = Problem::new(
+        StatusCode::UNAUTHORIZED,
+        "console.reauthentication_required",
+        "prove who you are again to go on using the console",
+    );
+    if phishing_resistant {
+        problem = problem.with_member("assurance", Assurance::PhishingResistant.as_str());
+    }
+    Box::new(problem.into_response())
+}
+
+/// The tenant requires a security key or a passkey of administrators, and
+/// the person has none.
+fn enrollment_required() -> Box<Response> {
+    problem(
+        StatusCode::FORBIDDEN,
+        "console.enrollment_required",
+        "this tenant requires administrators to sign in with a security key or a passkey; add one first",
+    )
+}
+
+/// The operation needs a sign-in of the last five minutes.
+fn step_up_required() -> Box<Response> {
+    Box::new(
+        Problem::new(
+            StatusCode::UNAUTHORIZED,
+            "console.step_up_required",
+            "this action needs a sign-in of the last five minutes",
+        )
+        .with_member("max_age", RECENT_SIGN_IN.whole_seconds())
+        .into_response(),
+    )
 }
 
 /// Who an access token belongs to, if it is good and its user may sign in;
@@ -2440,8 +2864,7 @@ async fn by_token(
 }
 
 /// One answer whatever the reason: no session, an unknown, expired or
-/// ended one, a sign-in too old for the console, or a user who may not
-/// sign in.
+/// ended one, or a user who may not sign in.
 fn console_not_authenticated() -> Box<Response> {
     problem(
         StatusCode::UNAUTHORIZED,
@@ -2455,8 +2878,22 @@ struct Person {
     session: Session,
     user: User,
     csrf_token: String,
-    /// When the console stops answering for this sign-in.
-    console_until: time::OffsetDateTime,
+}
+
+/// The administrator session of a person the console interface
+/// recognized, as it stands after the request.
+enum ConsoleSession {
+    /// In force, under the tenant's policy as it is now.
+    Active {
+        administrator: AdministratorSession,
+        idle: time::Duration,
+    },
+    /// None is in force: the person proves who they are again, with a
+    /// security key or a passkey when `phishing_resistant`.
+    ReauthenticationRequired { phishing_resistant: bool },
+    /// The tenant requires a security key or a passkey of administrators,
+    /// and the person has none.
+    EnrollmentRequired,
 }
 
 impl BySession {
@@ -2476,10 +2913,6 @@ impl BySession {
             .await
             .map_err(failed)?
             .ok_or_else(console_not_authenticated)?;
-        let limit = session.snapshot().signed_in_at + time::Duration::hours(CONSOLE_SESSION_HOURS);
-        if self.clock.now() >= limit {
-            return Err(console_not_authenticated());
-        }
         let user = match state.identity.get(tenant, session.user_id()).await {
             Ok(user) if user.may_sign_in() => user,
             Ok(_) => return Err(console_not_authenticated()),
@@ -2501,13 +2934,66 @@ impl BySession {
                 ));
             }
         }
-        let console_until = limit.min(session.expires_at());
         Ok(Person {
             session,
             user,
             csrf_token,
-            console_until,
         })
+    }
+
+    /// Finds, extends or starts the administrator session of a person
+    /// just recognized, under the tenant's administrator session policy
+    /// as it is now. See `docs/architecture/admin-console.md`,
+    /// "Administrator sessions".
+    async fn admit(
+        &self,
+        state: &AdminState,
+        tenant: &TenantContext,
+        person: &Person,
+    ) -> Result<ConsoleSession, Box<Response>> {
+        let policy = state
+            .tenants
+            .get(tenant)
+            .await
+            .map_err(failed)?
+            .snapshot()
+            .settings
+            .administrator_sessions;
+        let phishing_resistant = policy.phishing_resistant_required;
+        let requirement = AdministratorRequirement {
+            idle: policy.idle_timeout(),
+            assurance: if phishing_resistant {
+                Assurance::PhishingResistant
+            } else {
+                Assurance::SingleFactor
+            },
+        };
+        let caller = Caller {
+            actor: Actor::User(person.user.id()),
+            correlation_id: CorrelationId::generate(),
+        };
+        let admitted = self
+            .administrators
+            .admit(tenant, &person.session, requirement, caller)
+            .await
+            .map_err(failed)?;
+        if let Some(administrator) = admitted {
+            return Ok(ConsoleSession::Active {
+                administrator,
+                idle: requirement.idle,
+            });
+        }
+        if phishing_resistant {
+            let factors = state
+                .factors
+                .factors(tenant, person.user.id())
+                .await
+                .map_err(failed)?;
+            if factors.keys.is_empty() {
+                return Ok(ConsoleSession::EnrollmentRequired);
+            }
+        }
+        Ok(ConsoleSession::ReauthenticationRequired { phishing_resistant })
     }
 }
 
@@ -2632,6 +3118,7 @@ struct UserBody {
     kind: &'static str,
     status: &'static str,
     status_reason: Option<String>,
+    deletion_due_at: Option<String>,
     display_name: Option<String>,
     locale: Option<String>,
     identifiers: Vec<IdentifierBody>,
@@ -2649,6 +3136,7 @@ impl From<&User> for UserBody {
             kind: state.kind.as_str(),
             status: state.status.as_str(),
             status_reason: state.status_reason.clone(),
+            deletion_due_at: state.deletion_due_at.map(written),
             display_name: state.profile.display_name.clone(),
             locale: state.profile.locale.clone(),
             identifiers: state
@@ -2729,13 +3217,66 @@ struct MeBody {
     roles: Vec<&'static str>,
     permissions: Vec<&'static str>,
     signed_in_at: String,
-    console_until: String,
+    console_session: ConsoleSessionBody,
     csrf_token: String,
 }
 
-/// `GET /me`, on the console interface only: who the person is and what
-/// they may do. It needs a session and no permission, so that the console
-/// can tell a person without a role that they have no access.
+/// The administrator session as `GET /me` writes it.
+#[derive(Debug, Serialize)]
+struct ConsoleSessionBody {
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle_timeout_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assurance: Option<&'static str>,
+}
+
+impl ConsoleSessionBody {
+    fn of(console: &ConsoleSession, session: &Session) -> Self {
+        let empty = |state| Self {
+            state,
+            started_at: None,
+            until: None,
+            idle_timeout_seconds: None,
+            assurance: None,
+        };
+        match console {
+            ConsoleSession::Active {
+                administrator,
+                idle,
+            } => {
+                let started = administrator.snapshot();
+                Self {
+                    state: "active",
+                    started_at: Some(written(started.started_at)),
+                    until: Some(written(
+                        started
+                            .absolute_expires_at
+                            .min(session.snapshot().absolute_expires_at),
+                    )),
+                    idle_timeout_seconds: Some(idle.whole_seconds()),
+                    assurance: None,
+                }
+            }
+            ConsoleSession::ReauthenticationRequired { phishing_resistant } => Self {
+                assurance: phishing_resistant.then_some(Assurance::PhishingResistant.as_str()),
+                ..empty("reauthentication_required")
+            },
+            ConsoleSession::EnrollmentRequired => empty("enrollment_required"),
+        }
+    }
+}
+
+/// `GET /me`, on the console interface only: who the person is, what
+/// they may do, and the state of their administrator session, which it
+/// starts or extends as any request does. It needs a session and no
+/// permission or administrator session, so that the console can tell a
+/// person without a role that they have no access, and one whose console
+/// session ended that they must prove who they are again.
 async fn me(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -2747,6 +3288,7 @@ async fn me(
             let person = by_session
                 .recognize(&state, &tenant, &headers, false)
                 .await?;
+            let console = by_session.admit(&state, &tenant, &person).await?;
             let roles = state
                 .authorization
                 .roles_of(&tenant, person.user.id())
@@ -2763,10 +3305,110 @@ async fn me(
                 roles: roles.iter().map(|role| role.as_str()).collect(),
                 permissions,
                 signed_in_at: written(person.session.snapshot().signed_in_at),
-                console_until: written(person.console_until),
+                console_session: ConsoleSessionBody::of(&console, &person.session),
                 csrf_token: person.csrf_token,
             })
             .into_response())
+        }
+        .await,
+    )
+}
+
+/// What `POST /step-up` answers: as the start of a sign-in.
+#[derive(Debug, Serialize)]
+struct StepUpBody {
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    csrf_token: Option<String>,
+}
+
+/// `POST /step-up`, on the console interface only: starts a step-up of
+/// the session the browser holds, for the person to prove who they are
+/// again inside the console. It carries none of the session's methods, and
+/// demands the session's assurance, or a phishing-resistant one when the
+/// tenant requires it of administrators. See
+/// `docs/api/console-interface.md`, "Starting a step-up".
+async fn step_up(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    address: Option<Extension<ClientAddress>>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            let by_session = state.by_session.as_ref().ok_or_else(forbidden)?;
+            let person = by_session
+                .recognize(&state, &tenant, &headers, true)
+                .await?;
+            let required = state
+                .tenants
+                .get(&tenant)
+                .await
+                .map_err(failed)?
+                .snapshot()
+                .settings
+                .administrator_sessions
+                .phishing_resistant_required;
+            let held = person.session.snapshot().assurance;
+            let demanded = if required {
+                held.max(Assurance::PhishingResistant)
+            } else {
+                held
+            };
+            let client = ClientInfo {
+                address: address
+                    .and_then(|Extension(ClientAddress(address))| address)
+                    .map(|address| address.to_string()),
+                description: headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned),
+            };
+            let asked = StepUpRequest {
+                session_id: person.session.id(),
+                user_id: person.user.id(),
+                carried: Vec::new(),
+                demanded: Some(demanded),
+            };
+            match by_session
+                .authentication
+                .start_step_up(&tenant, client, asked)
+                .await
+                .map_err(failed)?
+            {
+                StepUp::Started(started) => {
+                    let secret = started.secret.expose();
+                    let mut response = Json(StepUpBody {
+                        status: "pending",
+                        step: Some(started.step),
+                        csrf_token: Some(csrf_token(by_session.digest.as_ref(), secret)),
+                    })
+                    .into_response();
+                    set_cookie(
+                        &mut response,
+                        &sign_in_cookie(
+                            &slug,
+                            &format!("{}.{secret}", started.transaction_id),
+                            SIGN_IN_COOKIE_SECONDS,
+                        ),
+                    );
+                    Ok(response)
+                }
+                StepUp::NotNeeded => Ok(Json(StepUpBody {
+                    status: "completed",
+                    step: None,
+                    csrf_token: None,
+                })
+                .into_response()),
+                StepUp::Unreachable => Err(problem(
+                    StatusCode::CONFLICT,
+                    "console.step_up_unreachable",
+                    "this account cannot prove who it is here: sign out and sign in again",
+                )),
+            }
         }
         .await,
     )
@@ -3283,6 +3925,8 @@ struct ProviderBody {
     directory: Option<DirectoryBody>,
     saml: Option<SamlBody>,
     metadata_address: Option<String>,
+    apple: Option<AppleBody>,
+    microsoft: Option<MicrosoftBody>,
     custom_attributes: hodor_federation::api::CustomAttributes,
     created_at: String,
     updated_at: String,
@@ -3305,9 +3949,13 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         custom_attributes: state.settings.custom_attributes.clone(),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
-        // SAML provider is given Hodor's metadata instead.
-        callback_address: (!matches!(state.kind, ProviderKind::Ldap | ProviderKind::Saml))
-            .then(|| callback_address(public_url, slug, state.alias.as_str())),
+        // SAML provider is given Hodor's metadata instead. Apple posts its
+        // answer to an address of its own.
+        callback_address: match state.kind {
+            ProviderKind::Ldap | ProviderKind::Saml => None,
+            ProviderKind::Apple => Some(form_post_address(public_url, slug, state.alias.as_str())),
+            _ => Some(callback_address(public_url, slug, state.alias.as_str())),
+        },
         directory: state
             .settings
             .directory
@@ -3329,6 +3977,18 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         }),
         metadata_address: (state.kind == ProviderKind::Saml)
             .then(|| saml_metadata_address(public_url, slug, state.alias.as_str())),
+        apple: state.settings.apple.as_ref().map(|apple| AppleBody {
+            team_id: apple.team_id.clone(),
+            key_id: apple.key_id.clone(),
+        }),
+        microsoft: state
+            .settings
+            .microsoft
+            .as_ref()
+            .map(|microsoft| MicrosoftBody {
+                allowed_tenants: microsoft.allowed_tenants.clone(),
+                any_tenant: microsoft.any_tenant,
+            }),
         created_at: written(state.created_at),
         updated_at: written(state.updated_at),
     }
@@ -3409,6 +4069,57 @@ impl SamlInput {
     }
 }
 
+/// What only Sign in with Apple has, as an administrator reads it. The
+/// key itself is never written out.
+#[derive(Debug, Serialize)]
+struct AppleBody {
+    team_id: String,
+    key_id: String,
+}
+
+/// Sign in with Apple's settings as given to create a provider.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppleInput {
+    team_id: String,
+    key_id: String,
+}
+
+/// A change of Apple's settings: the key identifier changes only with
+/// the key.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppleChanges {
+    team_id: Option<String>,
+}
+
+/// The Microsoft tenants a provider lets in, as an administrator reads
+/// them.
+#[derive(Debug, Serialize)]
+struct MicrosoftBody {
+    allowed_tenants: Vec<String>,
+    any_tenant: bool,
+}
+
+/// The Microsoft tenants let in, as given: replaced whole in a change.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MicrosoftInput {
+    #[serde(default)]
+    allowed_tenants: Vec<String>,
+    #[serde(default)]
+    any_tenant: bool,
+}
+
+impl From<MicrosoftInput> for MicrosoftSettings {
+    fn from(given: MicrosoftInput) -> Self {
+        Self {
+            allowed_tenants: given.allowed_tenants,
+            any_tenant: given.any_tenant,
+        }
+    }
+}
+
 /// No `Debug`: this holds a client secret until it is sealed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3428,6 +4139,8 @@ struct NewProviderBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    apple: Option<AppleInput>,
+    microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
@@ -3442,6 +4155,8 @@ struct ProviderChangesBody {
     trusts_email: Option<bool>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
+    apple: Option<AppleChanges>,
+    microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
 }
 
@@ -3450,6 +4165,8 @@ struct ProviderChangesBody {
 #[serde(deny_unknown_fields)]
 struct ClientSecretBody {
     client_secret: String,
+    /// For Apple only: the identifier of the new key.
+    key_id: Option<String>,
 }
 
 fn provider_not_found() -> Box<Response> {
@@ -3517,10 +4234,12 @@ async fn create_provider(
                 Some("github") => ProviderKind::GitHub,
                 Some("ldap") => ProviderKind::Ldap,
                 Some("saml") => ProviderKind::Saml,
+                Some("apple") => ProviderKind::Apple,
+                Some("microsoft") => ProviderKind::Microsoft,
                 Some(_) => {
                     return Err(failed(DomainError::invalid(
                         "federation.kind_invalid",
-                        "an identity provider is of the kind `openid_connect`, `github`, `ldap` or `saml`",
+                        "an identity provider is of the kind `openid_connect`, `github`, `ldap`, `saml`, `apple` or `microsoft`",
                     )));
                 }
             };
@@ -3551,6 +4270,12 @@ async fn create_provider(
                     directory: new
                         .directory
                         .map(|given| given.over(DirectorySettings::new("", ""))),
+                    // Given for its own kind; refused for any other.
+                    apple: new.apple.map(|given| AppleSettings {
+                        team_id: given.team_id,
+                        key_id: given.key_id,
+                    }),
+                    microsoft: new.microsoft.map(MicrosoftSettings::from),
                     custom_attributes: new.custom_attributes.unwrap_or_default(),
                 },
                 client_secret: Secret::from(new.client_secret),
@@ -3625,7 +4350,24 @@ async fn change_provider(
                     (Some(given), None) => Some(given.over(DirectorySettings::new("", ""))),
                     (None, was) => was,
                 },
+                // Only the team changes here: the key identifier changes
+                // with the key. Given for another kind, it is refused.
+                apple: match (changes.apple, now.apple) {
+                    (Some(given), Some(was)) => Some(AppleSettings {
+                        team_id: given.team_id.unwrap_or(was.team_id),
+                        key_id: was.key_id,
+                    }),
+                    (Some(given), None) => Some(AppleSettings {
+                        team_id: given.team_id.unwrap_or_default(),
+                        key_id: String::new(),
+                    }),
+                    (None, was) => was,
+                },
                 // Replaced whole when given.
+                microsoft: changes
+                    .microsoft
+                    .map(MicrosoftSettings::from)
+                    .or(now.microsoft),
                 custom_attributes: changes.custom_attributes.unwrap_or(now.custom_attributes),
             };
             let provider = federation
@@ -3653,7 +4395,13 @@ async fn change_provider_secret(
                 parameter(&parameters, "provider").ok_or_else(provider_not_found)?;
             let new: ClientSecretBody = body(&bytes)?;
             federation(&state)?
-                .change_provider_secret(&tenant, id, &Secret::from(new.client_secret), caller)
+                .change_provider_secret_with_key(
+                    &tenant,
+                    id,
+                    &Secret::from(new.client_secret),
+                    new.key_id.as_deref(),
+                    caller,
+                )
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())

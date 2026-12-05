@@ -53,7 +53,8 @@ pub mod api {
     };
     pub use crate::application::client_keys::{ClientKeySets, MAX_KEPT_KEY_SETS};
     pub use crate::application::consent::{
-        AskedScope, ConsentPorts, ConsentQuestion, ConsentService, ListedConsent, SelfDescription,
+        AskedScope, ConsentPorts, ConsentQuestion, ConsentService, HISTORY_READ, ListedConsent,
+        ReadHistoryEntry, SIGNED_OUT, SelfDescription, SignedInApplication,
     };
     pub use crate::application::dpop::{DpopNonces, DpopProofPorts, DpopProofs, ProofRequest};
     pub use crate::application::frontchannel::{
@@ -102,10 +103,11 @@ pub mod api {
         check_request, s256_challenge, still_answerable,
     };
     pub use crate::domain::backchannel::{
-        BACKCHANNEL_LOGOUT_EVENT, LOGOUT_TOKEN_LIFETIME, LOGOUT_TOKEN_TYPE, LogoutDelivery,
-        LogoutDeliveryId, LogoutDeliverySnapshot, LogoutDeliveryStatus, LogoutRetryPolicy,
-        LogoutTokenSubject, MAX_BACKCHANNEL_LOGOUT_URI_LENGTH, MAX_LOGOUT_ERROR_LENGTH,
-        SESSION_REVOKED, check_backchannel_logout_uri, logout_token_claims, logout_token_header,
+        APPLICATION_SIGNED_OUT, BACKCHANNEL_LOGOUT_EVENT, LOGOUT_TOKEN_LIFETIME, LOGOUT_TOKEN_TYPE,
+        LogoutDelivery, LogoutDeliveryId, LogoutDeliverySnapshot, LogoutDeliveryStatus,
+        LogoutRetryPolicy, LogoutTokenSubject, MAX_BACKCHANNEL_LOGOUT_URI_LENGTH,
+        MAX_LOGOUT_ERROR_LENGTH, SESSION_REVOKED, check_backchannel_logout_uri,
+        logout_token_claims, logout_token_header,
     };
     pub use crate::domain::backchannel_authentication::{
         AnswerChannel, Approval, ApprovingSignIn, AuthRequestHash, AuthRequestId, BackchannelForm,

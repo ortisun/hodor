@@ -44,10 +44,13 @@ surface through `pub mod api`.
   `session.not_found`); a replaced token stops finding the session; a revoked
   session keeps its row with `revoked_at` and reason; `list_for_user` returns
   only the user's live sessions, newest first, and drops a session once its
-  absolute expiry passes.
+  absolute expiry passes; `list_kept_for_user` returns every session of the
+  user the tenant keeps, ended ones included, newest first, and none from
+  another tenant.
 - `InMemorySessions::list_for_user` keeps non-revoked sessions whose
   `absolute_expires_at` is after `now`, sorted newest first by
-  `(started_at, id)`.
+  `(started_at, id)`. `InMemorySessions::list_kept_for_user` keeps every
+  session of the user in the tenant, in the same order.
 
 ## Side Effects
 

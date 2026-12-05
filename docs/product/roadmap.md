@@ -68,6 +68,8 @@ At the project owner's request, signing in with external identities is built bef
 3. The console protects itself: administrators' sessions, break-glass accounts, support grants, the security posture, alerts.
 4. The consoles completed, and a person's data.
 
+0.7.0 was released on 2026-12-05, as a pre-release that also holds the work of 0.8.0 built by then.
+
 0.8.0 is Milestones 24 to 27, what Phases 3 and 4 left:
 
 1. Every provider, routing by domain, and linking with proof.

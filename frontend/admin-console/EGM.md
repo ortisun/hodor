@@ -5,7 +5,11 @@
 The administration console of Hodor (package `hodor-admin-console`): a React
 and Vite single-page application, built on Astryx with the Hodor theme from
 `frontend/auth-ui/src/themes/hodor`, that a tenant's administrators use to
-manage users, sessions and identity providers and to read the audit log. It is
+manage the directory, identity providers and the rules that route people to
+them, the tenant's verified domains, applications and every setting of
+their clients, the tenant's OAuth settings and client registration, roles,
+permissions, access control lists and policies, and to read the record of
+decisions and the audit log. It is
 served under `/t/{tenant}/console` and talks only to the console interface
 under `/t/{tenant}/console/api` (and to `/t/{tenant}/interaction/session` to
 sign out). This directory holds its build, lint and type configuration; the
@@ -35,7 +39,8 @@ application is in [src](./src/EGM.md).
   meta `astryx-layer-slide-rules` (`static`) that tells Astryx its layer rules
   are already in the style sheets.
 - Subdirectory: [src](./src/EGM.md) - the application, its client of the
-  console interface, addresses, action catalog, copy, parts and screens.
+  console interface, addresses, catalog of actions and operations, copy,
+  parts and screens.
 
 ## Invariants
 
@@ -57,4 +62,6 @@ application is in [src](./src/EGM.md).
 ## Verification
 
 - Run from `frontend/admin-console`: `npm test`, `npm run typecheck`,
-  `npm run lint`.
+  `npm run lint`, `npm run build`. `src/catalog.test.ts` reads
+  `../../crates/protocol-http/openapi/admin-v1.json`, so the tests run from
+  this folder inside the repository.

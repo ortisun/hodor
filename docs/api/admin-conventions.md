@@ -31,6 +31,8 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A user | `GET /users/{user_id}` |
 | A custom attribute | `GET /custom-attributes/{name}` |
 | An identity provider | `GET /identity-providers/{provider_id}` |
+| A routing rule | `GET /routing-rules/{rule_id}` |
+| A domain | `GET /domains/{domain_id}` |
 | A key set | `GET /keys/{key_set}` |
 | A trust domain | `GET /trust-domains/{trust_domain_id}` |
 | The certificate authority, and one of its intermediates | `GET /certificate-authority`, `GET /certificate-authority/intermediates/{intermediate_id}` |
@@ -86,6 +88,8 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PATCH /users/{user_id}`, `DELETE /users/{user_id}`, `POST /users/{user_id}:suspend`, `POST /users/{user_id}:reactivate`, `PUT /users/{user_id}/claims`, `PUT /users/{user_id}/attributes` | The user |
 | `PUT` and `DELETE /custom-attributes/{name}` | The custom attribute |
 | `PATCH /identity-providers/{provider_id}`, `PUT /identity-providers/{provider_id}/client-secret`, `POST /identity-providers/{provider_id}:disable`, `POST /identity-providers/{provider_id}:enable` | The provider |
+| `PUT` and `DELETE /routing-rules/{rule_id}` | The routing rule |
+| `POST /domains/{domain_id}:verify`, `DELETE /domains/{domain_id}` | The domain |
 | `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke` | The key set |
 | `PUT /trust-domains/{trust_domain_id}`, `DELETE /trust-domains/{trust_domain_id}` | The trust domain |
 | `POST /certificate-authority:install`, `DELETE /certificate-authority` | The certificate authority |
@@ -197,7 +201,7 @@ A list is read in the tenant's unit of work, under row-level security. A filter,
 | Service accounts | `GET /service-accounts` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
 | Agents | `GET /agents` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
 | Custom attributes | `GET /custom-attributes` | `type` (`text`, `integer`, `boolean`, `date`), `editable_by` (`person`, `administrators`), `required` | `created_at`, `updated_at`, `name` | The name or the display name |
-| Identity providers | `GET /identity-providers` | `kind` (`openid_connect`, `github`, `ldap`, `saml`), `status` (`enabled`, `disabled`) | `created_at`, `updated_at`, `display_name`, `alias` | The display name or the alias |
+| Identity providers | `GET /identity-providers` | `kind` (`openid_connect`, `github`, `apple`, `microsoft`, `ldap`, `saml`), `status` (`enabled`, `disabled`) | `created_at`, `updated_at`, `display_name`, `alias` | The display name or the alias |
 
 `email`, `username` and `name` filter on the whole value, without regard to case: `filter[email]=Ana@Example.com` finds the person whose address is `ana@example.com`. [The audit log](admin-api.md#the-audit-log) takes the same grammar with fields of its own, `actor`, `action`, `target`, `client`, `address`, `since` and `until`, ordered by `sequence` and with no search, since its records have no names. The other lists of the interface, such as sessions, roles or webhook deliveries, are read a page at a time in their own order and take none of these parameters.
 

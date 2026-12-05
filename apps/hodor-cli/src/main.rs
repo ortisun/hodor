@@ -7,12 +7,15 @@ mod attributes;
 mod authority;
 mod client_certificate_authorities;
 mod decisions;
+mod domains;
+mod held_keys;
 mod lists;
 mod memberships;
 mod mesh;
 mod policies;
 mod registration;
 mod roles;
+mod routing;
 mod trust_domains;
 mod users;
 mod webhooks;
@@ -29,31 +32,38 @@ use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
     PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore, PgOrganizationRepository,
     PgPool, PgProviderStore, PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
-use hodor_audit::api::{AuditService, KeptHash, Verification, verify_export};
+use hodor_audit::api::{
+    AuditService, KeptHash, Verification, export_unreadable, kept_hashes_unreadable, verify_export,
+};
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
 use hodor_federation::api::{
-    CreateProvider, DirectorySettings, FederationService, IdentityProvider, ProviderKind,
-    ProviderSettings, ProviderStatus, SamlSettings, callback_address, saml_metadata_address,
+    AppleSettings, CreateProvider, DirectorySettings, FederationService, IdentityProvider,
+    MicrosoftSettings, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
+    callback_address, form_post_address, saml_metadata_address,
 };
 use hodor_identity::api::{
-    CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile, UserKind,
+    BreakGlassUse, CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile,
+    UserKind,
 };
 use hodor_kernel::{
-    Actor, CorrelationId, DomainError, HttpClient, Secret, SecretBox, SystemClock, TenantContext,
+    Actor, Clock as _, CorrelationId, DomainError, HttpClient, Secret, SecretBox, SystemClock,
+    TenantContext,
 };
 use hodor_keys::api::{
-    KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse, KeyVersion,
-    KeyVersionId, RotationPolicy, TenantSecretBox,
+    ImportedKeys, KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse,
+    KeyVersion, KeyVersionId, RotationPolicy, TenantSecretBox,
 };
+use hodor_tenant::api::DomainService;
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, Bound, BreachedUnreachable, Caller,
     CreateTenant, Deprovisioning, DirectoryEntry, LimitedEndpoint, PurgePorts, RegistrationPolicy,
-    RequestLimit, RequestLimitPolicy, RetentionPolicy, SecondFactorPolicy, TenantDirectory as _,
+    RequestLimit, RequestLimitPolicy, RetentionPolicy, SecondFactorPolicy, SupportGrant,
+    SupportGrantId, SupportGrantService, SupportGrantState, TenantDirectory as _,
     TenantPurgeService, TenantService,
 };
 use std::error::Error;
@@ -422,6 +432,21 @@ enum Command {
         command: webhooks::WebhookCommand,
     },
 
+    /// Manage a tenant's routing rules, which send each person to the
+    /// right way in.
+    Routing {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        #[command(subcommand)]
+        command: routing::RoutingCommand,
+    },
+
     /// Manage the SPIFFE trust domains a tenant trusts, and their bundles.
     TrustDomain {
         /// Connection URL of the application role.
@@ -685,6 +710,8 @@ enum ProviderKindArg {
     Github,
     Ldap,
     Saml,
+    Apple,
+    Microsoft,
 }
 
 #[allow(
@@ -771,6 +798,22 @@ enum ProviderCommand {
         /// given once per custom attribute.
         #[arg(long = "custom-attribute")]
         custom_attributes: Vec<String>,
+        /// For Apple: the identifier of the team at Apple, 10 letters and
+        /// digits. The private key is read from
+        /// `HODOR_PROVIDER_CLIENT_SECRET`.
+        #[arg(long)]
+        team_id: Option<String>,
+        /// For Apple: the identifier Apple gave the private key.
+        #[arg(long)]
+        key_id: Option<String>,
+        /// For Microsoft: a Microsoft tenant whose people may sign in, a
+        /// UUID. May be given up to 100 times.
+        #[arg(long = "allowed-tenant")]
+        allowed_tenants: Vec<String>,
+        /// For Microsoft: let people of any organization sign in, in place
+        /// of `--allowed-tenant`.
+        #[arg(long)]
+        any_tenant: bool,
     },
     /// List a tenant's providers that the options read.
     List {
@@ -1171,6 +1214,61 @@ enum TenantCommand {
         #[arg(long)]
         slug: String,
     },
+    /// List the support grants asked of a tenant, newest first.
+    SupportGrants {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
+    /// End a support grant of a tenant at once, waiting or in force, as
+    /// Hodor itself.
+    EndSupportGrant {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The grant's identifier.
+        #[arg(long)]
+        grant: String,
+    },
+    /// List a tenant's verified domains, ordered by name.
+    Domains {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+    },
+    /// Claim a domain for a tenant, and print the DNS record that proves
+    /// it.
+    ClaimDomain {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The domain, such as `example.com`.
+        #[arg(long)]
+        domain: String,
+    },
+    /// Look a domain's record up now and record the check; exit with a
+    /// non-zero status unless the record was found.
+    VerifyDomain {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The domain.
+        #[arg(long)]
+        domain: String,
+        /// The DNS servers to ask, as IP addresses with an optional port
+        /// separated by commas. Empty: the host's own.
+        #[arg(long, env = "HODOR_DNS_RESOLVERS", default_value = "")]
+        dns_resolvers: String,
+    },
+    /// Release a tenant's domain, as Hodor itself.
+    ReleaseDomain {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The domain.
+        #[arg(long)]
+        domain: String,
+    },
     /// Print the report of a deleted tenant's purge and check its
     /// signature.
     PurgeReport {
@@ -1219,6 +1317,22 @@ enum TenantCommand {
         /// Seconds after which a session ends whatever its activity.
         #[arg(long)]
         absolute_seconds: Option<u32>,
+    },
+    /// Set how long an administrator session of the console lasts without
+    /// activity, and whether administrators must sign in with a security
+    /// key or a passkey. What is not given stays as it was.
+    AdministratorSessions {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Minutes without a request of the console after which an
+        /// administrator session ends, from 5 to 15.
+        #[arg(long)]
+        idle_minutes: Option<u32>,
+        /// Whether administrators must sign in with a security key or a
+        /// passkey.
+        #[arg(long, value_enum)]
+        phishing_resistant: Option<OnOffArg>,
     },
     /// Say whether anyone may register in the tenant; without `--policy`,
     /// print what is in force.
@@ -1367,8 +1481,9 @@ enum TenantCommand {
         #[arg(long = "level")]
         levels: Vec<String>,
     },
-    /// Set how long the tenant keeps its audit records and ended sessions;
-    /// without an option, print the policy in force.
+    /// Set how long the tenant keeps its audit records and ended sessions,
+    /// and how long an account waits for the deletion its person asked
+    /// for; without an option, print the policy in force.
     Retention {
         /// The tenant's slug.
         #[arg(long)]
@@ -1379,6 +1494,10 @@ enum TenantCommand {
         /// Days ended sessions are kept, 0 to 3650, or `installation`.
         #[arg(long)]
         sessions: Option<String>,
+        /// Days an account waits for the deletion its person asked for,
+        /// 0 to 30.
+        #[arg(long)]
+        account_deletion_grace: Option<u32>,
     },
 }
 
@@ -1416,12 +1535,90 @@ async fn existing(service: &TenantService, slug: &str) -> Result<DirectoryEntry,
     })
 }
 
+/// `<id> <state> <address of who asked or -> <scope> expires <time or ->`.
+fn support_grant_line(grant: &SupportGrant, now: hodor_kernel::Timestamp) -> String {
+    let state = grant.state_at(now);
+    let snapshot = grant.snapshot();
+    let requester = if snapshot.requester.is_empty() {
+        "-"
+    } else {
+        snapshot.requester.as_str()
+    };
+    let expires = match state {
+        SupportGrantState::Denied | SupportGrantState::Ended => "-".to_owned(),
+        _ => written(snapshot.expires_at),
+    };
+    format!(
+        "{} {} {requester} {} expires {expires}",
+        grant.id(),
+        state.as_str(),
+        snapshot.scope.join(",")
+    )
+}
+
 async fn run_tenant(
     service: &TenantService,
     purge: &TenantPurgeService,
+    grants: &SupportGrantService,
+    domains: &DomainService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::Domains { slug } => {
+            let entry = existing(service, &slug).await?;
+            let listed = domains
+                .list(&TenantContext::assume(entry.tenant_id))
+                .await?;
+            Ok(listed
+                .iter()
+                .map(domains::line)
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        TenantCommand::ClaimDomain { slug, domain } => {
+            let entry = existing(service, &slug).await?;
+            let claimed = domains
+                .claim(&TenantContext::assume(entry.tenant_id), &domain, caller())
+                .await?;
+            Ok(domains::claimed(&claimed))
+        }
+        TenantCommand::VerifyDomain { slug, domain, .. } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let found = domains.find(&tenant, &domain).await?;
+            let checked = domains.verify(&tenant, found.id(), caller()).await?;
+            domains::checked(&checked)
+        }
+        TenantCommand::ReleaseDomain { slug, domain } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let found = domains.find(&tenant, &domain).await?;
+            domains.release(&tenant, found.id(), caller()).await?;
+            Ok(format!("{} released", found.name()))
+        }
+        TenantCommand::SupportGrants { slug } => {
+            let entry = existing(service, &slug).await?;
+            let now = SystemClock.now();
+            let listed = grants.list(&TenantContext::assume(entry.tenant_id)).await?;
+            Ok(listed
+                .iter()
+                .map(|grant| support_grant_line(grant, now))
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        TenantCommand::EndSupportGrant { slug, grant } => {
+            let entry = existing(service, &slug).await?;
+            let id = grant.parse::<SupportGrantId>().map_err(|_| {
+                DomainError::not_found(
+                    "tenant.support_grant_not_found",
+                    "the support grant does not exist",
+                )
+            })?;
+            let ended = grants
+                .end(&TenantContext::assume(entry.tenant_id), id, caller())
+                .await?;
+            Ok(format!("{} ended", ended.id()))
+        }
         TenantCommand::Delete { slug, grace_days } => {
             let entry = existing(service, &slug).await?;
             let tenant = service
@@ -1612,6 +1809,33 @@ async fn run_tenant(
             Ok(format!(
                 "{} session-policy idle-seconds {} absolute-seconds {}",
                 entry.slug, policy.idle_timeout_seconds, policy.absolute_timeout_seconds
+            ))
+        }
+        TenantCommand::AdministratorSessions {
+            slug,
+            idle_minutes,
+            phishing_resistant,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            if let Some(minutes) = idle_minutes {
+                settings.administrator_sessions.idle_timeout_seconds = minutes.saturating_mul(60);
+            }
+            if let Some(rule) = phishing_resistant {
+                settings.administrator_sessions.phishing_resistant_required = rule.is_on();
+            }
+            let now = if idle_minutes.is_some() || phishing_resistant.is_some() {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.administrator_sessions;
+            Ok(format!(
+                "{} administrator-sessions idle-minutes {} phishing-resistant {}",
+                entry.slug,
+                policy.idle_timeout_seconds / 60,
+                on_off(policy.phishing_resistant_required)
             ))
         }
         TenantCommand::Registration { slug, policy } => {
@@ -1909,14 +2133,16 @@ async fn run_tenant(
             slug,
             audit_records,
             sessions,
+            account_deletion_grace,
         } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
             let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
-            if audit_records.is_some() || sessions.is_some() {
+            if audit_records.is_some() || sessions.is_some() || account_deletion_grace.is_some() {
                 let RetentionPolicy {
                     audit_records_days,
                     sessions_days,
+                    account_deletion_grace_days,
                 } = settings.retention;
                 settings.retention = RetentionPolicy {
                     audit_records_days: match audit_records {
@@ -1927,6 +2153,8 @@ async fn run_tenant(
                         Some(given) => days_or(&given, "installation")?,
                         None => sessions_days,
                     },
+                    account_deletion_grace_days: account_deletion_grace
+                        .unwrap_or(account_deletion_grace_days),
                 };
                 settings = service
                     .change_settings(&tenant, settings, caller())
@@ -1937,7 +2165,7 @@ async fn run_tenant(
             }
             let retention = settings.retention;
             Ok(format!(
-                "{} retention audit-records {} sessions {}",
+                "{} retention audit-records {} sessions {} account-deletion-grace {}",
                 entry.slug,
                 retention
                     .audit_records_days
@@ -1945,6 +2173,7 @@ async fn run_tenant(
                 retention
                     .sessions_days
                     .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
+                retention.account_deletion_grace_days,
             ))
         }
     }
@@ -2129,7 +2358,9 @@ fn provider_line(provider: &IdentityProvider, public_url: &str, slug: &str) -> S
         ProviderKind::Ldap => "-".to_owned(),
         // A SAML identity provider is given Hodor's metadata.
         ProviderKind::Saml => saml_metadata_address(public_url, slug, state.alias.as_str()),
-        ProviderKind::OpenIdConnect | ProviderKind::GitHub => {
+        // Apple posts its answer to an address of its own.
+        ProviderKind::Apple => form_post_address(public_url, slug, state.alias.as_str()),
+        ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
             callback_address(public_url, slug, state.alias.as_str())
         }
     };
@@ -2168,11 +2399,14 @@ async fn run_provider(
         units(),
         Arc::new(PgProviderStore),
         Arc::new(PgLinkStore),
-        secret_box(database, setting)?,
+        secret_box(database, setting.clone())?,
         clock,
     )
     .allowing_development_hosts(development_hosts)
-    .allowing_directory_hosts(directory_hosts);
+    .allowing_directory_hosts(directory_hosts)
+    .with_held_keys(Arc::new(held_keys::CliHeldKeys(ImportedKeys::new(
+        key_provider(Arc::new(SecretKeys::parse(&Secret::from(setting))?))?,
+    ))));
     let slug = match &command {
         ProviderCommand::Add { tenant, .. }
         | ProviderCommand::List { tenant, .. }
@@ -2203,6 +2437,10 @@ async fn run_provider(
             certificate,
             claim_attributes,
             custom_attributes,
+            team_id,
+            key_id,
+            allowed_tenants,
+            any_tenant,
             ..
         } => {
             let mut custom = hodor_federation::api::CustomAttributes::new();
@@ -2230,7 +2468,24 @@ async fn run_provider(
                 ProviderKindArg::Github => ProviderKind::GitHub,
                 ProviderKindArg::Ldap => ProviderKind::Ldap,
                 ProviderKindArg::Saml => ProviderKind::Saml,
+                ProviderKindArg::Apple => ProviderKind::Apple,
+                ProviderKindArg::Microsoft => ProviderKind::Microsoft,
             };
+            // Apple's and Microsoft's settings, given for their kinds; any
+            // other kind that is given them is refused by the federation
+            // context.
+            let apple = match (team_id, key_id) {
+                (None, None) => None,
+                (team_id, key_id) => Some(AppleSettings {
+                    team_id: team_id.unwrap_or_default(),
+                    key_id: key_id.unwrap_or_default(),
+                }),
+            };
+            let microsoft =
+                (!allowed_tenants.is_empty() || any_tenant).then_some(MicrosoftSettings {
+                    allowed_tenants,
+                    any_tenant,
+                });
             // A directory's settings, given for a directory; any other
             // kind that is given them is refused by the federation context.
             let directory = match (base, filter) {
@@ -2302,6 +2557,8 @@ async fn run_provider(
                             creates_users: !no_create_users,
                             trusts_email: trust_email,
                             directory,
+                            apple,
+                            microsoft,
                             custom_attributes: custom,
                         },
                         client_secret: Secret::from(client_secret),
@@ -2317,10 +2574,16 @@ async fn run_provider(
                     "{created}\ngive this metadata to the identity provider: {}",
                     saml_metadata_address(public_url, &slug, alias)
                 ),
-                ProviderKind::OpenIdConnect | ProviderKind::GitHub => format!(
+                ProviderKind::Apple => format!(
                     "{created}\nregister this address at the provider: {}",
-                    callback_address(public_url, &slug, alias)
+                    form_post_address(public_url, &slug, alias)
                 ),
+                ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
+                    format!(
+                        "{created}\nregister this address at the provider: {}",
+                        callback_address(public_url, &slug, alias)
+                    )
+                }
             })
         }
         ProviderCommand::List { list, .. } => Ok(lists::every(
@@ -2810,6 +3073,17 @@ async fn bootstrap_administrator(
     AuthorizationService::new(units(), Arc::new(PgRoleAssignmentStore), clock.clone())
         .assign(&tenant, user.id(), role, caller())
         .await?;
+    // A token for a break-glass account is a use of it, recorded before
+    // the token exists: if it cannot be, no token is issued.
+    users::break_glass(database)
+        .record_use(
+            &tenant,
+            user.id(),
+            BreakGlassUse::AccessToken,
+            None,
+            caller(),
+        )
+        .await?;
     let (token, secret) = AccessTokenService::new(
         units(),
         Arc::new(PgAccessTokenStore),
@@ -2846,13 +3120,8 @@ async fn bootstrap_administrator(
 fn kept_hashes(anchors: Option<&std::path::Path>) -> Result<Option<Vec<KeptHash>>, DomainError> {
     anchors
         .map(|path| {
-            let contents = std::fs::read_to_string(path).map_err(|error| {
-                DomainError::invalid(
-                    "audit.kept_hashes_unreadable",
-                    "the file of the hashes kept outside cannot be read",
-                )
-                .with_detail(error.kind().to_string())
-            })?;
+            let contents = std::fs::read_to_string(path)
+                .map_err(|error| kept_hashes_unreadable(&unreadable_file(&error)))?;
             KeptHash::read_all(&contents)
         })
         .transpose()
@@ -2924,15 +3193,24 @@ async fn verify_audit(
     ))
 }
 
+/// Why a file could not be read, in the words of `audit.export_unreadable`
+/// and `audit.kept_hashes_unreadable`.
+fn unreadable_file(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "the file was not found".to_owned(),
+        std::io::ErrorKind::PermissionDenied => "permission to read the file was denied".to_owned(),
+        std::io::ErrorKind::InvalidData => "the file is not UTF-8 text".to_owned(),
+        kind => format!("the file could not be read: {kind}"),
+    }
+}
+
 /// Checks an export without the database.
 fn verify_audit_file(
     file: &std::path::Path,
     anchors: Option<&std::path::Path>,
 ) -> Result<Result<String, String>, DomainError> {
-    let contents = std::fs::read_to_string(file).map_err(|error| {
-        DomainError::invalid("audit.export_unreadable", "the export cannot be read")
-            .with_detail(error.kind().to_string())
-    })?;
+    let contents = std::fs::read_to_string(file)
+        .map_err(|error| export_unreadable(&unreadable_file(&error)))?;
     let kept = kept_hashes(anchors)?;
     let checked = verify_export(
         &contents,
@@ -2961,7 +3239,13 @@ async fn export_audit(
             DomainError::not_found("tenant.not_found", "there is no tenant with this slug")
         })?;
     let export = audit_service(database)
-        .export(&TenantContext::assume(entry.tenant_id), slug, from, to)
+        .export(
+            &TenantContext::assume(entry.tenant_id),
+            slug,
+            from,
+            to,
+            caller(),
+        )
         .await?;
     Ok(export.to_ndjson())
 }
@@ -3035,6 +3319,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Arc::new(PgTenantDirectory::new(database.clone())),
                 Arc::new(SystemClock),
             );
+            let grants = SupportGrantService::new(
+                Arc::new(database.clone()),
+                Arc::new(PgSupportGrantStore),
+                Arc::new(PgTenantDirectory::new(database.clone())),
+                Arc::new(SystemClock),
+            );
             // Reads reports and checks them; the worker alone purges and
             // signs.
             let purge = TenantPurgeService::new(PurgePorts {
@@ -3042,14 +3332,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 tenants: Arc::new(PgTenantRepository),
                 directory: Arc::new(PgTenantDirectory::new(database.clone())),
                 store: Arc::new(PgTenantPurgeStore::records_only()),
-                signer: Arc::new(KeyReportSigner::checking_only(database)),
+                signer: Arc::new(KeyReportSigner::checking_only(database.clone())),
                 verifier: Arc::new(AwsLcVerifier),
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
             });
-            match run_tenant(&service, &purge, command).await {
+            let resolvers = match &command {
+                TenantCommand::VerifyDomain { dns_resolvers, .. } => Some(dns_resolvers.as_str()),
+                _ => None,
+            };
+            let domains = domains::service(&database, resolvers)?;
+            match run_tenant(&service, &purge, &grants, &domains, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
+                Err(error) if error.code() == domains::NOT_VERIFIED => {
+                    writeln!(std::io::stdout(), "{}", error.message())?;
+                    return Err("the domain's record was not found".into());
+                }
                 Err(error) => {
                     return Err(format!("{}: {}", error.code(), error.message()).into());
                 }
@@ -3255,6 +3554,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 )
                 .await,
             )?;
+        }
+        Command::Routing {
+            database_url,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(routing::run(&database, command).await)?;
         }
         Command::TrustDomain {
             database_url,

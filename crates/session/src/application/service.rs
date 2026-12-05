@@ -149,6 +149,23 @@ impl SessionService {
             .collect())
     }
 
+    /// Returns every session of a user the tenant still keeps, active or
+    /// ended, newest first: for the export of the person's data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn kept_for_user(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+    ) -> Result<Vec<Session>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.sessions
+            .list_kept_for_user(uow.as_mut(), user_id)
+            .await
+    }
+
     /// Ends one session. Ending a session that is already revoked changes
     /// nothing.
     ///

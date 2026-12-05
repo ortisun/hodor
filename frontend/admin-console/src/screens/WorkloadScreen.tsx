@@ -115,6 +115,8 @@ export function WorkloadScreen({ kind, id, client, me, text, go, path, say }: Sc
       {open?.what === "change" ? (
         <WorkloadForm
           kind={kind}
+          client={client}
+          mayReadUsers={me.permissions.includes("users:read")}
           current={shown}
           text={text}
           submit={(settings) => client.changeWorkload(kind, shown.id, settings)}

@@ -14,11 +14,15 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
+    pub use crate::application::apple::{MAX_POSTED_USER_BYTES, form_post_address};
     pub use crate::application::github::GitHubClient;
     pub use crate::application::openid::{AuthorizationRequest, OpenIdClient, VerifiedIdentity};
     pub use crate::application::ports::{
-        DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, LinkStore, LockoutPolicy,
-        PendingAuthorizationStore, ProviderStore,
+        DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, HeldKeys, LinkStore,
+        LockoutPolicy, PendingAuthorizationStore, ProviderStore, RoutingRuleStore, VerifiedDomains,
+    };
+    pub use crate::application::routing::{
+        Given, NamedRoutingRule, Route, RouteQuestion, RoutingPorts, RoutingService,
     };
     pub use crate::application::saml::{
         MAX_SAML_POSTED_BYTES, SamlClient, saml_assertion_consumer_address, saml_metadata_address,
@@ -26,23 +30,34 @@ pub mod api {
     };
     pub use crate::application::service::{
         CLIENT_SECRET as CLIENT_SECRET_PURPOSE, ChangeProvider, CreateProvider, FederationService,
+        LINKED_AT_SIGN_IN, THROUGH_ACCOUNT_PAGE,
     };
     pub use crate::application::sign_in::CODE_VERIFIER as CODE_VERIFIER_PURPOSE;
     pub use crate::application::sign_in::{
-        EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, OfferedProvider,
-        callback_address,
+        EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, LINK_MARK, LinkAnswer,
+        ListedLink, OfferedProvider, callback_address,
     };
     pub use crate::domain::event::FederationEvent;
-    pub use crate::domain::link::{ExternalIdentity, Subject};
+    pub use crate::domain::link::{ExternalIdentity, LinkId, LinkingSession, Subject};
     pub use crate::domain::lists::{
         PROVIDER_KINDS, PROVIDER_STATUSES, PROVIDERS, provider_matches, provider_named,
         provider_value,
     };
-    pub use crate::domain::pending_authorization::{PendingAuthorization, SamlAnswer};
+    pub use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
     pub use crate::domain::provider::{
-        Alias, ClaimAttributes, CustomAttributes, DirectorySettings, IdentityProvider,
-        LONGEST_CLAIM_VALUE, MAX_CUSTOM_ATTRIBUTES, ProviderId, ProviderKind, ProviderSettings,
-        ProviderSnapshot, ProviderStatus, SamlSettings, claims_from, custom_values_from,
-        directory_host,
+        Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, HeldKey,
+        HeldKeyId, IdentityProvider, LONGEST_CLAIM_VALUE, MAX_ALLOWED_TENANTS,
+        MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings, PERSONAL_ACCOUNTS_TENANT, ProviderId,
+        ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, SamlSettings,
+        claims_from, custom_values_from, directory_host, is_tenant_identifier,
+    };
+    pub use crate::domain::routing::{
+        CheckedRuleInput, DEFAULT_PRIORITY, LONGEST_RULE_NAME, MOST_ROUTING_RULES,
+        MOST_RULE_DOMAINS, MOST_RULE_NETWORKS, MOST_RULE_PROVIDERS, NetworkRange, PRIORITIES,
+        RoutedDomain, RoutingRule, RoutingRuleId, RoutingRuleInput, RoutingRuleParts,
+        RoutingRuleSnapshot, SignInFacts, deciding_rule, domain_given, domain_is_named,
+        domain_of_address, routes_by_address, routing_rule_invalid,
+        routing_rule_modified_concurrently, routing_rule_not_found, too_many_routing_rules,
+        tried_for, unknown_provider,
     };
 }

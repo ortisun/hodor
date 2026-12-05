@@ -47,9 +47,15 @@ watched page and the steps a person repeats.
   - `messageTo(address, count = 1): Promise<Message>` - `mailTo`, and
     `link`, the path and `#token=` fragment of the first
     `https?://...#token=[0-9a-f]+` in the text; fails when there is none.
+  - `registerSignedIn(page, address, password = PASSWORD, tenant =
+    TENANT)` - registers through `register`, the message link and
+    `complete-registration`, up to where finishing leads: the account page,
+    signed in, or the sign-in page when the sign-in still asks for
+    something, such as a second factor to set up.
   - `register(page, address, password = PASSWORD, tenant = TENANT)` -
-    registers through `register`, the message link and
-    `complete-registration`, up to `en.noticeRegistered`.
+    `registerSignedIn`, then clears the context's cookies and opens the
+    sign-in page, so that the person is signed out, for the tests that sign
+    in themselves.
   - `signIn(page, identifier, password, tenant = TENANT)` - the identifier
     step and the password step of the sign-in page.
   - `newTenant(...settings)` - makes a tenant with open registration,
@@ -63,6 +69,9 @@ watched page and the steps a person repeats.
   - `operator(...arguments)` - runs `hodor-cli` in the stack through
     `docker compose run … server` from the root of the repository, honoring
     `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, and returns what it printed.
+    `operatorWith(environment, ...arguments)` does the same with variables
+    of its own given to the command (`-e`), and `compose(...arguments)` runs
+    any `docker compose` command from the root of the repository.
   - `fromBase32(text)` (RFC 4648, spaces ignored) and `phone(secret, steps
     = 0)` - the code an authenticator application shows, computed with
     `node:crypto` as RFC 6238 says, `steps` periods of thirty seconds from
@@ -78,13 +87,17 @@ watched page and the steps a person repeats.
     kept (the telephone number kept in E.164 form and not vouched for, a
     birth date the server cannot keep marked on its field, what was kept
     there after a reload).
-  - `pages.spec.ts` - a person registers, reads the message, signs in and
-    signs out; the link in a message works once; a wrong password and an
+  - `pages.spec.ts` - a person registers, reads the message, is signed in
+    by finishing, signs out, signs in and signs out; the link in a message
+    works once; a wrong password and an
     unknown address are refused in the same words; a person who forgot the
-    password chooses a new one; asking to recover says the same for an
+    password chooses a new one, is signed in by finishing, and signs in
+    again with the new one only; asking to recover says the same for an
     address nobody has; a person signs in and out with the keyboard alone (on
-    the account page, the profile link, then the security link, then signing
-    out); a page is sent with the policy that keeps everything else out (checks
+    the account page, the sessions link, the linked identities link, the
+    profile link, the attributes link, the security link, the sign-out
+    button, then the language and the appearance fields, and back with
+    `Shift+Tab` to sign out); a page is sent with the policy that keeps everything else out (checks
     `default-src 'none'`, `script-src 'self'`, `require-trusted-types-for
     'script'` and that an injected script does not run); and, under
     `test.describe("in Portuguese")` with locale `pt-BR`, the pages and the
@@ -115,14 +128,20 @@ watched page and the steps a person repeats.
     with one of them, typed in lowercase with spaces, after a code that is
     not theirs is refused; the same code is refused the next time and
     `hodor-cli recovery-codes count` says nine are left; the switch to the
-    recovery code form and back works with the keyboard alone.
+    recovery code form and back works with the keyboard alone. In a tenant
+    of its own, whose counts of registrations and recoveries are its own, a recovery
+    ends at the code of the application, never past it: after the new
+    password, from the link of the second message, the sign-in page asks
+    for the code, and the next code signs the person in.
   - `security.spec.ts` - people made through the development identity
     provider (`signInThroughProvider`), not by registering, since asking to
     register is limited by the one address all tests come from. On
     `/account/security`, reached from the account page's link: a person sets
     up an authenticator application, reading the key shown under the QR code
-    and computing its code, keeps the recovery codes and is asked for a code
-    after the provider at the next sign-in; is offered a new sign-in by
+    and computing its code, keeps the recovery codes, is told by email that
+    a second factor was added (subject "A second factor was added to your
+    account"), and is asked for a code after the provider at the next
+    sign-in; is offered a new sign-in by
     `?continue=security` while signed in, adds a passkey through a virtual
     platform authenticator, generates new codes, renames and removes the
     passkey, which takes the codes with it; and works the page with the
@@ -138,8 +157,12 @@ watched page and the steps a person repeats.
     which passes the accessibility check, allows with the keyboard alone,
     and the application gets a code with its state; the next request gets a
     code at once; withdrawing the application on the account page makes it
-    ask again. A person who denies sends the application `access_denied`,
-    and the consent page then has nothing to answer.
+    ask again. Before it asks, the history of agreements on the account
+    page, opened from its folded summary, lists the withdrawal and then the
+    agreement with its scopes, and passes the accessibility check. A person
+    who denies sends the application `access_denied`, and the consent page
+    then has nothing to answer. Its people are registered and signed in by
+    finishing the registration.
   - `form-post.spec.ts` - each test in a tenant of its own (`newTenant()`)
     with a person registered and signed in there, and a first-party
     application with a public client registered by `hodor-cli application
@@ -181,7 +204,7 @@ watched page and the steps a person repeats.
     registered and signed in there sets up an authenticator application; the
     client asks at `bc-authorize` with the person's address as
     `login_hint` and a binding message; the second message to the person
-    links to the account page and carries neither the binding message nor
+    tells that a second factor was added, and the third links to the account page and carries neither the binding message nor
     `auth_req_id`; the account page lists the request with its binding
     message and passes the accessibility check; "Approve" goes to
     `sign-in?continue=account` while the client's poll still answers
@@ -217,6 +240,53 @@ watched page and the steps a person repeats.
     sign-in asks for the application's code. With a virtual security key, a
     person adds the key during the sign-in, keeps the codes, and the next
     sign-in asks for the key.
+  - `account-pages.spec.ts` (Issue-176, Decision 0119) - the account
+    pages completed:
+    - In a tenant of its own (`newTenant()`), with two first-party
+      applications with public clients, Shop and Payroll, added by
+      `hodor-cli application add --first-party` and `client add`, whose
+      site, `https://apps.example.test`, nobody answers: the test reads the
+      code from the request the browser sends there and waits for the
+      browser's error page, since a route does not see a redirect. A person registered with
+      `registerSignedIn` signs in to both in one browser, and to Shop in a
+      second context with the description of an Android telephone. The
+      sessions page passes the accessibility check and lists two sessions,
+      each a region: this browser's, with both applications, and the other,
+      named "Chrome on Android", with Shop only. Signing Shop out of this
+      browser's session keeps Payroll, the session and the other session's
+      Shop. Ending the other session signs that browser out; this one stays
+      signed in.
+    - A person the provider created, with one link and no password, made
+      through the provider rather than by registering, whose requests the
+      shared tenant counts: unlinking their one link is refused with
+      `en.lastWayIn` in an alert. Signed in a moment ago, they link a second
+      identity of the development provider, with an address that is
+      nobody's, and are told `en.noticeIdentityLinked`; linking it again is
+      told `en.noticeIdentityAlreadyLinked`. With the cookies cleared, the
+      second identity signs the same person in, who then unlinks one of
+      the two. The link buttons are found by their exact names, since
+      "Unlink" contains "Link".
+    - A language and an appearance chosen in the fields at the end of the
+      sign-in page (`pt-BR`, `dark`) change `lang` and `data-theme` on
+      `html` at once, and are found again on the register page. Back to the
+      device's appearance, `data-theme` is no longer `dark`.
+  - `data.spec.ts` (Issue-177, Decision 0122) - a person's data:
+    - In a tenant of its own (`newTenant()`), a person registered with
+      `registerSignedIn` opens the data page from the account page, which
+      says the grace of 14 days and passes the accessibility check. The
+      download is saved as `hodor-<slug>-data.json` and holds the format
+      `hodor.personal_data.v1`, the tenant and the person's one address.
+      The button that deletes stays disabled until `delete` is typed;
+      asking sends the message "Your account at Initech will be deleted",
+      the second after the registration's, and signs the browser out. Signing in again keeps the account, which
+      is shown by asking again and being answered, with a third message.
+    - In a tenant whose grace is 0 (`tenant retention
+      --account-deletion-grace 0`), the person asks, typing ` Delete `.
+      Since a sign-in would cancel the deletion, the test reads the
+      tenant's audit log with `hodor-cli audit export` every five seconds,
+      for up to 150, until `identity.user_deleted` is there with the actor
+      `system`: the worker's cleanup passes come a minute apart. Then
+      signing in is refused with `en.rejected`.
   - `webauthn.spec.ts` (a virtual authenticator of Chromium, added through
     the DevTools protocol) - a person registers, signs in with a password,
     registers a key through the interaction interface from a page of
@@ -228,6 +298,22 @@ watched page and the steps a person repeats.
     the field (the virtual authenticator takes such an offer at once), and
     once through the offer in the identifier field; the session's methods
     are `passkey`, multi-factor.
+  - `routing.spec.ts` (Issue-182) - routing by the domain of an address, in
+    a tenant of its own (`newTenant()`). Before the tests: the development
+    provider is added to the tenant (`provider add`, its client secret in
+    `HODOR_PROVIDER_CLIENT_SECRET`), a domain `routed-<8 hexadecimal
+    digits>.example` is claimed (`tenant claim-domain`, whose `TXT` line
+    gives the record), CoreDNS (`coredns/coredns:1.12.4`) is started with
+    `docker` on the network of the stack's server serving that record, the
+    domain is verified through it (`tenant verify-domain` with
+    `HODOR_DNS_RESOLVERS` set to its address, asked up to ten times while it
+    starts), and a rule sends the domain to the provider without Hodor's own
+    ways (`routing add --domain --provider`). After them the container is
+    removed and the domain released (`tenant release-domain`). With a
+    pointer, an address of the domain lands at the provider's page, and,
+    with the cookies cleared, another address is asked for its password;
+    both pages pass the accessibility check. With the keyboard alone, the
+    same both ways.
 
 ## Invariants
 
@@ -236,7 +322,7 @@ watched page and the steps a person repeats.
   `HODOR_TENANT` with open registration that offers the three development
   providers (commands in `stack.ts:HELP`). Otherwise `checkTheStack` stops
   the run before any test. `totp.spec.ts`, `consent.spec.ts`,
-  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts` and `enrollment.spec.ts` also
+  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts`, `enrollment.spec.ts`, `account-pages.spec.ts` and `data.spec.ts` also
   need `docker compose` on the machine that runs the
   tests, to run `hodor-cli` in the stack.
 - A test reads the messages to an address by their number, `mailTo(address,
@@ -244,7 +330,10 @@ watched page and the steps a person repeats.
   each request for a code or a link, which the server never refuses after
   sending it (`docs/architecture/contexts/authentication.md`, "Signing in
   with a code or a link by email"): in `email-sign-in.spec.ts` the second
-  message holds the first code or link, and the third the next one.
+  message holds the first code or link, and the third the next one; in
+  `totp.spec.ts` the second message holds the recovery link.
+- Finishing a registration or a recovery signs the person in. A test that
+  wants to sign in itself uses `register`, which forgets that session.
 - Tests run one at a time (`workers: 1`, `fullyParallel: false`), because
   the server limits attempts by the address requests come from and every test
   comes from the same one (comment in `../playwright.config.ts`).

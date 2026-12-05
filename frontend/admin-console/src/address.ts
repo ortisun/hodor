@@ -2,29 +2,72 @@
 // every address of the console: a tab never changes tenant on its own.
 // See docs/architecture/admin-console.md.
 
-export type Screen =
-  | { name: "home" }
-  | { name: "users" }
-  | { name: "user"; id: string }
-  | { name: "audit" }
-  | { name: "providers" }
-  | { name: "provider"; id: string }
-  | { name: "applications" }
-  | { name: "application"; id: string }
-  | { name: "client"; id: string }
-  | { name: "authorization" }
-  | { name: "groups" }
-  | { name: "group"; id: string }
-  | { name: "organizations" }
-  | { name: "organization"; id: string }
-  | { name: "serviceAccounts" }
-  | { name: "serviceAccount"; id: string }
-  | { name: "agents" }
-  | { name: "agent"; id: string }
-  | { name: "webhooks" }
-  | { name: "webhook"; id: string }
-  | { name: "trustDomains" }
-  | { name: "trustDomain"; id: string };
+/**
+ * The addresses of the console's screens, under `/t/{tenant}/console`:
+ * the screen's name and the parts of its address, `{id}` for an
+ * identifier and `{number}` for a whole number, kept as the text the
+ * address wrote: an audit record's sequence may be past what a JavaScript
+ * number holds exactly. A new screen adds a line
+ * here, a component in `screens/registry.tsx` and, when the navigation
+ * shows it, an entry of `SECTIONS` in `App.tsx`. See
+ * docs/architecture/admin-console.md, "How a screen is built".
+ */
+const ADDRESSES = {
+  home: "",
+  posture: "posture",
+  users: "users",
+  user: "users/{id}",
+  audit: "audit",
+  auditRecord: "audit/{number}",
+  providers: "identity-providers",
+  provider: "identity-providers/{id}",
+  applications: "applications",
+  application: "applications/{id}",
+  client: "clients/{id}",
+  oauthSettings: "oauth-settings",
+  clientRegistration: "client-registration",
+  authorization: "authorization",
+  resourceServer: "resource-servers/{id}",
+  policies: "policies",
+  policyVersion: "policies/{number}",
+  decisions: "decisions",
+  groups: "groups",
+  group: "groups/{id}",
+  organizations: "organizations",
+  organization: "organizations/{id}",
+  serviceAccounts: "service-accounts",
+  serviceAccount: "service-accounts/{id}",
+  agents: "agents",
+  agent: "agents/{id}",
+  webhooks: "webhooks",
+  webhook: "webhooks/{id}",
+  alerts: "alerts",
+  auditStreams: "audit-streams",
+  auditStream: "audit-streams/{id}",
+  trustDomains: "trust-domains",
+  trustDomain: "trust-domains/{id}",
+  customAttributes: "custom-attributes",
+  breakGlassAccounts: "break-glass-accounts",
+  clientCertificateAuthorities: "client-certificate-authorities",
+  keys: "keys",
+  certificateAuthority: "certificate-authority",
+  supportGrants: "support-grants",
+  settings: "settings",
+  routingRules: "routing-rules",
+  routingRule: "routing-rules/{id}",
+  domains: "domains",
+  domain: "domains/{id}",
+} as const;
+
+type Addresses = typeof ADDRESSES;
+type Named<Name extends keyof Addresses> = Addresses[Name] extends `${string}{id}`
+  ? { name: Name; id: string }
+  : Addresses[Name] extends `${string}{number}`
+    ? { name: Name; number: string }
+    : { name: Name };
+
+/** A screen of the console, with the identifier or the number its address names. */
+export type Screen = { [Name in keyof Addresses]: Named<Name> }[keyof Addresses];
 
 export interface Place {
   tenant: string;
@@ -34,6 +77,19 @@ export interface Place {
 
 const TENANT = /^[a-z0-9][a-z0-9-]*$/;
 const IDENTIFIER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NUMBER = /^[1-9][0-9]{0,18}$/;
+/** The largest whole number the server takes in an address: the largest signed 64-bit integer. */
+const LARGEST = "9223372036854775807";
+
+/**
+ * Whether a text is a whole number the server takes in an address: 1 to
+ * 19 digits, no leading zero, and not past the largest signed 64-bit
+ * integer. It is compared as text, never turned into a JavaScript number,
+ * which is exact only up to 2^53.
+ */
+export function isWholeNumber(text: string): boolean {
+  return NUMBER.test(text) && (text.length < LARGEST.length || text <= LARGEST);
+}
 
 /** Whether a text has the shape of an identifier, such as a user's. */
 export function isIdentifier(text: string): boolean {
@@ -51,125 +107,39 @@ export function placeOf(pathname: string): Place | null {
 }
 
 function screenOf(rest: string[]): Screen | null {
-  const [first, second, ...more] = rest;
-  if (first === undefined) {
-    return { name: "home" };
-  }
-  if (first === "users" && second === undefined) {
-    return { name: "users" };
-  }
-  if (first === "users" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "user", id: second.toLowerCase() };
-  }
-  if (first === "audit" && second === undefined) {
-    return { name: "audit" };
-  }
-  if (first === "identity-providers" && second === undefined) {
-    return { name: "providers" };
-  }
-  if (first === "identity-providers" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "provider", id: second.toLowerCase() };
-  }
-  if (first === "applications" && second === undefined) {
-    return { name: "applications" };
-  }
-  if (first === "applications" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "application", id: second.toLowerCase() };
-  }
-  if (first === "authorization" && second === undefined) {
-    return { name: "authorization" };
-  }
-  if (first === "clients" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "client", id: second.toLowerCase() };
-  }
-  if (first === "groups" && second === undefined) {
-    return { name: "groups" };
-  }
-  if (first === "groups" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "group", id: second.toLowerCase() };
-  }
-  if (first === "organizations" && second === undefined) {
-    return { name: "organizations" };
-  }
-  if (first === "organizations" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "organization", id: second.toLowerCase() };
-  }
-  if (first === "service-accounts" && second === undefined) {
-    return { name: "serviceAccounts" };
-  }
-  if (first === "service-accounts" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "serviceAccount", id: second.toLowerCase() };
-  }
-  if (first === "agents" && second === undefined) {
-    return { name: "agents" };
-  }
-  if (first === "agents" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "agent", id: second.toLowerCase() };
-  }
-  if (first === "webhooks" && second === undefined) {
-    return { name: "webhooks" };
-  }
-  if (first === "webhooks" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "webhook", id: second.toLowerCase() };
-  }
-  if (first === "trust-domains" && second === undefined) {
-    return { name: "trustDomains" };
-  }
-  if (first === "trust-domains" && second !== undefined && more.length === 0 && isIdentifier(second)) {
-    return { name: "trustDomain", id: second.toLowerCase() };
+  for (const [name, address] of Object.entries(ADDRESSES)) {
+    const expected = address === "" ? [] : address.split("/");
+    if (expected.length !== rest.length) {
+      continue;
+    }
+    let found: Record<string, unknown> | null = { name };
+    expected.forEach((part, index) => {
+      const given = rest[index] ?? "";
+      if (found === null) {
+        return;
+      }
+      if (part === "{id}") {
+        found = isIdentifier(given) ? { ...found, id: given.toLowerCase() } : null;
+      } else if (part === "{number}") {
+        found = isWholeNumber(given) ? { ...found, number: given } : null;
+      } else if (part !== given) {
+        found = null;
+      }
+    });
+    if (found !== null) {
+      return found as unknown as Screen;
+    }
   }
   return null;
 }
 
 /** The address of a screen of a tenant's console. */
 export function pathOf(tenant: string, screen: Screen): string {
-  const base = `/t/${tenant}/console`;
-  switch (screen.name) {
-    case "home":
-      return base;
-    case "users":
-      return `${base}/users`;
-    case "user":
-      return `${base}/users/${screen.id}`;
-    case "audit":
-      return `${base}/audit`;
-    case "providers":
-      return `${base}/identity-providers`;
-    case "provider":
-      return `${base}/identity-providers/${screen.id}`;
-    case "applications":
-      return `${base}/applications`;
-    case "application":
-      return `${base}/applications/${screen.id}`;
-    case "client":
-      return `${base}/clients/${screen.id}`;
-    case "authorization":
-      return `${base}/authorization`;
-    case "groups":
-      return `${base}/groups`;
-    case "group":
-      return `${base}/groups/${screen.id}`;
-    case "organizations":
-      return `${base}/organizations`;
-    case "organization":
-      return `${base}/organizations/${screen.id}`;
-    case "serviceAccounts":
-      return `${base}/service-accounts`;
-    case "serviceAccount":
-      return `${base}/service-accounts/${screen.id}`;
-    case "agents":
-      return `${base}/agents`;
-    case "agent":
-      return `${base}/agents/${screen.id}`;
-    case "webhooks":
-      return `${base}/webhooks`;
-    case "webhook":
-      return `${base}/webhooks/${screen.id}`;
-    case "trustDomains":
-      return `${base}/trust-domains`;
-    case "trustDomain":
-      return `${base}/trust-domains/${screen.id}`;
-  }
+  const address: string = ADDRESSES[screen.name];
+  const filled = address
+    .replace("{id}", "id" in screen ? screen.id : "")
+    .replace("{number}", "number" in screen ? screen.number : "");
+  return filled === "" ? `/t/${tenant}/console` : `/t/${tenant}/console/${filled}`;
 }
 
 /** Where a person signs in, and where they land when they have no access here. */
@@ -179,4 +149,9 @@ export function signInPath(tenant: string): string {
 
 export function accountPath(tenant: string): string {
   return `/t/${tenant}/account`;
+}
+
+/** Where a person adds a security key or a passkey, which a tenant may require of its administrators. */
+export function securityPath(tenant: string): string {
+  return `/t/${tenant}/account/security`;
 }

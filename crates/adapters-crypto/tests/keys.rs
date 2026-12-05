@@ -1,6 +1,7 @@
 //! The local key provider, with real keys: the contract of every key
 //! provider, then what is the local provider's own.
 
+use hodor_adapters_crypto::testing::SigningKey;
 use hodor_adapters_crypto::{
     AwsLcEncryption, AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys,
 };
@@ -69,6 +70,7 @@ fn purpose(version: &KeyVersion) -> String {
 #[tokio::test]
 async fn the_local_provider_passes_the_contract_of_a_key_provider() {
     let (provider, _) = provider();
+    let apple = SigningKey::p256();
     run_provider_contract(ProviderPorts {
         provider: &provider,
         verifier: &AwsLcVerifier,
@@ -80,6 +82,7 @@ async fn the_local_provider_passes_the_contract_of_a_key_provider() {
         ],
         data: true,
         encryption: Some(&AwsLcEncryption),
+        import: Some((&Secret::new(apple.pkcs8()), &apple.public_key())),
     })
     .await;
 }

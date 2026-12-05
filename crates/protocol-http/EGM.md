@@ -35,7 +35,7 @@ From `[dependencies]` in `Cargo.toml`:
 - `hodor-kernel` (`TenantContext`, `DomainError`, `Caller`, `Digest`,
   `Clock`, `CorrelationId`).
 - Third party: `async-trait`, `axum`, `form_urlencoded`, `http-body-util`, `serde`,
-  `serde_json`, `tokio`, `tower-http`, `time`, `tracing`.
+  `serde_json`, `tokio`, `tower-http`, `time`, `tracing`, `uuid`.
 
 Development only (`[dev-dependencies]`): `hodor-adapters-crypto` and
 `hodor-adapters-ldap` (both with `testing`), the `testing` feature of the

@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { Client, Failure } from "./client";
 import { empty, json, problem, scripted } from "./testing";
 
+/** No answer at all: the server could not be reached. */
+const unreachableAnswer = (): Response => {
+  throw new TypeError("network");
+};
+
 describe("the client for the interaction interface", () => {
   it("sends the token of the last answer back with requests that change something", async () => {
     const { client, sent } = scripted({
@@ -167,12 +172,234 @@ describe("the client for the interaction interface", () => {
 
   it("sends the name only when one was given", async () => {
     const { client, sent } = scripted({
-      "POST /registration/complete": [empty(204), empty(204)],
+      "POST /registration/complete": [json(200, { status: "completed" }), json(200, { status: "completed" })],
     });
     await client.completeRegistration("token", "a password", "  ");
     await client.completeRegistration("token", "a password", " Ana ");
     expect(sent[0]?.body).toEqual({ token: "token", password: "a password" });
     expect(sent[1]?.body).toEqual({ token: "token", password: "a password", display_name: "Ana" });
+  });
+
+  it("reads the end of a registration or a recovery as a sign-in answer", async () => {
+    const { client, sent } = scripted({
+      "POST /registration/complete": [json(200, { status: "completed", continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /recovery/complete": [
+        json(200, { status: "pending", step: "totp", csrf_token: "of-the-sign-in" }),
+        json(200, { status: "failed" }),
+      ],
+      "POST /sign-in/steps/totp": [json(200, { status: "completed" })],
+    });
+    expect(await client.completeRegistration("token", "a password", "")).toEqual({
+      status: "completed",
+      step: null,
+      attemptsLeft: null,
+      continueTo: "/t/acme/oauth2/authorize/resume",
+    });
+    expect(await client.resetPassword("token", "a password")).toEqual({
+      status: "pending",
+      step: "totp",
+      attemptsLeft: null,
+    });
+    await client.submitTotp("123456");
+    expect(sent[2]?.csrfToken).toBe("of-the-sign-in");
+    expect((await client.resetPassword("token", "a password")).status).toBe("failed");
+  });
+
+  it("reads the person's sessions and their applications, skipping what it cannot read", async () => {
+    const { client } = scripted({
+      "GET /sessions": [
+        json(200, {
+          sessions: [
+            {
+              session_id: "s-1",
+              current: true,
+              started_at: "2026-12-01T10:00:00Z",
+              last_activity_at: "2026-12-04T09:00:00Z",
+              expires_at: "2026-12-05T10:00:00Z",
+              address: "203.0.113.7",
+              description: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+              applications: [{ client_id: "c-1", application: "Billing" }, { client_id: 7 }],
+            },
+            { session_id: "s-2" },
+          ],
+        }),
+      ],
+    });
+    expect(await client.sessions()).toEqual([
+      {
+        sessionId: "s-1",
+        current: true,
+        startedAt: "2026-12-01T10:00:00Z",
+        lastActivityAt: "2026-12-04T09:00:00Z",
+        address: "203.0.113.7",
+        description: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        applications: [{ clientId: "c-1", application: "Billing" }],
+      },
+    ]);
+  });
+
+  it("signs one application out of one session and ends the other sessions with the session's token", async () => {
+    const { client, sent } = scripted({
+      "GET /session": [
+        json(200, {
+          user_id: "u",
+          session_id: "s-1",
+          signed_in_at: "2026-12-04T09:00:00Z",
+          expires_at: "2026-12-05T09:00:00Z",
+          csrf_token: "of-the-session",
+        }),
+      ],
+      "DELETE /sessions/s-1/applications/c%2F1": [empty(204)],
+      "DELETE /sessions": [json(200, { ended: 2 })],
+      "DELETE /sessions/s-2": [empty(204)],
+    });
+    await client.session();
+    await client.signApplicationOut("s-1", "c/1");
+    expect(await client.endOtherSessions()).toBe(2);
+    await client.endSession("s-2");
+    expect(sent.slice(1).map((request) => request.csrfToken)).toEqual([
+      "of-the-session",
+      "of-the-session",
+      "of-the-session",
+    ]);
+  });
+
+  it("reads the history of the person's consents", async () => {
+    const { client } = scripted({
+      "GET /consents/history": [
+        json(200, {
+          entries: [
+            { client_id: "c-1", application: "Billing", action: "withdrawn", scopes: ["openid"], by: "administrator", at: "2026-12-01T10:12:40Z" },
+            { client_id: "c-2", application: "", action: "given", scopes: [], by: "person", at: "2026-11-01T10:12:40Z" },
+            { client_id: "c-3", action: "something-new", by: "person", at: "2026-11-01T10:12:40Z" },
+          ],
+        }),
+      ],
+    });
+    expect(await client.consentHistory()).toEqual([
+      { clientId: "c-1", application: "Billing", action: "withdrawn", by: "administrator", scopes: ["openid"], at: "2026-12-01T10:12:40Z" },
+      { clientId: "c-2", application: "", action: "given", by: "person", scopes: [], at: "2026-11-01T10:12:40Z" },
+    ]);
+  });
+
+  it("reads the links, begins one only toward a web address, and finishes it with what came back", async () => {
+    const { client, sent } = scripted({
+      "GET /links": [
+        json(200, {
+          links: [
+            { id: "l-1", provider: "google", display_name: "Google", linked_at: "2026-11-02T09:15:00Z", last_used_at: "2026-12-03T18:40:12Z" },
+            { id: "l-2" },
+          ],
+          providers: [{ alias: "github", display_name: "GitHub", kind: "github" }],
+        }),
+      ],
+      "POST /links/github": [
+        json(200, { redirect: "javascript:alert(1)" }),
+        json(200, { redirect: "https://github.com/login/oauth/authorize?state=link-x" }),
+      ],
+      "POST /links/github/callback": [json(200, { status: "linked" })],
+      "DELETE /links/l-1": [empty(204)],
+    });
+    expect(await client.links()).toEqual({
+      links: [
+        { id: "l-1", provider: "google", displayName: "Google", linkedAt: "2026-11-02T09:15:00Z", lastUsedAt: "2026-12-03T18:40:12Z" },
+      ],
+      providers: [{ alias: "github", displayName: "GitHub" }],
+    });
+    await expect(client.beginLink("github")).rejects.toBeInstanceOf(Failure);
+    expect(await client.beginLink("github")).toBe("https://github.com/login/oauth/authorize?state=link-x");
+    await client.finishLink("github", "link-x", { code: "the-code" });
+    expect(sent[3]?.body).toEqual({ code: "the-code", state: "link-x" });
+    await client.unlink("l-1");
+  });
+
+  describe("a person's data", () => {
+    const session = () =>
+      json(200, {
+        user_id: "u",
+        session_id: "s-1",
+        signed_in_at: "2026-12-04T09:00:00Z",
+        expires_at: "2026-12-05T09:00:00Z",
+        csrf_token: "of-the-session",
+      });
+    const exported = '{"export":"hodor.personal_data.v1","user":{"id":"u"}}';
+    const file = () =>
+      new Response(exported, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Disposition": 'attachment; filename="hodor-acme-data.json"',
+          "Cache-Control": "no-store",
+        },
+      });
+
+    it("downloads the export as it was answered, with the session's token", async () => {
+      const { client, sent } = scripted({ "GET /session": [session], "GET /data": [file] });
+      await client.session();
+      expect(await client.downloadData()).toBe(exported);
+      expect(sent[1]).toMatchObject({ method: "GET", path: "/data", csrfToken: "of-the-session" });
+    });
+
+    it("refuses to save an answer that is not an export", async () => {
+      const { client } = scripted({
+        "GET /data": [
+          () => new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+          json(200, [1, 2]),
+          json(200, { export: "something.else" }),
+        ],
+      });
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(client.downloadData()).rejects.toBeInstanceOf(Failure);
+      }
+    });
+
+    it("says why a download was refused, by its code", async () => {
+      const { client } = scripted({
+        "GET /data": [problem(403, "authentication.recent_sign_in_required"), unreachableAnswer],
+      });
+      await expect(client.downloadData()).rejects.toMatchObject({
+        code: "authentication.recent_sign_in_required",
+        status: 403,
+        requestId: "request-1",
+      });
+      await expect(client.downloadData()).rejects.toMatchObject({ status: 0 });
+    });
+
+    it("reads the tenant's grace, and refuses one out of range", async () => {
+      const { client } = scripted({
+        "GET /deletion": [
+          json(200, { grace_days: 14 }),
+          json(200, { grace_days: 0 }),
+          json(200, { grace_days: 31 }),
+          json(200, { grace_days: "14" }),
+          json(200, { grace_days: 1.5 }),
+        ],
+      });
+      expect(await client.deletionGrace()).toBe(14);
+      expect(await client.deletionGrace()).toBe(0);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(client.deletionGrace()).rejects.toBeInstanceOf(Failure);
+      }
+    });
+
+    it("asks for the deletion with the token, and forgets the token once every session ended", async () => {
+      const { client, sent } = scripted({
+        "GET /session": [session],
+        "POST /deletion": [json(202, { due_at: "2026-12-18T12:00:00Z" })],
+        "GET /data": [problem(401, "session.not_authenticated")],
+      });
+      await client.session();
+      expect(await client.requestDeletion("delete")).toBe("2026-12-18T12:00:00Z");
+      expect(sent[1]).toMatchObject({ method: "POST", body: { confirmation: "delete" }, csrfToken: "of-the-session" });
+      await expect(client.downloadData()).rejects.toMatchObject({ status: 401 });
+      expect(sent[2]?.csrfToken).toBeNull();
+    });
+
+    it("refuses a deletion answer without when it is due", async () => {
+      const { client } = scripted({ "POST /deletion": [json(202, {}), json(202, { due_at: "soon" })] });
+      await expect(client.requestDeletion("delete")).rejects.toBeInstanceOf(Failure);
+      await expect(client.requestDeletion("delete")).rejects.toBeInstanceOf(Failure);
+    });
   });
 
   it("does not mind abandoning a sign-in that is already gone", async () => {

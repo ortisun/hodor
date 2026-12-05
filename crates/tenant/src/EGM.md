@@ -16,6 +16,30 @@ surface through `pub mod api`.
   - Ports: `TenantRepository`, `TenantDirectory`, `DirectoryEntry`.
   - Service: `TenantService`, `CreateTenant`.
   - Event: `TenantEvent`.
+  - Support grants (Decision 0117): `SupportGrantService`, `SupportRead`,
+    `LISTED_SUPPORT_GRANTS`, the port `SupportGrantStore`, `SupportGrant`,
+    `SupportGrantId`, `SupportGrantSnapshot`, `SupportGrantState`,
+    `SupportGrantStatus`, `SupportGrantEvent`, `SupportRequest`,
+    `RequestedBy`, `EndedBy`, `Refusal`, their bounds, and
+    `support_grant_not_in_force`, `support_grant_scope_invalid` and
+    `support_grant_not_found`.
+  - The security posture (Decision 0116): `PostureService`, the port
+    `PostureStore`, `PostureCheck`, `PostureSeverity`, `PostureSummary`,
+    `CheckCount`, `PostureDay`, `AcceptFinding`, `PostureAcceptance`,
+    `PostureAcceptanceId`, `PostureAcceptanceSnapshot`, `PostureEvent`,
+    `posture_score`, `posture_acceptance_not_found`, `TREND_DAYS` and the
+    bounds of an acceptance.
+  - Verified domains (Decision 0123): `DomainService`, `DomainPorts`,
+    `DomainChecker`, `DomainCheckLease`, `LookupFailures`, `CHECK_SKIPPED`, the ports
+    `DomainStore`, `DomainHolders`, `DueDomainChecks` and `DomainResolver`,
+    `TenantDomain`, `TenantDomainId`, `TenantDomainSnapshot`,
+    `TenantDomainEvent`, `DomainName`, `DomainStatus`, `CheckOutcome`,
+    `TxtAnswer`, `VerificationToken`, the intervals and bounds
+    (`CHECK_INTERVAL`, `RETRY_INTERVAL`, `GRACE`, `LOOKUP_TIME_LIMIT`,
+    `MOST_DOMAINS`, `LONGEST_DOMAIN_NAME`, `RECORD_LABEL`,
+    `RECORD_VALUE_PREFIX`, `TOKEN_BYTES`, `TOKEN_LENGTH`) and the errors
+    `domain_name_invalid`, `domain_not_found`, `domain_taken`,
+    `domain_already_claimed`, `too_many_domains` and `domain_changed`.
   - Domain: `Tenant`, `TenantSnapshot`, `TenantStatus`, `Slug`,
     `TenantSettings`, `PasswordPolicy`, `SessionPolicy`, `LockoutPolicy`,
     `RegistrationPolicy`, `AuthenticationPolicy`, `SecondFactorPolicy`.
@@ -29,6 +53,26 @@ surface through `pub mod api`.
     `run_contract(ports: Ports<'_>, prefix: &str)`: the contract both the
     in-memory fake and the PostgreSQL adapter run (module documentation);
     `prefix` keeps slugs apart when runs share a database.
+  - `InMemorySupportGrants` (with `fail()`, `fail_after(calls)` and
+    `recover()`, after which every call answers `storage.unavailable`),
+    `SupportGrantPorts`, `support_grant(at)` and
+    `run_support_grant_contract(ports)`: the contract both stores run, other
+    tenants included; `in_memory_support_grants(units_of_work, grants,
+    tenants, clock)` builds the service on them.
+  - `InMemoryPosture`, `PosturePorts`, `posture_acceptance(check,
+    object_id, at, days)`, `posture_day(at, score)` and
+    `run_posture_contract(ports)`: the contract both stores run, other
+    tenants included; `in_memory_posture(units_of_work, store, tenants,
+    clock)` builds the service on them.
+  - `InMemoryDomains` (every tenant's domains in one place, implementing
+    `DomainStore`, `DomainHolders` and `DueDomainChecks`, with
+    `change(tenant, id, change)` and `stored(tenant, id)`), `FakeResolver`
+    (answers what a test tells it, `NoRecords` otherwise, and records the
+    names asked; never the network), `DomainStorePorts`,
+    `claimed_domain(name, at)` and `run_domain_contract(ports)`: the
+    contract both stores run, other tenants included;
+    `in_memory_domains(units_of_work, store, resolver, clock)` builds the
+    service on them (`testing/domains.rs`).
 - Subdirectories:
   - [application](./application/EGM.md): `TenantRepository` and
     `TenantDirectory` ports and `TenantService` use cases.

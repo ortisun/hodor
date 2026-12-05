@@ -5,7 +5,7 @@
 The use cases of the audit context and the one storage port they need
 (`mod.rs`: "Use cases of the audit context and the port they need").
 `AuditService` appends one record per event to the tenant's hash chain,
-searches and pages records, exports a run of the chain, cuts its start to the
+searches and pages records, reads the records about a person, exports a run of the chain, cuts its start to the
 tenant's retention, and verifies the chain from its anchor and against
 hashes kept outside; `AuditHandler` connects the
 service to the outbox dispatcher. Both modules are `pub(crate)`; the public
@@ -30,6 +30,9 @@ the unit of work is bound to.
   records whose sequence is greater than `after`, in order.
 - `search(uow, query) -> Vec<AuditRecord>`: up to `query.limit` records the
   query keeps, past its cursor, in its order.
+- `count_signals(uow, from, until) -> Vec<SignalCount>`: the records of each
+  `Signal` of the security posture that occurred in `[from, until)`, by the
+  UTC hour they started in; an hour without any is left out.
 - `anchor(uow) -> Option<ChainAnchor>`: the anchor of the last cut.
 - `cut(uow, before, most) -> Option<ChainAnchor>`: removes the longest run
   from the start of the chain recorded before `before`, at most `most`,
@@ -49,10 +52,22 @@ the unit of work is bound to.
   - `search(tenant, query) -> Page<AuditRecord>`: reads one more than the
     limit to know whether there is a next page; the cursor is
     `query.cursor_after` of the last record.
+  - `records_about(tenant, person) -> RecordsAbout`: the records the person
+    caused (`actor` is the person) and those that name them as a target
+    (`target`), each searched newest first in one unit of work, merged by
+    sequence without duplicates, and cut to the newest
+    `MOST_RECORDS_ABOUT_A_PERSON`; `more` says whether older ones were left
+    out.
+  - `count_signals(tenant, from, until) -> Vec<SignalCount>`: the live
+    signals of the security posture (Decision 0116).
   - `chain(tenant) -> (ChainHead, Option<ChainAnchor>)`.
-  - `export(tenant, slug, from, to) -> AuditExport`: a run without gaps,
-    kept within the records the tenant has, at most `EXPORT_LIMIT`;
-    `AuditExport::to_ndjson()` writes it.
+  - `export(tenant, slug, from, to, caller) -> AuditExport`: a run without
+    gaps, kept within the records the tenant has, at most `EXPORT_LIMIT`;
+    `AuditExport::to_ndjson()` writes it. Records `audit.exported`
+    (`EXPORTED`) with `caller` as the actor and `first_sequence`,
+    `last_sequence` (`null` for an empty run), `records` and
+    `next_sequence`, never a record's content, and commits before it
+    answers: no export is answered whose record was not committed.
   - `apply_retention(tenant, days, most) -> Option<ChainAnchor>`: refuses
     fewer than 30 days with `audit.retention_too_short`, cuts through the
     port, and records `audit.chain_cut` (`CHAIN_CUT`) with

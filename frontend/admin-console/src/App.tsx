@@ -19,49 +19,49 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useHotkeys } from "@astryxdesign/core/hooks";
 import {
   AppWindow,
+  Award,
+  BadgeCheck,
+  BellRing,
+  BookCheck,
   Bot,
   Building2,
   Clock,
   Cpu,
   DoorOpen,
+  FileCode,
   FileText,
+  Fingerprint,
+  Gauge,
+  Globe,
+  Handshake,
+  KeyRound,
+  LifeBuoy,
   Link2,
   LogOut,
   type LucideIcon,
   Moon,
   Network,
+  Radio,
   Search,
+  ServerCog,
   ShieldCheck,
+  Signpost,
+  SlidersHorizontal,
   Sun,
+  Tags,
   Users,
   UsersRound,
   Webhook,
 } from "lucide-react";
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { accountPath, isIdentifier, pathOf, type Place, type Screen, signInPath } from "./address";
-import type { Client, Me, Permission } from "./client";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { accountPath, isIdentifier, pathOf, type Place, type Screen, securityPath, signInPath } from "./address";
+import type { Client, Me } from "./client";
 import { moment, named, type Messages } from "./messages";
 import { asFailure, Failed, type Loading, Waiting } from "./parts/Loaded";
-import { ApplicationScreen } from "./screens/ApplicationScreen";
-import { ApplicationsScreen } from "./screens/ApplicationsScreen";
-import { AuditScreen } from "./screens/AuditScreen";
-import { AuthorizationScreen } from "./screens/AuthorizationScreen";
-import { ClientScreen } from "./screens/ClientScreen";
-import { GroupScreen } from "./screens/GroupScreen";
-import { GroupsScreen } from "./screens/GroupsScreen";
-import { OrganizationScreen } from "./screens/OrganizationScreen";
-import { OrganizationsScreen } from "./screens/OrganizationsScreen";
-import { ProviderScreen } from "./screens/ProviderScreen";
-import { ProvidersScreen } from "./screens/ProvidersScreen";
-import { TrustDomainScreen } from "./screens/TrustDomainScreen";
-import { TrustDomainsScreen } from "./screens/TrustDomainsScreen";
+import { reasonOf, StepUp, type StepUpReason } from "./parts/StepUp";
+import { mayOpen, type Needs, needsOf, show, underOf } from "./screens/registry";
+import { SETTINGS_READS } from "./screens/SettingsScreen";
 import { nameOf } from "./screens/UsersScreen";
-import { UserScreen } from "./screens/UserScreen";
-import { UsersScreen } from "./screens/UsersScreen";
-import { WebhookScreen } from "./screens/WebhookScreen";
-import { WebhooksScreen } from "./screens/WebhooksScreen";
-import { WorkloadScreen } from "./screens/WorkloadScreen";
-import { WorkloadsScreen } from "./screens/WorkloadsScreen";
 
 export type Mode = "dark" | "light";
 
@@ -81,11 +81,20 @@ interface Entry {
   screen: Screen;
   label: (text: Messages) => string;
   icon: LucideIcon;
-  needs: Permission;
+  needs: Needs;
 }
 
-/** The screens of the console, each with what a person needs to open it. */
+/**
+ * The navigation: its sections and their entries, each with what a person
+ * needs to see it. A screen of one item of a list, such as a user's page,
+ * is selected under its list, as `screens/registry.tsx` says.
+ */
 const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
+  {
+    // First, so that the console starts on the posture for whoever may read it.
+    title: (text) => text.overview,
+    entries: [{ screen: { name: "posture" }, label: (text) => text.posture, icon: Gauge, needs: "audit:read" }],
+  },
   {
     title: (text) => text.directory,
     entries: [
@@ -104,6 +113,12 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         needs: "workloads:read",
       },
       { screen: { name: "agents" }, label: (text) => text.agents, icon: Bot, needs: "workloads:read" },
+      {
+        screen: { name: "customAttributes" },
+        label: (text) => text.customAttributes,
+        icon: Tags,
+        needs: "users:read",
+      },
     ],
   },
   {
@@ -116,27 +131,77 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         needs: "identity-providers:read",
       },
       {
+        screen: { name: "routingRules" },
+        label: (text) => text.routingRules,
+        icon: Signpost,
+        needs: "identity-providers:read",
+      },
+      {
         screen: { name: "applications" },
         label: (text) => text.applications,
         icon: AppWindow,
         needs: "applications:read",
       },
       {
+        screen: { name: "oauthSettings" },
+        label: (text) => text.oauthSettings,
+        icon: ServerCog,
+        needs: "applications:read",
+      },
+      {
+        screen: { name: "clientRegistration" },
+        label: (text) => text.clientRegistration,
+        icon: KeyRound,
+        needs: "applications:read",
+      },
+      {
+        screen: { name: "clientCertificateAuthorities" },
+        label: (text) => text.clientCertificateAuthorities,
+        icon: BadgeCheck,
+        needs: "applications:read",
+      },
+    ],
+  },
+  {
+    title: (text) => text.authorization,
+    entries: [
+      {
         screen: { name: "authorization" },
-        label: (text) => text.authorization,
+        label: (text) => text.rolesAndPermissions,
         icon: ShieldCheck,
         needs: "roles:read",
       },
+      { screen: { name: "policies" }, label: (text) => text.policies, icon: FileCode, needs: "policies:read" },
+      { screen: { name: "decisions" }, label: (text) => text.decisions, icon: BookCheck, needs: "decisions:read" },
     ],
   },
   {
     title: (text) => text.security,
     entries: [
+      { screen: { name: "keys" }, label: (text) => text.signingKeys, icon: Fingerprint, needs: "keys:read" },
+      {
+        screen: { name: "certificateAuthority" },
+        label: (text) => text.certificateAuthority,
+        icon: Award,
+        needs: "certificate-authority:read",
+      },
       {
         screen: { name: "trustDomains" },
         label: (text) => text.trustDomains,
         icon: Network,
         needs: "keys:read",
+      },
+      {
+        screen: { name: "breakGlassAccounts" },
+        label: (text) => text.breakGlassAccounts,
+        icon: LifeBuoy,
+        needs: "users:read",
+      },
+      {
+        screen: { name: "supportGrants" },
+        label: (text) => text.supportGrants,
+        icon: Handshake,
+        needs: "support-grants:read",
       },
     ],
   },
@@ -145,12 +210,26 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
     entries: [
       { screen: { name: "audit" }, label: (text) => text.auditRecords, icon: FileText, needs: "audit:read" },
       { screen: { name: "webhooks" }, label: (text) => text.webhooks, icon: Webhook, needs: "webhooks:read" },
+      { screen: { name: "alerts" }, label: (text) => text.securityAlerts, icon: BellRing, needs: "webhooks:read" },
+      { screen: { name: "auditStreams" }, label: (text) => text.auditStreams, icon: Radio, needs: "webhooks:read" },
+    ],
+  },
+  {
+    title: (text) => text.settings,
+    entries: [
+      {
+        screen: { name: "settings" },
+        label: (text) => text.tenantSettings,
+        icon: SlidersHorizontal,
+        needs: SETTINGS_READS,
+      },
+      { screen: { name: "domains" }, label: (text) => text.domains, icon: Globe, needs: "domains:read" },
     ],
   },
 ];
 
 function entriesFor(me: Me): Entry[] {
-  return SECTIONS.flatMap((section) => section.entries).filter((entry) => me.permissions.includes(entry.needs));
+  return SECTIONS.flatMap((section) => section.entries).filter((entry) => mayOpen(me.permissions, entry.needs));
 }
 
 /** A page that is all there is to show: nobody to show the console to. */
@@ -174,6 +253,10 @@ export function App(props: AppProps) {
   const { place, client, text, leave } = props;
   const [me, setMe] = useState<Loading<Me>>({ state: "loading" });
   const [turn, setTurn] = useState(0);
+  const [proving, setProving] = useState(true);
+
+  // A step-up, or "Stay signed in", answers `/me` again.
+  useEffect(() => client.watchMe((found) => setMe({ state: "loaded", value: found })), [client]);
 
   useEffect(() => {
     let current = true;
@@ -183,7 +266,7 @@ export function App(props: AppProps) {
           return;
         }
         if (found === null) {
-          // Nobody is signed in, or the sign-in is too old for the console.
+          // Nobody is signed in.
           leave(signInPath(place.tenant));
         } else {
           setMe({ state: "loaded", value: found });
@@ -225,6 +308,47 @@ export function App(props: AppProps) {
       </Alone>
     );
   }
+  const held = me.value.consoleSession;
+  if (held.state === "enrollmentRequired") {
+    return (
+      <Alone title={text.enrollmentTitle}>
+        <Text>{text.enrollment(place.tenant)}</Text>
+        <Link href={securityPath(place.tenant)} hasUnderline>
+          {text.goToSecurity}
+        </Link>
+        <Button
+          label={text.backToConsole}
+          onClick={() => {
+            setMe({ state: "loading" });
+            setTurn((count) => count + 1);
+          }}
+        />
+      </Alone>
+    );
+  }
+  if (held.state === "reauthenticationRequired") {
+    return (
+      <Alone title={text.reauthenticationTitle}>
+        <Text>{text.reauthentication}</Text>
+        <Button variant="primary" label={text.proveAgain} onClick={() => setProving(true)} />
+        {proving ? (
+          <StepUp
+            client={client}
+            text={text}
+            reason={held.phishingResistant ? "key" : "idle"}
+            onDone={(proven) => {
+              setProving(false);
+              if (proven) {
+                setMe({ state: "loading" });
+                setTurn((count) => count + 1);
+              }
+            }}
+            onSignOut={() => void client.signOut().finally(() => leave(signInPath(place.tenant)))}
+          />
+        ) : null}
+      </Alone>
+    );
+  }
   if (entriesFor(me.value).length === 0) {
     return (
       <Alone title={text.noAccessTitle}>
@@ -245,7 +369,50 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   const { tenant } = place;
   const [palette, setPalette] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [asking, setAsking] = useState<{ reason: StepUpReason; answer: (proven: boolean) => void } | null>(null);
+  // When the console interface last answered the frame; 0 until then, and
+  // then the first check counts from itself.
+  const lastActivity = useRef(0);
+  const [idlingOut, setIdlingOut] = useState(false);
   const showToast = useToast();
+
+  // A request refused until the person proves who they are again waits
+  // for the step-up dialog, then is sent once more.
+  useEffect(() => {
+    client.handleStepUps(
+      (failure) => new Promise<boolean>((answer) => setAsking({ reason: reasonOf(failure), answer })),
+    );
+    return () => client.handleStepUps(null);
+  }, [client]);
+
+  // The console session idles out without a request of the console: warn
+  // two minutes before, checking every 15 seconds. Nothing is sent while
+  // nobody uses the console, and a request only moves the time it is
+  // measured from.
+  const session = me.consoleSession;
+  const idleSeconds = session.state === "active" ? session.idleSeconds : null;
+  useEffect(
+    () =>
+      client.watchActivity((at) => {
+        lastActivity.current = at;
+        setIdlingOut(false);
+      }),
+    [client],
+  );
+  useEffect(() => {
+    if (idleSeconds === null) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (lastActivity.current === 0) {
+        lastActivity.current = now;
+      }
+      const left = lastActivity.current + idleSeconds * 1000 - now;
+      setIdlingOut(left > 0 && left <= 120_000);
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [idleSeconds]);
   const entries = useMemo(() => entriesFor(me), [me]);
   const path = useCallback((screen: Screen) => pathOf(tenant, screen), [tenant]);
   const say = useCallback((message: string) => void showToast({ body: message }), [showToast]);
@@ -310,8 +477,13 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   }
 
   const screen = place.screen;
-  const props = { client, me, text, go, path, say };
-  const allowed = (needs: Permission) => me.permissions.includes(needs);
+  const props = { client, tenant, me, text, go, path, say };
+  const allowed = (needs: Needs) => mayOpen(me.permissions, needs);
+  // The start opens the first screen the person may; any other screen, only for those who may open it.
+  const opens = (shown: Screen) => {
+    const needs = needsOf(shown);
+    return needs === null || allowed(needs);
+  };
   const next: Mode = mode === "dark" ? "light" : "dark";
 
   return (
@@ -341,12 +513,16 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
                 {me.roles.map((role) => (
                   <Badge key={role} label={named(text.roles, role)} />
                 ))}
-                <HStack gap={1} vAlign="center">
-                  <Icon icon={Clock} size="sm" color="secondary" />
-                  <Text type="supporting" color="secondary">
-                    <span title={text.sessionUntilHint}>{text.sessionUntil(moment(me.consoleUntil, text))}</span>
-                  </Text>
-                </HStack>
+                {session.state === "active" ? (
+                  <HStack gap={1} vAlign="center">
+                    <Icon icon={Clock} size="sm" color="secondary" />
+                    <Text type="supporting" color="secondary">
+                      <span title={text.sessionUntilHint(Math.round(session.idleSeconds / 60))}>
+                        {text.sessionUntil(moment(session.until, text))}
+                      </span>
+                    </Text>
+                  </HStack>
+                ) : null}
                 <IconButton
                   variant="ghost"
                   label={mode === "dark" ? text.switchToLight : text.switchToDark}
@@ -378,19 +554,7 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
                       label={entry.label(text)}
                       icon={entry.icon}
                       href={path(entry.screen)}
-                      isSelected={
-                        screen?.name === entry.screen.name ||
-                        (screen?.name === "user" && entry.screen.name === "users") ||
-                        (screen?.name === "provider" && entry.screen.name === "providers") ||
-                        (screen?.name === "group" && entry.screen.name === "groups") ||
-                        (screen?.name === "organization" && entry.screen.name === "organizations") ||
-                        (screen?.name === "serviceAccount" && entry.screen.name === "serviceAccounts") ||
-                        (screen?.name === "agent" && entry.screen.name === "agents") ||
-                        (screen?.name === "webhook" && entry.screen.name === "webhooks") ||
-                        (screen?.name === "trustDomain" && entry.screen.name === "trustDomains") ||
-                        ((screen?.name === "application" || screen?.name === "client") &&
-                          entry.screen.name === "applications")
-                      }
+                      isSelected={screen !== null && underOf(screen) === entry.screen.name}
                       onClick={(event) => open(event, entry.screen)}
                     />
                   ))}
@@ -400,50 +564,18 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
           </SideNav>
         }
       >
-        {screen?.name === "users" && allowed("users:read") ? <UsersScreen {...props} /> : null}
-        {screen?.name === "user" && allowed("users:read") ? <UserScreen key={screen.id} id={screen.id} {...props} /> : null}
-        {screen?.name === "audit" && allowed("audit:read") ? <AuditScreen {...props} /> : null}
-        {screen?.name === "providers" && allowed("identity-providers:read") ? <ProvidersScreen {...props} /> : null}
-        {screen?.name === "provider" && allowed("identity-providers:read") ? (
-          <ProviderScreen key={screen.id} id={screen.id} {...props} />
+        {idlingOut ? (
+          <div className="console-page">
+            <Banner
+              status="warning"
+              title={text.idleWarning}
+              role="status"
+              endContent={<Button label={text.staySignedIn} onClick={() => void client.me().catch(() => undefined)} />}
+            />
+          </div>
         ) : null}
-        {screen?.name === "applications" && allowed("applications:read") ? <ApplicationsScreen {...props} /> : null}
-        {screen?.name === "application" && allowed("applications:read") ? (
-          <ApplicationScreen key={screen.id} id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "client" && allowed("applications:read") ? (
-          <ClientScreen key={screen.id} id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "authorization" && allowed("roles:read") ? <AuthorizationScreen {...props} /> : null}
-        {screen?.name === "groups" && allowed("groups:read") ? <GroupsScreen {...props} /> : null}
-        {screen?.name === "group" && allowed("groups:read") ? (
-          <GroupScreen key={screen.id} id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "organizations" && allowed("organizations:read") ? <OrganizationsScreen {...props} /> : null}
-        {screen?.name === "organization" && allowed("organizations:read") ? (
-          <OrganizationScreen key={screen.id} id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "serviceAccounts" && allowed("workloads:read") ? (
-          <WorkloadsScreen key="service_account" kind="service_account" {...props} />
-        ) : null}
-        {screen?.name === "serviceAccount" && allowed("workloads:read") ? (
-          <WorkloadScreen key={screen.id} kind="service_account" id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "agents" && allowed("workloads:read") ? (
-          <WorkloadsScreen key="agent" kind="agent" {...props} />
-        ) : null}
-        {screen?.name === "agent" && allowed("workloads:read") ? (
-          <WorkloadScreen key={screen.id} kind="agent" id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "webhooks" && allowed("webhooks:read") ? <WebhooksScreen {...props} /> : null}
-        {screen?.name === "webhook" && allowed("webhooks:read") ? (
-          <WebhookScreen key={screen.id} id={screen.id} {...props} />
-        ) : null}
-        {screen?.name === "trustDomains" && allowed("keys:read") ? <TrustDomainsScreen {...props} /> : null}
-        {screen?.name === "trustDomain" && allowed("keys:read") ? (
-          <TrustDomainScreen key={screen.id} id={screen.id} {...props} />
-        ) : null}
-        {screen === null || (screen.name !== "home" && !allowed(needsOf(screen))) ? (
+        {screen !== null && opens(screen) ? show(screen, props) : null}
+        {screen === null || !opens(screen) ? (
           <div className="console-page">
             <VStack gap={3} hAlign="start">
               <Heading level={1}>{text.notFoundTitle}</Heading>
@@ -456,6 +588,19 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
         ) : null}
       </AppShell>
 
+      {asking !== null ? (
+        <StepUp
+          client={client}
+          text={text}
+          reason={asking.reason}
+          onDone={(proven) => {
+            asking.answer(proven);
+            setAsking(null);
+          }}
+          onSignOut={() => void signOut()}
+        />
+      ) : null}
+
       <CommandPalette
         isOpen={palette}
         onOpenChange={setPalette}
@@ -467,40 +612,4 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
       />
     </>
   );
-}
-
-/** What a person needs to open a screen. A screen they may not open is, to them, not there. */
-function needsOf(screen: Screen): Permission {
-  switch (screen.name) {
-    case "audit":
-      return "audit:read";
-    case "providers":
-    case "provider":
-      return "identity-providers:read";
-    case "applications":
-    case "application":
-    case "client":
-      return "applications:read";
-    case "authorization":
-      return "roles:read";
-    case "groups":
-    case "group":
-      return "groups:read";
-    case "organizations":
-    case "organization":
-      return "organizations:read";
-    case "serviceAccounts":
-    case "serviceAccount":
-    case "agents":
-    case "agent":
-      return "workloads:read";
-    case "webhooks":
-    case "webhook":
-      return "webhooks:read";
-    case "trustDomains":
-    case "trustDomain":
-      return "keys:read";
-    default:
-      return "users:read";
-  }
 }

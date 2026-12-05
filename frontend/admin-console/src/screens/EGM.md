@@ -2,21 +2,47 @@
 
 ## Overview
 
-The screens of the administration console: users and one user, groups and
+The screens of the administration console: the security posture, users and one user, groups and
 one group, organizations and one organization, service accounts and agents
 and one of each with its API keys, identity providers and one provider,
 applications, one application with its clients and resource server, one
-client, the trust domains and one trust domain, webhook endpoints and one
-endpoint with its deliveries, and the audit log. Each screen loads what it shows
+client with every setting in sections and its claim mappers, the tenant's
+OAuth settings, client registration, roles and permissions, one resource
+server with its permissions, roles, binding and access control list,
+policies and one policy version, the record of decisions, the trust domains
+and one trust domain, webhook endpoints and one endpoint with its
+deliveries, the audit log with its chain and export, routing rules and one
+rule, the tenant's verified domains and one domain, and, from Issue-175,
+a person's forms, custom attributes, break-glass accounts, signing keys, the
+certificate authority, client certificate authorities, support grants and
+the tenant's settings. `registry.tsx` says which screen each address
+shows and what it needs. Each screen loads what it shows
 through a method of `../client.ts:Client`, gates every button that changes
 something with `../actions.ts:may`, and sends dangerous actions through
 `../parts/Confirm.tsx:Confirm`. Screens see values, never addresses of the
-console interface.
+console interface. A form of settings uses `../parts/SettingsForm.tsx`, and
+a form of one entry of a list reads the entry when it opens, so that the
+change sends the tag of what the person saw (Decision 0118).
 
 ## Interface
 
-- `shared.tsx:ScreenProps` - what every screen receives: `client`, `me`,
-  `text`, `go(screen)` (open another screen in this tab), `path(screen)` (its
+- `registry.tsx:SCREENS` - for each screen of `../address.ts`, `needs` (the
+  permission to open it, or a list of which any one opens it, read by
+  `mayOpen(held, needs)`; `null` for `home`), `under` (the entry of the
+  navigation it is selected under: a list for the page of one of its items,
+  `authorization` for a resource server, `policies` for a version) and
+  `show(screen, props)`. `registry.tsx:needsOf(screen)`,
+  `underOf(screen)` and `show(screen, props)` read it; `../App.tsx` uses
+  them. New screens: `oauthSettings` and `clientRegistration` need
+  `applications:read`, `resourceServer` `roles:read`, `policies` and
+  `policyVersion` `policies:read`, `decisions` `decisions:read`; `posture`
+  and `auditRecord` (selected under `audit`) need `audit:read`;
+  `routingRules` and `routingRule` `identity-providers:read`, `domains` and
+  `domain` `domains:read`.
+
+- `shared.tsx:ScreenProps` - what every screen receives: `client`,
+  `tenant` (the slug, typed to confirm a level-2 form of the tenant's
+  settings), `me`, `text`, `go(screen)` (open another screen in this tab), `path(screen)` (its
   address, for links) and `say(message)` (announce that something was done).
 - `shared.tsx:Page` - the frame of a screen: `title`, optional `lead`,
   `above` (breadcrumbs), `actions`, `children`.
@@ -40,8 +66,9 @@ console interface.
 - `NamedForm.tsx:NamedForm` - name and optional description; when changing,
   disabled until something differs, and says `identifierKept`. A name taken or
   invalid shows on the name field.
-- `GroupScreen.tsx:GroupScreen` - one group (`client.getGroup`) and its direct
-  members a page at a time (`client.listGroupMembers`). Change (`NamedForm`,
+- `GroupScreen.tsx:GroupScreen` - one group (`client.getGroup`), its direct
+  members a page at a time (`client.listGroupMembers`) and, with
+  `roles:read`, the roles it holds (`RoleAssignments` of kind `group`). Change (`NamedForm`,
   `changeGroup`), delete (`Confirm` `deleteGroup`, the name typed, then `go`
   to `groups`), add a member (`AddMember`, `addGroupMember`: kind and
   identifier, refused without asking the server when not an identifier), take
@@ -66,8 +93,9 @@ console interface.
   (`client.organizationsOfUser`) and units, named from `client.listUnits` of
   each organization with units.
 - `WorkloadForm.tsx:WorkloadForm` - a service account's or an agent's name
-  and owners, one user identifier a line (`linesOf`), refused without asking
-  the server when one is not an identifier; `createWorkload` (level 0) or
+  and owners, a list of people chosen by name through
+  `../parts/ChooseByName.tsx`, the current ones named once their user is
+  read (`linesOf` stays for the scopes of `ApiKeys.tsx`); `createWorkload` (level 0) or
   `changeWorkload` (level 1, says `workloadKept`). `ofKind(kind, pair)` picks
   the copy of one kind from a pair.
 - `WorkloadsScreen.tsx:WorkloadsScreen` - with `kind` `service_account` or
@@ -107,6 +135,26 @@ console interface.
   new secret by `ShownOnce`), remove it (`removeEndpoint`, the address typed,
   then `go` to `webhooks`), deliver a set-aside delivery again (`Confirm`
   `redeliver`, `client.redeliver`). `DeliveryBadge` is a delivery's status.
+  `RotateSecretDialog` rotates an endpoint's secret, or with its `action`,
+  `title` and `confirmLabel` given, an audit stream's.
+- `AlertsScreen.tsx:AlertsScreen` - the security contacts and the five
+  alerts (`client.getAlerts`), each with its severity (`SeverityMark` of
+  `PostureScreen.tsx`) and whether it is on; one `SettingsForm` of
+  `changeAlerts`, level 2 with the slug typed, sends the contacts, one a line
+  and at most ten, and the alerts turned off (`client.changeAlerts`).
+- `AuditStreamsScreen.tsx:AuditStreamsScreen` - the streams
+  (`client.listAuditStreams`), and the `SettingsForm` of `makeAuditStream`,
+  level 2 with the slug typed: the format, the address, a description and,
+  for syslog, a certificate authority. A stream of JSON lines' secret is
+  shown by `ShownOnce`, then `go` to the stream. `AuditStreamBadge` is a
+  stream's status, a failing one with since when.
+- `AuditStreamScreen.tsx:AuditStreamScreen` - one stream
+  (`client.getAuditStream`): its settings, its delivery with the last error
+  of a failing one, and for JSON lines its secrets in force. Try now
+  (`Confirm` `retryAuditStream`), rotate the secret of JSON lines
+  (`RotateSecretDialog`, the address typed, the new one by `ShownOnce`),
+  remove it (`removeAuditStream`, the address typed, then `go` to
+  `auditStreams`).
 - `TrustDomainForm.tsx:TrustDomainForm` - adds a trust domain (`current`
   `null`: name, `addTrustDomain`, level 1) or replaces the source of one (no
   name, which never changes; `replaceTrustDomain`, level 1). The source is a
@@ -136,13 +184,173 @@ console interface.
   `client.replaceTrustDomain`, the answer replaces the shown value) and
   remove it (`Confirm` `removeTrustDomain`, the name typed, then `go` to
   `trustDomains`), both gated by `may(..., "replaceTrustDomain")`.
+- `routing.tsx` - what the screens of routing rules and domains share:
+  `useIfAllowed(me, permission, load)` (what a screen reads beside its own
+  answer only when the person holds the permission: the providers, the
+  applications and the domains for their names and states; `null` while it
+  waits, without the permission, or on a failure), `inOrderTried(rules)`
+  (the rules of applications first, then the tenant's, each in the server's
+  order), `domainsByName`, `routes(domain)` (`verified` or `failing`),
+  `providerName` and `applicationName` (the alias or identifier when the
+  name cannot be read), `DomainState` (a domain's state, or that it is not
+  claimed, with "routes nothing" when it does not route) and
+  `sentenceOf(rule, providers, applications, text)` (whom the rule sends
+  where, then whether they can still use Hodor's own ways).
+- `RoutingRulesScreen.tsx:RoutingRulesScreen` - the rules
+  (`client.listRoutingRules`) in the order they are tried: name as a link,
+  priority, application (every sign-in, its name with `applications:read`,
+  else its identifier), domains, each marked "routes nothing" when the
+  tenant does not hold it verified (only with `domains:read`), networks,
+  providers by name, and whether Hodor's own ways are allowed. "Add a rule"
+  (`addRoutingRule`) opens `RoutingRuleForm`, then `go` to the new rule.
+- `RoutingRuleForm.tsx:RoutingRuleForm` - adds a rule (`current` `null`,
+  `addRoutingRule`) or replaces every part of one (`replaceRoutingRule`),
+  both level 1: name, priority (100 when added), the application (a
+  `Selector` of every sign-in and the tenant's applications, or the
+  identifier typed without `applications:read`), domains, networks and
+  provider aliases one a line, and a `Switch` for Hodor's own ways. Before
+  its button, `sentenceOf` the rule as typed: whom it sends where and, when
+  own ways are off, that they can no longer sign in with a password, a
+  passkey, or a code or a link by email. Every rule of a part is the
+  server's.
+- `RoutingRuleScreen.tsx:RoutingRuleScreen` - one rule
+  (`client.getRoutingRule`): its sentence as the lead; what it matches
+  (identifier, priority, application as a link, each domain with
+  `DomainState` and a link to its page, networks, times) and what it
+  chooses (providers in order, each a link, one not enabled marked as left
+  out, and Hodor's own ways in words). Change it (`RoutingRuleForm`,
+  `client.replaceRoutingRule`, the answer replaces the shown rule; a `412`
+  offers the latest) and remove it (`Confirm` `removeRoutingRule`, level 2,
+  the name typed, then `go` to `routingRules`).
+- `DomainsScreen.tsx:DomainsScreen` - the tenant's domains
+  (`client.listDomains`) by name: `DomainStatus`, `LastCheck` and
+  `nextCheck`. "Claim a domain" (`claimDomain`, level 0, a `SettingsForm`
+  with the name) `go`es to the claimed domain, whose page shows its record.
+  `DomainStatus` is a badge of `verified`, `failing` or `unverified`;
+  `LastCheck` what the last check found in words from `text.checkOutcomes`
+  and when, or that it was never checked; `nextCheck` when the worker checks
+  it next, or that an unverified one is checked only when someone verifies
+  it.
+- `DomainScreen.tsx:DomainScreen` - one domain (`client.getDomain`): its
+  state in a sentence as the lead; the `TXT` record to publish, its name and
+  value each whole with a button that copies it (`useClipboard`); its
+  state, claimed and verified times, `LastCheck`, since when its record is
+  not found and since when its lookups fail, when it lost its verification,
+  and `nextCheck`; with `identity-providers:read`, the routing rules that
+  name it, each a link. "Verify now" (`verifyDomain`, level 0,
+  `client.verifyDomain`) replaces the shown domain and says what the check
+  found; "Release the domain" (`Confirm` `releaseDomain`, level 3, the name
+  typed) then `go`es to `domains`.
 - `names.tsx:PrincipalOf` - on `ClientScreen`, the workload a client acts as:
   asked as a service account, then as an agent, and shown as a link with its
   name; without `workloads:read`, the identifier.
 - `UsersScreen.tsx:nameOf`, `UsersScreen.tsx:StatusBadge` - a user's list name
   (display name, then primary identifier, then `text.unnamed`) and status badge.
-- `AuthorizationScreen.tsx:AuthorizationScreen` - the tenant's authorization at `/authorization`: roles (`client.listRoles`, with the resource servers to find a role's by audience), each changed in `RoleEditor` with its permissions written one a line as `name` or `name if condition` (`permissionLines`, `readPermissionLines`) and saved with `client.defineRole`; bindings (`client.listBindings`, removed with `client.unbind` behind `Confirm` `unbind`); the policy status (`client.policyStatus`; publishing is the command line's); the latest decisions (`client.listDecisions`, filtered by effect). Each part only with its read permission.
-- `RoleAssignments.tsx:RoleAssignments` - the roles a user or a client holds (`client.listAssignments`), each taken away with `client.revokeAssignment` behind `Confirm` `revokeRole`, the role's name typed; shown on `UserScreen` and `ClientScreen` with `roles:read`.
+- `AuthorizationScreen.tsx:AuthorizationScreen` - roles and permissions at
+  `/authorization`: the resource servers (`client.listResourceServers`),
+  each a link to its page, the roles (`client.listRoles`) and the engines
+  (`client.listBindings`, with `bindings:read`). Change a role (`RoleForm`,
+  the role read first with `client.getRole`) and "Give a role"
+  (`GiveRoleForm`). Policies and decisions have screens of their own.
+- `ResourceServerScreen.tsx:ResourceServerScreen` - one resource server
+  (`client.getResourceServer`), with a link to its application and its name
+  and scopes changed (`ResourceServerForm`). Its permissions
+  (`client.listPermissions`; declare, `declarePermission`; remove,
+  `Confirm` `removePermission`, the permission typed), its roles (those of
+  `client.listRoles` of its audience; define or change in `RoleForm`, the
+  role read first; remove, `Confirm` `removeRole`, the role typed),
+  `BindingSection` and `AccessEntries`. `ResourceServerSection.tsx:Section`
+  is the frame of each part.
+- `RoleForm.tsx:RoleForm` - a role's description, permissions one a line as
+  `name` or `name if condition` (`permissionLines`, `readPermissionLines`)
+  and included roles one a line as `<audience>#<role>` (`reference`,
+  `readIncludes`, the first wrong line refused before sending), saved with
+  `client.defineRole`; a `412` offers the latest.
+- `BindingSection.tsx:BindingSection` - the binding of a resource server
+  (`client.getBinding`, `null` shows it is not bound): bind or change
+  (`BindingForm`, `bind`: engine, time limit 1 to 5000 milliseconds, 200
+  unless changed, sensitive, trust asserted, actions allowed when the engine
+  fails, with a warning when any is), remove (`Confirm` `unbind`, the
+  audience typed).
+- `AccessEntries.tsx:AccessEntries` - a resource server's access control list
+  a page at a time (`client.listAccessEntries`), filtered by resource
+  identifier and principal; "Grant access" (`GrantForm`, `grantAccess`,
+  among the declared permissions); remove reads the entry
+  (`client.getAccessEntry`), then `Confirm` `removeAccessEntry`.
+- `GiveRoleForm.tsx:GiveRoleForm` - gives a role (`giveRole`, level 3, the
+  role's name typed): the principal's kind and identifier, or fixed when
+  `principal` is given, a role of `client.listRoles`, where (the whole
+  tenant, an application of `client.listApplications`, or an organization),
+  and valid from and until; a role of `hodor:admin` warns that it makes an
+  administrator.
+- `RoleAssignments.tsx:RoleAssignments` - the roles a user, a client or a
+  group holds (`client.listAssignments(kind, id)`), with where each applies,
+  an application or an organization; each taken away with
+  `client.revokeAssignment` behind `Confirm` `revokeRole`, the role's name
+  typed, and "Give a role" (`GiveRoleForm` for this principal). Shown on
+  `UserScreen`, `ClientScreen`, `WorkloadScreen` and `GroupScreen` with
+  `roles:read`.
+- `OAuthSettingsScreen.tsx:OAuthSettingsScreen` - the tenant's OAuth settings
+  at `/oauth-settings`, four `SettingCard`s each read on its own: pushed
+  authorization requests (`client.getPushedRequests`; lifetime 10 to 600,
+  required), DPoP nonces (`client.getDpop`), session management
+  (`client.getSessionManagement`) and backchannel authentication
+  (`client.getBackchannelAuthentication`; enabled, lifetime 10 to 600,
+  interval 5 to 60, the least an approval reaches, email, what a device
+  service may vouch for). Each "Change" opens a `SettingsForm`; pushed
+  requests, DPoP and backchannel authentication are level 2, the tenant's
+  slug typed, session management level 1. Turning off required pushing or
+  nonces warns in the form.
+- `OAuthSettingsScreen.tsx:SettingCard`, `within(typed, least, most)`,
+  `yesOrNo(value, text)` - a card of one set of the tenant's settings with
+  its loading state and "Change", whether a typed whole number is in its
+  bounds, and Yes or No: kept for the tenant settings of Issue-175.
+- `ClientRegistrationScreen.tsx:ClientRegistrationScreen` - client
+  registration at `/client-registration`: its settings
+  (`client.getClientRegistration`; `RegistrationForm`,
+  `changeClientRegistration`, level 2, the tenant's slug typed; an
+  application among those that are not first party, ways, the most clients,
+  and the policy), its initial access tokens
+  (`client.listInitialAccessTokens`; `TokenForm`, `makeInitialAccessToken`,
+  name, lifetime 1 to 2160 hours, 168 unless changed, 1 to 1000
+  registrations, the token shown once by `ShownOnce`; revoke reads the token
+  first, then `Confirm` `revokeInitialAccessToken`) and the issuers of
+  software statements (`client.listStatementIssuers`; `IssuerForm`,
+  `addSoftwareStatementIssuer`, keys as a JSON array or a key set address,
+  keys that are not one refused before sending; remove reads the issuer
+  first).
+- `PoliciesScreen.tsx:PoliciesScreen` - policies at `/policies`: what is
+  published (`client.policyStatus`: the revision, its version, when, each
+  instance and its last error, whether activation is pending), the versions
+  newest first (`client.listPolicyVersions`) with `StateBadge`, who wrote
+  each, tenant or operator, and when, and "Draft a version" (`PolicyEditor`,
+  `draftPolicyVersion`, then `go` to the version). It says that publishing is
+  done with `hodor-cli`.
+- `PolicyEditor.tsx:PolicyEditor` - one text area for each file, with its
+  path, in a fixed-width font (`.console-editor`), without spelling
+  correction, where Tab inserts two spaces; files added and removed; saved
+  with `client.draftPolicyVersion`.
+- `PolicyVersionScreen.tsx:PolicyVersionScreen` - one version at
+  `/policies/{number}` (`client.getPolicyVersion`): its files, state, digest
+  and report (problems with file and line, code and message; tests with
+  package, name, whether they passed and their error). "Check" and "Test"
+  (`checkPolicyVersion`), "Simulate" (`PolicySimulationForm`,
+  `simulatePolicyVersion`), "Read again" (the version and the simulation,
+  `client.getSimulation`; nothing polls), "Draft from this version"
+  (`PolicyEditor` with its files), and for a `tested` version the command
+  `hodor-cli policy publish --tenant <tenant> --version <number>` with a copy
+  button; no publish button (Decision 0118).
+- `PolicySimulationForm.tsx:PolicySimulationForm`, `inputsIn(typed)` - a
+  resource server and inputs typed as a JSON array of 1 to 100 objects,
+  refused before sending otherwise; `client.simulate`.
+- `DecisionsScreen.tsx:DecisionsScreen` - the record of decisions at
+  `/decisions` (`client.listDecisions(filter, cursor)`, a page at a time),
+  filtered by from, until, effect, resource server, and subject kind and
+  identifier; a decision opens whole (its input after the masks, the masks
+  that erased something, reason, engine, policy version, duration). The
+  settings (`client.getDecisionLog`) are changed in `DecisionLogForm`
+  (`changeDecisionLog`, level 2, the tenant's slug typed: mode, the share of
+  allows kept for `sampled` only, masks one a line, 1 to 400 days).
 - `UserScreen.tsx:UserScreen` - one user, loaded with `client.getUser(id)`;
   sessions loaded with `client.listSessions(id)`. "Suspend user"
   (`suspendUser`) calls `client.suspendUser(id, reason)`; "End session"
@@ -155,6 +363,14 @@ console interface.
   claims that have a value, each labelled `text.claimLabel(claim)`, the
   telephone number with a badge `verified` or `notVerified`; with none it
   says `noStandardClaims`. The console shows them and does not change them.
+  A deletion the person asked for shows as a warning banner
+  `deletionAskedFor(moment(deletionDueAt))`. With `users:export`, "Download
+  the person's data" (`downloadUserData`) calls `client.exportUser(id)`,
+  whose refusal for want of a recent sign-in the client's step-up handles,
+  and saves the answer with `../parts/download.ts:saveFile` as
+  `hodor-{tenant}-{id}.json`, then says `userDataDownloaded(file)`; a
+  failure shows through `FormFailure`. It is a read, not an action of the
+  catalog: no `Confirm`.
 - `ProvidersScreen.tsx:ProvidersScreen` - the identity provider table, loaded
   with `client.listProviders()`; "Add provider" (`addProvider`) opens
   `ProviderForm`, which calls `client.addProvider(added)`.
@@ -162,12 +378,20 @@ console interface.
 - `ProviderScreen.tsx:ProviderScreen` - one provider, loaded with
   `client.getProvider(id)`. All its buttons are gated by `changeProvider`:
   change settings (`client.changeProvider`), replace the client secret
-  (`Confirm` with `replaceClientSecret`, `client.replaceClientSecret`), disable
+  (`Confirm` with `replaceClientSecret`, `client.replaceClientSecret`; for
+  Apple, "Replace the key" takes the key identifier and the `.p8` file
+  together), disable
   (`Confirm` with `disableProvider`, `client.disableProvider`) and enable
   (`Confirm` with `enableProvider`, `client.enableProvider`).
 - `ProviderForm.tsx:ProviderForm` - the dialog to add a provider or change one;
-  `ProviderForm.tsx:scopesOf` splits typed scopes on whitespace, and
-  `DEFAULT_SCOPES` is `"openid email profile"`.
+  `ProviderForm.tsx:scopesOf` splits typed scopes on whitespace,
+  `ProviderForm.tsx:tenantsOf` splits typed Microsoft tenant identifiers on
+  whitespace and commas, in lowercase, and `DEFAULT_SCOPES` gives each kind
+  the server's own default scopes. For Apple it asks the Services ID, the
+  team and key identifiers and the `.p8` file, read with `File.text()` into
+  the secret's state; for Microsoft the organizations let in, one a line, or
+  "Let in any organization", which shows a warning and turns trusting
+  addresses off and disables it.
 - `ApplicationsScreen.tsx:ApplicationsScreen` - the application table, loaded
   with `client.listApplications()`; "Register application" (`addApplication`)
   opens `ApplicationForm`, which calls `client.addApplication(settings)`, then
@@ -178,62 +402,166 @@ console interface.
 - `ApplicationScreen.tsx:ApplicationScreen` - one application, its clients and
   its resource server, loaded together with `client.getApplication(id)`,
   `client.listClients(id)` and `client.listResourceServers()` (the one whose
-  `applicationId` is this one). Change (`changeApplication`), disable (`Confirm`
+  `applicationId` is this one), with a link to the resource server's page
+  for those with `roles:read`. Change (`changeApplication`), disable (`Confirm`
   with `disableApplication`, the name typed), enable (`enableApplication`),
   create a client (`ClientForm`, `client.addClient`) and register or change the
   resource server (`ResourceServerForm`).
-- `ClientForm.tsx:ClientForm` - name, type (only when creating), method (a
-  `RadioList` of the seven confidential methods, each with its sentence from
-  `text.methodHints`; not for a public client), grants (`client_credentials`
-  and the backchannel authentication grant
-  `urn:openid:params:grant-type:ciba` not offered to a public client), redirect addresses one per line
-  (`linesOf`), addresses after signing out one per line, the front-channel
-  logout address (`text.frontchannelLogoutUriHint`; left empty it is
-  `null`) with, once one is written, a `Switch` for
-  `frontchannelLogoutSessionRequired`, scopes separated by spaces, and
-  the algorithm of signed introspection answers (a `SegmentedControl` of
-  `ES256`, `RS256`, `PS256` and `EdDSA`, with
-  `text.introspectionAlgorithmHint`; not for a public client, which may not
-  introspect), and whether access tokens are
-  bound to the certificate (a `Switch`, not for `linkerd_identity`). A method
-  of a workload's identity (`spiffe_jwt`, `spiffe_x509`, `tls_client_auth`,
-  `linkerd_identity`) asks for the service account's identifier, refused with
-  `text.principalNotAnIdentifier` without asking the server when it has not
-  the shape of one, and for the identity it takes: the SPIFFE identifier, the
-  Linkerd identity, or for `tls_client_auth` one of the two chosen with a
-  `SegmentedControl`; it offers only `client_credentials` and no redirect
-  address, and sends empty ones and no front-channel logout address.
-  `submit(type, settings)` returns a promise;
-  a failure it throws is shown and the form stays open.
+- `ClientForm.tsx:ClientForm` - the general settings, to create a client or
+  change one: name, type (only when creating), method (a `RadioList` of the
+  confidential methods, `client_secret_basic`, `client_secret_post`,
+  `private_key_jwt`, `self_signed_tls_client_auth` and those of a workload's
+  identity, each with its sentence from `text.methodHints`; not for a public
+  client), grants (`client_credentials`, the backchannel authentication grant
+  and the token exchange grant not offered to a public client), redirect
+  addresses one per line (`linesOf`), addresses after signing out, the
+  front-channel logout address with, once one is written, a `Switch` for
+  `frontchannelLogoutSessionRequired`, scopes separated by spaces, the
+  algorithm of signed introspection answers (not for a public client), and
+  whether access tokens are bound to the certificate (not for
+  `linkerd_identity`). A method of a workload's identity (`spiffe_jwt`,
+  `spiffe_x509`, `tls_client_auth`, `linkerd_identity`) asks for the
+  workload's identifier, refused with `text.principalNotAnIdentifier` without
+  asking the server when it has not the shape of one, and for the identity
+  it takes: the SPIFFE identifier, the Linkerd identity, or for
+  `tls_client_auth` one of those or a subject value of its certificate, one
+  of the five members of RFC 8705 with its value (`tlsSubject`), which is no
+  workload. Any other confidential client may be given "Acts as", optional;
+  emptied, it removes the principal a client had. Creating a client of a
+  secret asks how many days its first secret lives, 365 unless changed, sent
+  only when changed. `submit(type, settings)` returns a promise; a failure it
+  throws is shown and the form stays open.
 - `ResourceServerForm.tsx:ResourceServerForm` - audience (fixed when changing),
   name and scopes one per line as `name description` (`definedScopesOf`,
   `writtenScopes`).
 - `ClientScreen.tsx:ClientScreen` - one client, loaded with
-  `client.getClient(id)`: its identifier whole, settings (with the SPIFFE
-  identifier or the Linkerd identity when it has one, its front-channel
-  logout address when it has one, with `text.frontchannelLogoutUriHint`
-  beside it, whether its access tokens are bound to a certificate, and, for
-  a confidential client, the algorithm of its signed introspection answers),
-  token lifetimes
-  (`lifetime`), secrets by identifier and expiry, keys for any
-  confidential client (for `private_key_jwt`, or of `use` `enc` for encrypted
-  answers).
-  Change (`ClientForm`, `client.changeClient`), give a new secret (`Confirm`
-  with `rotateSecret`, the name typed, `client.rotateSecret`), end a secret
-  (`revokeSecret`, the name typed), add a key (`KeyForm`, `client.addKey`),
-  remove a key (`removeKey`), disable (`disableClient`, the name typed) and
-  enable (`enableClient`).
+  `client.getClient(id)`: its identifier whole, the General section (the
+  settings of `ClientForm`), `ClientSections`, `ClaimMappers`, secrets by
+  identifier and expiry, and keys for any confidential client. Change
+  (`ClientForm`, `client.changeClient`), give a new secret (`Confirm` with
+  `rotateSecret`, the name typed, with its lifetime, 1 to 730 days, 365
+  unless changed, and the days the previous one keeps working, 0 to 30, 7
+  unless changed; `client.rotateSecret`), end a secret (`revokeSecret`, the
+  name typed), add a key (`KeyForm`, `client.addKey`), remove a key
+  (`removeKey`), disable (`disableClient`, the name typed) and enable
+  (`enableClient`). After a change the client is read again in place.
+- `ClientSections.tsx:ClientSections` - the sections of a client, each shown
+  and changed in a `SettingsForm` of `changeClient` that sends only its
+  fields through `client.changeClientSection`: Sign-in (response types, the
+  mark for access tokens through the browser with its scopes, PKCE, subject
+  type and sector address, the defaults of a sign-in), Signatures and
+  request objects, Back-channel logout, Token lifetimes (five, consent
+  among them), Backchannel authentication (for a client with
+  `BACKCHANNEL_GRANT`), Token exchange (for a client with `EXCHANGE_GRANT`,
+  the rules one a line as `<subject audience> => <audience>`, `rulesIn`),
+  and Registration, read-only, for a client that registered itself. A `412`
+  offers to read the client again.
+- `ClaimMappers.tsx:ClaimMappers` - a client's claim mappers
+  (`client.listClaimMappers`): add (`ClaimMapperForm`, `addClaimMapper`),
+  change and remove, each reading the mapper first (`client.getClaimMapper`)
+  so the change sends its tag (`changeClaimMapper`; `Confirm`
+  `removeClaimMapper`). The source is an attribute of the person (18), a
+  custom attribute, the groups, membership of one group, the organization's
+  identifier or name, or a constant typed as JSON, refused before sending
+  when it is not.
 - `AuditScreen.tsx:AuditScreen` - the audit record table, loaded with
-  `client.listAuditRecords()`; "load more" passes `nextCursor`; a record opens
-  a read-only dialog with its details, previous hash and hash.
+  `client.listAuditRecords(filter)`, filtered by actor, action, target,
+  client, address, since and until, oldest or newest first; "load more"
+  passes the same filter and `nextCursor`; each record shows its client and
+  address, and opens a read-only dialog with its details, previous hash and
+  hash. With `opened`
+  (the `auditRecord` screen, `/audit/{number}`), it also reads that record
+  with `client.getAuditRecord(sequence)` and opens its dialog, or says the
+  log no longer has it (`recordNotFound`); closing the dialog then goes to
+  `audit`.
+- `PostureScreen.tsx:PostureScreen` - the security posture, the landing
+  screen for `audit:read`: `client.getPosture()` (the score as a ring with
+  its text, its trend over 30 days as a line beside the first and last
+  scores in words, the counts by severity and accepted, when it was
+  computed), `client.listFindings()` (in the server's order, each with its
+  severity as a shape and a word, its check and what to do from
+  `postureChecks` and `postureFixes`, the server's summary, its object linked
+  to the user, client or provider screen when the person may open it, since
+  when and who set it; an accepted one dimmed with `.console-finding--accepted`,
+  its reason, when its acceptance ends and who accepted it),
+  `client.listSignals()` (one tile per signal with its total, a line of its
+  25 hours as an image with a text alternative, and the rate of failed
+  sign-ins), `client.listChanges()` (action, actor and time, each linking to
+  `auditRecord`). Each part loads and fails on its own; "Read again" reads
+  all four, and nothing is polled. "Accept the risk" (`acceptFinding`, level
+  2) is `Confirm` with the reason, 1 to 500 characters once trimmed, and the
+  days, 1 to 90, 7 unless changed, then `client.acceptFinding`; the step-up
+  the server asks for is the frame's, through the client. "Withdraw"
+  (`withdrawAcceptance`, level 1) is `Confirm`, then
+  `client.withdrawAcceptance`. Both read the posture and findings again.
+
+- Issue-175 (Decision 0120):
+  - `PersonForms.tsx` and `PersonSections.tsx` - the forms and cards of a
+    person's page (profile, address, temporary password, claims, custom
+    attributes, consents, the break-glass mark), shown only for a person
+    who is not Deleted and only with the action's permission; Remove is never
+    offered on one's own page. `MarkDialog` reads the mark before each
+    change so it is sent with its tag.
+  - `CustomAttributesScreen.tsx:CustomAttributesScreen` - the schema; a
+    change starts from a read of the attribute and offers neither its name
+    nor its type; a yes-or-no attribute that is not required is a choice of
+    yes, no or no value.
+  - `BreakGlassAccountsScreen.tsx:BreakGlassAccountsScreen` - the marks,
+    oldest first, marked, marked again and unmarked through `MarkDialog`,
+    the person chosen by name.
+  - `KeysScreen.tsx:KeysScreen` - the key sets, nothing of a key; rotates a
+    signing or encryption set and revokes a version with the tenant's slug
+    typed and the tag of the set's read, and reads the set again after.
+  - `CertificateAuthorityScreen.tsx:CertificateAuthorityScreen`, `Pem`,
+    `certificatesIn` - creates the authority, installs an intermediate
+    authority's certificate, removes it, and signs, shows and withdraws
+    intermediates, each change with the tag of its read.
+  - `ClientCertificateAuthoritiesScreen.tsx:ClientCertificateAuthoritiesScreen`
+    - adds authorities for client certificates, and reads one whole before
+    removing it with its name typed.
+  - `SettingsScreen.tsx:SettingsScreen` - one `SettingCard` per document of
+    the tenant's settings the person may read, each replaced whole from its
+    own form at its action's level; the screen opens with any one of
+    `SETTINGS_READS` (`users:read`, `assurance-levels:read`,
+    `applications:read`, `audit:read`), which `registry.tsx` and
+    `../App.tsx` use as its `needs`.
+  - `SupportGrantsScreen.tsx:SupportGrantsScreen` - the grants asked of the
+    tenant, those waiting first; one is read whole before Approve (level 2,
+    slug typed), Deny or End.
+  - `AuditScreen.tsx:AuditScreen` also shows the chain's head and last cut
+    and exports a run (`exportAuditLog`, level 2, slug typed, sequences kept
+    as text), handed to the browser by `../parts/download.ts:download`.
+  - `ProviderForm.tsx:ProviderForm` adds a provider of any kind, asking the
+    kind first, and changes one without its alias, kind or secret;
+    `ProviderScreen.tsx` shows each kind's own settings and never a secret.
+  - The members of groups and organizations, the owners of workloads and a
+    user or group principal of a role are chosen by name; rotating an API
+    key asks its lifetime and the days the previous key keeps working, and
+    rotating an endpoint's secret the hours the previous one keeps signing,
+    0 to 168.
 
 ## Invariants
 
 - A button that changes something renders only when
   `may(me.permissions, action)` holds; `AuditScreen` changes nothing and has no
   gates.
+- A form of one entry of a list (a claim mapper, a role, an entry of an
+  access control list, an initial access token, an issuer of software
+  statements) reads the entry before its change is sent, so the change sends
+  the tag of that read. A change refused with `412` changes nothing and,
+  through `../parts/FormFailure.tsx`, offers to show the latest.
+- An initial access token is shown only by `ShownOnce`, right after it is
+  made; a policy version is never published from the console.
+- `PostureScreen.tsx:PostureScreen` computes nothing of the posture: the
+  score, the counts, the order of the findings and the signals are the
+  server's; the console only draws them, and the rate of failed sign-ins
+  from the two totals. Accepting needs no typed name: the form, with its
+  reason and days, is the confirmation the ladder row of the specification
+  asks for.
 - `UserScreen.tsx:UserScreen` lists sessions only when `me.permissions`
-  includes `sessions:read`, and offers "Suspend user" only for an `active` user
+  includes `sessions:read`, offers "Download the person's data" only when
+  they include `users:export`, never puts the export in the page, and
+  offers "Suspend user" only for an `active` user
   who is not `me.user.id`. Suspending needs a non-empty reason and, being level
   2, the typed primary identifier value (or the user identifier when there is
   none).
@@ -252,8 +580,11 @@ console interface.
   elements of each `use` its bundle holds.
 - `ProviderForm.tsx:ProviderForm` sends, when changing, only the fields that
   differ and is disabled until one does; when adding, alias, display name,
-  issuer, client identifier and secret must all be non-empty. The secret field
-  is cleared after a successful submit and never shown again.
+  issuer, client identifier and secret must all be non-empty; for Apple the
+  Services ID, team and key identifiers and the key file, for Microsoft the
+  client identifier, the secret and at least one organization or any. The
+  secret field, and Apple's chosen file, are cleared after a successful submit
+  and never shown again.
 - `UsersScreen.tsx:CreateUser` is a level 0 form, its own confirmation; the
   codes `identity.identifier_taken` and `identity.email_invalid` show on the
   email field.
@@ -261,7 +592,7 @@ console interface.
   is ever read from an answer.
 - Lists with "load more" (users, audit, groups, organizations, the members of
   a group or an organization, workloads, endpoints, deliveries, trust
-  domains) do nothing while busy or when
+  domains, the entries of an access control list, decisions) do nothing while busy or when
   `nextCursor` is `null`; the provider and session lists are not paged.
 - A plain primary click on a link calls `go`; a click with meta, control or
   shift, or another button, keeps the browser's own navigation to `path()`.
@@ -274,9 +605,20 @@ console interface.
   changing, disabling or enabling a provider replaces the shown value with the
   answer; suspending a user and ending a session reload the sessions; replacing
   a secret reloads the provider.
-- `ProviderScreen.tsx` clears the typed secret whenever a dialog closes.
+- `UserScreen.tsx` downloads a file through the browser when the person's
+  data is exported.
+- `ProviderScreen.tsx` clears the typed secret, and Apple's chosen file and
+  key identifier, whenever a dialog closes.
 
 ## Verification
 
 - Run from `frontend/admin-console`: `npm test` (Vitest; the screens are
-  exercised through `App.test.tsx`).
+  exercised through `App.test.tsx`, `clients.test.tsx` (a client's sections,
+  claim mappers, a new secret's lifetime, the client form),
+  `oauth.test.tsx` (the tenant's OAuth settings and client registration),
+  `authorization.test.tsx` (resource servers, roles, bindings, access
+  control lists, giving a role, a group's roles, the link from an
+  application) and `policies.test.tsx` (policies, a version, simulations,
+  decisions and their settings, the audit log's filters),
+  `directory.test.tsx`, `security.test.tsx`, `tenant.test.tsx` and
+  `providers.test.tsx` (the screens of Issue-175).

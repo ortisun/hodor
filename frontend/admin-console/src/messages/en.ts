@@ -1,7 +1,32 @@
 // The copy of the console in English. Words are written in full, buttons
 // are verbs that name the result (docs/design/design-system.md, section 9).
+// The copy of an area of screens is in a file of its own, `en-<area>.ts`,
+// spread here, with its Brazilian Portuguese in `pt-BR-<area>.ts`.
+
+import { enAuthorization, enAuthorizationInvalid } from "./en-authorization";
+import { enClients, enClientsInvalid } from "./en-clients";
+import { enOAuth, enOAuthInvalid } from "./en-oauth";
+import { enPolicies, enPoliciesInvalid } from "./en-policies";
+import { enPosture, enPostureInvalid } from "./en-posture";
+import { enDirectory, enDirectoryInvalid } from "./en-directory";
+import { enSecurity, enSecurityInvalid } from "./en-security";
+import { enTenant, enTenantInvalid } from "./en-tenant";
+import { enProviders, enProvidersInvalid } from "./en-providers";
+import { enAlerts, enAlertsInvalid } from "./en-alerts";
+import { enRouting, enRoutingInvalid } from "./en-routing";
 
 export const en = {
+  ...enClients,
+  ...enOAuth,
+  ...enAuthorization,
+  ...enPolicies,
+  ...enPosture,
+  ...enDirectory,
+  ...enSecurity,
+  ...enTenant,
+  ...enProviders,
+  ...enAlerts,
+  ...enRouting,
   locale: "en",
 
   product: "Hodor",
@@ -23,7 +48,7 @@ export const en = {
   // Authorization
   authorization: "Authorization",
   authorizationLead:
-    "The roles of the tenant's resource servers, the engine that answers for each, what is published for Open Policy Agent, and the latest decisions.",
+    "The tenant's resource servers, their roles, and the engine that answers for each. Give a role to a user, a client or a group.",
   rolesTitle: "Roles",
   noRoles: "No role yet",
   noRolesHint: "Define a role with the administration interface or hodor-cli authorization role define.",
@@ -53,25 +78,8 @@ export const en = {
   unbound: (namespace: string) => `${namespace} is no longer bound.`,
   unbindConsequence: "Every decision about it",
   unbindConsequenceValue: "Denied until it is bound again",
-  policiesTitle: "Policies for Open Policy Agent",
-  policiesPublishedWithCli:
-    "Versions are published and rolled back with hodor-cli policy publish and rollback: only the command line holds the key that signs bundles.",
-  nothingPublished: "Nothing is published.",
-  latestRevision: (revision: number, when: string) => `Revision ${revision}, published ${when}.`,
-  activationPending: "An instance does not run the latest revision yet.",
-  instanceCurrent: "Runs the latest revision",
-  instanceBehind: (revision: string) => `Runs revision ${revision}`,
-  decisionsTitle: "Latest decisions",
-  effectFilter: "Effect",
   effectAll: "All",
-  effectAllow: "Allowed",
-  effectDeny: "Denied",
-  effectIndeterminate: "Indeterminate",
-  noDecisions: "No decision recorded",
   columnWhen: "When",
-  columnEffect: "Effect",
-  columnReason: "Reason",
-  columnAsked: "Asked",
   heldRolesTitle: "Roles",
   noHeldRoles: "No role",
   columnWhere: "Where",
@@ -92,7 +100,8 @@ export const en = {
     authentication_device_service: "Authentication device service",
   } as Record<string, string>,
   sessionUntil: (time: string) => `Console session until ${time}`,
-  sessionUntilHint: "The console asks you to sign in again 12 hours after you signed in.",
+  sessionUntilHint: (minutes: number) =>
+    `The console session ends 12 hours after it started, or after ${minutes} minutes without use; then you prove who you are again.`,
   searchOrRun: "Search or run a command",
   paletteHint: "Go to a screen, or paste a user identifier",
   goTo: (screen: string) => `Go to ${screen}`,
@@ -102,7 +111,41 @@ export const en = {
   signOut: "Sign out",
   signedInAs: (name: string) => `Signed in as ${name}`,
 
+  // The console session and proving who you are again
+  // (docs/architecture/admin-console.md, "Administrator sessions")
+  idleWarning: "Your console session ends soon without activity.",
+  staySignedIn: "Stay signed in",
+  stepUpTitle: "Prove who you are",
+  stepUpIdle: "Your console session ended after a while without use. Prove who you are to go on; this screen stays as it was.",
+  stepUpRecent: "This action needs a sign-in of the last five minutes.",
+  stepUpKeyRequired: "This tenant requires administrators to use a security key or a passkey.",
+  stepUpPassword: "Password",
+  stepUpCode: "Code of your authenticator application",
+  stepUpRecoveryCode: "Recovery code",
+  useRecoveryCode: "Use a recovery code instead",
+  useKey: "Use my security key",
+  keyNoAnswer: "Your security key gave no answer. Try again.",
+  continueStepUp: "Continue",
+  stepUpRejected: (left: number) => (left === 1 ? "That did not work. 1 try left." : `That did not work. ${left} tries left.`),
+  stepUpFailed: "Proving who you are failed or took too long.",
+  startAgain: "Start again",
+  stepUpUnreachable:
+    "This account cannot prove who it is in the console: it signs in through an identity provider, with a passkey alone, or without the security key the tenant requires.",
+  stepUpUnknownStep: "This step cannot be completed in the console.",
+  signOutAndIn: "Sign out and sign in again",
+  stepUpNotDone: "The action was not done: you did not prove who you are.",
+  reauthenticationTitle: "Prove who you are to use the console",
+  reauthentication: "Your console session ended. Prove who you are again to go on.",
+  proveAgain: "Prove who you are",
+  enrollmentTitle: "Add a security key or a passkey",
+  enrollment: (tenant: string) =>
+    `The tenant ${tenant} requires its administrators to sign in with a security key or a passkey, and your account has none. Add one on your account's security page, then come back.`,
+  goToSecurity: "Add a security key or a passkey",
+  backToConsole: "Back to the console",
+
   // Navigation
+  overview: "Overview",
+  posture: "Security posture",
   directory: "Directory",
   users: "Users",
   audit: "Audit",
@@ -117,6 +160,12 @@ export const en = {
   webhooks: "Webhooks",
   security: "Security",
   trustDomains: "Trust domains",
+  oauthSettings: "OAuth settings",
+  clientRegistration: "Client registration",
+  rolesAndPermissions: "Roles and permissions",
+  policies: "Policies",
+  decisions: "Decisions",
+  openResourceServer: "Its permissions, roles, engine and access control list",
 
   // Failures
   unreachable: "The server could not be reached. Check your connection and try again.",
@@ -218,6 +267,11 @@ export const en = {
   userSuspended: (who: string) => `${who} suspended.`,
   notActive: "This user is not active, so there is nothing to suspend.",
 
+  downloadUserData: "Download the person's data",
+  userDataDownloaded: (file: string) => `The person's data is saved as ${file}.`,
+  deletionAskedFor: (when: string) =>
+    `The person asked for their account's deletion, due ${when}. Signing in before then cancels it.`,
+
   endSessionTitle: "End this session",
   endSessionLead: (device: string) => `${device} must sign in again. Other sessions of the user are not touched.`,
   sessionEnded: "Session ended.",
@@ -258,7 +312,7 @@ export const en = {
   typeToConfirm: (name: string) => `Type ${name} to confirm`,
 
   // Audit
-  auditLead: "Everything that happened in this tenant, in the order it was recorded, oldest first.",
+  auditLead: "Everything that happened in this tenant, as it was recorded: filter it, and read it oldest or newest first.",
   noRecords: "No audit records yet",
   noRecordsHint: "Records appear a moment after something happens.",
   columnSequence: "Number",
@@ -268,7 +322,7 @@ export const en = {
   actorSystem: "Hodor",
   actorAnonymous: "Nobody signed in",
   viewRecord: "View record",
-  recordTitle: (sequence: number) => `Audit record ${sequence}`,
+  recordTitle: (sequence: string) => `Audit record ${sequence}`,
   recorded: "Recorded",
   correlation: "Correlation",
   details: "Details",
@@ -288,18 +342,12 @@ export const en = {
   createsUsersYes: "Get an account",
   createsUsersNo: "Turned away",
   providerStatus: { enabled: "Enabled", disabled: "Disabled" } as Record<string, string>,
-  providerKinds: { openid_connect: "OpenID Connect", github: "GitHub", ldap: "Directory (LDAP)" } as Record<
-    string,
-    string
-  >,
   trustsEmailLabel: "Addresses it gives",
   trustsEmailYes: "Taken as verified",
   trustsEmailNo: "Verified only when it says so",
   directorySearch: "Where it searches",
   directoryBase: "Base",
   directoryFilter: "Filter",
-  managedElsewhere:
-    "Settings and the secret of this kind of provider are changed through the administration interface for now.",
   backToProviders: "Back to identity providers",
   providerTitle: "Identity provider",
   providerNotFound: "This identity provider does not exist in this tenant.",
@@ -397,6 +445,7 @@ export const en = {
     client_secret_basic: "Secret, in the Authorization header",
     client_secret_post: "Secret, in the form",
     private_key_jwt: "Its own key",
+    self_signed_tls_client_auth: "Its own key, in a certificate",
     spiffe_jwt: "A JWT-SVID of its workload",
     spiffe_x509: "An X509-SVID forwarded by the proxy",
     tls_client_auth: "A certificate forwarded by the proxy",
@@ -407,18 +456,21 @@ export const en = {
     client_secret_basic: "A secret Hodor gives it, sent in the Authorization header.",
     client_secret_post: "A secret Hodor gives it, sent in the form of the request.",
     private_key_jwt: "An assertion signed with its own private key, whose public key is added here.",
+    self_signed_tls_client_auth:
+      "A certificate of its own, forwarded by the proxy in front of Hodor, whose public key is added here.",
     spiffe_jwt:
       "The JWT-SVID its mesh or SPIRE gives the workload, checked against the bundle of a trust domain this tenant trusts.",
     spiffe_x509:
       "The X509-SVID the proxy in front of Hodor forwards, checked against the bundle of a trust domain this tenant trusts.",
     tls_client_auth:
-      "The certificate the proxy in front of Hodor forwards, which names its SPIFFE identifier or its Linkerd identity.",
+      "The certificate the proxy in front of Hodor forwards, which names its SPIFFE identifier or its Linkerd identity, or holds the subject value it is registered with.",
     linkerd_identity: "The identity Linkerd's proxy forwards, for a trust domain checked by the mesh.",
   } as Record<string, string>,
   grants: {
     authorization_code: "Authorization code: a person signs in",
     refresh_token: "Refresh token: stays signed in",
     client_credentials: "Client credentials: acts as itself",
+    "urn:ietf:params:oauth:grant-type:token-exchange": "Token exchange: acts for someone else",
     "urn:openid:params:grant-type:ciba": "Backchannel authentication: a person approves on their own device",
   } as Record<string, string>,
 
@@ -476,7 +528,8 @@ export const en = {
   secretCreated: (time: string) => `Made ${time}`,
   rotateSecret: "Give a new secret",
   rotateSecretTitle: (name: string) => `Give ${name} a new secret`,
-  rotateSecretLead: "The new secret works at once. The newest previous one keeps working for 7 days; every older one stops now.",
+  rotateSecretLead:
+    "The new secret works at once. The newest previous one keeps working for the days chosen below; every older one stops now.",
   revokeSecret: "End secret",
   revokeSecretTitle: (name: string) => `End a secret of ${name}`,
   revokeSecretLead: "Whatever still uses this secret stops getting tokens at once.",
@@ -501,10 +554,10 @@ export const en = {
   clientDisabled: (name: string) => `${name} disabled.`,
   clientEnabled: (name: string) => `${name} enabled.`,
   workloadMethodLead:
-    "A client that proves who it is with its workload's identity acts as a service account, asks only for client credentials, and has no secret.",
-  principalServiceAccountLabel: "Service account it acts as",
-  principalServiceAccountHint: "The identifier of the service account. Copy it from the service account's page.",
-  principalNotAnIdentifier: "This is not a service account identifier. Copy it from the service account's page.",
+    "A client that proves who it is with its workload's identity acts as a service account or an agent, asks for client credentials or, for an agent, token exchange, and has no secret.",
+  principalServiceAccountLabel: "Acts as",
+  principalServiceAccountHint: "The identifier of the service account or the agent. Copy it from its page.",
+  principalNotAnIdentifier: "This is not the identifier of a service account or an agent. Copy it from its page.",
   identityKindLabel: "Identity the certificate names",
   spiffeIdLabel: "SPIFFE identifier",
   spiffeIdHint:
@@ -520,7 +573,7 @@ export const en = {
   introspectionAlgorithmLabel: "Signed introspection answers",
   introspectionAlgorithmHint:
     "The algorithm Hodor signs its introspection answers with when it asks for them signed. ES256 unless chosen; a client held to the FAPI 2.0 Security Profile does not use RS256.",
-  dpopBoundLabel: "Bind its tokens to a key with DPoP",
+  dpopBoundLabel: "Tokens are bound to a key with DPoP",
   dpopBoundHint:
     "Every token request must come with a DPoP proof of the client's key, and its tokens are good only with a fresh proof of the same key.",
   dpopBoundTitle: "Tokens bound to a key",
@@ -564,6 +617,11 @@ export const en = {
   notEncrypted: "Not encrypted",
   encryptionLabel: (kind: string) => `Encryption of ${kind}`,
   contentEncryptionLabel: (kind: string) => `Content encryption of ${kind}`,
+  chooseUserHint: "Type two letters or more of the person's name, address or username, or paste their identifier.",
+  chooseGroupHint: "Type two letters or more of the group's name, or paste its identifier.",
+  chooseNothingFound: "Nobody of that name. Type the start of a name, an address or a username.",
+  /** A refusal whose reason the server names, after what the console says of the refusal. */
+  serverReason: (said: string, reason: string) => `${said} The server says: ${reason}`,
   securityProfileUnkept: (rule: string) => `This change breaks a rule of the client's security profile: ${rule}.`,
 
   // Groups and organizations alike
@@ -602,9 +660,7 @@ export const en = {
   addMember: "Add member",
   addMemberTitle: (group: string) => `Add a member to ${group}`,
   memberKindLabel: "Kind of member",
-  userIdentifierLabel: "User identifier",
   groupIdentifierLabel: "Group identifier",
-  memberIdentifierHint: "Copy it from the page of the user or the group.",
   addUserConsequence: (group: string) => `The user will be a member of ${group}.`,
   addGroupConsequence: (group: string) => `Every member of the group you add will be in ${group} too, through it.`,
   memberAdded: "Member added.",
@@ -663,7 +719,6 @@ export const en = {
   putMemberTitle: (organization: string) => `Put a member in ${organization}`,
   changeMemberUnits: "Change units",
   changeMemberUnitsTitle: "Change the units of a member",
-  userIdentifierHint: "Copy it from the page of the user.",
   memberUnitsLabel: "Units",
   putMemberLead: (organization: string) =>
     `The user becomes a member of ${organization}, in the units chosen. A member already there keeps the membership, with these units in place of theirs.`,
@@ -720,6 +775,9 @@ export const en = {
   secretCopied: "Secret copied.",
   secretKept: "I have kept it",
   changedConcurrently: "Someone else changed this a moment ago. Open it again to see their change.",
+  changedSinceOpened: "Someone changed this since you opened it. Nothing was changed: look at the latest, then make your change again.",
+  showLatest: "Show the latest",
+  changeInProgress: "Another change of this is still being made. Wait a moment, then try again.",
   applicationNotFound: "This application does not exist in this tenant.",
   clientNotFound: "This client does not exist in this tenant.",
   tooManyApplications: "This tenant already has 100 applications, the most it may have.",
@@ -745,9 +803,6 @@ export const en = {
   columnOwners: "Owners",
   ownerCount: (count: number) => (count === 1 ? "1 owner" : `${count} owners`),
   ownersTitle: "Owners",
-  ownersLabel: "Owners",
-  ownersHint: "The user identifier of each person responsible for it, one a line, 1 to 10. Copy it from the person's page.",
-  ownersNotIdentifiers: "An owner is not a user identifier. Copy each from the person's page, one a line.",
   saveWorkload: "Save",
   changeWorkloadTitle: (name: string) => `Change ${name}`,
   workloadKept: (name: string) => `The clients, API keys and roles of ${name} stay as they are: its identifier does not change.`,
@@ -802,7 +857,6 @@ export const en = {
   rotateApiKeyNew: "A new key",
   rotateApiKeyNewValue: "Shown once",
   rotateApiKeyOld: "This key",
-  rotateApiKeyOldValue: "Keeps working for seven days",
   revokeApiKey: "Revoke",
   revokeApiKeyTitle: (name: string) => `Revoke ${name}`,
   revokeApiKeyLead: "Whatever still uses this key is refused at once. It cannot be undone.",
@@ -988,7 +1042,8 @@ export const en = {
     "federation.display_name_invalid": "The name must be 1 to 64 characters.",
     "federation.issuer_invalid": "The issuer must be an HTTPS address without a query or a fragment.",
     "federation.client_id_invalid": "The client identifier must be 1 to 255 characters.",
-    "federation.client_secret_invalid": "The server does not accept this client secret.",
+    "federation.client_secret_invalid":
+      "The server does not accept this client secret. For Apple, the file must be the .p8 file Apple gave, with a P-256 key.",
     "federation.scopes_invalid": "The scopes must be at most 16 words, without spaces inside.",
     "oauth.application_name_invalid": "The name must be 1 to 100 characters, without control characters.",
     "oauth.client_name_invalid": "The name must be 1 to 100 characters, without control characters.",
@@ -1068,6 +1123,17 @@ export const en = {
     "keys.bundle_endpoint_unresolvable": "The address's name does not resolve to any address.",
     "keys.bundle_endpoint_unreachable":
       "The bundle endpoint did not answer a bundle: no answer in 10 seconds, a status other than success, a redirect, or more than 64 kibibytes.",
+    ...enClientsInvalid,
+    ...enOAuthInvalid,
+    ...enAuthorizationInvalid,
+    ...enPoliciesInvalid,
+    ...enPostureInvalid,
+    ...enDirectoryInvalid,
+    ...enSecurityInvalid,
+    ...enTenantInvalid,
+    ...enProvidersInvalid,
+    ...enAlertsInvalid,
+    ...enRoutingInvalid,
   } as Record<string, string>,
 };
 

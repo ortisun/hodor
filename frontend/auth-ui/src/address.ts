@@ -17,6 +17,9 @@ export const PAGES = [
   "sign-in-link",
   "signed-out",
   "confirm-email",
+  "sessions",
+  "identities",
+  "data",
 ] as const;
 
 export type PageName = (typeof PAGES)[number];
@@ -28,6 +31,10 @@ export const NOTICES = [
   "signed-out",
   "provider-refused",
   "provider-cancelled",
+  "application-signed-out",
+  "identity-linked",
+  "identity-already-linked",
+  "link-refused",
 ] as const;
 
 export type NoticeName = (typeof NOTICES)[number];
@@ -77,27 +84,39 @@ export function noticeOf(search: string): NoticeName | null {
   return NOTICES.find((known) => known === named) ?? null;
 }
 
+/** A page that asks the person to sign in again for a change, and is come back to. */
+export type SignInAgainFor = "security" | "profile" | "identities" | "data";
+
 /**
  * What a sign-in started from this address continues: an application's
- * request, a change on the security page that needs the person to sign
- * in again, or an approval on the account page that needs more than the
- * session has. Either way the person signs in even when they are signed
- * in already.
+ * request, a change on the security, profile, linked identities or data
+ * page that needs the person to sign in again, or an approval on the account
+ * page that needs more than the session has. Either way the person signs
+ * in even when they are signed in already.
  */
-export function continuationOf(search: string): "authorization" | "security" | "profile" | "account" | null {
+export function continuationOf(search: string): "authorization" | SignInAgainFor | "account" | null {
   const named = new URLSearchParams(search).get("continue");
-  return named === "authorization" || named === "security" || named === "profile" || named === "account"
-    ? named
-    : null;
+  const known = ["authorization", "security", "profile", "identities", "data", "account"] as const;
+  return known.find((each) => each === named) ?? null;
+}
+
+/**
+ * Where the signed-out page goes on to, other than the sign-in page: the
+ * finish of an application's request to sign out, or back to the sessions
+ * page after one application was signed out of this browser's session. It
+ * names one of Hodor's own places, never an address.
+ */
+export function signedOutContinuation(search: string): "logout" | "sessions" | null {
+  const named = new URLSearchParams(search).get("continue");
+  return named === "logout" || named === "sessions" ? named : null;
 }
 
 /**
  * Whether the signed-out page goes on to the finish of an application's
- * request to sign out, rather than to the sign-in page. It names one of
- * those two places of Hodor's own, never an address.
+ * request to sign out, rather than to the sign-in page.
  */
 export function continuesLogout(search: string): boolean {
-  return new URLSearchParams(search).get("continue") === "logout";
+  return signedOutContinuation(search) === "logout";
 }
 
 /**
@@ -110,9 +129,10 @@ export function continuesAuthorization(search: string): boolean {
 
 /**
  * The sign-in page that signs the person in again and comes back to the
- * page that asked: the security page or the profile page.
+ * page that asked: the security, the profile, the linked identities or the
+ * data page.
  */
-export function signInAgainPath(tenant: string, back: "security" | "profile" = "security"): string {
+export function signInAgainPath(tenant: string, back: SignInAgainFor = "security"): string {
   return `/t/${tenant}/account/sign-in?continue=${back}`;
 }
 
@@ -123,6 +143,31 @@ export function signInAgainPath(tenant: string, back: "security" | "profile" = "
 export function loginHintOf(search: string): string | null {
   const hint = new URLSearchParams(search).get("login_hint");
   return hint !== null && hint.trim() !== "" && hint.length <= 255 ? hint : null;
+}
+
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * The domain of the person's organization an application named with
+ * `domain_hint`, written as the names of verified domains are: trimmed,
+ * lowercased, without a final dot. A hint that is not a domain name, at
+ * most 253 characters of at least two labels of letters, digits and
+ * hyphens whose last is not digits alone, is ignored. See
+ * docs/architecture/hosted-pages.md, "Being sent to one's organization's
+ * provider".
+ */
+export function domainHintOf(search: string): string | null {
+  const hint = new URLSearchParams(search).get("domain_hint");
+  if (hint === null || hint.length > 255) {
+    return null;
+  }
+  const name = hint.trim().toLowerCase().replace(/\.$/, "");
+  const labels = name.split(".");
+  const last = labels[labels.length - 1] ?? "";
+  if (name.length > 253 || labels.length < 2 || !labels.every((label) => DOMAIN_LABEL.test(label))) {
+    return null;
+  }
+  return /^[0-9]+$/.test(last) ? null : name;
 }
 
 /**
@@ -144,6 +189,9 @@ export function tokenOf(hash: string): string | null {
 }
 
 /** What an identity provider put in the address when it sent the person back. */
+/** The state of a link starts with this, so that the provider's one callback page tells it from a sign-in's. */
+export const LINK_MARK = "link-";
+
 export interface ProviderAnswer {
   code: string | null;
   state: string | null;
@@ -151,12 +199,17 @@ export interface ProviderAnswer {
   error: string | null;
   /**
    * `saml` when a SAML identity provider's response was posted to Hodor,
-   * which sent the browser here with the state and a receipt instead of a
-   * code.
+   * `form_post` when Apple's answer was, which sent the browser here with
+   * the state and a receipt instead of a code.
    */
-  binding: "saml" | null;
-  /** What Hodor gave the browser that carried a SAML response. */
+  binding: "saml" | "form_post" | null;
+  /** What Hodor gave the browser that carried a posted answer. */
   receipt: string | null;
+}
+
+/** The bindings of an answer posted to Hodor; any other word is none. */
+function bindingOf(word: string | null): ProviderAnswer["binding"] {
+  return word === "saml" || word === "form_post" ? word : null;
 }
 
 export function providerAnswerOf(search: string): ProviderAnswer {
@@ -165,7 +218,7 @@ export function providerAnswerOf(search: string): ProviderAnswer {
     code: query.get("code"),
     state: query.get("state"),
     error: query.get("error"),
-    binding: query.get("binding") === "saml" ? "saml" : null,
+    binding: bindingOf(query.get("binding")),
     receipt: query.get("receipt"),
   };
 }

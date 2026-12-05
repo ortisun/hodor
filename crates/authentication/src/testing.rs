@@ -3,9 +3,9 @@
 use crate::api::{
     AttemptCounter, AttemptStore, AttemptSubject, AuthFlow, AuthTransaction, Authenticator,
     AuthenticatorTraits, EmailMethod, EmailSecretHash, EmailSignIn, EmailSignInStore, EmailUse,
-    Factor, LockoutRules, StepInput, StepOutcome, TokenPurpose, TransactionId, TransactionStore,
-    VerificationSecret, VerificationToken, VerificationTokenHash, VerificationTokenId,
-    VerificationTokenStore,
+    Factor, LockoutRules, RoutingQuestion, SignInRouting, StepInput, StepOutcome, TokenPurpose,
+    TransactionId, TransactionStore, VerificationSecret, VerificationToken, VerificationTokenHash,
+    VerificationTokenId, VerificationTokenStore,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
@@ -17,6 +17,87 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use time::Duration;
+use uuid::Uuid;
+
+/// A question the routing rules were asked, as [`StubRouting`] keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedRoute {
+    /// The address given, or what was typed.
+    pub address: Option<String>,
+    /// The application of the sign-in.
+    pub application: Option<Uuid>,
+    /// Where the request came from.
+    pub client_address: Option<String>,
+}
+
+/// Routing rules as a test sets them: Hodor's own ways refused for the
+/// addresses of some domains, and for every sign-in of some applications.
+/// Every question is kept, so that a test sees what a way in asked.
+#[derive(Debug, Clone, Default)]
+pub struct StubRouting {
+    refused_domains: Arc<Mutex<BTreeSet<String>>>,
+    refused_applications: Arc<Mutex<BTreeSet<Uuid>>>,
+    asked: Arc<Mutex<Vec<AskedRoute>>>,
+}
+
+impl StubRouting {
+    /// Refuses Hodor's own ways to every address of `domain`.
+    pub fn refuse_domain(&self, domain: &str) {
+        self.refused_domains
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(domain.to_lowercase());
+    }
+
+    /// Refuses Hodor's own ways to every sign-in of `application`.
+    pub fn refuse_application(&self, application: Uuid) {
+        self.refused_applications
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(application);
+    }
+
+    /// Every question asked so far, in order.
+    #[must_use]
+    pub fn asked(&self) -> Vec<AskedRoute> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl SignInRouting for StubRouting {
+    async fn own_ways_allowed(
+        &self,
+        _tenant: &TenantContext,
+        question: RoutingQuestion<'_>,
+    ) -> Result<bool, DomainError> {
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(AskedRoute {
+                address: question.address.map(str::to_owned),
+                application: question.application,
+                client_address: question.client_address.map(str::to_owned),
+            });
+        let domain = question
+            .address
+            .and_then(|address| address.trim().rsplit_once('@'))
+            .map(|(_, domain)| domain.to_lowercase());
+        let by_domain = domain.is_some_and(|domain| {
+            self.refused_domains
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&domain)
+        });
+        let by_application = question.application.is_some_and(|application| {
+            self.refused_applications
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&application)
+        });
+        Ok(!by_domain && !by_application)
+    }
+}
 
 /// A stand-in second factor, until real ones exist: something the person
 /// has, which only the people enrolled in it have the means for. It is
@@ -458,6 +539,36 @@ pub async fn run_transaction_contract(ports: TransactionPorts<'_>) {
     assert_eq!(stored(&ports, &elsewhere, transaction.id()).await, None);
     assert_eq!(
         stored(&ports, &tenant, TransactionId::generate()).await,
+        None
+    );
+
+    // The application a sign-in is made for is stored with it; one made
+    // without stays without.
+    let application = Uuid::now_v7();
+    let for_application = AuthTransaction::start(
+        &flow,
+        transaction.snapshot().client.clone(),
+        [7; 32],
+        MOMENT,
+    )
+    .for_application(Some(application));
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    ports
+        .transactions
+        .insert(uow.as_mut(), &for_application)
+        .await
+        .expect("insert");
+    uow.commit().await.expect("commit");
+    let reloaded = stored(&ports, &tenant, for_application.id())
+        .await
+        .expect("exists");
+    assert_eq!(reloaded.application(), Some(application));
+    assert_eq!(reloaded, for_application);
+    assert_eq!(
+        stored(&ports, &tenant, transaction.id())
+            .await
+            .expect("exists")
+            .application(),
         None
     );
 

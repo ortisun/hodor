@@ -34,6 +34,8 @@ An access token of Hodor's token endpoint is neither of these, and is not good h
 
 The check comes before anything else. A request that is refused learns nothing about what it asked for: not whether a user exists, not whether a body was valid.
 
+A platform administrator, a person of the system tenant, is known nowhere else: their token is unknown in any other tenant. They read a tenant only through a [support grant](#reading-through-a-support-grant) the tenant approved, by naming it in the header `Hodor-Support-Grant`, and the request is then checked as that section says.
+
 There are no cookies on this interface, so there is nothing for another site to forge and no CSRF token. The [admin console](../architecture/admin-console.md) reaches the same routes through the [console interface](console-interface.md), which recognizes a person by their session.
 
 ### The first administrator
@@ -72,12 +74,17 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /users/{user_id}` | `users:read` | Read one user |
 | `POST /users/{user_id}:suspend` | `users:write` | Suspend a user |
 | `PATCH /users/{user_id}` | `users:write` | Change a person's display name, locale or username |
-| `DELETE /users/{user_id}` | `users:write` | Remove a person: erase them and end their sessions and grants |
+| `DELETE /users/{user_id}` | `users:write` | Remove a person: erase them from every context and end their sessions and grants |
+| `GET /users/{user_id}/export` | `users:export` | Export everything Hodor keeps about a person, on their request |
 | `POST /users/{user_id}:reactivate` | `users:write` | Let a suspended or deactivated person sign in again |
 | `POST /users/{user_id}:change-email` | `users:write` | Send a link to a new address, which replaces the person's once followed |
 | `PUT /users/{user_id}/password` | `credentials:write` | Give a person a temporary password, which they replace at their next sign-in |
 | `PUT /users/{user_id}/claims` | `users:write` | Replace a person's standard claims |
 | `PUT /users/{user_id}/attributes` | `users:write` | Replace a person's custom attributes |
+| `GET /users/{user_id}/break-glass` | `users:read` | Read a person's mark as a [break-glass account](#break-glass-accounts) |
+| `PUT /users/{user_id}/break-glass` | `users:write` | Mark a person as a break-glass account, or mark them again after a use |
+| `DELETE /users/{user_id}/break-glass` | `users:write` | Take the mark away |
+| `GET /break-glass-accounts` | `users:read` | List the tenant's break-glass accounts, with their uses since they were marked |
 | `GET /custom-attributes` | `users:read` | List the tenant's custom attributes, its schema, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `GET /custom-attributes/{name}` | `users:read` | Read one custom attribute |
 | `PUT /custom-attributes/{name}` | `users:write` | Add a custom attribute to the schema, or replace it |
@@ -93,7 +100,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /audit-records` | `audit:read` | Search the audit log |
 | `GET /audit-records/export` | `audit:read` | Export a run of the audit log as NDJSON |
 | `GET /audit-chain` | `audit:read` | Read the chain head and the latest anchor of the audit log |
-| `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture |
+| `GET /posture` | `audit:read` | Read the tenant's security posture: its score, its checks and its trend |
+| `GET /posture/findings` | `audit:read` | Read the findings of the tenant's security posture, with their acceptances |
+| `GET /posture/signals` | `audit:read` | Count the posture's live signals of the last 24 hours |
+| `GET /posture/changes` | `audit:read` | Read the latest administrative changes |
+| `GET /posture/acceptances` | `audit:read` | List the acceptances of findings as known risks |
+| `POST /posture/acceptances` | `posture:write` | Accept a finding as a known risk, with a reason, for 1 to 90 days |
+| `DELETE /posture/acceptances/{acceptance_id}` | `posture:write` | Withdraw an acceptance |
 | `GET /identity-providers` | `identity-providers:read` | List the tenant's identity providers, [filtered, searched and sorted](admin-conventions.md#the-fields-of-each-list) |
 | `POST /identity-providers` | `identity-providers:write` | Add an identity provider |
 | `GET /identity-providers/{provider_id}` | `identity-providers:read` | Read one identity provider |
@@ -101,6 +114,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /identity-providers/{provider_id}/client-secret` | `identity-providers:write` | Replace its client secret |
 | `POST /identity-providers/{provider_id}:disable` | `identity-providers:write` | Stop it from signing people in |
 | `POST /identity-providers/{provider_id}:enable` | `identity-providers:write` | Let it sign people in again |
+| `GET /routing-rules` | `identity-providers:read` | List the tenant's [routing rules](#routing-rules), in the order they are tried |
+| `POST /routing-rules` | `identity-providers:write` | Add a routing rule |
+| `GET /routing-rules/{rule_id}` | `identity-providers:read` | Read one routing rule |
+| `PUT /routing-rules/{rule_id}` | `identity-providers:write` | Replace a routing rule |
+| `DELETE /routing-rules/{rule_id}` | `identity-providers:write` | Remove a routing rule |
 | `GET /keys/{key_set}` | `keys:read` | List the versions of a key set: `sig`, `enc` or `data` |
 | `POST /keys/{key_set}:rotate` | `keys:write` | Activate a new signing or encryption version at once |
 | `POST /keys/{key_set}/versions/{version_id}:revoke` | `keys:write` | Revoke a version, with a reason |
@@ -166,6 +184,18 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /second-factor-policy` | `users:write` | Set it |
 | `GET /registration-policy` | `users:read` | Read whether anyone may register |
 | `PUT /registration-policy` | `users:write` | Set it |
+| `GET /administrator-sessions` | `users:read` | Read how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey |
+| `PUT /administrator-sessions` | `users:write` | Set it |
+| `GET /domains` | `domains:read` | List the tenant's [domains](#domains), ordered by name |
+| `POST /domains` | `domains:write` | Claim a domain, and be given the record that proves it |
+| `GET /domains/{domain_id}` | `domains:read` | Read one domain |
+| `POST /domains/{domain_id}:verify` | `domains:write` | Look the domain's record up now |
+| `DELETE /domains/{domain_id}` | `domains:write` | Release a domain |
+| `GET /support-grants` | `support-grants:read` | List the [support grants](#support-grants) asked of the tenant, newest first |
+| `GET /support-grants/{grant_id}` | `support-grants:read` | Read one |
+| `POST /support-grants/{grant_id}:approve` | `support-grants:write` | Approve a grant that waits for an answer |
+| `POST /support-grants/{grant_id}:deny` | `support-grants:write` | Deny it |
+| `POST /support-grants/{grant_id}:end` | `support-grants:write` | End a grant at once, approved or waiting |
 | `GET /breached-passwords` | `users:read` | Read whether new passwords found in breach lists are refused, and what happens when the list cannot be read |
 | `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
@@ -180,8 +210,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /backchannel-authentication` | `applications:write` | Set it |
 | `GET /request-limits` | `applications:read` | Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling |
 | `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
-| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records and ended sessions |
-| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records and ended sessions |
+| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
+| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -266,6 +296,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /webhook-endpoints/{endpoint_id}:rotate-secret` | `webhooks:write` | Give it a new secret, seen once; the previous one keeps signing for an overlap |
 | `GET /webhook-deliveries` | `webhooks:read` | List deliveries, newest first, of one endpoint or all, of one status or all |
 | `POST /webhook-deliveries/{delivery_id}:redeliver` | `webhooks:write` | Deliver a set-aside delivery again |
+| `GET /alerts` | `webhooks:read` | Read the tenant's security contacts and which [alerts](#alerts) are on |
+| `PUT /alerts` | `webhooks:write` | Replace the security contacts and the alerts turned off |
+| `GET /audit-streams` | `webhooks:read` | List the tenant's [audit streams](#audit-streams) |
+| `POST /audit-streams` | `webhooks:write` | Make a stream of the audit log to a security event management system, and see its secret once |
+| `GET /audit-streams/{audit_stream_id}` | `webhooks:read` | Read one stream, with its place and status |
+| `DELETE /audit-streams/{audit_stream_id}` | `webhooks:write` | Remove it, with its secrets |
+| `POST /audit-streams/{audit_stream_id}:retry` | `webhooks:write` | Make it due at once |
+| `POST /audit-streams/{audit_stream_id}:rotate-secret` | `webhooks:write` | Give a `json_lines` stream a new secret, seen once; the previous one keeps signing for an overlap |
 | `GET /service-accounts/{service_account_id}/api-keys` | `workloads:read` | List the service account's API keys, never the keys themselves |
 | `POST /service-accounts/{service_account_id}/api-keys` | `workloads:write` | Make an API key for it, shown once |
 | `POST /service-accounts/{service_account_id}/api-keys/{api_key_id}:rotate` | `workloads:write` | Replace a key with a new one, shown once; the old one keeps working for an overlap |
@@ -276,6 +314,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /agents/{agent_id}/api-keys/{api_key_id}` | `workloads:write` | Revoke a key at once |
 | `DELETE /tenants/{slug}` | `tenants:write` | Schedule another tenant's deletion. Routed only in the system tenant |
 | `GET /tenants/{slug}/purge-report` | `tenants:read` | Read the signed report of a deleted tenant's purge. Routed only in the system tenant |
+| `POST /tenants/{slug}/support-grants` | `support-grants:write` | Ask another tenant for a [support grant](#asking-for-a-support-grant). Routed only in the system tenant |
+| `GET /tenants/{slug}/support-grants` | `support-grants:read` | List the grants asked of another tenant, newest first. Routed only in the system tenant |
+| `GET /tenants/{slug}/support-grants/{grant_id}` | `support-grants:read` | Read one. Routed only in the system tenant |
+| `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` | `support-grants:write` | Withdraw a request, or end a grant in force. Routed only in the system tenant |
 
 ### A user
 
@@ -299,12 +341,13 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
     "address": { "locality": "São Paulo", "country": "BR" }
   },
   "attributes": { "department": "Sales", "badge_number": 4512 },
+  "deletion_due_at": null,
   "created_at": "2026-11-20T14:03:11Z",
   "updated_at": "2026-11-20T14:03:11Z"
 }
 ```
 
-`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both.
+`claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both. `deletion_due_at` is when a [deletion the person asked for](../architecture/contexts/identity.md#deletion-asked-by-the-person) will be carried out, `null` when none waits; a sign-in of the person clears it.
 
 ### Creating a user
 
@@ -439,7 +482,7 @@ An administrator suspends, reactivates and removes a person ([the identity conte
 | A Deactivated person has no login identifier left | `422` | `identity.identifier_required` |
 | No such user | `404` | `identity.user_not_found` |
 
-**Removing.** `DELETE /users/{user_id}` answers `204`. The person is deactivated if they were not, and marked Deleted at once: their login identifiers, display name, locale and standard claims are erased, they leave every group and organization, and only their identifier remains, so that the audit log and other references stay readable. In the same change every session of theirs ends and every grant is revoked: their refresh tokens are refused at once, their access tokens are no longer in force for introspection and UserInfo, and their tokens of this interface are refused. A removal cannot be undone; suspend a person who may come back. Removing a person who is already Deleted answers `204` and changes nothing.
+**Removing.** `DELETE /users/{user_id}` answers `204`. The person is deactivated if they were not, and marked Deleted at once: their login identifiers, display name, locale, standard claims and custom attributes are erased, they leave every group and organization, what every other context keeps of them is [erased](../architecture/contexts/identity.md#erasure), from their password and factors to their sessions, consents, links and the messages sent to them, and only their identifier remains, so that the audit log and other references stay readable. It is how an administrator carries out a person's request to be deleted, at once, whether or not the person [asked on their account page](../architecture/contexts/identity.md#deletion-asked-by-the-person) and waits for the tenant's grace. In the same change every session of theirs ends and every grant is revoked: their refresh tokens are refused at once, their access tokens are no longer in force for introspection and UserInfo, and their tokens of this interface are refused. A removal cannot be undone; suspend a person who may come back. Removing a person who is already Deleted answers `204` and changes nothing.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -447,6 +490,18 @@ An administrator suspends, reactivates and removes a person ([the identity conte
 | No such user | `404` | `identity.user_not_found` |
 
 The audit log records `identity.user_deactivated` and `identity.user_deleted`, the groups and organizations left, and the session and OAuth contexts' events of what ended, each with the administrator as the actor.
+
+### Exporting a person's data
+
+`GET /users/{user_id}/export` answers everything Hodor keeps about the person, for an administrator answering the person's request ([a person's data](../architecture/contexts/identity.md#a-persons-data), [Decision 0122](../decisions/0122-a-persons-data-exported-and-erased.md)). The answer is the document the person downloads from their own account page, [the export](../api/interaction-api.md#the-persons-data) in the format `hodor.personal_data.v1`: `200`, `Content-Type: application/json`, `Content-Disposition: attachment; filename="hodor-<tenant>-<user_id>.json"` and `Cache-Control: no-store`.
+
+It needs `users:export`, which the tenant administrator holds and the auditor does not: the export holds the person's sessions, factors and audit records, which `users:read` does not reach. Through the console it also needs a sign-in of the last five minutes, as exporting the audit log does. Each export is recorded as `identity.personal_data_exported`, with the person's identifier and the administrator as the actor.
+
+The export holds nothing of another person: of an audit record caused by another user, such as the administrator who suspended the person, it keeps neither the user's identifier nor their address, and of a record whose details name another user, it keeps no details. A person who is Deleted is exported as what remains of them: their identifier, status and the audit records about them.
+
+| Situation | Status | Code |
+|---|---|---|
+| No such user | `404` | `identity.user_not_found` |
 
 ### Changing a person
 
@@ -617,7 +672,7 @@ A search runs under row-level security in the tenant's unit of work: no filter a
 
 `GET /audit-records/export?from=<sequence>&to=<sequence>` answers a run of the chain without gaps as NDJSON (`Content-Type: application/x-ndjson`), in [the format of an export](../architecture/contexts/audit.md#exporting): a first line naming the tenant and what the run follows, one line per record, and a last line with the count and the last hash. `from` defaults to the first record kept and `to` to the last; both are kept within the chain. At most 100,000 records are answered; when the run asked for is longer, the last line's `next` says where the next part starts. The answer is `Content-Disposition: attachment` with a file name such as `audit-acme-100-4210.ndjson`.
 
-It takes no filter: an export is a run of the chain, so that it verifies, and a search leaves records out. A `from` or `to` that is not a whole number, or a `from` after `to`, is `422` with `request.query_invalid`. A tenant with no record answers the first and last lines alone.
+It takes no filter: an export is a run of the chain, so that it verifies, and a search leaves records out. A `from` or `to` that is not a whole number, or a `from` after `to`, is `422` with `request.query_invalid`. A tenant with no record answers the first and last lines alone. Every export is recorded as `audit.exported`, with the caller as the actor, the run's first and last sequence and how many records it holds ([exporting](../architecture/contexts/audit.md#exporting)); an export whose record cannot be written is answered `500` and nothing else.
 
 `hodor-cli audit verify --file <export>` checks it without the database ([verifying](../architecture/contexts/audit.md#verifying)).
 
@@ -636,7 +691,46 @@ What an administrator does through this interface is itself recorded: the actor 
 
 ### The security posture
 
-`GET /posture/findings` answers `{ "items": [ … ] }`: the findings of the tenant's [security posture](../design/control-plane.md#security-posture), computed by the server when it is asked, with no pages ([Decision 0083](../decisions/0083-the-mark-for-access-tokens-through-the-browser.md)). Each finding is:
+The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: sixteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
+
+| Route | Answers |
+|---|---|
+| `GET /posture` | The score, the counts of findings, each check and the trend |
+| `GET /posture/findings` | Every finding, with its acceptance when it has one |
+| `GET /posture/signals` | The live signals of the last 24 hours, hour by hour |
+| `GET /posture/changes` | The latest administrative changes of the audit log |
+| `GET /posture/acceptances` | The acceptances in force and those that ended in the last 90 days |
+| `POST /posture/acceptances` | Accept a finding as a known risk |
+| `DELETE /posture/acceptances/{acceptance_id}` | Withdraw an acceptance |
+
+#### The score
+
+`GET /posture` answers:
+
+```json
+{
+  "score": 70,
+  "computed_at": "2026-12-04T10:15:02Z",
+  "findings": { "high": 1, "medium": 2, "low": 0, "accepted": 1 },
+  "checks": [
+    { "check": "administrator_without_phishing_resistant_factor", "severity": "high", "findings": 1, "accepted": 0 },
+    { "check": "break_glass_account_used", "severity": "high", "findings": 0, "accepted": 0 }
+  ],
+  "trend": [
+    { "day": "2026-11-05", "score": 60 },
+    { "day": "2026-12-04", "score": 70 }
+  ]
+}
+```
+
+- `score` is 100 less the points of each failing check, a check that has at least one finding not accepted: 20 for `high`, 10 for `medium` and 5 for `low`, never below 0. A check counts once, whatever the number of its findings.
+- `findings` counts the findings not accepted by severity, and the accepted ones apart.
+- `checks` lists every check the server runs, in the order of the table below, with its number of findings not accepted and of accepted ones.
+- `trend` is the score of each of the 30 days before today that has one, oldest first, then today's, the one answered. A day's score is its last computation: every `GET /posture` keeps today's, and the server computes, once an hour, the posture of every active tenant whose posture was not computed in the last hour. A check failing that did not in the latest score kept records `tenant.posture_worsened`, which raises the [alert](#alerts) `posture_worsened`. Days are UTC dates.
+
+#### The findings
+
+`GET /posture/findings` answers `{ "items": [ … ] }`, every finding, with no pages. Each finding is:
 
 ```json
 {
@@ -651,11 +745,115 @@ What an administrator does through this interface is itself recorded: the actor 
   },
   "detail": { "scopes": ["invoices:read"] },
   "set_by": { "kind": "user", "id": "0193f0aa-…" },
-  "since": "2026-11-27T10:12:00Z"
+  "since": "2026-11-27T10:12:00Z",
+  "accepted": null
 }
 ```
 
-There is one check so far, `client_marked_for_browser_access_tokens`: one finding for each client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), of severity `medium`, with the scopes of its mark, who set the mark (`set_by`, written as the actor of an audit record is: an administrator, or Hodor itself for the command-line tool) and since when. Nothing is stored: the finding is there while the client is marked, disabled or not, and not in the next answer once the mark is removed. The findings come in the order of the checks, then oldest first. The score, `GET /posture`, accepting a finding as a known risk and the other checks of the design come with the console's posture screen, Requirement-Console-07.
+`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server`, `audit_stream`, `domain` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
+
+```json
+{
+  "id": "0193f3aa-…",
+  "reason": "The billing page is retired in January; its client goes with it",
+  "accepted_by": { "kind": "user", "id": "0193f0aa-…" },
+  "accepted_at": "2026-12-04T10:20:00Z",
+  "expires_at": "2026-12-11T10:20:00Z"
+}
+```
+
+The findings come by severity, `high` first, then in the order of the checks, then the oldest first. The checks:
+
+| Check | Severity | One finding for each | `object`, `detail`, `set_by` and `since` |
+|---|---|---|---|
+| `administrator_without_phishing_resistant_factor` | `high` | Person who holds a role in the tenant, may sign in, and has no security key or passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)), whether or not the tenant requires one of its [administrators](#administrators-sessions) | `{ "type": "user", "id": "…", "name": "ana@example.com" }`, named by their primary address or username; `{ "roles": ["tenant_administrator"] }`; `null`; and since when they hold a role |
+| `break_glass_account_used` | `high` | [Break-glass account](#break-glass-accounts) used since it was marked ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)) | The person; `{ "uses": 2, "last_used_at": "…" }`; who marked it; and its first use since |
+| `fewer_than_two_break_glass_accounts` | `high` | The tenant, when it marks fewer than two break-glass accounts | `{ "type": "tenant", "id": "…", "name": "acme" }`; `{ "accounts": 1 }`; `null`; `null` |
+| `binding_fails_open` | `high` | Resource server whose [binding](#bindings) lets at least one action be allowed when its engine fails | `{ "type": "resource_server", "id": "…", "name": "https://api.example.com" }`; `{ "actions": ["read"] }`; `null`; and when the binding was last changed |
+| `audit_stream_failing` | `high` | [Audit stream](#audit-streams) whose eighth attempt in a row failed, and that has not delivered since ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)) | `{ "type": "audit_stream", "id": "…", "name": "Our security event management system" }`, named by its description, or its format; `{ "format": "syslog", "attempts": 9, "place": 4210, "last_error": "…" }`; `null`; and since it is failing |
+| `client_marked_for_browser_access_tokens` | `medium` | Client [marked for access tokens through the browser](../architecture/contexts/oauth.md#the-mark-for-access-tokens-through-the-browser), disabled or not | The client with its application; the scopes of its mark; who set the mark, an administrator, or Hodor itself for the command-line tool; and since when |
+| `administrator_role_unused` | `medium` | Person who may sign in, has held a role for more than 30 days and has not used it in the last 30: no administrator session started in the console and no administrative change in the audit log. Never a break-glass account | The person; `{ "roles": […], "last_used_at": "…" }`, `last_used_at` `null` when no use is in the audit log; `null`; and 30 days after the later of the role and the last use |
+| `signing_key_past_rotation` | `medium` | Active version of the tenant's signing key set still active more than a day after its rotation date, the date it became active plus the installation's rotation period | `{ "type": "key", "id": "…", "name": "ES256" }`; `{ "key_set": "sig", "activated_at": "…", "rotation_due_at": "…" }`; `null`; and the day after its rotation date |
+| `retired_signing_key_still_published` | `medium` | Replaced version of the signing key set still published more than a day after its overlap ended | The version; `{ "key_set": "sig", "retire_after": "…" }`; `null`; and the day after its overlap ended |
+| `client_weakened_setting` | `medium` | Client with at least one weakened setting: a confidential client of the authorization code grant that does not require PKCE (`require_pkce_off`), or a client of the refresh token grant whose refresh tokens live more than 90 days (`refresh_token_lifetime`) | The client with its application; `{ "settings": ["require_pkce_off"] }`; `null`; `null` |
+| `registration_without_pkce` | `medium` | The tenant, when [client registration](#client-registration) is on and its policy has `confidential_clients_without_pkce` ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)) | The tenant; `{}`; `null`; `null` |
+| `identity_provider_trusts_email` | `medium` | [Identity provider](#identity-providers) set to take every address it gives as vouched for, `trusts_email`, enabled or not | `{ "type": "identity_provider", "id": "…", "name": "corporate" }`, named by its alias; `{ "creates_users": true }`; `null`; `null` |
+| `domain_verification_failing` | `medium` | [Domain](#domains) whose record DNS says is missing or does not match, `failing`; `verified` and whose lookups fail, `outcome` `lookup_failed`; or that lost its verification and was neither verified again nor released ([Decision 0123](../decisions/0123-verified-domains.md)) | `{ "type": "domain", "id": "…", "name": "example.com" }`; `{ "status": "failing", "outcome": "record_missing", "lost_at": null }`; `null`; and since when its checks fail, or its lookups |
+| `password_policy_below_baseline` | `medium` | The tenant, when its [password policy](#the-tenants-policies-for-people) lets a password be shorter than 12 characters (`min_length`) or accepts passwords found in breach lists (`reject_breached`) | The tenant; `{ "settings": ["min_length"] }`; `null`; `null` |
+| `client_secret_expiring` | `low` | Client whose last secret in force expires within 14 days | The client with its application; `{ "secret_id": "…", "expires_at": "…" }`; `null`; and 14 days before it expires |
+| `session_lifetime_above_baseline` | `low` | The tenant, when its [session policy](#the-tenants-policies-for-people) lets a session stay idle more than 30 minutes (`idle_timeout`) or live more than 12 hours (`absolute_timeout`) | The tenant; `{ "settings": ["absolute_timeout"] }`; `null`; `null` |
+
+An administrative change is a record of the audit log whose actor is a person or a workload and which is not one of those a sign-in, a token or a person's own account writes: the records of the authentication and session contexts, the issuing, rotation and revocation of codes and tokens, consents given or refused, the changes a person makes to their own password and factors, the use of a break-glass account or a support grant, and the limits reached by requests ([the list](../architecture/contexts/audit.md#administrative-changes)).
+
+Nothing of a finding is stored: a finding is there while what it names holds, and not in the next answer once it stops holding. The baseline the tenant's settings are compared with is a new tenant's defaults ([the tenant context](../architecture/contexts/tenant.md#settings)). The design's check of an identity provider that links accounts by email has nothing to find, since Hodor never does ([federation](../architecture/contexts/federation.md)); a failing delivery to a security event management system is `audit_stream_failing`.
+
+#### Accepting a finding
+
+An **acceptance** says that the tenant knows of a finding and accepts its risk, for a reason and until a date. An accepted finding stays in `GET /posture/findings` with its acceptance, and does not count in the score; when the acceptance ends, it counts again.
+
+`POST /posture/acceptances` takes:
+
+```json
+{
+  "check": "client_marked_for_browser_access_tokens",
+  "object_id": "0193f1d0-…",
+  "reason": "The billing page is retired in January; its client goes with it",
+  "days": 7
+}
+```
+
+and answers `201` with the acceptance:
+
+```json
+{
+  "id": "0193f3aa-…",
+  "check": "client_marked_for_browser_access_tokens",
+  "object_id": "0193f1d0-…",
+  "reason": "The billing page is retired in January; its client goes with it",
+  "accepted_by": { "kind": "user", "id": "0193f0aa-…" },
+  "accepted_at": "2026-12-04T10:20:00Z",
+  "expires_at": "2026-12-11T10:20:00Z",
+  "in_force": true
+}
+```
+
+- The finding must be in the posture now: a check and an object identifier that name no finding are `404` with `tenant.posture_finding_not_found`.
+- `reason` is 1 to 500 characters once trimmed, and `days` 1 to 90, otherwise `422` with `tenant.posture_acceptance_invalid`.
+- A finding has one acceptance at most: accepting it again replaces the one it had, with a new identifier.
+- A tenant keeps at most 500 acceptances; past that, `422` with `tenant.posture_acceptances_too_many`. An acceptance that ended is kept, shown with `in_force` `false`, until the finding is accepted again, the acceptance withdrawn, or 90 days have passed since it ended.
+- Giving one is recorded as `tenant.posture_finding_accepted`, with the check, the object, the reason and when it ends.
+
+`GET /posture/acceptances` answers `{ "items": [ … ] }`, those in force and those that ended in the last 90 days, the newest first, with no pages. `DELETE /posture/acceptances/{acceptance_id}` withdraws one and answers `204`; the finding counts again at once. An unknown identifier is `404` with `tenant.posture_acceptance_not_found`. Withdrawing is recorded as `tenant.posture_acceptance_withdrawn`.
+
+Through the console interface, accepting a finding needs a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in): an acceptance hides a risk from the score.
+
+#### Live signals and recent changes
+
+`GET /posture/signals` answers the counts of the last 24 whole hours and the current one, hour by hour, oldest first:
+
+```json
+{
+  "from": "2026-12-03T10:00:00Z",
+  "until": "2026-12-04T10:15:02Z",
+  "signals": [
+    { "signal": "sign_ins_succeeded", "total": 412, "hours": [12, 9, 4, …] },
+    { "signal": "sign_ins_failed", "total": 23, "hours": [1, 0, 0, …] }
+  ]
+}
+```
+
+| Signal | Counts |
+|---|---|
+| `sign_ins_succeeded` | Sign-ins completed, `authentication.succeeded` |
+| `sign_ins_failed` | Sign-ins refused, `authentication.failed` |
+| `lockouts` | Identifiers or addresses locked out, `authentication.locked_out` |
+| `step_ups` | Sessions raised by a step-up, `session.raised` |
+| `refresh_token_reuse` | Refresh token families revoked because a token was used twice, `oauth.refresh_token_family_revoked` with the reason `refresh_token_reused` |
+| `authorization_denials` | Decisions that denied, in [the record of decisions](#the-record-of-decisions), which keeps every denial unless its mode is `off` |
+
+`hours` holds 25 counts: the hour that started 24 hours before the current one, through the current one so far. `total` is their sum.
+
+`GET /posture/changes` answers `{ "items": [ … ] }`: the latest 20 administrative changes of the audit log, the newest first, each written as [`GET /audit-records`](#the-audit-log) writes a record, so that it can be opened there.
 
 ### Identity providers
 
@@ -714,6 +912,22 @@ A provider of the kind `saml`, a [SAML identity provider](../architecture/contex
 
 For a SAML provider, `issuer` is the identity provider's entity identifier, `client_id` is empty and there is no client secret. `metadata_address` is what to give the identity provider: Hodor's entity identifier and where responses are posted. `callback_address` is `null`.
 
+A provider of the kind `apple`, [Sign in with Apple](../architecture/contexts/federation.md#signing-in-with-apple), also has `apple`; every other kind has it `null`:
+
+```json
+"apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" }
+```
+
+For Apple, `issuer` is `https://appleid.apple.com`, `client_id` the Services ID, and `client_secret` the private key Apple gave, the `.p8` file in PEM, which is [handed to the key provider](../architecture/contexts/federation.md#apples-private-key) and never answered. `callback_address` is the provider's form post address, `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post`, the return address to register at Apple. [Add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) has the steps.
+
+A provider of the kind `microsoft`, [Microsoft accounts of any organization](../architecture/contexts/federation.md#microsoft-accounts-of-any-organization), also has `microsoft`; every other kind has it `null`:
+
+```json
+"microsoft": { "allowed_tenants": ["72f988bf-86f1-41af-91ab-2d7cd011db47"], "any_tenant": false }
+```
+
+`allowed_tenants` are the Microsoft tenants whose people may sign in, answered sorted; `any_tenant` is `true`, with no tenant listed, for a provider that lets in any organization. Its `issuer` ends in `/organizations/v2.0` or `/common/v2.0`. [Add Microsoft accounts](../guide/identity-providers/add-microsoft-accounts.md) has the steps.
+
 **The client secret is never part of an answer.** It is given when a provider is added and when the secret is replaced, and after that no operation returns it.
 
 `POST /identity-providers` with:
@@ -730,13 +944,13 @@ For a SAML provider, `issuer` is the identity provider's entity identifier, `cli
 }
 ```
 
-`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, and `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. `custom_attributes`, of a provider of any kind, names which claim or attribute of the provider gives which of the tenant's [custom attributes](../architecture/contexts/federation.md#custom-attributes-from-a-provider), and is `{}` unless given; a `PATCH` that gives it replaces it whole, and one that breaks its rules is refused with `422` and `federation.custom_attributes_invalid`. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
+`kind` is `openid_connect` unless given; the others are `github`, for which `issuer` may be left out, `ldap`, which needs `directory` with at least `base` and `filter`, `saml`, which needs `saml` with at least `single_sign_on_address` and `certificate` and takes neither `client_id` nor `client_secret`, `apple`, which needs `apple` with `team_id` and `key_id` and the private key as `client_secret`, and for which `issuer` may be left out, and `microsoft`, which needs `microsoft` with `allowed_tenants` or `any_tenant`, and whose `issuer` is `https://login.microsoftonline.com/organizations/v2.0` unless given. Settings of a kind given for another kind are refused with `422`. The attribute names are `entryUUID`, `mail` and `cn` for a directory, `email` and `name` for a SAML provider, unless given. `claim_attributes` names which attribute gives which [standard claim](../architecture/contexts/federation.md#claim-attributes) of a person the provider creates, and is `{}` unless given; a `PATCH` that gives it replaces it whole. `custom_attributes`, of a provider of any kind, names which claim or attribute of the provider gives which of the tenant's [custom attributes](../architecture/contexts/federation.md#custom-attributes-from-a-provider), and is `{}` unless given; a `PATCH` that gives it replaces it whole, and one that breaks its rules is refused with `422` and `federation.custom_attributes_invalid`. A certificate that cannot be used is refused with `422` and `federation.saml_invalid`; the problem's `detail` names the reason, such as `key_too_short`. A directory whose host and port are not on the installation's list is refused with `403` and `federation.directory_not_allowed`. `scopes`, `creates_users` and `trusts_email` are optional. The answer is `201` with the provider, enabled.
 
 `trusts_email` is a statement about the provider that is easy to get wrong; read [what it means](../architecture/contexts/federation.md#when-a-provider-does-not-say-whether-it-vouches) before setting it.
 
-`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `custom_attributes`, for a directory `directory` with any of its fields, and for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys; what is left out stays as it is. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
+`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `custom_attributes`, for a directory `directory` with any of its fields, for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys, for Apple `apple` with `team_id`, and for Microsoft `microsoft`, replaced whole; what is left out stays as it is. Apple's `key_id` changes only with its key. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
 
-`PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`.
+`PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`. For Apple it takes the new key and its identifier together, `{ "client_secret": "<the .p8 file>", "key_id": "NEWKEY7890" }`, and `key_id` is refused, `422` with `federation.apple_invalid`, for any other kind and when missing for Apple.
 
 `POST /identity-providers/{provider_id}:disable` and `:enable` take no body and answer `200` with the provider. A disabled provider is not offered on the sign-in page and signs nobody in; the people it let in keep their accounts and their links.
 
@@ -750,6 +964,45 @@ For a SAML provider, `issuer` is the identity provider's entity identifier, `cli
 | No such provider in this tenant | `404` | `federation.provider_not_found` |
 | Someone else changed the provider at the same moment | `409` | `federation.provider_modified_concurrently` |
 | The server has no keys to keep secrets with (`HODOR_SECRET_KEYS`) | `503` | `federation.not_configured` |
+
+### Routing rules
+
+The rules that send each person to the right way in, by the domain of their address, the application and the network, specified in [routing and home realm discovery](../architecture/contexts/federation.md#routing-and-home-realm-discovery) ([Decision 0125](../decisions/0125-routing-and-home-realm-discovery.md)). They are read and changed with the providers' permissions. A routing rule:
+
+```json
+{
+  "id": "0193f7a1-…",
+  "name": "Example's people",
+  "priority": 100,
+  "application_id": null,
+  "domains": ["example.com"],
+  "networks": [],
+  "providers": ["corporate"],
+  "own_ways": false,
+  "created_at": "2026-12-04T18:00:00Z",
+  "updated_at": "2026-12-04T18:00:00Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `priority` | 1 to 1000. Among the rules of one application, and among the tenant's, the lowest is tried first, then the oldest |
+| `application_id` | The application whose sign-ins the rule applies to, or `null` for every sign-in of the tenant. The rules of the sign-in's application are tried before the tenant's |
+| `domains` | The domains of the addresses it routes. A domain routes only while the tenant holds it [verified](#domains); one claimed and not proved routes nothing |
+| `networks` | The ranges of addresses, as CIDR, the sign-ins it applies to come from |
+| `providers` | The aliases of the providers the sign-in page offers, in order. A disabled one is left out of the route |
+| `own_ways` | Whether a person it routes may sign in with a password, a passkey, or a code or a link by email. When `false`, the server refuses them all, whatever the page shows |
+
+`POST /routing-rules` takes `name` and any of the other fields but `id` and the times; what is left out is `100`, `null`, `[]` and `false`. It answers `201` with the rule, recorded as `federation.routing_rule_created`. `PUT /routing-rules/{rule_id}` takes the same body and replaces the whole rule, what is left out included; it answers `200` with the rule, recorded as `federation.routing_rule_changed`. `DELETE /routing-rules/{rule_id}` answers `204`, recorded as `federation.routing_rule_removed`. `GET /routing-rules` answers `{ "items": [ … ] }`, at most 50, ordered by priority, then oldest first; the list has no pages.
+
+A rule takes effect at the next request of a sign-in: a page already open asks for the route again when the person types their address.
+
+| Situation | Status | Code |
+|---|---|---|
+| A field breaks its rule, the rule offers no provider and not Hodor's own ways, or it names a provider the tenant does not have | `422` | `federation.routing_rule_invalid`, the problem's `detail` naming the field or the alias |
+| A fifty-first rule | `409` | `federation.too_many_routing_rules` |
+| No such rule in this tenant | `404` | `federation.routing_rule_not_found` |
+| Someone else changed the rule at the same moment | `409` | `federation.routing_rule_modified_concurrently` |
 
 ### Keys
 
@@ -1166,7 +1419,7 @@ A claim mapper adds one claim to the tokens of one client. What it may read, the
 
 | `kind` | Other members |
 |---|---|
-| `attribute` | `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale` |
+| `attribute` | `attribute`: `display_name`, `username`, `email`, `email_verified`, `locale`, or a standard claim of the person: `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `phone_number_verified` or `address` |
 | `custom_attribute` | `attribute`: the name of one of the tenant's [custom attributes](../architecture/contexts/identity.md#custom-attributes) |
 | `groups` | None |
 | `group_member` | `group_id`: a group of the tenant |
@@ -1339,6 +1592,147 @@ Four of the tenant's settings that apply to its people are documents of their ow
 | `/second-factor-policy` | `{ "second_factor": "required" }` or `"not_required"`: whether every sign-in must prove a second factor | `not_required` | Every sign-in, those in progress included |
 | `/registration-policy` | `{ "registration": "open" }` or `"closed"`: whether anyone may register | `closed` | Requests that arrive after it |
 
+### Administrators' sessions
+
+The tenant's [administrator session policy](../architecture/contexts/tenant.md#administrator-session-policy): how long an [administrator session](../architecture/admin-console.md#administrator-sessions) of the console lasts without activity, and whether administrators must sign in with a security key or a passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)).
+
+```json
+{ "idle_minutes": 15, "phishing_resistant_required": false }
+```
+
+| Member | Meaning | Default |
+|---|---|---|
+| `idle_minutes` | Minutes without a request of the console after which an administrator session ends, from 5 to 15. Its 12 hours are fixed | 15 |
+| `phishing_resistant_required` | Whether an administrator session starts only on a session whose assurance is phishing-resistant: an administrator signs in with a security key or a passkey, or adds one before using the console | `false` |
+
+`GET /administrator-sessions` answers the policy in force, with its tag. `PUT /administrator-sessions` takes the same document, both members required, and answers it as it is now; it applies from the next request of the console, to administrator sessions already in force too, and is recorded as `tenant.settings_changed`. An `idle_minutes` outside 5 to 15 is `422` with `tenant.settings_invalid`; another body is `422` with `request.body_invalid`. Through the console, changing it needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+### Break-glass accounts
+
+A tenant marks the persons it keeps for the day every other way in has failed, its [break-glass accounts](../architecture/admin-console.md#break-glass-accounts), and every use of one is then recorded and reported ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)). `PUT /users/{user_id}/break-glass` marks a person, with the reason the tenant keeps the account:
+
+```json
+{ "reason": "Sealed in the safe of the security office; for when the identity provider is down" }
+```
+
+It answers the mark, `200`:
+
+```json
+{
+  "user_id": "0193f1c2-…",
+  "name": "emergency-1@example.com",
+  "reason": "Sealed in the safe of the security office; for when the identity provider is down",
+  "marked_at": "2026-12-04T10:00:00Z",
+  "marked_by": { "kind": "user", "id": "0193f0aa-…" },
+  "uses": 0,
+  "first_used_at": null,
+  "last_used_at": null
+}
+```
+
+`name` is the person's primary address, or their username, or `null`. `uses` counts the sign-ins, step-ups and access tokens of `hodor-cli admin bootstrap` of the account since it was marked, and `first_used_at` and `last_used_at` say when; each use is recorded as `identity.break_glass_account_used`, and while `uses` is above zero [the posture](#the-security-posture) reports the account with the check `break_glass_account_used`. Marking an account that is already marked marks it again, with the reason given: its count goes back to zero and the finding ends. That is what a tenant does after a use, once it has changed the account's credentials and sealed them again.
+
+`GET /users/{user_id}/break-glass` reads the mark, with its tag; `DELETE /users/{user_id}/break-glass` takes it away and answers `204`. `GET /break-glass-accounts` answers `{ "items": [ … ] }`, every mark of the tenant, oldest first, with no pages. Marking is recorded as `identity.break_glass_account_marked`, with the reason, and taking it away as `identity.break_glass_account_unmarked`. Through the console, the three changes need [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| No person of the tenant has the identifier | `404` | `identity.user_not_found` |
+| The person is not marked, on a read or a removal | `404` | `identity.break_glass_account_not_found` |
+| The user is a service account or an agent | `422` | `identity.break_glass_account_not_a_person` |
+| The reason is empty or longer than 500 characters | `422` | `identity.break_glass_reason_invalid` |
+| The tenant already marks ten persons | `409` | `identity.break_glass_accounts_too_many` |
+
+### Support grants
+
+A platform administrator reads a tenant's data only through a [support grant](../architecture/admin-console.md#support-grants) the tenant approved: for a reason, a time and permissions that only read ([Decision 0117](../decisions/0117-break-glass-accounts-and-support-grants.md)). The grant is a resource of the tenant it reaches, which sees every one asked of it, answers it and ends it.
+
+```json
+{
+  "id": "0193f3a0-…",
+  "state": "active",
+  "requested_by": { "id": "0193a0f1-…", "name": "support@hodor.example" },
+  "reason": "Ticket 4512: ana@example.com cannot sign in since Tuesday",
+  "scope": ["audit:read", "users:read"],
+  "minutes": 60,
+  "requested_at": "2026-12-04T10:00:00Z",
+  "answered_by": { "kind": "user", "id": "0193f0aa-…" },
+  "answered_at": "2026-12-04T10:05:00Z",
+  "expires_at": "2026-12-04T11:05:00Z",
+  "ended_by": null,
+  "ended_at": null
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `state` | `requested`, waiting for an answer; `active`, approved and in force; `denied`; `ended`, by the tenant or the platform; or `expired`, its time passed |
+| `requested_by` | The platform administrator who asked, by their identifier in the system tenant and their primary address there when they asked. Only they may read through it |
+| `reason`, `scope`, `minutes` | What was asked: why, which permissions, and for how long once approved |
+| `answered_by`, `answered_at` | Who approved or denied it, and when; `null` until then |
+| `expires_at` | When a request expires unanswered, 24 hours after it was asked, or when an approved grant ends, `minutes` after its approval; `null` once denied or ended |
+| `ended_by`, `ended_at` | Who ended it, written as the actor of an audit record, and when; `null` unless it was ended |
+
+`GET /support-grants` answers `{ "items": [ … ] }`, the 100 grants asked most recently, newest first; older ones are in the audit log. `GET /support-grants/{grant_id}` reads one, with its tag. `POST /support-grants/{grant_id}:approve` approves a grant whose state is `requested`, as it was asked: it is in force from now for its minutes. `:deny` refuses it, and `:end` ends a grant that is `requested` or `active` at once; the next read through it is refused. Each answers the grant as it is now, and is recorded in the tenant's audit log as `tenant.support_grant_approved`, `tenant.support_grant_denied` and `tenant.support_grant_ended`. Through the console, approving needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has no grant with the identifier | `404` | `tenant.support_grant_not_found` |
+| Approving or denying a grant that is not `requested`, or ending one that is neither `requested` nor `active` | `409` | `tenant.support_grant_invalid_transition` |
+
+#### Asking for a support grant
+
+From the system tenant, a platform administrator who holds `support-grants:write` asks another tenant for a grant, `POST /tenants/{slug}/support-grants`:
+
+```json
+{
+  "reason": "Ticket 4512: ana@example.com cannot sign in since Tuesday",
+  "scope": ["users:read", "audit:read"],
+  "minutes": 60
+}
+```
+
+| Member | Rule |
+|---|---|
+| `reason` | 1 to 1000 characters, what the tenant reads before answering |
+| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read` and `domains:read`. Answered sorted, each once |
+| `minutes` | 15 to 480: how long the grant lasts once approved |
+
+The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
+
+| Situation | Status | Code |
+|---|---|---|
+| No tenant has the slug | `404` | `tenant.not_found` |
+| The slug is `system` | `409` | `tenant.system_tenant_protected` |
+| The tenant is not active | `409` | `tenant.not_active` |
+| A reason, a scope or a number of minutes that breaks its rule | `422` | `tenant.support_grant_reason_invalid`, `tenant.support_grant_scope_invalid`, `tenant.support_grant_minutes_invalid` |
+| The tenant has no grant with the identifier | `404` | `tenant.support_grant_not_found` |
+| Withdrawing a grant that is neither `requested` nor `active` | `409` | `tenant.support_grant_invalid_transition` |
+
+#### Reading through a support grant
+
+The platform administrator reads at the tenant's own address and paths, with their access token of the system tenant and the grant's identifier:
+
+```
+GET /t/acme/api/v1/admin/users/0193f1c2-…
+Authorization: Bearer hodor_at_9e41…
+Hodor-Support-Grant: 0193f3a0-…
+```
+
+With `Hodor-Support-Grant`, a request is answered only if all of these hold, checked in this order:
+
+1. **The token is good in the system tenant**, which the server finds in its directory and never takes from the request: well formed, known there, not expired, not revoked, and its person may sign in. An API key is never good here.
+2. **Its person may use grants**: they hold `support-grants:write` in the system tenant.
+3. **The grant is in force here**: the tenant of the path has a grant with that identifier, asked by this same person, whose state is `active`.
+4. **The operation is one the grant allows**: a `GET`, whose permission is in the grant's scope, and which is not one of [the operations that need a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in), such as exporting the audit log.
+
+| Failing | Status | Code |
+|---|---|---|
+| 1 | `401`, with `WWW-Authenticate: Bearer` | `admin.not_authenticated` |
+| 2 or 4 | `403` | `admin.forbidden` |
+| 3 | `403` | `admin.support_grant_not_in_force`, the same whether the grant does not exist in this tenant, is another person's, waits for an answer, or was denied, ended or expired |
+
+A request that passes is recorded in the tenant's audit log as `tenant.support_grant_used`, with the grant, the operation and the path, before it is answered; if the record cannot be written, the request is answered `500` with `admin.support_read_not_recorded` and nothing is read. The answer is the one the tenant's own administrator would get.
+
 ### Breached passwords
 
 The tenant's [password policy](../architecture/contexts/tenant.md#password-policy) on [passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists): whether a new password found in the list is refused, and, when the list cannot be read, whether a new password is refused or allowed.
@@ -1425,14 +1819,14 @@ The tenant's [request limit policy](../architecture/contexts/tenant.md#request-l
 The tenant's [retention policy](../architecture/contexts/tenant.md#retention-policy): how long it keeps its audit records and its ended sessions.
 
 ```json
-{ "audit_records_days": 365, "sessions_days": null }
+{ "audit_records_days": 365, "sessions_days": null, "account_deletion_grace_days": 14 }
 ```
 
-`GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; and `sessions_days`, `null` when the installation's retention of `sessions` applies, the default. `PUT /retention` takes the same document, both fields required, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
+`GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; `sessions_days`, `null` when the installation's retention of `sessions` applies, the default; and `account_deletion_grace_days`, how many days an account is kept after its person [asked for its deletion](../architecture/contexts/identity.md#deletion-asked-by-the-person), 14 by default. `PUT /retention` takes the same document, the first two fields required and `account_deletion_grace_days` optional, kept as it is when left out, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
 
 | Situation | Status | Code |
 |---|---|---|
-| `audit_records_days` outside 30 to 3650, or `sessions_days` outside 0 to 3650 | `422` | `tenant.settings_invalid` |
+| `audit_records_days` outside 30 to 3650, `sessions_days` outside 0 to 3650, or `account_deletion_grace_days` outside 0 to 30 | `422` | `tenant.settings_invalid` |
 | Another body | `422` | `request.body_invalid` |
 
 The record of decisions keeps its own retention, 1 to 400 days, in [the settings of the record of decisions](#the-record-of-decisions).
@@ -1621,7 +2015,7 @@ Specified in [the policy lifecycle](../architecture/contexts/authorization.md#th
 
 `:validate` and `:test` answer at once with the version waiting; the worker checks it, and the version's `state` and `report` say how it went. `POST /policy-versions/{number}/simulations` takes `{ "resource_server_id": "…", "inputs": [ … ] }`, at most 100 inputs, and answers the simulation waiting; `GET /policy-simulations/{simulation_id}` answers its results once the worker has run it.
 
-**Publishing and rolling back are not routes.** A published bundle is signed with the installation's bundle signing key, which only `hodor-cli policy publish` and `hodor-cli policy rollback` hold: the server never holds it ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). `GET /policy-status` shows what was published and, per instance that should run it, whether it does.
+**Publishing and rolling back are not routes.** A published bundle is signed with the installation's bundle signing key, which only `hodor-cli policy publish` and `hodor-cli policy rollback` hold: the server never holds it ([the bundles](../architecture/contexts/authorization.md#bundles), [Decision 0118](../decisions/0118-the-console-catalog-of-operations.md)). `GET /policy-status` shows what was published and, per instance that should run it, whether it does.
 
 Registering and disabling Open Policy Agent instances is likewise the operator's, with `hodor-cli policy-agent instance`: an instance may serve every tenant.
 
@@ -1784,6 +2178,121 @@ Specified in [API keys](../architecture/contexts/credential.md#api-keys). A key,
 | A name, a lifetime or an overlap that breaks its rule | `422` | `credential.api_key_name_invalid`, `credential.api_key_lifetime_invalid`, `credential.api_key_overlap_invalid` |
 | The workload already holds 10 keys that work | `409` | `credential.too_many_api_keys` |
 | Rotating a key that was replaced, revoked or expired | `409` | `credential.api_key_not_rotatable` |
+
+### Alerts
+
+Specified in [alerts](../architecture/contexts/webhooks.md#alerts) ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)). Five kinds of administrative activity raise an alert, which is recorded as `webhooks.alert_raised`, delivered to the endpoints subscribed to that type, and sent by email to the tenant's security contacts. `GET /alerts` answers the tenant's choices and the list of alerts, with its `ETag`:
+
+```json
+{
+  "security_contacts": ["security@acme.example"],
+  "alerts": [
+    { "alert": "administrator_role_given", "severity": "high", "event_type": "authorization.role_assigned", "on": true },
+    { "alert": "key_revoked", "severity": "high", "event_type": "keys.version_revoked", "on": true },
+    { "alert": "policy_published", "severity": "medium", "event_type": "authorization.policy_bundle_published", "on": false },
+    { "alert": "break_glass_account_used", "severity": "high", "event_type": "identity.break_glass_account_used", "on": true },
+    { "alert": "posture_worsened", "severity": "medium", "event_type": "tenant.posture_worsened", "on": true }
+  ],
+  "updated_at": "2026-12-04T10:00:00Z"
+}
+```
+
+`updated_at` is `null` until the tenant first changes them. `PUT /alerts` takes `{ "security_contacts": ["…"], "turned_off": ["policy_published"] }`, replaces both, and answers as `GET /alerts`; an `If-Match` with the tag of `GET /alerts` is checked when given. Through the console it needs a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| More than 10 contacts, an address that breaks its rule or comes twice | `422` | `webhooks.security_contacts_invalid` |
+| An alert that is not one of the five, or named twice | `422` | `webhooks.alert_unknown` |
+| They changed since the tag given | `412` | `request.precondition_failed` |
+
+### Audit streams
+
+Specified in [audit streams](../architecture/contexts/webhooks.md#audit-streams) ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)). A stream sends the tenant's audit log, in order, to a security event management system. It is answered as:
+
+```json
+{
+  "id": "0193f4a0-…",
+  "format": "syslog",
+  "address": "siem.acme.example:6514",
+  "description": "Our security event management system",
+  "certificate_authority": "-----BEGIN CERTIFICATE-----\n…",
+  "status": "failing",
+  "place": 4210,
+  "attempts": 9,
+  "next_attempt_at": "2026-12-04T11:00:00Z",
+  "last_error": "http.unreachable: the address did not answer",
+  "failing_since": "2026-12-04T09:47:12Z",
+  "last_delivered_at": "2026-12-04T09:30:02Z",
+  "secrets": [],
+  "created_at": "…",
+  "updated_at": "…"
+}
+```
+
+`place` is the sequence of the last record delivered. Delivery is at least once: a receiver drops a record it already has by the `tenant_id` and `sequence` every record carries, not by the `webhook-id` of a batch, which changes when a batch sent again carries more records ([the formats](../architecture/contexts/webhooks.md#audit-streams)). `secrets` says, for a `json_lines` stream, which secrets sign now, newest first, and until when, as for an endpoint; never the secrets themselves. `certificate_authority` is `null` unless a `syslog` stream was given one.
+
+| Route | Does |
+|---|---|
+| `GET /audit-streams` | Every stream of the tenant, oldest first, `{ "items": [ … ] }`, with no pages |
+| `POST /audit-streams` | Makes a stream from `{ "format": "syslog", "address": "…", "description": "…", "certificate_authority": "…" }`, placed at the chain head, and answers `201` with `{ "audit_stream": { … }, "secret": "whsec_…" }`; `secret` is `null` for `syslog` |
+| `GET /audit-streams/{audit_stream_id}` | One stream |
+| `DELETE /audit-streams/{audit_stream_id}` | Removes it with its secrets, `204` |
+| `POST /audit-streams/{audit_stream_id}:retry` | Makes it due at once, whatever its status, and answers it |
+| `POST /audit-streams/{audit_stream_id}:rotate-secret` | Takes `{ "overlap_hours": 24 }`, or no body, and answers `{ "audit_stream": { … }, "secret": "whsec_…" }`; `json_lines` only |
+
+The two answers with a secret are the only places it is ever shown, and they carry `Cache-Control: no-store`. Through the console, making, removing and rotating need a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| No stream of that identifier | `404` | `webhooks.audit_stream_not_found` |
+| A sixth stream | `409` | `webhooks.too_many_audit_streams` |
+| Rotating the secret of a `syslog` stream | `409` | `webhooks.audit_stream_without_secret` |
+| A format that is not one of the two, an address that breaks its format's rule, or a description or an overlap that breaks its rule | `422` | `webhooks.audit_stream_format_unknown`, `webhooks.audit_stream_address_invalid`, `webhooks.description_invalid`, `webhooks.overlap_invalid` |
+| An address that leads somewhere that may not be called, or resolves to nothing | `422` | `webhooks.audit_stream_address_forbidden`, `webhooks.audit_stream_address_unresolvable` |
+| A certificate authority that is not 1 to 4 certificates in PEM, or one given to a `json_lines` stream | `422` | `webhooks.audit_stream_certificate_authority_invalid` |
+| The installation has no keys to seal secrets with, for a `json_lines` stream | `503` | `webhooks.not_configured` |
+
+### Domains
+
+The domains a tenant claims and proves with a DNS `TXT` record, specified in [the tenant context](../architecture/contexts/tenant.md#verified-domains) ([Decision 0123](../decisions/0123-verified-domains.md)). Reading them needs `domains:read`, which the tenant auditor holds; claiming, verifying and releasing need `domains:write`. A domain is answered as:
+
+```json
+{
+  "id": "0193f4b0-…",
+  "name": "example.com",
+  "status": "verified",
+  "record": {
+    "type": "TXT",
+    "name": "_hodor-challenge.example.com",
+    "value": "hodor-domain-verification=Xq3v…"
+  },
+  "claimed_by": { "kind": "user", "id": "0193f0aa-…" },
+  "claimed_at": "2026-12-04T10:00:00Z",
+  "verified_at": "2026-12-04T10:20:00Z",
+  "last_check": { "at": "2026-12-04T10:20:00Z", "outcome": "found" },
+  "failing_since": null,
+  "lookup_failing_since": null,
+  "lost_at": null,
+  "next_check_at": "2026-12-05T10:20:00Z"
+}
+```
+
+- `status` is `unverified`, `verified` or `failing` ([the states of a domain](../architecture/contexts/tenant.md#the-states-of-a-domain)). A `failing` domain is still verified for routing and a host; the first check that finds the record missing or not matching 72 hours or more after `failing_since` makes it `unverified`, with `lost_at` set. A lookup that failed never unverifies a domain.
+- `record` is what to publish at the domain's DNS provider. Its value is the same for as long as the domain is claimed.
+- `last_check` is `null` before the first check, then when it was made and its `outcome`: `found`, `record_missing` (the name has no `TXT` record), `record_mismatch` (it has some, none of which holds the value) or `lookup_failed` (the resolver did not answer within 10 seconds, or answered with an error, such as a server failure or a refusal).
+- `lookup_failing_since` is when the lookups of a `verified` or `failing` domain started failing, or `null`: the domain keeps its state, and is checked every hour, until DNS answers again.
+- `next_check_at` is when the worker checks it next, or `null` while it is `unverified`.
+
+`POST /domains` takes `{ "name": "example.com" }` and answers `201` with the domain, `unverified`, recorded as `tenant.domain_claimed`. `GET /domains` answers `{ "items": [ … ] }`, every domain of the tenant, at most 50, ordered by name. `POST /domains/{domain_id}:verify` takes no body, looks the record up now through the installation's resolver, and answers `200` with the domain as the check left it: `verified` when the record was found, and otherwise as it was, with `last_check` saying what was found. A domain that is `verified` or `failing` is checked the same way, as the worker checks it. `DELETE /domains/{domain_id}` releases the domain in any state, answers `204`, and is recorded as `tenant.domain_released`: routing and a host on it stop at once, and another tenant can hold its name. Through the console, releasing needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| No domain of that identifier in the tenant | `404` | `tenant.domain_not_found` |
+| A name the tenant has claimed already | `409` | `tenant.domain_already_claimed` |
+| A name another tenant holds, when claiming or verifying | `409` | `tenant.domain_taken` |
+| A fifty-first domain | `409` | `tenant.too_many_domains` |
+| The domain changed while it was being checked or released | `409` | `tenant.domain_changed` |
+| A name that is not a domain name Hodor takes ([names of domains](../architecture/contexts/tenant.md#names-of-domains)) | `422` | `tenant.domain_name_invalid` |
 
 ### Tenants
 

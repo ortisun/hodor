@@ -350,11 +350,12 @@ impl WorkloadService {
         Ok(workload)
     }
 
-    /// Deletes a workload: it is deactivated if it is not already, then
-    /// marked Deleted, which erases its name and takes it out of every
-    /// group and organization; its owners are forgotten, every token
-    /// issued for it is revoked and so are its API keys, all in one unit of
-    /// work.
+    /// Deletes a workload: it is deactivated if it is not already; every
+    /// token issued for it is revoked and so are its API keys; then it is
+    /// marked Deleted, which erases its name, takes it out of every group
+    /// and organization and erases it from the other contexts; and its
+    /// owners are forgotten, all in one unit of work. Its access ends
+    /// before it is erased, as a person's does.
     ///
     /// # Errors
     ///
@@ -373,16 +374,18 @@ impl WorkloadService {
             self.deactivate(uow.as_mut(), workload.user(), caller)
                 .await?;
         }
-        self.identity
-            .mark_deleted_in(uow.as_mut(), id, caller)
-            .await?;
-        self.workloads.forget_owners(uow.as_mut(), id).await?;
+        // Its access ends first, while it still exists, as a person's does
+        // when removed; then it is marked Deleted and erased.
         self.access
             .revoke_access(uow.as_mut(), id, WORKLOAD_DELETED, caller)
             .await?;
         self.access
             .revoke_credentials(uow.as_mut(), id, caller)
             .await?;
+        self.identity
+            .mark_deleted_in(uow.as_mut(), id, caller)
+            .await?;
+        self.workloads.forget_owners(uow.as_mut(), id).await?;
         uow.commit().await
     }
 

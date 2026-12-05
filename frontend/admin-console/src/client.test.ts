@@ -32,8 +32,22 @@ import {
   problem,
   providerBody,
   scripted,
+  tagged,
   unitBody,
   userBody,
+  attributeBody,
+  authorityBody,
+  CLIENT_AUTHORITY,
+  clientAuthorityBody,
+  EMERGENCY,
+  GRANT,
+  grantBody,
+  INTERMEDIATE,
+  intermediateBody,
+  KEY_VERSION,
+  keyVersionBody,
+  markBody,
+  OLD_KEY_VERSION,
 } from "./testing";
 
 describe("the client of the console interface", () => {
@@ -48,7 +62,207 @@ describe("the client of the console interface", () => {
     expect(me?.user.identifiers[0]?.value).toBe("ana@example.com");
     expect(me?.roles).toEqual(["tenant_auditor"]);
     expect(me?.permissions).toEqual(["audit:read"]);
-    expect(me?.consoleUntil).toBe("2026-11-22T02:03:11Z");
+    expect(me?.consoleSession).toEqual({
+      state: "active",
+      startedAt: "2026-11-21T14:03:11Z",
+      until: "2026-11-22T02:03:11Z",
+      idleSeconds: 900,
+    });
+  });
+
+  it("reads a console session that ended, or that waits for a security key", async () => {
+    const ended = { ...meBody(), console_session: { state: "reauthentication_required" } };
+    const keyed = { ...meBody(), console_session: { state: "reauthentication_required", assurance: "phishing_resistant" } };
+    const enrolling = { ...meBody(), console_session: { state: "enrollment_required" } };
+    const { client } = scripted({ "GET /console/api/me": [json(200, ended), json(200, keyed), json(200, enrolling)] });
+    expect((await client.me())?.consoleSession).toEqual({ state: "reauthenticationRequired", phishingResistant: false });
+    expect((await client.me())?.consoleSession).toEqual({ state: "reauthenticationRequired", phishingResistant: true });
+    expect((await client.me())?.consoleSession).toEqual({ state: "enrollmentRequired" });
+  });
+
+  it("tells a refusal that asks the person to prove who they are from one that signs them out", () => {
+    expect(new Failure("console.step_up_required", 401).needsStepUp).toBe(true);
+    expect(new Failure("console.step_up_required", 401).signedOut).toBe(false);
+    expect(new Failure("console.reauthentication_required", 401).needsStepUp).toBe(true);
+    expect(new Failure("console.not_authenticated", 401).signedOut).toBe(true);
+    expect(new Failure("console.not_authenticated", 401).needsStepUp).toBe(false);
+  });
+
+  it("sends a refused request again after the person proves who they are, with the raised session's token", async () => {
+    const raised = { ...meBody(), csrf_token: "token-after-the-step-up" };
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody()), json(200, raised)],
+      [`DELETE /console/api/users/${ANA}/factors/recovery-codes`]: [problem(401, "console.step_up_required"), empty(204)],
+    });
+    const reasons: (string | null)[] = [];
+    client.handleStepUps(async (failure) => {
+      reasons.push(failure.code);
+      return true;
+    });
+    await client.me();
+    await client.removeRecoveryCodes(ANA);
+    expect(reasons).toEqual(["console.step_up_required"]);
+    expect(sent.map((request) => `${request.method} ${request.path} ${request.csrfToken}`)).toEqual([
+      "GET /console/api/me null",
+      `DELETE /console/api/users/${ANA}/factors/recovery-codes token-of-the-session`,
+      "GET /console/api/me null",
+      `DELETE /console/api/users/${ANA}/factors/recovery-codes token-after-the-step-up`,
+    ]);
+  });
+
+  it("sends a change with the tag of the read the screen showed, and keeps the tag the change answers", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
+      [`PATCH /console/api/clients/${WEB}`]: [tagged(200, clientBody({ name: "Renamed" }), "after-1")],
+      [`POST /console/api/clients/${WEB}/secrets`]: [
+        tagged(201, { id: "s2", client_secret: "hodor_cs_new", expires_at: "2027-11-22T14:03:11Z" }, "after-2"),
+      ],
+    });
+    await client.getClient(WEB);
+    await client.changeClientSection(WEB, { requirePkce: true });
+    await client.rotateSecret(WEB);
+    expect(sent.map((request) => request.ifMatch)).toEqual([null, '"read-1"', '"after-1"']);
+  });
+
+  it("sends no tag for a resource it never read, nor with a creation", async () => {
+    const { client, sent } = scripted({
+      [`PATCH /console/api/clients/${WEB}`]: [json(200, clientBody())],
+      "POST /console/api/applications": [json(201, { id: BILLING, name: "Billing", first_party: true, status: "enabled", created_at: "2026-11-22T14:03:11Z", updated_at: "2026-11-22T14:03:11Z" })],
+    });
+    await client.changeClientSection(WEB, { requirePkce: true });
+    await client.addApplication({ name: "Billing", firstParty: true });
+    expect(sent.map((request) => request.ifMatch)).toEqual([null, null]);
+  });
+
+  it("sends every POST with a key of its own, and the same key and tag again after a step-up", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody()), json(200, meBody())],
+      [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
+      [`POST /console/api/clients/${WEB}:disable`]: [
+        problem(401, "console.step_up_required"),
+        tagged(200, clientBody({ status: "disabled" }), "after-1"),
+      ],
+      [`POST /console/api/clients/${WEB}:enable`]: [tagged(200, clientBody(), "after-2")],
+    });
+    client.handleStepUps(async () => true);
+    await client.me();
+    await client.getClient(WEB);
+    await client.disableClient(WEB);
+    await client.enableClient(WEB);
+    const posts = sent.filter((request) => request.method === "POST");
+    expect(posts.map((request) => request.ifMatch)).toEqual(['"read-1"', '"read-1"', '"after-1"']);
+    const [first, again, other] = posts.map((request) => request.idempotencyKey);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(again).toBe(first);
+    expect(other).not.toBe(first);
+    expect(sent.filter((request) => request.method !== "POST").every((request) => request.idempotencyKey === null)).toBe(true);
+  });
+
+  it("removes the principal a client acts as when it is given empty, and leaves it when not given", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ principal: EXPORT }))],
+      [`PATCH /console/api/clients/${WEB}`]: [json(200, clientBody()), json(200, clientBody())],
+    });
+    const settings = await client.getClient(WEB);
+    const base = {
+      ...settings,
+      introspectionAlgorithm: null,
+      encryption: null,
+      tlsSubject: null,
+      secretLifetimeDays: null,
+    };
+    await client.changeClient(WEB, { ...base, principal: " " });
+    expect((sent.at(-1)?.body as Record<string, unknown>)["principal"]).toBeNull();
+    await client.changeClient(WEB, { ...base, principal: null });
+    expect(sent.at(-1)?.body).not.toHaveProperty("principal");
+  });
+
+  it("says a change refused as stale, and does not send it again", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/clients/${WEB}`]: [tagged(200, clientBody(), "read-1")],
+      [`PATCH /console/api/clients/${WEB}`]: [problem(412, "request.precondition_failed")],
+    });
+    await client.getClient(WEB);
+    const refused = await client.changeClientSection(WEB, { requirePkce: true }).catch((thrown: unknown) => thrown);
+    expect(refused).toBeInstanceOf(Failure);
+    expect((refused as Failure).stale).toBe(true);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("refuses to send a request the catalog does not name", async () => {
+    const { client, sent } = scripted({});
+    // Publishing is not an operation of the interface, so not of the catalog (Decision 0118).
+    await expect(client.checkPolicyVersion(3, "publish" as "test")).rejects.toThrow(
+      "not an operation of the console's catalog",
+    );
+    expect(sent).toHaveLength(0);
+  });
+
+  it("asks once for requests refused together, and lets the refusal through when the person gives up", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody())],
+      "GET /console/api/users?limit=50": [
+        problem(401, "console.reauthentication_required"),
+        problem(401, "console.reauthentication_required"),
+      ],
+    });
+    let asked = 0;
+    client.handleStepUps(async () => {
+      asked += 1;
+      return false;
+    });
+    await client.me();
+    const both = await Promise.allSettled([client.listUsers(), client.listUsers()]);
+    expect(asked).toBe(1);
+    expect(both.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("lets a refusal through when nobody handles step-ups", async () => {
+    const { client } = scripted({
+      "GET /console/api/users?limit=50": [problem(401, "console.step_up_required")],
+    });
+    await expect(client.listUsers()).rejects.toMatchObject({ code: "console.step_up_required" });
+  });
+
+  it("runs a step-up with its own token, against the interaction interface", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/me": [json(200, meBody())],
+      "POST /console/api/step-up": [
+        json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" }),
+        json(200, { status: "pending", step: "password", csrf_token: "token-of-the-second" }),
+      ],
+      "POST /interaction/sign-in/steps/password": [
+        json(200, { status: "rejected", step: "password", attempts_left: 2, csrf_token: "token-of-the-step-up" }),
+      ],
+      "POST /interaction/sign-in/steps/totp": [json(200, { status: "completed" })],
+      "DELETE /interaction/sign-in": [empty(204)],
+    });
+    await client.me();
+    expect(await client.startStepUp()).toEqual({ status: "pending", step: "password", attemptsLeft: null });
+    expect(await client.submitStepUp("password", { password: "wrong" })).toEqual({
+      status: "rejected",
+      step: "password",
+      attemptsLeft: 2,
+    });
+    expect(await client.submitStepUp("totp", { code: "123456" })).toEqual({
+      status: "completed",
+      step: null,
+      attemptsLeft: null,
+    });
+    // A completed step-up leaves nothing to cancel.
+    await client.cancelStepUp();
+    await client.startStepUp();
+    await client.cancelStepUp();
+
+    expect(sent.map((request) => `${request.method} ${request.path} ${request.csrfToken}`)).toEqual([
+      "GET /console/api/me null",
+      "POST /console/api/step-up token-of-the-session",
+      "POST /interaction/sign-in/steps/password token-of-the-step-up",
+      "POST /interaction/sign-in/steps/totp token-of-the-step-up",
+      "POST /console/api/step-up token-of-the-session",
+      "DELETE /interaction/sign-in token-of-the-second",
+    ]);
   });
 
   it("sends the token of the session with what changes something, and only with that", async () => {
@@ -87,7 +301,7 @@ describe("the client of the console interface", () => {
     });
     const first = await client.listAuditRecords();
     expect(first.nextCursor).toBe("42");
-    expect((await client.listAuditRecords(first.nextCursor)).nextCursor).toBeNull();
+    expect((await client.listAuditRecords(undefined, first.nextCursor)).nextCursor).toBeNull();
   });
 
   it("turns a refusal into a failure with its code and request", async () => {
@@ -111,6 +325,23 @@ describe("the client of the console interface", () => {
   it("does not make up what an answer lacks", async () => {
     const { client } = scripted({ [`GET /console/api/users/${ANA}`]: [json(200, { id: ANA })] });
     expect(await client.getUser(ANA).catch((thrown: unknown) => thrown)).toBeInstanceOf(Failure);
+  });
+
+  it("reads a deletion the person asked for, and exports only a document of the export's format", async () => {
+    const exported = { export: "hodor.personal_data.v1", user: { id: ANA } };
+    const { client, sent } = scripted({
+      [`GET /console/api/users/${ANA}`]: [
+        json(200, userBody(ANA, "ana@example.com", { deletion_due_at: "2026-12-18T12:00:00Z" })),
+        json(200, userBody(ANA, "ana@example.com")),
+      ],
+      [`GET /console/api/users/${ANA}/export`]: [json(200, exported), json(200, [1, 2]), json(200, { export: "other" })],
+    });
+    expect((await client.getUser(ANA)).deletionDueAt).toBe("2026-12-18T12:00:00Z");
+    expect((await client.getUser(ANA)).deletionDueAt).toBeNull();
+    expect(JSON.parse(await client.exportUser(ANA))).toEqual(exported);
+    expect(sent.at(-1)).toMatchObject({ method: "GET", path: `/console/api/users/${ANA}/export` });
+    expect(await client.exportUser(ANA).catch((thrown: unknown) => thrown)).toBeInstanceOf(Failure);
+    expect(await client.exportUser(ANA).catch((thrown: unknown) => thrown)).toBeInstanceOf(Failure);
   });
 
   it("adds a provider with its secret, and changes only what was changed", async () => {
@@ -381,6 +612,8 @@ describe("the client of the console interface", () => {
       requirePushedRequests: false,
       securityProfile: null,
       encryption: null,
+      tlsSubject: null,
+      secretLifetimeDays: null,
     };
     await client.changeClient(WEB, settings);
     // A client of a secret sends no principal nor identity, which leaves its principal as it is.
@@ -481,6 +714,8 @@ describe("the client of the console interface", () => {
       requirePushedRequests: true,
       securityProfile: "fapi2_security",
       encryption: { ...found.encryption, userinfo: null },
+      tlsSubject: null,
+      secretLifetimeDays: null,
     });
     expect(sent.at(-1)?.body).toMatchObject({
       dpop_bound_access_tokens: true,
@@ -564,5 +799,386 @@ describe("the client of the console interface", () => {
     expect(sent[2]?.body).toEqual({ parent_id: null, name: "Platform", kind: "unit" });
     expect(sent[3]?.body).toEqual({ unit_ids: [PLATFORM] });
     expect(sent[5]?.body).toEqual({ email: "caio@example.com", unit_ids: [PLATFORM], locale: "pt-BR" });
+  });
+});
+
+describe("an audit record's sequence", () => {
+  /** A record as the server writes it, its sequence written as is: past 2^53, `JSON.stringify` would round it. */
+  const written = (sequence: string) =>
+    new Response(
+      `{"items":[{"sequence":${sequence},"action":"identity.user_suspended","occurred_at":"2026-11-20T14:03:11Z",` +
+        `"recorded_at":"2026-11-20T14:03:11Z","actor":{"kind":"system","id":null},"correlation_id":"c1",` +
+        `"client":null,"address":null,"details":{},"previous_hash":"9a41","hash":"c07e"}]}`,
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+
+  it("asks for the largest signed 64-bit sequence by every digit, and keeps it as text", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/audit-records?limit=1&cursor=9223372036854775806": [written("9223372036854775807")],
+    });
+    const record = await client.getAuditRecord("9223372036854775807");
+    expect(sent[0]?.path).toBe("/console/api/audit-records?limit=1&cursor=9223372036854775806");
+    expect(record?.sequence).toBe("9223372036854775807");
+  });
+
+  it("asks for a small sequence as it is", async () => {
+    const { client } = scripted({
+      "GET /console/api/audit-records?limit=1&cursor=0": [written("1")],
+      "GET /console/api/audit-records?limit=1&cursor=41": [written("43")],
+    });
+    expect((await client.getAuditRecord("1"))?.sequence).toBe("1");
+    // The log no longer has 42: the next record is another.
+    expect(await client.getAuditRecord("42")).toBeNull();
+  });
+});
+
+describe("security, directory and the tenant (Issue-175)", () => {
+  it("changes a person with the tag of their read, sending only what was given and null for what is removed", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/users/${ANA}`]: [tagged(200, userBody(ANA, "ana@example.com"), "v1")],
+      [`PATCH /console/api/users/${ANA}`]: [tagged(200, userBody(ANA, "ana@example.com", { display_name: "Ana Souza" }), "v2")],
+      [`PUT /console/api/users/${ANA}/claims`]: [tagged(200, userBody(ANA, "ana@example.com"), "v3")],
+      [`PUT /console/api/users/${ANA}/attributes`]: [
+        tagged(200, userBody(ANA, "ana@example.com", { attributes: { department: "Sales", badge_number: 4512 } }), "v4"),
+      ],
+    });
+    await client.getUser(ANA);
+    const changed = await client.changeUser(ANA, { displayName: " Ana Souza ", username: "" });
+    expect(changed.displayName).toBe("Ana Souza");
+    expect(sent[1]?.body).toEqual({ display_name: "Ana Souza", username: null });
+    expect(sent[1]?.ifMatch).toBe('"v1"');
+
+    await client.changeClaims(ANA, {
+      claims: { given_name: "Ana", family_name: " ", "address.locality": "São Paulo", "address.country": "BR" },
+      phoneNumberVerified: false,
+    });
+    expect(sent[2]?.body).toEqual({
+      given_name: "Ana",
+      address: { locality: "São Paulo", country: "BR" },
+      phone_number_verified: false,
+    });
+    expect(sent[2]?.ifMatch).toBe('"v2"');
+
+    const attributed = await client.changeAttributes(ANA, { department: "Sales", badge_number: 4512, nickname: " " });
+    expect(sent[3]?.body).toEqual({ department: "Sales", badge_number: 4512 });
+    expect(sent[3]?.ifMatch).toBe('"v3"');
+    expect(attributed.attributes).toEqual({ department: "Sales", badge_number: 4512 });
+  });
+
+  it("sends a temporary password once, without a tag, and keeps nothing of it", async () => {
+    const { client, sent } = scripted({ [`PUT /console/api/users/${ANA}/password`]: [empty(204)] });
+    await client.givePassword(ANA, "correct horse battery staple");
+    expect(sent[0]?.body).toEqual({ password: "correct horse battery staple" });
+    expect(sent[0]?.ifMatch).toBeNull();
+  });
+
+  it("asks for a new address with an idempotency key and reads when the link expires", async () => {
+    const { client, sent } = scripted({
+      [`POST /console/api/users/${ANA}:change-email`]: [
+        json(202, { email: "ana.souza@example.com", expires_at: "2026-12-05T10:00:00Z" }),
+      ],
+    });
+    expect(await client.changeEmail(ANA, " ana.souza@example.com ")).toEqual({
+      email: "ana.souza@example.com",
+      expiresAt: "2026-12-05T10:00:00Z",
+    });
+    expect(sent[0]?.idempotencyKey).not.toBeNull();
+  });
+
+  it("searches users and groups by what was typed, ten at most", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/users?search=ana&limit=10": [
+        json(200, { items: [userBody(ANA, "ana@example.com", { display_name: "Ana Silva" }), userBody(EMERGENCY, "e@example.com")] }),
+      ],
+      "GET /console/api/groups?search=fin%20ance&limit=10": [json(200, { items: [namedBody(FINANCE, "Finance")] })],
+    });
+    expect(await client.searchUsers(" ana ")).toEqual([
+      { id: ANA, name: "Ana Silva", detail: "ana@example.com" },
+      { id: EMERGENCY, name: "e@example.com", detail: null },
+    ]);
+    expect(await client.searchGroups("fin ance")).toEqual([{ id: FINANCE, name: "Finance", detail: null }]);
+    expect(sent[1]?.path).toBe("/console/api/groups?search=fin%20ance&limit=10");
+  });
+
+  it("defines an attribute with only what its type takes, and replaces it with the tag of its read", async () => {
+    const { client, sent } = scripted({
+      "PUT /console/api/custom-attributes/badge_number": [
+        json(201, attributeBody("badge_number", { type: "integer", max_length: null })),
+        tagged(200, attributeBody("badge_number", { type: "integer", max_length: null, maximum: 9999 }), "a2"),
+      ],
+      "GET /console/api/custom-attributes/badge_number": [tagged(200, attributeBody("badge_number", { type: "integer" }), "a1")],
+    });
+    const settings = {
+      displayName: "",
+      type: "integer" as const,
+      maxLength: null,
+      allowedValues: null,
+      minimum: 1,
+      maximum: 99999,
+      required: false,
+      editableBy: "person" as const,
+      scimAttribute: null,
+    };
+    await client.defineAttribute("badge_number", settings);
+    expect(sent[0]?.body).toEqual({
+      type: "integer",
+      display_name: "badge_number",
+      required: false,
+      editable_by: "person",
+      minimum: 1,
+      maximum: 99999,
+    });
+    expect(sent[0]?.ifMatch).toBeNull();
+    await client.getAttributeDefinition("badge_number");
+    const replaced = await client.defineAttribute("badge_number", { ...settings, maximum: 9999 });
+    expect(sent[2]?.ifMatch).toBe('"a1"');
+    expect(replaced.maximum).toBe(9999);
+  });
+
+  it("reads a person who is not marked as no mark, and marks them with the tag of the mark", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/users/${EMERGENCY}/break-glass`]: [
+        problem(404, "identity.break_glass_account_not_found"),
+        tagged(200, markBody({ uses: 2, last_used_at: "2026-12-04T11:00:00Z" }), "m1"),
+      ],
+      [`PUT /console/api/users/${EMERGENCY}/break-glass`]: [tagged(200, markBody(), "m2")],
+    });
+    expect(await client.getBreakGlass(EMERGENCY)).toBeNull();
+    expect((await client.getBreakGlass(EMERGENCY))?.uses).toBe(2);
+    const marked = await client.markBreakGlass(EMERGENCY, " Sealed again ");
+    expect(sent[2]?.body).toEqual({ reason: "Sealed again" });
+    expect(sent[2]?.ifMatch).toBe('"m1"');
+    expect(marked.uses).toBe(0);
+  });
+
+  it("approves a support grant with its tag and an idempotency key", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/support-grants/${GRANT}`]: [tagged(200, grantBody(), "g1")],
+      [`POST /console/api/support-grants/${GRANT}:approve`]: [
+        tagged(200, grantBody({ state: "active", answered_by: { kind: "user", id: ANA } }), "g2"),
+      ],
+    });
+    await client.getSupportGrant(GRANT);
+    const approved = await client.approveSupportGrant(GRANT);
+    expect(approved.state).toBe("active");
+    expect(approved.answeredBy).toEqual({ kind: "user", id: ANA });
+    expect(sent[1]?.ifMatch).toBe('"g1"');
+    expect(sent[1]?.idempotencyKey).not.toBeNull();
+  });
+
+  it("rotates and revokes keys with the tag of the key set", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/keys/sig": [tagged(200, { items: [keyVersionBody(KEY_VERSION)] }, "k1")],
+      "POST /console/api/keys/sig:rotate": [json(200, keyVersionBody(KEY_VERSION, { algorithm: "RS256" }))],
+      [`POST /console/api/keys/sig/versions/${OLD_KEY_VERSION}:revoke`]: [
+        json(200, keyVersionBody(OLD_KEY_VERSION, { state: "revoked", revocation_reason: "leaked" })),
+      ],
+    });
+    expect((await client.listKeyVersions("sig"))[0]?.provider).toBe("local");
+    await client.rotateKeySet("sig", "RS256");
+    expect(sent[1]?.body).toEqual({ algorithm: "RS256" });
+    expect(sent[1]?.ifMatch).toBe('"k1"');
+    const revoked = await client.revokeKeyVersion("sig", OLD_KEY_VERSION, " leaked ");
+    expect(sent[2]?.body).toEqual({ reason: "leaked" });
+    expect(revoked.revocationReason).toBe("leaked");
+  });
+
+  it("reads no authority as none, and creates one with only what was given", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/certificate-authority": [problem(404, "keys.authority_not_found")],
+      "POST /console/api/certificate-authority": [
+        json(201, authorityBody({ kind: "intermediate", state: "awaiting_certificate", certificate: null, certificate_signing_request: "CSR" })),
+      ],
+    });
+    expect(await client.getCertificateAuthority()).toBeNull();
+    const created = await client.createCertificateAuthority({
+      kind: "intermediate",
+      trustDomains: ["prod.example.com"],
+      commonName: " ",
+      lifetimeDays: 1826,
+      intermediateLifetimeDays: null,
+      uriConstraints: true,
+      additionalDnsNames: [],
+    });
+    expect(sent[1]?.body).toEqual({ kind: "intermediate", trust_domains: ["prod.example.com"], uri_constraints: true });
+    expect(created.certificateSigningRequest).toBe("CSR");
+    expect(created.certificate).toBeNull();
+  });
+
+  it("withdraws an intermediate with the tag of its read", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/certificate-authority/intermediates/${INTERMEDIATE}`]: [tagged(200, intermediateBody(), "i1")],
+      [`POST /console/api/certificate-authority/intermediates/${INTERMEDIATE}:withdraw`]: [
+        json(200, intermediateBody({ state: "withdrawn", withdrawal_reason: "rebuilt" })),
+      ],
+    });
+    await client.getIntermediate(INTERMEDIATE);
+    expect((await client.withdrawIntermediate(INTERMEDIATE, "rebuilt")).withdrawalReason).toBe("rebuilt");
+    expect(sent[1]?.ifMatch).toBe('"i1"');
+  });
+
+  it("removes an authority for client certificates with the tag of its read", async () => {
+    const { client, sent } = scripted({
+      [`GET /console/api/client-certificate-authorities/${CLIENT_AUTHORITY}`]: [tagged(200, clientAuthorityBody(), "c1")],
+      [`DELETE /console/api/client-certificate-authorities/${CLIENT_AUTHORITY}`]: [empty(204)],
+    });
+    expect((await client.getClientCertificateAuthority(CLIENT_AUTHORITY)).fingerprint).toBe("5f1c");
+    await client.removeClientCertificateAuthority(CLIENT_AUTHORITY);
+    expect(sent[1]?.ifMatch).toBe('"c1"');
+  });
+
+  it("reads and replaces the tenant's settings, each with the tag of its own read", async () => {
+    const { client, sent } = scripted({
+      "GET /console/api/session-policy": [tagged(200, { idle_timeout_seconds: 1800, absolute_timeout_seconds: 43200 }, "s1")],
+      "PUT /console/api/session-policy": [json(200, { idle_timeout_seconds: 600, absolute_timeout_seconds: 43200 })],
+      "GET /console/api/assurance-levels": [
+        tagged(200, { levels: [{ acr: "urn:hodor:acr:mfa", requirement: "multi_factor" }] }, "l1"),
+      ],
+      "PUT /console/api/assurance-levels": [json(200, { levels: [{ acr: "urn:x", requirement: "phishing_resistant" }] })],
+      "GET /console/api/request-limits": [
+        tagged(
+          200,
+          { limits: [], in_force: [{ endpoint: "token", bound: "tenant", per_minute: 30000, ceiling: 30000 }] },
+          "r1",
+        ),
+      ],
+      "PUT /console/api/request-limits": [json(200, { limits: [{ endpoint: "token", bound: "address", per_minute: 100 }], in_force: [] })],
+      "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "t1")],
+      "PUT /console/api/retention": [json(200, { audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 14 })],
+    });
+    expect(await client.getSessionPolicy()).toEqual({ idleSeconds: 1800, absoluteSeconds: 43200 });
+    await client.changeSessionPolicy({ idleSeconds: 600, absoluteSeconds: 43200 });
+    expect(sent[1]?.body).toEqual({ idle_timeout_seconds: 600, absolute_timeout_seconds: 43200 });
+    expect(sent[1]?.ifMatch).toBe('"s1"');
+
+    await client.getAssuranceLevels();
+    expect(await client.changeAssuranceLevels([{ acr: " urn:x ", requirement: "phishing_resistant" }])).toEqual([
+      { acr: "urn:x", requirement: "phishing_resistant" },
+    ]);
+    expect(sent[3]?.body).toEqual({ levels: [{ acr: "urn:x", requirement: "phishing_resistant" }] });
+    expect(sent[3]?.ifMatch).toBe('"l1"');
+
+    expect((await client.getRequestLimits()).inForce[0]).toEqual({
+      endpoint: "token",
+      bound: "tenant",
+      perMinute: 30000,
+      ceiling: 30000,
+    });
+    await client.changeRequestLimits([{ endpoint: "token", bound: "address", perMinute: 100 }]);
+    expect(sent[5]?.body).toEqual({ limits: [{ endpoint: "token", bound: "address", per_minute: 100 }] });
+    expect(sent[5]?.ifMatch).toBe('"r1"');
+
+    expect(await client.getRetention()).toEqual({ auditRecordsDays: null, sessionsDays: null, accountDeletionGraceDays: 14 });
+    await client.changeRetention({ auditRecordsDays: 365, sessionsDays: null, accountDeletionGraceDays: 14 });
+    expect(sent[7]?.body).toEqual({ audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 14 });
+    expect(sent[7]?.ifMatch).toBe('"t1"');
+  });
+
+  it("downloads an export as the text the server wrote, with its file name and where the next part starts", async () => {
+    const lines = [
+      `{"tenant":"acme","after":{"sequence":99,"hash":"5d1c"}}`,
+      `{"sequence":100,"hash":"aa"}`,
+      `{"end":true,"records":1,"last":{"sequence":100,"hash":"aa"},"next":9223372036854775807}`,
+    ].join("\n");
+    const { client, sent } = scripted({
+      "GET /console/api/audit-records/export?from=100&to=200": [
+        new Response(`${lines}\n`, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/x-ndjson",
+            "Content-Disposition": 'attachment; filename="audit-acme-100-100.ndjson"',
+          },
+        }),
+      ],
+      "GET /console/api/audit-records/export": [problem(401, "console.step_up_required")],
+    });
+    const exported = await client.exportAuditLog("100", "200");
+    expect(exported).toEqual({
+      fileName: "audit-acme-100-100.ndjson",
+      contents: `${lines}\n`,
+      records: 1,
+      next: "9223372036854775807",
+    });
+    expect(sent[0]?.ifMatch).toBeNull();
+    await expect(client.exportAuditLog(null, null)).rejects.toMatchObject({ code: "console.step_up_required" });
+  });
+
+  it("reads the head of the chain and its anchor, sequences as text", async () => {
+    const { client } = scripted({
+      "GET /console/api/audit-chain": [
+        new Response(
+          `{"head":{"sequence":9007199254740993,"hash":"9a41"},"anchor":{"sequence":99,"hash":"5d1c","removed":99,"cut_at":"2026-12-01T03:00:00Z"}}`,
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ],
+    });
+    expect(await client.getAuditChain()).toEqual({
+      head: { sequence: "9007199254740993", hash: "9a41" },
+      anchor: { sequence: "99", hash: "5d1c", removed: 99, cutAt: "2026-12-01T03:00:00Z" },
+    });
+  });
+
+  it("adds a provider of each kind with only the fields its kind takes", async () => {
+    const { client, sent } = scripted({
+      "POST /console/api/identity-providers": [
+        json(201, providerBody({ kind: "github" })),
+        json(201, providerBody({ kind: "saml", saml: { single_sign_on_address: "https://login", certificate: "PEM" } })),
+      ],
+    });
+    await client.addProvider({
+      kind: "github",
+      alias: "github",
+      displayName: "GitHub",
+      issuer: "",
+      clientId: "Iv1.abc",
+      clientSecret: "secret",
+      scopes: ["read:user"],
+      createsUsers: true,
+    });
+    expect(sent[0]?.body).toEqual({
+      kind: "github",
+      alias: "github",
+      display_name: "GitHub",
+      scopes: ["read:user"],
+      creates_users: true,
+      client_id: "Iv1.abc",
+      client_secret: "secret",
+    });
+    const saml = await client.addProvider({
+      kind: "saml",
+      alias: "corp",
+      displayName: "Corp",
+      issuer: "https://idp.example.com",
+      clientId: "",
+      clientSecret: "",
+      scopes: [],
+      createsUsers: false,
+      saml: { singleSignOnAddress: "https://login", certificate: "PEM", emailAttribute: "", nameAttribute: "", claimAttributes: {} },
+      customAttributes: { department: "dept" },
+    });
+    expect(sent[1]?.body).toEqual({
+      kind: "saml",
+      alias: "corp",
+      display_name: "Corp",
+      scopes: [],
+      creates_users: false,
+      issuer: "https://idp.example.com",
+      saml: { single_sign_on_address: "https://login", certificate: "PEM", claim_attributes: {} },
+      custom_attributes: { department: "dept" },
+    });
+    expect(saml.saml?.singleSignOnAddress).toBe("https://login");
+  });
+
+  it("rotates an API key with a lifetime and an overlap, and an endpoint's secret with an overlap", async () => {
+    const { client, sent } = scripted({
+      [`POST /console/api/service-accounts/${EXPORT}/api-keys/${REPORTS_KEY}:rotate`]: [
+        json(201, { ...apiKeyBody(ROTATED_KEY, "Nightly"), api_key: "hodor_sk_new" }),
+      ],
+      [`POST /console/api/webhook-endpoints/${HOOK}:rotate-secret`]: [json(200, { endpoint: endpointBody(), secret: "whsec_new" })],
+    });
+    await client.rotateApiKey("service_account", EXPORT, REPORTS_KEY, { lifetimeDays: 30, keepPreviousDays: 7 });
+    expect(sent[0]?.body).toEqual({ lifetime_days: 30, keep_previous_days: 7 });
+    await client.rotateEndpointSecret(HOOK, 48);
+    expect(sent[1]?.body).toEqual({ overlap_hours: 48 });
   });
 });

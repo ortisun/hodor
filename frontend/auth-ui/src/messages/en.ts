@@ -304,6 +304,11 @@ export const en = {
   comingBackTitle: "Signing you in",
   directoryIdentifierLabel: (directory: string) => `Username at ${directory}`,
   otherWays: "Other ways to sign in",
+  takingYouTo: (provider: string) => `Taking you to ${provider}`,
+  organizationSignsYouInWith: "Your organization signs you in with:",
+  continueWithPassword: "Continue with a password",
+  organizationSignInUnavailable: "Your organization's sign-in is not available right now. Ask your administrator.",
+  organizationOwnProvider: "Your organization signs you in with its own provider",
 
   pageNotFoundTitle: "Page not found",
   pageNotFound: "There is nothing at this address.",
@@ -348,6 +353,102 @@ export const en = {
   emailSignInAgainLead: "To change your address, sign in again first. Changes are allowed for five minutes after you sign in.",
   confirmEmailTitle: "Your new address",
   emailConfirmed: (email: string) => `${email} is now your account's address.`,
+
+  languageName: "English",
+  languageLabel: "Language",
+  appearanceLabel: "Appearance",
+  appearanceDevice: "Same as this device",
+  appearanceLight: "Light",
+  appearanceDark: "Dark",
+
+  sessionsLink: "Your sessions and their applications",
+  identitiesLink: "Identities you sign in with elsewhere",
+  consentHistoryTitle: "History of your agreements",
+  historyGiven: (application: string) => `You agreed to ${application}`,
+  historyRefused: (application: string) => `You refused ${application}`,
+  historyWithdrawn: (application: string) => `You withdrew ${application}`,
+  historyWithdrawnByAdministrator: (application: string) => `An administrator withdrew ${application}`,
+  historyRemovedApplication: "an application removed since",
+  historyWhen: (when: string) => `On ${when}`,
+  historyScopes: (scopes: string) => `About: ${scopes}`,
+
+  sessionsTitle: "Your sessions",
+  sessionsLead: "Where you are signed in, and the applications you signed in to with each. A session you do not recognize is one to end; then change your password.",
+  thisBrowser: "This browser",
+  deviceWords: (browser: string | null, system: string | null) => {
+    if (browser !== null && system !== null) {
+      return `${browser} on ${system}`;
+    }
+    if (browser !== null) {
+      return browser;
+    }
+    return system !== null ? `A browser on ${system}` : "An unknown device";
+  },
+  sessionFrom: (address: string) => `From ${address}`,
+  sessionStarted: (when: string) => `Started on ${when}`,
+  sessionLastUsed: (when: string) => `Last used on ${when}`,
+  sessionApplications: "Applications signed in with it",
+  sessionNoApplications: "No application is signed in with this session.",
+  signOutOf: (application: string) => `Sign out of ${application}`,
+  endSession: "End this session",
+  endOtherSessions: "End every other session",
+  otherSessionsEnded: (count: number) =>
+    count === 1 ? "One other session ended." : `${count} other sessions ended.`,
+  sessionEnded: "The session ended.",
+  applicationSignedOut: (application: string) =>
+    `${application} was signed out. While your session lasts it may sign you in again without asking; to stop that too, end the session.`,
+  noticeApplicationSignedOut:
+    "The application was signed out. While your session lasts it may sign you in again without asking; to stop that too, end the session.",
+  applicationSignedOutTelling: "Telling the application that you signed out of it. This takes a few seconds at most.",
+  sessionGone: "That session, or that application in it, was no longer there. The list is up to date now.",
+
+  identitiesTitle: "Identities you sign in with elsewhere",
+  identitiesLead:
+    "Link the identity you have at another provider to sign in through it. You prove it at the provider; an email address that matches yours never links anything.",
+  identitiesNone: "No identity of another provider is linked to your account.",
+  linkedIdentity: (provider: string, linkedOn: string, lastUsed: string) =>
+    `${provider}, linked on ${linkedOn}, last used on ${lastUsed}`,
+  linkProvider: (provider: string) => `Link ${provider}`,
+  unlinkProvider: (provider: string) => `Unlink ${provider}`,
+  identitiesNoProviders: "Your organization offers no provider to link.",
+  identitiesSignInAgainLead:
+    "To link or unlink an identity, sign in again first. Changes are allowed for five minutes after you sign in.",
+  noticeIdentityLinked: "The identity is linked. You can sign in through it from now on.",
+  noticeIdentityAlreadyLinked: "That identity is linked to an account already.",
+  noticeLinkRefused: "Linking did not work. Try again.",
+  identityUnlinked: (provider: string) => `The identity of ${provider} is unlinked.`,
+  lastWayIn: "This is the last way to sign in to your account. Set a password or link another identity first.",
+  linkGone: "That link is no longer there. The list is up to date now.",
+
+  dataLink: "Your data, and deleting your account",
+  dataTitle: "Your data",
+  downloadHeading: "Download your data",
+  downloadLead:
+    "One file, in JSON, with everything kept about you here: your profile, addresses and attributes, groups, second factors without their secrets, sessions, agreements, linked identities, and the records of what was done to your account.",
+  downloadData: "Download your data",
+  dataDownloaded: (file: string) => `Your data is saved as ${file}.`,
+  deleteHeading: "Delete your account",
+  deleteLead:
+    "Deleting your account removes your profile, addresses, attributes, password, second factors, linked identities, sessions and agreements. The record of what was done to your account is kept, and names you by an identifier only.",
+  deletionGrace: (days: number) => {
+    if (days === 0) {
+      return "Your account is deleted within minutes.";
+    }
+    return days === 1
+      ? "Your account is deleted in 1 day; signing in before then keeps it."
+      : `Your account is deleted in ${days} days; signing in before then keeps it.`;
+  },
+  deleteSignsOut: "Asking signs you out everywhere, on this device too.",
+  deleteConfirmLabel: "Type delete to confirm",
+  deleteAccount: "Delete your account",
+  deletionNotConfirmed: "Type delete to confirm.",
+  deletionNotHere: "The account cannot be deleted from here; an administrator can.",
+  deletionRequested: (when: string) => `Your account will be deleted on ${when}.`,
+  deletionMessageSent: "A message saying so is on its way to your email address. You are signed out everywhere.",
+  deletionKeep: "Signing in before then keeps your account.",
+  signInToKeep: "Sign in to keep your account",
+  dataSignInAgainLead:
+    "To download your data or delete your account, sign in again first. Both are allowed for five minutes after you sign in.",
 };
 
 export type Messages = typeof en;

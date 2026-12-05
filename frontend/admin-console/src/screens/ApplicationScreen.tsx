@@ -183,6 +183,17 @@ export function ApplicationScreen({ id, client, me, text, go, path, say }: Scree
                 <span className="console-mono console-wrap">{server.audience}</span>
               </MetadataListItem>
               <MetadataListItem label={text.resourceServerNameLabel}>{server.name}</MetadataListItem>
+              {me.permissions.includes("roles:read") ? (
+                <MetadataListItem label={text.rolesAndPermissions}>
+                  <Link
+                    href={path({ name: "resourceServer", id: server.id })}
+                    hasUnderline
+                    onClick={(event: MouseEvent) => follow(event, { name: "resourceServer", id: server.id })}
+                  >
+                    {text.openResourceServer}
+                  </Link>
+                </MetadataListItem>
+              ) : null}
               <MetadataListItem label={text.definedScopesLabel}>
                 {server.scopes.length === 0 ? (
                   text.noScopes

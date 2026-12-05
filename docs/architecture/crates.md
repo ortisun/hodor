@@ -14,6 +14,7 @@ The specification proposes 26 crates. This design has 24: four merges and two ad
 | — | `adapters-http` (new) | The single SSRF-protected outbound HTTP client, used by federation, Open Policy Agent, webhooks and JWKS fetching |
 | — | `adapters-policy-check` (new) | Runs the `opa` binary for the policy lifecycle ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). A separate crate so that starting processes stays out of the Open Policy Agent engine, which is a context extension |
 | — | `adapters-smtp` (new) | Delivers email for the notification context. A separate crate so that the mail library and its dependencies stay out of every binary that sends no mail |
+| — | `adapters-dns` (new) | Looks up the DNS records that prove a tenant's domains ([Decision 0123](../decisions/0123-verified-domains.md)). A separate crate so that the resolver library stays out of what does not resolve, and out of the guarded HTTP client, whose names are resolved by the operating system |
 | — | `webhooks` (new) | Endpoints, subscriptions and deliveries of webhooks. A base context of its own rather than part of `notification`, which writes messages to people ([Decision 0032](../decisions/0032-webhooks.md)) |
 | — | `tests/containers` (new) | How the integration tests start containers and reach their ports, in one place ([containers in tests](testing.md#containers-in-tests)). Test support, in no layer |
 
@@ -53,6 +54,7 @@ hodor/
 │   ├── adapters-crypto/
 │   ├── adapters-kms/           # Milestone 12: OpenBao; Phase 9: the cloud's key management services
 │   ├── adapters-http/          # Phase 3
+│   ├── adapters-dns/           # Milestone 24: the records of verified domains
 │   ├── adapters-ldap/          # Milestone 2: directories over LDAP
 │   ├── adapters-policy-check/  # Milestone 5: the opa binary, for the policy lifecycle
 │   ├── adapters-smtp/
@@ -82,7 +84,8 @@ The adapters and the apps use the crates of the lower layers. This table is the 
 | `adapters-redis` | `session`, `authentication`, `oauth`, `authorization` |
 | `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks` |
 | `adapters-kms` | `keys` |
-| `adapters-http` | `kernel` only |
+| `adapters-http` | `webhooks`, whose port `SyslogSender` it implements ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)) |
+| `adapters-dns` | `tenant` |
 | `adapters-ldap` | `federation` |
 | `adapters-smtp` | `notification` |
 | `adapters-policy-check` | `authorization-opa` |

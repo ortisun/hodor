@@ -10,6 +10,7 @@
 
 use super::{
     ADMIN_CONDITIONAL_CHANGES, ADMIN_OPERATIONS, IfMatch, Shared, authorize, failed, problem,
+    support_grants,
 };
 use crate::tenant::TenantSlug;
 use axum::Router;
@@ -180,6 +181,43 @@ pub(super) async fn guard(
     ) else {
         return next.run(request).await;
     };
+    // A platform administrator reading through a support grant, at the
+    // administration interface only: the console recognizes only the
+    // tenant's own sessions.
+    if guarded.shared.by_session.is_none()
+        && request
+            .headers()
+            .contains_key(&support_grants::SUPPORT_GRANT)
+    {
+        let caller = match support_grants::through_grant(
+            &guarded.shared,
+            &tenant,
+            request.headers(),
+            method,
+            template,
+            &path,
+        )
+        .await
+        {
+            Ok(caller) => caller,
+            Err(refused) => return *refused,
+        };
+        let authorized = Authorized {
+            caller,
+            method,
+            path: template,
+            read: None,
+        };
+        let guards = &guarded.shared.guards;
+        let answer = async {
+            if tagged_read(template) {
+                read_with_tag(guards, request, next).await
+            } else {
+                next.run(request).await
+            }
+        };
+        return AUTHORIZED.scope(authorized, answer).await;
+    }
     if method == "GET" {
         return if tagged_read(template) {
             read_with_tag(&guarded.shared.guards, request, next).await

@@ -4,8 +4,8 @@
 
 The hosted pages a person sees: sign-in, asking for a registration or
 recovery link, finishing a registration or a password reset, the account
-page, the profile page where a person gives their standard claims, the
-signed-out page that tells the person's applications they signed out, and
+page, the sessions page, the linked identities page, the data page, the profile page where
+a person gives their standard claims, the signed-out page that tells the person's applications they signed out, and
 the page an identity provider sends the person back to. Each page
 is a React component given `PageProps`. It talks to the server only through
 the `Client` of `../client.ts`, moves between pages only through `go` and
@@ -31,10 +31,32 @@ address.
   `account`, `pending` to `sign-in`, anything else, `404`, `409` and `422`
   show `text.signInLinkRefused`; other failures are described.
 - `SignInPage.tsx:SignInPage({ ...PageProps, notice, signInAgain?,
-  loginHint? })` - the identifier field starts with `loginHint`. On mount calls
-  `client.providers()` and `findOut`: `client.session()` (someone signed in
+  loginHint?, domainHint? })` - the identifier field starts with `loginHint`.
+  On mount calls `client.route()` (on a failure, `client.providers()` with
+  Hodor's own ways) and `findOut`: `client.session()` (someone signed in
   means `go("account")`), then `client.currentSignIn()`, else
-  `client.startSignIn()`. It renders the form for the step the server names:
+  `client.startSignIn()`. Routing (docs/architecture/hosted-pages.md,
+  "Being sent to one's organization's provider"):
+  - `following(route)` - `submit` (Hodor's own ways and no provider: the
+    identifier goes on to the next step), `one` (one provider and no own
+    ways: taken there at once, `text.takingYouTo(provider)` announced; a
+    directory shows its form with the address filled in), `choice` (the
+    providers under `text.organizationSignsYouInWith`, with
+    `text.continueWithPassword` when own ways are allowed and "use another
+    address") or `nothing` (`text.organizationSignInUnavailable`).
+  - `hintedRoute` - once the sign-in is pending, `login_hint` is asked as an
+    address when the route says `by_address` and the hint holds `@`,
+    otherwise `domain_hint` as a domain; only a route to one provider
+    without own ways is followed at once, anything else shows the form.
+  - When the route says `by_address`, the address typed is asked with
+    `client.routeOf({ address })` before the identifier is sent, and
+    followed. When the server refuses the identifier step, a code or a link
+    by email with `authentication.method_not_offered`, the route is asked
+    again and followed, or `text.organizationOwnProvider` is shown.
+  - Without own ways, the field is `text.emailLabel` with
+    `autocomplete="email"`, and no passkey or email button is offered;
+    with no own ways and no provider, no field is shown.
+  It renders the form for the step the server names:
   - `identifier` - `client.submitIdentifier`, with
     `autocomplete="username webauthn"`; in a browser with WebAuthn, an
     `Action` `text.signInWithPasskey` that asks `client.passkeyOptions()`, then
@@ -115,15 +137,22 @@ address.
   text.locale)`, then shows `checkMailboxTitle` with "ask again" and a link
   back to sign-in. With `forApplication` (an application's `prompt=create`,
   Issue-125) a registration page also shows `registerForApplication`, and
-  both its links to sign in carry `?continue=authorization`.
+  both its links to sign in carry `?continue=authorization`. When the server
+  answers `authentication.method_not_offered` (the address is sent to its
+  organization's provider), it shows `text.organizationOwnProvider` and a
+  link `text.goToSignIn` to the sign-in page.
 - `FinishPage.tsx:FinishPage({ ...PageProps, purpose, token })` - with no
   token, or after `authentication.verification_token_invalid`, shows
   `linkInvalidTitle` and a link to ask for a new one. Otherwise it shows a
   new-password field (and an optional display name for registration) and
   calls `client.completeRegistration(token, password, displayName)` or
-  `client.resetPassword(token, password)`, then `go("sign-in", "registered" |
-  "password-changed")`. Field failures go through `fieldProblem` to the
-  matching field.
+  `client.resetPassword(token, password)`. Finishing signs the person in
+  through what their sign-in still asks, and the page goes where the answer
+  says: `completed` means `go("account")`, or `leave(continueTo)` when the
+  answer has one; `pending`, such as a second factor to give, means
+  `go("sign-in")` with no notice; anything else, when no sign-in could
+  start, means `go("sign-in", "registered" | "password-changed")`. Field
+  failures go through `fieldProblem` to the matching field.
 - `AccountPage.tsx:AccountPage(PageProps)` - `client.session()`: none means
   `go("sign-in")`; else it shows `signedInSince` (the `signedInAt` time
   formatted with `Intl.DateTimeFormat` in `text.locale`); the sign-ins
@@ -141,12 +170,90 @@ address.
   that calls `client.withdrawConsent(clientId)` and says so
   (`consentWithdrawn`), and, for one with a `signInUri`, a link
   (`signInAt`) that opens it in a new tab without a referrer to start a
-  sign-in at the application (Issue-134), links to the
-  profile page (`text.profileLink`), the attributes page (`text.attributesLink`) and the security page, and a sign-out `Action` that calls
+  sign-in at the application (Issue-134); the history of the person's
+  agreements from `client.consentHistory()`, read with the rest when the
+  page opens and again after a withdrawal (the history shown stays when
+  that second read fails), in the browser's own `<details>` of class
+  `auth-history`, folded under the summary `consentHistoryTitle` and shown
+  only when there is an entry: each entry says what happened
+  (`historyGiven`, `historyRefused`, `historyWithdrawn`, or
+  `historyWithdrawnByAdministrator` when the administrator withdrew it,
+  with `historyRemovedApplication` for an application removed since),
+  `historyWhen` and, when it has scopes, `historyScopes`; it is read only;
+  links to the sessions page (`text.sessionsLink`), the linked identities
+  page (`text.identitiesLink`), the
+  profile page (`text.profileLink`), the attributes page (`text.attributesLink`), the security page and the data page (`text.dataLink`), in that order, and a sign-out `Action` that calls
   `client.signOut()`, then `client.signedOutFrames()` (a failure counts
   as none): with frames it `leave`s to `/t/{tenant}/account/signed-out`,
   whose frames tell the session's applications before it goes on to the
   sign-in page; without, it goes straight to `go("sign-in", "signed-out")`.
+- `SessionsPage.tsx:SessionsPage({ ...PageProps, notice })` - the person's
+  sessions. `client.session()` (none means `go("sign-in")`; asking also
+  gives the token the changes need), then `client.sessions()`. It shows
+  `sessionsLead`, then a list of class `auth-sessions` labelled
+  `sessionsTitle`, one `section` per session labelled by its device. Each
+  session shows its device, `text.deviceWords(browser, system)` from
+  `deviceOf(description)` (`../device.ts`), as text, with `thisBrowser` for
+  the current one; `sessionFrom(address)` when the address is known;
+  `sessionStarted` and `sessionLastUsed`; and its applications, each with an
+  `Action` `signOutOf(application)`, or `sessionNoApplications`. Another
+  session than this browser's has an `Action` `endSession`, which calls
+  `client.endSession(sessionId)`; this browser's session is ended by signing
+  out, on the account page. When there is another session, an `Action`
+  `endOtherSessions` calls `client.endOtherSessions()` and says
+  `otherSessionsEnded(count)`. Signing an application out calls
+  `client.signApplicationOut(sessionId, clientId)`. For this browser's
+  session it then asks `client.signedOutFrames()` (a failure counts as
+  none): with frames it `leave`s to
+  `/t/{tenant}/account/signed-out?continue=sessions`, which loads them and
+  comes back with the notice `application-signed-out`
+  (`noticeApplicationSignedOut`); without, it says
+  `applicationSignedOut(application)`. After each change the list is read
+  again. `session.not_found` and `oauth.application_not_signed_in` (`GONE`)
+  say `sessionGone` and read the list again; a 401 means `go("sign-in")`;
+  any other failure is described. A link goes back to the account page.
+- `IdentitiesPage.tsx:IdentitiesPage({ ...PageProps, notice,
+  reauthenticate })` - the identities of other providers linked to the
+  person's account. `client.session()` (none means `go("sign-in")`; asking
+  also gives the token the changes need), then `client.links()`. It shows
+  `identitiesLead`, then the links, each as
+  `linkedIdentity(provider, linkedOn, lastUsed)` with an `Action`
+  `unlinkProvider(provider)` that calls `client.unlink(id)` and says
+  `identityUnlinked(provider)`, or `identitiesNone`; then one `Action`
+  `linkProvider(provider)` per provider the person may link, which calls
+  `client.beginLink(alias)` and `leave`s to the address it answers, or
+  `identitiesNoProviders`. The notice the callback page sends back is said
+  until something else is: `identity-linked` (success,
+  `noticeIdentityLinked`), `identity-already-linked` and `link-refused`
+  (danger). `authentication.recent_sign_in_required` shows
+  `identitiesSignInAgainLead` and an `Action` that calls `reauthenticate`,
+  which signs the person in again and comes back here;
+  `federation.link_not_found` says `linkGone` and reads the list again;
+  `federation.last_way_in` is described as `lastWayIn`; a 401 means
+  `go("sign-in")`. A link goes back to the account page.
+- `DataPage.tsx:DataPage({ ...PageProps, reauthenticate, save })` - what
+  the person may do with their data. `client.session()` (none means
+  `go("sign-in")`; asking also gives the token both actions need), then
+  `client.deletionGrace()`. A `section` "Download your data"
+  (`downloadLead`, an `Action` `downloadData`) calls `client.downloadData()`
+  and passes the text it answers to `save("hodor-{tenant}-data.json",
+  text)`, then says `dataDownloaded(file)`; `save` defaults to `saveFile`,
+  which makes a `Blob` URL, clicks a link with `download` and revokes the
+  URL, so the export is never put in the page. A `section` "Delete your
+  account" says `deleteLead`, `deletionGrace(days)` and `deleteSignsOut`,
+  with a form of one field (`deleteConfirmLabel`) whose `Submit`
+  `deleteAccount` stays disabled until the field holds `delete`, trimmed,
+  in any case; it sends `client.requestDeletion("delete")`. Once asked,
+  the page shows only `deletionRequested(when)` (date and time in the
+  person's language), `deletionMessageSent`, `deletionKeep` and an
+  `Action` `signInToKeep` that calls `go("sign-in")`: every session has
+  ended, this one included. `authentication.recent_sign_in_required`,
+  checked before the status since it may come as 401 or 403, shows
+  `dataSignInAgainLead` and an `Action` that calls `reauthenticate`
+  (`continue=data`); `identity.deletion_not_confirmed` marks the field
+  with `deletionNotConfirmed`; another 401 means `go("sign-in")`; anything
+  else, `identity.invalid_transition` included, is described. A link goes
+  back to the account page.
 - `ProfilePage.tsx:ProfilePage({ ...PageProps, reauthenticate })` - the
   person's email address, display name and standard claims.
   `client.session()` (none means `go("sign-in")`), then `client.profile()`.
@@ -213,15 +320,19 @@ address.
   and `staySignedIn` (`go("account")`). It never learns the return
   address: the server keeps it.
 - `SignedOutPage.tsx:SignedOutPage({ ...PageProps, continuesLogout,
-  waitMs? })` - where a person lands once they signed out in this browser.
-  It shows `signedOutTitle` and `signedOutTelling` (announced), asks
+  continuesSessions?, waitMs? })` - where a person lands once they signed
+  out in this browser, or once one application was signed out of this
+  browser's session on the sessions page. It shows `signedOutTitle` and
+  `signedOutTelling` (`applicationSignedOutTelling` with
+  `continuesSessions`), announced, asks
   `client.signedOutFrames()` and loads each address in an `iframe` of class
   `signed-out-frame` (`title` `signedOutFrameTitle`, `sandbox="allow-scripts
   allow-same-origin"`, `referrerPolicy="no-referrer"`, `aria-hidden`,
   `tabIndex={-1}`). It goes on once, when every frame has loaded or
   `waitMs` has passed (`FRAMES_WAIT_MS`, 5000, unless a test says
   otherwise), and at once when there is no frame or the request fails:
-  with `continuesLogout`, `leave` to `/t/{tenant}/oauth2/logout/finish`,
+  with `continuesLogout`, `leave` to `/t/{tenant}/oauth2/logout/finish`;
+  with `continuesSessions`, `go("sessions", "application-signed-out")`;
   otherwise `go("sign-in", "signed-out")`. The addresses come from the
   server, never from the page's own address.
 - `SecurityPage.tsx:SecurityPage({ ...PageProps, reauthenticate })` -
@@ -242,14 +353,25 @@ address.
   overview with the sign-in-again notice. Adding a key goes through
   `askToCreate` (`webauthn.ts`) and `client.finishKey`.
 - `ComingBackPage.tsx:ComingBackPage({ ...PageProps, provider, answer })` -
-  from the `ProviderAnswer`: with `binding === "saml"` it needs `state` and
-  `receipt`; otherwise any `error`, or a missing `code` or `state`, means
-  `go("sign-in", "provider-cancelled")`. It then calls
+  from the `ProviderAnswer`: with `binding` `"saml"` or `"form_post"` it
+  needs `state` and `receipt`, and with `"form_post"` an `error`, which
+  Apple posts when the person cancelled, means
+  `go("sign-in", "provider-cancelled")`; otherwise any `error`, or a
+  missing `code` or `state`, means `go("sign-in", "provider-cancelled")`. It then calls
   `client.currentSignIn()` (a `null` answer means `provider-refused`) and
   `client.finishWithProvider(provider, state, { code } | { receipt })`;
   `completed` means `go("account")` (or `leave(continueTo)`), `pending`, a
   second factor asked next, `go("sign-in")` with no notice, anything else
-  `go("sign-in", "provider-refused")`.
+  `go("sign-in", "provider-refused")`. A `state` that starts with
+  `LINK_MARK` (`link-`) is a link begun on the linked identities page, not
+  a sign-in (`finishLink`): `client.session()` first (none means
+  `go("sign-in")`; asking gives the token, since a link is finished by the
+  session that began it), then, with a `receipt` for SAML or a `code` and
+  no `error` otherwise, `client.finishLink(provider, state, proof)`. It
+  goes to `go("identities", notice)` with `identity-linked`;
+  `identity-already-linked` for `federation.identity_already_linked`; and
+  `link-refused` for a missing proof or any other client error but 401.
+  Other failures are shown.
 - `ConfirmEmailPage.tsx:ConfirmEmailPage({ ...PageProps, token })` - the
   page the link sent to a new address opens, signed in or not. Without a
   token it says `text.linkInvalid` and sends nothing; otherwise
@@ -272,7 +394,13 @@ address.
   shows `text.enrollmentNotNeeded`. The typed password is cleared after every
   answer.
 - `ComingBackPage` sends the person back to sign-in with `provider-refused`
-  on statuses 404, 409 and 422, and shows the failure on any other.
+  on statuses 404, 409 and 422, and shows the failure on any other. For a
+  link, every refusal other than an identity linked already is said in the
+  same words, `link-refused`.
+- `DataPage` never shows the export: it goes from the answer to a file.
+- `SessionsPage` never offers to end this browser's session, and
+  `IdentitiesPage` decides nothing about the last way in: the server
+  refuses with `federation.last_way_in`, and the page says so.
 - `AskPage` shows the same "check your mailbox" answer whatever the address
   (comment on `AskPage`); an empty address sends nothing.
 - `AccountPage` treats a 401 on sign-out as already signed out, and goes
@@ -292,6 +420,11 @@ address.
   (`window.location.assign` in `../main.tsx`); `leave` goes to an identity
   provider's address, to the signed-out page, or to the finish of an
   application's logout.
+- `SessionsPage` may sign an application out of a session, end another
+  session, or end every other session. `IdentitiesPage` may link and unlink
+  identities of other providers. `DataPage` downloads a file through the
+  browser and may ask for the account's deletion, which ends every session
+  of the person.
 - `SignedOutPage` loads the front-channel logout addresses of applications
   in hidden, sandboxed frames.
 - Through `Frame`, every page sets `document.title` and moves focus to its
@@ -301,4 +434,6 @@ address.
 
 - Run from `frontend/auth-ui`: `npm test` (Vitest with jsdom; includes
   `pages.test.tsx`, which drives the pages against the scripted client of
-  `../testing.ts`), `npm run typecheck`, `npm run lint`.
+  `../testing.ts`, and `routing.test.tsx`, the sign-in page following the
+  route, the hints and the refusals `authentication.method_not_offered` in
+  both languages), `npm run typecheck`, `npm run lint`.

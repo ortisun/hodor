@@ -19,7 +19,7 @@ The stack uses the ports 8080, 9090, 8025, 8428, 9400, 9500 and 10428 on `localh
 
 ## 0. Get the code
 
-The branch `main` holds the latest release, 0.6.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#060---2026-12-04) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
+The branch `main` holds the latest release, 0.7.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#070---2026-12-05) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
 
 ```bash
 git clone https://github.com/ortisun/hodor.git
@@ -120,7 +120,7 @@ python3 deploy/demo/demo.py
 |---|---|
 | Two tenants | Two tenants are created with the command-line tool |
 | The same person in both | One email address registers in each tenant. Each gets its own message, its own link and its own password |
-| The link | A link finishes a registration once, and only in the tenant it was made for |
+| The link | A link finishes a registration once, and only in the tenant it was made for; it ends signed in with the password just chosen, and that browser signs out |
 | Signing in | The person signs in to the first tenant and gets a session, which the server describes and lists |
 | The pages | The sign-in page is served with its Content Security Policy |
 | Tenants apart: the session | The session cookie of the first tenant is refused by the second |
@@ -247,7 +247,7 @@ python3 deploy/demo/operations.py
 | A tenant behind a web server | A tenant that accepts registrations, reached through `edge` |
 | Each client has a limit of its own | One client, named by the `X-Forwarded-For` the script sends as a load balancer would, asks to register a new address again and again until it is answered `429`. Another client behind the same web server is still answered, and so is the script itself, straight to the server |
 | A forged address does not help | The limited client writes another address at the start of its header, and is still limited: Hodor reads the header from the end and stops at the first address that is not a trusted proxy |
-| Ended sessions are removed | A person registers, signs in and signs out. A second worker starts with a retention of 0 days for sessions and messages, and removes the ended session and the delivered messages of the tenant |
+| Ended sessions are removed | A person registers, which ends signed in, signs out of that browser, then signs in and out again. A second worker starts with a retention of 0 days for sessions and messages, and removes the two ended sessions and the delivered messages of the tenant |
 | The audit log is untouched | The audit chain of the tenant is intact after the cleanup, and the cleanup's metric arrived in VictoriaMetrics |
 
 The second worker keeps nothing for any tenant of the stack: it removes every ended session and every delivered message, of the other demonstrations too, and it is stopped at the end. The published image and chart are not part of this script; they are tried by hand at the tag of 0.3.0, as the [release steps](../development/conventions.md#releases) say.
@@ -613,6 +613,113 @@ python3 deploy/demo/backchannel_authentication.py
 Ana approves with an authenticator application rather than a passkey; the script plays both factors as [the demonstration of Milestone 4](#the-demonstration-of-milestone-4) does. The script asks for no token of the FAPI-CIBA client, which would need its certificate: the server's tests bind them ([FAPI-CIBA](../architecture/contexts/oauth.md#fapi-ciba)), and the OpenID conformance suite's FAPI-CIBA plan, in poll and ping, runs in [the conformance stack](conformance.md#the-fapi-ciba-plan) at its address for mutual TLS.
 
 It ends with `The demonstration of Milestone 19 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 18. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
+
+## The demonstration of Milestone 20
+
+[Milestone 20](../product/epics.md#milestone-20-limits-origins-and-breached-passwords) limits what a stranger can send to every endpoint, per tenant, client and address, across every server of an installation; answers an application running in a browser on the origins its client lists; and refuses a password found in a breach. Its demonstration plays two administrators, a client that guesses its secret, an application in a browser and two people:
+
+```bash
+python3 deploy/demo/limits_origins_and_breached_passwords.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, and a client in each | Two tenants, each with a signing key, a first administrator made with the command-line tool and an application whose client asks for tokens with a secret; Ana in the first, choosing a password through a recovery link |
+| Each administrator sets the tenant's own bounds | `GET /request-limits` shows no bound of the tenant's own and the installation's ceiling in force. Replaced without the `ETag` of a read, the document is refused with `428`; with it, the first tenant takes 5 requests a minute per client at the token endpoint and 3 at the pushed request endpoint, the second 4 per client at the token endpoint |
+| A client that guesses its secret | Five wrong secrets in one minute are answered `401` `invalid_client`, `RateLimit` counting down what is left; the sixth is `429` with `Retry-After`, `RateLimit` naming the bound per client, `RateLimit-Policy` and `temporarily_unavailable`, and so is the right secret until the minute ends. The same client identifier, guessing from the same address at the other tenant, is answered `401`: one tenant's bounds never count another's requests |
+| The refusal in the audit log | `tenant.request_limit_reached`, once, naming the endpoint, the bound and the client, and never the address |
+| Two servers count together | A second server, started with `docker compose run` on the stack's database at `HODOR_SECOND_SERVER_PORT`, 8082 unless given: a client of the other tenant guesses at both in turn, four times in all, and its fifth guess is refused by either, past the bound of 4 they counted together. The second server is removed at the end |
+| Pushed requests past a client's bound | Three pushed requests are answered `201`, the fourth `429` |
+| Codes by email past the bound of an address | The tenant lets people sign in with a code by email; after five codes asked for Ana's address, the next ask is `429` `authentication.too_many_attempts`, by the tenant's lockout policy, and she received five messages |
+| An application in a browser | A wildcard origin and an origin with a path are refused with `oauth.client_allowed_origin_invalid`; a public client lists `https://spa.acme.example`. Ana signs in and the page gets a code; the browser's preflight of the token endpoint is answered `204` for the origin; the code is redeemed from it, and the answer names the origin in `Access-Control-Allow-Origin`, without `Access-Control-Allow-Credentials`; UserInfo answers the page the same way |
+| The same calls from another origin | A preflight, UserInfo and the token endpoint called from `https://elsewhere.example` carry no cross-origin header, UserInfo only `Vary: Origin`; discovery and the key set are readable from any origin |
+| A password found in a breach | Carla registers with `passwordpassword`, which the stack's list holds, and is refused with `credential.password_breached`; the same link then takes a password of her own, and she signs in |
+
+The development stack reads its breached passwords from a list file, `deploy/docker/breached-passwords.txt`, and asks no service outside. That a request to the range service carries the first five characters of the hash and nothing else, and that nothing of the password reaches the server's output, is shown by the server's tests ([passwords found in breach lists](../architecture/contexts/credential.md#passwords-found-in-breach-lists)).
+
+It ends with `The demonstration of Milestone 20 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 19. A step that counts waits, when the minute is about to end, for the next one, so that its requests fall in one window. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_SECOND_SERVER_PORT` where the second server listens.
+
+## The demonstration of Milestone 21
+
+[Milestone 21](../product/epics.md#milestone-21-the-administration-interface-completed) completes the administration interface: two administrators never overwrite each other, a repeated creation never makes two, every list is searched, and a tenant's people, attributes, audit log and whole existence are managed through it. Its demonstration plays two administrators, an operator and the people of a tenant:
+
+```bash
+python3 deploy/demo/administration_interface.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, an administrator in each, and an application | Two tenants made with the command-line tool, each with a signing key and a first administrator; an application of the first whose client signs people in; Ana, choosing a password through a recovery link |
+| Two administrators change one client | The client is read with its `ETag`; a change sent with that tag in `If-Match` is made and answers a new tag; a second change with the first read's tag is refused with `412` `request.precondition_failed` and the current `ETag`, and changes nothing. Read with `If-None-Match` and the current tag, it is `304`. `PUT /request-limits`, a document replaced whole, is refused without `If-Match` with `428` |
+| One key, one person | `POST /users` sent twice with one `Idempotency-Key` answers `201` both times, the second with `Idempotent-Replayed: true` and the same person: the tenant has one person with the address. The same key with another body is `422` `request.idempotency_key_reused` |
+| Lists | Ivo, Ines and Iris join. A search by the start of an address finds Ines alone; the people whose names start with `i`, ordered by name descending, are read one a page with the cursor; a filter the list does not have is `422` `request.query_invalid`, naming those it has |
+| A person's life | Ivo, signed in, is suspended with the tag of his read: his session ends and he cannot sign in, and the list of suspended people names him alone. Reactivated, he signs in again. The administrator changes his address: until he follows the link sent to the new address, the old one signs him in and the new one does not; after, the new one is his only address, verified, and the old one is nobody's. Given a temporary password, he signs in with it and is asked for his own before any session; the temporary one is refused, his own completes the sign-in. Removed, his session ends, he signs in no more, and only his identifier is kept |
+| Custom attributes | The tenant's schema gets `department`, with three allowed values, which administrators alone edit. A value outside them is refused with `identity.attribute_invalid`, naming the attribute and not the value; Ana is put in Sales, and a claim mapper of the application's client puts `department` in her ID token, whose signature is checked against the tenant's key set |
+| The audit log searched | Searched by the administrator as actor and `identity.user_suspended` as event type, it finds one record, Ivo's suspension, with the address the request came from; the change of Ana's attributes is recorded without the value |
+| The audit log exported and verified offline | The tenant keeps its audit records 365 days. `GET /audit-records/export` answers NDJSON, which `hodor-cli audit verify --file` finds intact with no database; a copy in which the suspension's reason was changed is found broken at that record. `GET /audit-chain` shows a chain never cut |
+| A tenant deleted | A third tenant, with an administrator and a person, is deleted with `hodor-cli tenant delete --grace-days 1`, and refuses every request with `403` from then on. The script moves its deletion date into the past in the stack's database, standing in for the day of grace; the worker purges it within seconds, and its address answers `404`. `hodor-cli tenant purge-report` prints the report, every tenant table with the rows removed, its people and its audit chain among them, and checks its signature with the system tenant's key. The other tenants are still answered |
+
+The stack's worker purges every five seconds, `HODOR_TENANT_PURGE_INTERVAL_MS` in `deploy/docker/compose.yaml`, rather than every minute. The cut of a chain by the tenant's retention, which keeps records 30 days at least, is not shown: the server's tests cut a chain and verify it from its anchor ([retention and the anchor](../architecture/contexts/audit.md#retention-and-the-anchor)).
+
+It ends with `The demonstration of Milestone 21 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 20. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
+## The demonstration of Milestone 22
+
+[Milestone 22](../product/epics.md#milestone-22-the-console-protects-itself) holds the admin console to what [the control plane](../design/control-plane.md#5-how-the-console-protects-itself) promises: administrators' sessions of their own, a recent sign-in before a sensitive action, a passkey a tenant can require, break-glass accounts, support grants, the security posture with its score, and alerts delivered by webhook, by email and to a security event management system. Its demonstration plays an operator, an administrator in the console, two break-glass accounts, a platform administrator and the tenant's security team, whose receivers are the stack's:
+
+```bash
+python3 deploy/demo/the_console_protects_itself.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their operators, and the tenant's security team | Two tenants, each with a signing key and a first administrator made with the command-line tool. The first names a security contact with `PUT /alerts`, subscribes an endpoint at the stack's receiver of webhooks to `webhooks.alert_raised`, and streams its audit log to the stack's [syslog receiver](../development/local-setup.md#the-development-syslog-receiver) over TLS, trusting the receiver's certificate authority alone, and as JSON lines to the receiver of webhooks |
+| An administrator in the console | Ana chooses a password through a recovery link and is made an administrator with `hodor-cli admin bootstrap`, which raises the alert `administrator_role_given`: an email to the security contact and a delivery at the endpoint. Signed in, she opens the console: `GET /me` answers an administrator session `active`, for 15 minutes without a request |
+| The console's idle limit | The script moves Ana's sign-in and her administrator session sixteen minutes into the past in the stack's database, standing in for sixteen minutes without a request of the console. The console then answers `401` `console.reauthentication_required`, and `GET /me` says so, while her account pages still answer her session. A step-up in the console, her password, starts a new administrator session, and the console answers again. The tenant's idle limit set to 5 minutes is what `GET /me` says next |
+| A passkey the tenant requires | Ana turns on the rule that administrators sign in with a security key or a passkey. Having neither, she is answered `403` `console.enrollment_required` on every route and `GET /me` says `enrollment_required`. She registers a passkey on her account's security routes; the console then asks her to prove who she is with it, and the step-up asks her password and then the passkey, which a software authenticator of the script answers |
+| A key revoked after a recent sign-in | The operator rotates the tenant's signing key. With Ana's sign-in moved six minutes into the past, revoking the version replaced, an action of level 2, is refused with `401` `console.step_up_required` and `max_age` 300, and done after a step-up with her password and her passkey. The alert `key_revoked` reaches the security contact |
+| Two break-glass accounts | The posture names the tenant with `fewer_than_two_break_glass_accounts`. Ana marks Bea and Bruno as break-glass accounts in the console, and the finding goes, the score rising by 20 |
+| A break-glass account used | Bea signs in. Her mark counts one use; the posture's `break_glass_account_used`, of severity `high`, names her, and the score falls by 20. The alerts `break_glass_account_used` and `posture_worsened` arrive by email, at the endpoint, signed with its secret, and in the syslog receiver, as `webhooks.alert_raised` records of the audit log |
+| A support grant | A platform administrator of the system tenant reads nothing of the tenant: their token is not authenticated there, and a grant that does not exist is not in force. They ask for a grant of `users:read` for 15 minutes; until Ana approves it in the console, nothing is read. Approved, it reads Ana's account, and not the audit log, nor anything of the other tenant, nor any change. Every read is in the tenant's audit log as `tenant.support_grant_used`. Ana ends it, and the next read is refused; a second grant, approved, reads until the script moves its time sixteen minutes into the past, standing in for its quarter of an hour, and is then `expired` |
+| A finding accepted for a week | Ana accepts the operator's finding of `administrator_without_phishing_resistant_factor` in the console, with a reason, for 7 days. The finding stays listed with its acceptance, and the score no longer counts it |
+| The audit log in the security event management system | The syslog receiver holds every record of the tenant since the stream was made, in order and none missing, each an RFC 5424 message with the tenant and the sequence in its structured data; the JSON lines stream delivered the same records, each batch signed with its secret |
+| The receiver down, and back | The syslog receiver is stopped. The stream fails three times in a row, is `failing`, and the posture's `audit_stream_failing` makes the score fall and raises `posture_worsened` again. The receiver is started again, the operator asks for an attempt at once, the stream is `delivering`, and the receiver gets every record the stream held, from the first it missed, in order: with what it had before, nothing is missing |
+| Tenants apart | Ana's console cookie is not authenticated at the other tenant's console; the other tenant's posture names none of these findings, it has no stream, and the syslog receiver holds none of its records |
+
+The stack's worker gives up on a stream after three failed attempts, one and then two seconds apart, `HODOR_AUDIT_STREAM_MAX_ATTEMPTS` and `HODOR_AUDIT_STREAM_FIRST_RETRY_MS` in `deploy/docker/compose.yaml`, rather than eight from 30 seconds, so that the demonstration sees a failing stream in seconds. The 12 hours after which an administrator session ends whatever the activity are not shown: the server's tests move a clock through them ([administrator sessions](../architecture/admin-console.md#administrator-sessions)).
+
+It ends with `The demonstration of Milestone 22 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 21. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is, and `HODOR_SYSLOG_RECEIVER_URL` where the syslog receiver shows what it got.
+
+## The demonstration of Milestone 23
+
+[Milestone 23](../product/epics.md#milestone-23-the-consoles-completed) completes the consoles: everything the administration interface does, the admin console does, and a person manages their own sessions, consents, linked identities and data on the account pages. Its demonstration plays an operator, Ana, an administrator in the console, and Bia, a person of the tenant:
+
+```bash
+python3 deploy/demo/the_consoles_completed.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their operators, and the development provider | Two tenants, each with a signing key and a first administrator made with the command-line tool; the first offers [the development identity provider](../development/local-setup.md#the-development-identity-provider) |
+| Ana, an administrator in the console | Ana chooses a password through a recovery link, is made an administrator with `hodor-cli admin bootstrap`, signs in, and the console's `GET /me` answers an administrator session `active`. Bia, a person of the tenant, chooses hers; the other tenant has a person with Bia's address and password |
+| From the console: clients of every kind, with their settings | Through the console interface alone, as the console's forms send them: an application that is not the tenant's own, and its clients: a web client with two response types, back-channel logout, ID tokens signed with `ES256`, a lifetime of its access tokens and an origin; a public client in the browser with PKCE; a client that acts as itself; a client held to the FAPI 2.0 Security Profile with `private_key_jwt`, a key of its own, pushed requests and DPoP; and a claim mapper. A secret is in the answer that made it and in no read after. A change sent with the tag of the read is made; the same tag again, now stale, is refused with `412` |
+| From the console: a role given, a resource server bound, a policy drafted and simulated | A resource server of the application with a permission and a role, the role given to Ana, the resource server bound to Open Policy Agent, through an instance of the tenant's own the operator registers and the script starts, since what a tenant writes never runs in a shared instance ([Decision 0010](../decisions/0010-opa-integration.md)); a policy version drafted, checked, simulated against two inputs and tested from the console. Publishing is not an operation of the console interface: asked for, it is not found |
+| Published with `hodor-cli`, and seen live in the console | The operator publishes the tested version with `hodor-cli policy publish` and the key that signs bundles ([Decision 0118](../decisions/0118-the-console-catalog-of-operations.md)); the console's `GET /policy-status` reads revision 1, of that version, run by every instance |
+| The record of decisions, in the console | The client that acts as itself asks the Authorization API whether Ana may read a trip; the instance allows it, and the console reads the decision in the record |
+| From the console: a signing key rotated, a person's claims and attributes, a member chosen by name | The signing key rotated, with its versions listed newest first; Ana's standard claims and a custom attribute of the tenant saved with the tag of her page; a group whose member is found by searching the people for Bia's name; an identity provider's page that shows no secret |
+| Bia's account pages: two sessions and the applications of each | Bia signs in twice. In the first session she signs in to the application, giving her consent, and to the tenant's own application; her sessions page lists both sessions, the two applications in the first and none in the second |
+| One application signed out, the other session ended | She signs the application out of her first session: it is told with a logout token through the back channel, its refresh token stops working, and the other application's access token stays active. She ends her second session from the first, which signs that browser out |
+| A consent withdrawn | She withdraws her consent to the application, and its history says so |
+| A second way in, linked after proving both | Someone at the development provider with Bia's address, vouched for, is not let in: an address alone links nothing. Bia, signed in a moment ago, links the provider after proving who she is there, and then signs in through it as herself |
+| Her data | She downloads her data, `hodor.personal_data.v1`: her sessions, her link, her consents' history and the audit records about her, without a secret and without her subject at the provider |
+| Her data, by an administrator, on her request, after a recent sign-in | With Ana's sign-in moved six minutes into the past, the console's export, an action of level 2, is refused with `401` `console.step_up_required` and `max_age` 300; after a step-up with her password it downloads the same document. Neither export holds the other tenant's person |
+| Her account's deletion, cancelled by signing in | Bia asks for her account's deletion: it is due after the tenant's 14 days, and every session of hers ends. The console shows it due; she signs in, and it is cancelled |
+| Her account's deletion, carried out after the tenant's grace | Ana sets the tenant's grace to one day in the console. Bia asks again; the script moves the deletion date into the past in the stack's database, standing in for the day, and the worker deletes her at its next pass: no identifier, name or claim is left, her password signs nobody in, and the audit log keeps the records about her, by her identifier and never her address |
+| Tenants apart | The person with Bia's address in the other tenant still signs in; the other tenant's administrator cannot export Bia; the other tenant has no policy published; Ana's console cookie is not authenticated at the other tenant's console |
+
+The worker of the stack looks for deletions that are due every minute, `HODOR_CLEANUP_INTERVAL_MS`, so the last step waits up to a minute. The console's own screens, and the keyboard alone, are shown by [its browser tests](../architecture/admin-console.md#the-browser-tests).
+
+It ends with `The demonstration of Milestone 23 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 22. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
 
 ## Stop
 

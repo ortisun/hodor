@@ -58,6 +58,47 @@ export interface OfferedProvider {
   isDirectory: boolean;
 }
 
+/**
+ * What a tenant's routing rules decide for a sign-in: the providers the
+ * page offers, and whether Hodor's own ways, a password, a passkey, a code
+ * or a link by email, are allowed. See docs/api/interaction-api.md, "The
+ * route of a sign-in".
+ */
+export interface Route {
+  /** Whether a rule decided. When it did not, every enabled provider is offered and Hodor's own ways are allowed. */
+  routed: boolean;
+  /** The providers to offer, in order. */
+  providers: OfferedProvider[];
+  /** Whether Hodor's own ways are allowed. */
+  ownWays: boolean;
+  /** Whether a rule names a domain: the page asks for the route of the address typed before it submits it. */
+  byAddress: boolean;
+}
+
+/** The providers of a list, as the sign-in page shows them; anything else in the list is left out. */
+function offeredOf(listed: unknown): OfferedProvider[] {
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.flatMap((entry: unknown) => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    const alias = text(fields["alias"]);
+    const displayName = text(fields["display_name"]);
+    const isDirectory = text(fields["kind"]) === "ldap";
+    return alias !== null && displayName !== null ? [{ alias, displayName, isDirectory }] : [];
+  });
+}
+
+function routeOf(body: Record<string, unknown>): Route {
+  return {
+    routed: body["routed"] === true,
+    providers: offeredOf(body["providers"]),
+    // Only a route that says so keeps the person from Hodor's own ways; the server holds the rule whatever the page shows.
+    ownWays: body["own_ways"] !== false,
+    byAddress: body["by_address"] === true,
+  };
+}
+
 /** Who is signed in. */
 export interface Session {
   userId: string;
@@ -204,6 +245,61 @@ export interface GivenConsent {
   signInUri: string | null;
 }
 
+/** An application signed in with one of the person's sessions. */
+export interface SignedInApplication {
+  clientId: string;
+  application: string;
+}
+
+/** One of the person's sessions, as they see it in their own list. */
+export interface ListedSession {
+  sessionId: string;
+  /** The session of this browser. */
+  current: boolean;
+  startedAt: string;
+  lastActivityAt: string;
+  /** The address the session started from, when it was seen. */
+  address: string | null;
+  /** The browser's description seen when it started; the page reads a device from it. */
+  description: string | null;
+  applications: SignedInApplication[];
+}
+
+/** One entry of the history of the person's consents. */
+export interface ConsentHistoryEntry {
+  clientId: string;
+  /** Empty for a client removed since. */
+  application: string;
+  action: "given" | "refused" | "withdrawn";
+  by: "person" | "administrator";
+  scopes: string[];
+  at: string;
+}
+
+/** An identity of another provider linked to the person's account. */
+export interface LinkedIdentity {
+  id: string;
+  provider: string;
+  displayName: string;
+  linkedAt: string;
+  lastUsedAt: string;
+}
+
+/** A provider the person may link an identity of. */
+export interface LinkableProvider {
+  alias: string;
+  displayName: string;
+}
+
+/** The person's links, and the providers they may link. */
+export interface Links {
+  links: LinkedIdentity[];
+  providers: LinkableProvider[];
+}
+
+/** What a provider sent back: a code, or for SAML the receipt Hodor gave the browser. */
+export type ProviderProof = { code: string } | { receipt: string };
+
 /**
  * The standard claims a person keeps, by the names the server gives them:
  * `given_name` and the others, and the parts of the address as
@@ -330,6 +426,80 @@ function profileOf(body: Record<string, unknown>): Profile {
 
 type Fetch = typeof globalThis.fetch;
 
+function fieldsOf(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((each): each is string => typeof each === "string") : [];
+}
+
+function listedSessionOf(value: unknown): ListedSession[] {
+  const fields = fieldsOf(value);
+  const sessionId = text(fields["session_id"]);
+  const startedAt = text(fields["started_at"]);
+  const lastActivityAt = text(fields["last_activity_at"]);
+  if (sessionId === null || startedAt === null || lastActivityAt === null) {
+    return [];
+  }
+  const listed = Array.isArray(fields["applications"]) ? (fields["applications"] as unknown[]) : [];
+  const applications = listed.flatMap((entry): SignedInApplication[] => {
+    const named = fieldsOf(entry);
+    const clientId = text(named["client_id"]);
+    const application = text(named["application"]);
+    return clientId !== null && application !== null ? [{ clientId, application }] : [];
+  });
+  return [
+    {
+      sessionId,
+      current: fields["current"] === true,
+      startedAt,
+      lastActivityAt,
+      address: text(fields["address"]),
+      description: text(fields["description"]),
+      applications,
+    },
+  ];
+}
+
+function historyEntryOf(value: unknown): ConsentHistoryEntry[] {
+  const fields = fieldsOf(value);
+  const clientId = text(fields["client_id"]);
+  const at = text(fields["at"]);
+  const action = (["given", "refused", "withdrawn"] as const).find((known) => known === fields["action"]);
+  const by = (["person", "administrator"] as const).find((known) => known === fields["by"]);
+  if (clientId === null || at === null || action === undefined || by === undefined) {
+    return [];
+  }
+  return [{ clientId, application: text(fields["application"]) ?? "", action, by, scopes: stringsOf(fields["scopes"]), at }];
+}
+
+function linkOf(value: unknown): LinkedIdentity[] {
+  const fields = fieldsOf(value);
+  const id = text(fields["id"]);
+  const provider = text(fields["provider"]);
+  const linkedAt = text(fields["linked_at"]);
+  if (id === null || provider === null || linkedAt === null) {
+    return [];
+  }
+  return [
+    {
+      id,
+      provider,
+      displayName: text(fields["display_name"]) ?? provider,
+      linkedAt,
+      lastUsedAt: text(fields["last_used_at"]) ?? linkedAt,
+    },
+  ];
+}
+
+function linkableOf(value: unknown): LinkableProvider[] {
+  const fields = fieldsOf(value);
+  const alias = text(fields["alias"]);
+  const displayName = text(fields["display_name"]);
+  return alias !== null && displayName !== null ? [{ alias, displayName }] : [];
+}
+
 function keyOf(value: unknown): Key | null {
   const fields = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
   const id = text(fields["id"]);
@@ -357,6 +527,21 @@ function text(value: unknown): string | null {
 }
 
 const STATUSES: readonly SignInStatus[] = ["pending", "rejected", "failed", "completed"];
+
+/** The failure a refused answer stands for, from its problem document's fields. */
+function failureOf(response: Response, fields: Record<string, unknown>): Failure {
+  const seconds = Number(response.headers.get("Retry-After"));
+  return new Failure(
+    text(fields["code"]),
+    response.status,
+    text(fields["request_id"]) ?? response.headers.get("X-Request-Id"),
+    Number.isFinite(seconds) && seconds > 0 ? seconds : null,
+    text(fields["detail"]),
+  );
+}
+
+/** The most days a tenant waits before deleting an account its person asked to delete. */
+const MOST_GRACE_DAYS = 30;
 
 export class Client {
   /** The token to send back with requests that change something. */
@@ -405,14 +590,7 @@ export class Client {
     const fields =
       typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
     if (!response.ok) {
-      const seconds = Number(response.headers.get("Retry-After"));
-      throw new Failure(
-        text(fields["code"]),
-        response.status,
-        text(fields["request_id"]) ?? response.headers.get("X-Request-Id"),
-        Number.isFinite(seconds) && seconds > 0 ? seconds : null,
-        text(fields["detail"]),
-      );
+      throw failureOf(response, fields);
     }
     const token = text(fields["csrf_token"]);
     if (token !== null) {
@@ -508,17 +686,20 @@ export class Client {
   /** The identity providers the tenant offers. */
   async providers(): Promise<OfferedProvider[]> {
     const reply = await this.#send("GET", "/sign-in/providers");
-    const listed = reply.body["providers"];
-    if (!Array.isArray(listed)) {
-      return [];
-    }
-    return listed.flatMap((entry: unknown) => {
-      const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
-      const alias = text(fields["alias"]);
-      const displayName = text(fields["display_name"]);
-      const isDirectory = text(fields["kind"]) === "ldap";
-      return alias !== null && displayName !== null ? [{ alias, displayName, isDirectory }] : [];
-    });
+    return offeredOf(reply.body["providers"]);
+  }
+
+  /** The route of this sign-in before an address is given. Needs no sign-in, and changes nothing. */
+  async route(): Promise<Route> {
+    return routeOf((await this.#send("GET", "/sign-in/route")).body);
+  }
+
+  /**
+   * The route of an address the person typed, or of a domain alone, in
+   * the sign-in in progress. Changes nothing.
+   */
+  async routeOf(given: { address: string } | { domain: string }): Promise<Route> {
+    return routeOf((await this.#send("POST", "/sign-in/route", given)).body);
   }
 
   /**
@@ -878,13 +1059,19 @@ export class Client {
     await this.#send("POST", "/registration", { email, locale });
   }
 
-  async completeRegistration(token: string, password: string, displayName: string): Promise<void> {
+  /**
+   * Finishes a registration with the link's token and the chosen password,
+   * which signs the person in through what their sign-in still asks.
+   */
+  async completeRegistration(token: string, password: string, displayName: string): Promise<SignInAnswer> {
     const name = displayName.trim();
-    await this.#send("POST", "/registration/complete", {
-      token,
-      password,
-      ...(name === "" ? {} : { display_name: name }),
-    });
+    return this.#signIn(
+      await this.#send("POST", "/registration/complete", {
+        token,
+        password,
+        ...(name === "" ? {} : { display_name: name }),
+      }),
+    );
   }
 
   /** What an invitation's link is for. */
@@ -938,8 +1125,145 @@ export class Client {
     await this.#send("POST", "/recovery", { email, locale });
   }
 
-  async resetPassword(token: string, password: string): Promise<void> {
-    await this.#send("POST", "/recovery/complete", { token, password });
+  /**
+   * Chooses a new password with the link's token, which ends every session
+   * and signs the person in again through what their sign-in still asks.
+   */
+  async resetPassword(token: string, password: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/recovery/complete", { token, password }));
+  }
+
+  /** The person's active sessions, newest first. */
+  async sessions(): Promise<ListedSession[]> {
+    const reply = await this.#send("GET", "/sessions");
+    const listed = Array.isArray(reply.body["sessions"]) ? (reply.body["sessions"] as unknown[]) : [];
+    return listed.flatMap(listedSessionOf);
+  }
+
+  /** Ends one of the person's sessions, not this browser's. Needs `session()` to have answered first. */
+  async endSession(sessionId: string): Promise<void> {
+    await this.#send("DELETE", `/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** Ends every session of the person but this browser's, and answers how many ended. */
+  async endOtherSessions(): Promise<number> {
+    const reply = await this.#send("DELETE", "/sessions");
+    const ended = reply.body["ended"];
+    return typeof ended === "number" ? ended : 0;
+  }
+
+  /** Signs one application out of one of the person's sessions; the session stays. */
+  async signApplicationOut(sessionId: string, clientId: string): Promise<void> {
+    await this.#send(
+      "DELETE",
+      `/sessions/${encodeURIComponent(sessionId)}/applications/${encodeURIComponent(clientId)}`,
+    );
+  }
+
+  /** The person's latest entries of the history of their consents, newest first. */
+  async consentHistory(): Promise<ConsentHistoryEntry[]> {
+    const reply = await this.#send("GET", "/consents/history");
+    const listed = Array.isArray(reply.body["entries"]) ? (reply.body["entries"] as unknown[]) : [];
+    return listed.flatMap(historyEntryOf);
+  }
+
+  /** The person's linked identities, and the providers they may link. */
+  async links(): Promise<Links> {
+    const reply = await this.#send("GET", "/links");
+    const links = Array.isArray(reply.body["links"]) ? (reply.body["links"] as unknown[]) : [];
+    const providers = Array.isArray(reply.body["providers"]) ? (reply.body["providers"] as unknown[]) : [];
+    return { links: links.flatMap(linkOf), providers: providers.flatMap(linkableOf) };
+  }
+
+  /**
+   * Begins linking an identity of a provider. Answers the address at the
+   * provider to send the browser to.
+   */
+  async beginLink(alias: string): Promise<string> {
+    const reply = await this.#send("POST", `/links/${encodeURIComponent(alias)}`);
+    const redirect = text(reply.body["redirect"]);
+    // Only ever an address of the web: never a script or a file.
+    if (redirect === null || !/^https?:\/\//.test(redirect)) {
+      throw new Failure(null, reply.status);
+    }
+    return redirect;
+  }
+
+  /** Finishes linking with what the provider sent back. Needs `session()` to have answered first. */
+  async finishLink(alias: string, state: string, proof: ProviderProof): Promise<void> {
+    await this.#send("POST", `/links/${encodeURIComponent(alias)}/callback`, { ...proof, state });
+  }
+
+  /** Unlinks one of the person's identities. */
+  async unlink(id: string): Promise<void> {
+    await this.#send("DELETE", `/links/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Everything kept about the person, as the text of the JSON file the
+   * server answered, to be saved as it is. It hands over everything at
+   * once, so it carries the session's token as a change does: needs
+   * `session()` to have answered first.
+   */
+  async downloadData(): Promise<string> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (this.#csrfToken !== null) {
+      headers["X-CSRF-Token"] = this.#csrfToken;
+    }
+    let response: Response;
+    let body: string;
+    try {
+      response = await this.#fetch(`${this.#base}/data`, {
+        method: "GET",
+        headers,
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+      });
+      body = await response.text();
+    } catch {
+      throw new Failure(null, 0);
+    }
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      // Not JSON: refused below.
+    }
+    const fields = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    if (!response.ok) {
+      throw failureOf(response, fields ?? {});
+    }
+    // Only a document of the export's own format is saved.
+    if (fields === null || typeof fields["export"] !== "string" || !fields["export"].startsWith("hodor.personal_data.")) {
+      throw new Failure(null, response.status);
+    }
+    return body;
+  }
+
+  /** How many days the tenant waits before deleting an account its person asked to delete. */
+  async deletionGrace(): Promise<number> {
+    const reply = await this.#send("GET", "/deletion");
+    const days = reply.body["grace_days"];
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > MOST_GRACE_DAYS) {
+      throw new Failure(null, reply.status);
+    }
+    return days;
+  }
+
+  /**
+   * Asks for the account's deletion, with the word the person typed, and
+   * answers when it is due. Every session of the person ends, this one
+   * included. Needs `session()` to have answered first.
+   */
+  async requestDeletion(confirmation: string): Promise<string> {
+    const reply = await this.#send("POST", "/deletion", { confirmation });
+    this.#csrfToken = null;
+    const due = text(reply.body["due_at"]);
+    if (due === null || Number.isNaN(Date.parse(due))) {
+      throw new Failure(null, reply.status);
+    }
+    return due;
   }
 
   /** The person's second factors. */

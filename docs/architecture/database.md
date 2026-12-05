@@ -41,12 +41,12 @@ All tables below have `tenant_id`, `created_at` and, where they are aggregates, 
 | Table | Key columns | Notes |
 |---|---|---|
 | `tenant` | `id`, `slug` (unique), `display_name`, `status`, `status_reason`, `settings jsonb`, `deletion_scheduled_for`, `version` | `tenant_id = id`. Settings live in this row as validated JSON, not in a separate table |
-| `tenant_domain` | `id`, `hostname` (globally unique when verified), `purpose`, `verification_token`, `verified_at` | Phase 3 |
+| `domain` | `id`, `name` (unique in the tenant), `token`, `status`, `verified_at`, `check_outcome`, `failing_since`, `lost_at`, `next_check_at` | The [verified domains](contexts/tenant.md#verified-domains) |
 | `request_counter` | `tenant_id`, `endpoint`, `bound`, `key`, `window_start` | The counters of limits on requests |
 | `idempotency_key` | `id`; `tenant_id`, `caller_id`, `key` (unique), `fingerprint`, `sealed_answer`, `claimed_until`, `expires_at` | The keys of the administration interface, kept a day per tenant and caller |
 | `resource_lock` | `tenant_id`, `resource`, `holder`, `expires_at` | The lock of a resource while the administration interface changes it |
 
-Slug lookup goes through `platform.tenant_directory`, a routing table outside row-level security. These tables are specified in [the tenant context](contexts/tenant.md#storage).
+Slug lookup goes through `platform.tenant_directory`, and the tenant that holds a verified domain is found in `platform.verified_domain`: two routing tables outside row-level security. These tables are specified in [the tenant context](contexts/tenant.md#storage).
 
 ### `identity`
 

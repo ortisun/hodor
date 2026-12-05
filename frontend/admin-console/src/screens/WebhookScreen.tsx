@@ -9,15 +9,18 @@ import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useCallback, useState } from "react";
-import { may } from "../actions";
+import { type ActionName, may } from "../actions";
 import type { DeliveryStatus, Failure, Page as Paged, WebhookDelivery, WebhookEndpoint } from "../client";
 import { moment, named, type Messages } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
+import { wholeIn } from "../parts/SettingsForm";
 import { ShownOnce } from "../parts/ShownOnce";
+import { within } from "./OAuthSettingsScreen";
 import { SubscriptionsForm } from "./WebhookForms";
 import { follow, Page, type ScreenProps } from "./shared";
 
@@ -268,25 +271,17 @@ export function WebhookScreen({ id, client, me, text, go, path, say }: ScreenPro
       ) : null}
 
       {open?.what === "rotate" ? (
-        <Confirm
-          action="rotateEndpointSecret"
-          title={text.rotateEndpointSecretTitle}
-          confirmLabel={text.rotateEndpointSecret}
-          typed={shown.url}
+        <RotateSecretDialog
+          url={shown.url}
           text={text}
           onClose={close}
-          onConfirm={async () => {
-            const made = await client.rotateEndpointSecret(shown.id);
+          rotate={async (overlapHours) => {
+            const made = await client.rotateEndpointSecret(shown.id, overlapHours);
             replaceEndpoint(made.endpoint);
             close();
             setSecret(made.secret);
           }}
-        >
-          <ul className="console-facts">
-            <Consequence what={text.rotateEndpointNew} value={text.rotateEndpointNewValue} />
-            <Consequence what={text.rotateEndpointPrevious} value={text.rotateEndpointPreviousValue} />
-          </ul>
-        </Confirm>
+        />
       ) : null}
 
       {open?.what === "remove" ? (
@@ -343,5 +338,63 @@ export function WebhookScreen({ id, client, me, text, go, path, say }: ScreenPro
         />
       ) : null}
     </Page>
+  );
+}
+
+/** The overlap of a rotation unless the person chooses another, as the server's own default. */
+const DEFAULT_OVERLAP_HOURS = 24;
+
+/**
+ * Rotating the secret of an endpoint, or of an audit stream: how many
+ * hours the previous secret keeps signing, 0 to 168, so that the receiver
+ * can change to the new one in time. The address is typed to confirm.
+ */
+export function RotateSecretDialog({
+  url,
+  rotate,
+  onClose,
+  text,
+  action = "rotateEndpointSecret",
+  title = text.rotateEndpointSecretTitle,
+  confirmLabel = text.rotateEndpointSecret,
+}: {
+  url: string;
+  rotate: (overlapHours: number) => Promise<void>;
+  onClose: () => void;
+  text: Messages;
+  action?: ActionName;
+  title?: string;
+  confirmLabel?: string;
+}) {
+  const [overlap, setOverlap] = useState(String(DEFAULT_OVERLAP_HOURS));
+  const hours = wholeIn(overlap);
+  const fits = within(overlap, 0, 168);
+  return (
+    <Confirm
+      action={action}
+      title={title}
+      confirmLabel={confirmLabel}
+      typed={url}
+      ready={fits}
+      text={text}
+      onClose={onClose}
+      onConfirm={() => rotate(hours ?? DEFAULT_OVERLAP_HOURS)}
+    >
+      <TextInput
+        label={text.rotateOverlapLabel}
+        description={text.rotateOverlapHint}
+        value={overlap}
+        onChange={setOverlap}
+        autoComplete="off"
+        width="50%"
+      />
+      <ul className="console-facts">
+        <Consequence what={text.rotateEndpointNew} value={text.rotateEndpointNewValue} />
+        <Consequence
+          what={text.rotateEndpointPrevious}
+          value={fits && hours !== null ? text.rotateEndpointSignsFor(hours) : text.rotateOverlapHint}
+        />
+      </ul>
+    </Confirm>
   );
 }

@@ -19,7 +19,7 @@ tenant and records its events in it.
 | `ResourceServerStore` | `insert` (`oauth.audience_taken`, `oauth.application_has_resource_server`, `oauth.application_not_found`), `update` (version checked; replaces the scopes), `get`, `find_by_audience` (exact), `find_by_application` (the application's one, if any), `list` (oldest first) |
 | `AuthorizationRequestStore` | `insert` (`oauth.client_not_found`), `get`, `remove` (answers whether this call removed it; never a pushed request), `answer` (records the answer of a request that waits for consent and has none; answers whether this call recorded it), `push(uow, pushed, keep)` (removes the oldest pushed requests of its client beyond `keep - 1`, then stores it; `oauth.client_not_found`), `take_pushed(uow, client, hash, now)` (marks taken and answers as `TakenReference::First` the pushed request of that client with that reference hash, only if this call marked it, an expired one too; one taken before is answered as `TakenReference::Again` and kept until it expires; the pushed requests counted against `keep` are the untaken ones) |
 | `GrantStore` | `insert` (`oauth.client_not_found`), `get`, `update` (status and revocation; `oauth.grant_not_found`), `list_active_for(user, client)`, `list_active_of(user)` (every client, oldest first) |
-| `ConsentStore` | `get(user, client)` (withdrawn and expired included), `save` (replaces; `oauth.client_not_found`), `list_standing(user, now)` (newest first), `record` (a history entry; `oauth.client_not_found`) |
+| `ConsentStore` | `get(user, client)` (withdrawn and expired included), `save` (replaces; `oauth.client_not_found`), `list_standing(user, now)` (newest first), `record` (a history entry; `oauth.client_not_found`), `history_of(user, limit)` (the person's latest `limit` history entries, newest first) |
 | `AuthorizationCodeStore` | `insert` (`oauth.grant_not_found`), `find` (by hash), `redeem` (only if not redeemed; answers whether this call redeemed it) |
 | `ClientAssertionStore` | `remember(client, jti, expires_at)` (`oauth.client_not_found`; answers whether this call was the first) |
 | `ClaimMapperStore` | `lock_client` (locks the client's row in the unit of work; answers whether there is one), `insert` (`oauth.client_not_found`, `oauth.claim_mapper_name_taken`), `update` (version checked, `oauth.claim_mapper_modified_concurrently`), `delete` (answers whether there was one), `get(client, id)`, `list_for_client` (by claim name) |
@@ -195,6 +195,11 @@ and on one pushed in `push`.
 - `resume(tenant, id, secret)`: `None` unless the secret is the browser's;
   removes the request (once, even when expired) and returns it while it
   lives.
+- `pending_application(tenant, id, secret) -> Option<ApplicationId>`: the
+  application of the client of the browser's pending request, read without
+  taking it; `None` without one, for a wrong secret, once its ten minutes
+  are over, or when the tenant no longer has the client. The interaction
+  interface starts a sign-in for it and asks its route with it.
 - `admits(tenant, request, user)`: true when the request names no
   organization, or `PersonMemberships::is_member` says the person is in
   it; the endpoint answers `access_denied` otherwise, before consent.
@@ -648,6 +653,29 @@ grants, clients, applications, resource_servers, digest, random, clock })`:
   `consent_withdrawn`) and records `oauth.consent_withdrawn` and each
   `oauth.grant_revoked`, in one unit of work.
 
+What the account pages read and do (`consent/account.rs`):
+
+- `applications_of_sessions(tenant, user, sessions)`: for each of the
+  person's sessions, the applications signed in with it, as
+  `SignedInApplication { client_id, application }`. These are the clients
+  with an active grant of the person made in the session whose scopes hold
+  `openid`, each once, ordered by name. A session with none has an empty
+  list. A client the tenant no longer has is left out. Reads in one unit of
+  work and commits nothing.
+- `sign_out_application(tenant, user, session, client, caller)`: revokes
+  every active grant of the person for the client made in that session,
+  with the reason `signed_out` (`SIGNED_OUT`), and records
+  `oauth.application_signed_out` and each `oauth.grant_revoked`, in one
+  unit of work. It answers `oauth.application_not_signed_in` (not found)
+  when the client has no active grant of the person in the session that
+  holds `openid`. The caller checks that the session is the person's and
+  active. The consent stands: only the session's grants end.
+- `history(tenant, user)`: the person's latest `HISTORY_READ` = 100
+  entries of the history of their consents, newest first, as
+  `ReadHistoryEntry { entry, application }`. The application is named as
+  the list of consents names it; the name is empty for a client removed
+  since.
+
 `AuthorizationCodeService::resume` also returns `ResumedRequest::consent`,
 whom a request waited for and their answer.
 
@@ -851,7 +879,7 @@ two servers use the one stored first. A secret that does not open is
 
 - `ports.rs`: `SessionClients::clients_of(session)` (the clients with a
   grant made in the session whose scopes hold `openid`, each once);
-  `LogoutDeliveryStore` (`insert`, unique per client and session, answers
+  `LogoutDeliveryStore` (`insert`, unique per event and client, answers
   whether it stored, `oauth.client_not_found`; `get`; `take`, skipping one
   another unit of work holds; `lock`, waiting; `hold_client`, answering
   whether the tenant has it; `leased(client, now)`; `update`,
@@ -859,12 +887,20 @@ two servers use the one stored first. A secret that does not open is
   limit)`, across tenants; `TenantIssuer::issuer(tenant)`.
 - `fan_out.rs`: `BackChannelLogoutFanOut::new(sessions, clients,
   applications, deliveries, clock)`, an `EventHandler` named
-  `oauth_backchannel_logout` for `session.revoked` only. It refuses an
+  `oauth_backchannel_logout` for `session.revoked` (`SESSION_REVOKED`) and
+  `oauth.application_signed_out` (`APPLICATION_SIGNED_OUT`). It refuses an
   event of another tenant than its unit of work
-  (`oauth.tenant_mismatch`), reads `session_id` and `user_id` from the
-  event (`oauth.session_event_unreadable`), and inserts one
+  (`oauth.tenant_mismatch`), and reads `session_id` and `user_id` from the
+  event, and `client_id` from `oauth.application_signed_out`
+  (`oauth.session_event_unreadable`). For `session.revoked` it inserts one
   `LogoutDelivery` per client of the session that has an address and is
-  enabled with its application.
+  enabled with its application. For `oauth.application_signed_out` it
+  inserts one for the client the event names, under the same conditions:
+  that client has no grant left in the session, so it is not found through
+  `SessionClients`. Each delivery carries the event's `event_id`
+  (`LogoutDelivery::make(event_id, client, session, user, now)`). A client
+  gets one delivery per event, so a session that ends after an application
+  was signed out of it tells that client a second time.
 - `sender.rs`: `BackChannelLogoutSender::new(LogoutSenderPorts {
   units_of_work, clients, deliveries, due, issuers, keys, http, random,
   clock }, LogoutDeliverySettings { retry, time_limit, in_flight_per_client
@@ -900,6 +936,12 @@ two servers use the one stored first. A secret that does not open is
     `FrontChannelLogout::keep` and `insert` in a unit of work of its own;
     answers the `SignedOutHandle`, or `None`, keeping nothing, when no
     client is to be told.
+  - `sign_out_application(tenant, issuer, session, client)`: the same,
+    keeping the one frame of the client the person just signed out of the
+    session, in the session's own browser. The client is named, not found
+    through `SessionClients`, since its grants in the session are revoked.
+    Answers `None`, keeping nothing, when the client has no front-channel
+    logout address, or it or its application is disabled.
   - `frames(tenant, presented)`: the frames kept under the hash of the
     handle the browser presented while they live; none for a value without
     the shape of a handle (nothing is computed), an unknown or expired

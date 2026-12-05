@@ -57,25 +57,34 @@ fn address_invalid() -> DomainError {
 /// password or a fragment. Whether plain HTTP may be used, and whether the
 /// host may be called, is for the destination check to say.
 fn check_url(url: &str) -> Result<(), DomainError> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .ok_or_else(address_invalid)?;
-    let authority = rest.split(['/', '?']).next().unwrap_or_default();
-    let plain = url.chars().count() <= MAX_URL_LENGTH
-        && !authority.is_empty()
-        && !authority.contains('@')
-        && url.bytes().all(|byte| {
-            byte.is_ascii_graphic() && !matches!(byte, b'#' | b'\\' | b'"' | b'<' | b'>')
-        });
-    if plain {
+    if is_plain_url(url) {
         Ok(())
     } else {
         Err(address_invalid())
     }
 }
 
-fn check_description(description: Option<String>) -> Result<Option<String>, DomainError> {
+/// Whether `url` follows the rules of an address before anyone resolves
+/// it; see [`check_url`]. An audit stream of JSON lines follows them too.
+pub(crate) fn is_plain_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    url.chars().count() <= MAX_URL_LENGTH
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && url.bytes().all(|byte| {
+            byte.is_ascii_graphic() && !matches!(byte, b'#' | b'\\' | b'"' | b'<' | b'>')
+        })
+}
+
+pub(crate) fn check_description(
+    description: Option<String>,
+) -> Result<Option<String>, DomainError> {
     let Some(description) = description else {
         return Ok(None);
     };

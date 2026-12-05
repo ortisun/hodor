@@ -135,6 +135,10 @@ pub struct AuditQuery {
     pub until: Option<Timestamp>,
     /// Newest first instead of oldest first.
     pub newest_first: bool,
+    /// Only administrative changes: records of a person or a workload
+    /// that a sign-in, a token or a person's own account did not write.
+    /// Not a filter of the query string; the security posture asks it.
+    pub administrative: bool,
     /// Continue past this sequence, in the order asked.
     pub after: Option<u64>,
     /// How many records a page holds.
@@ -152,6 +156,7 @@ impl Default for AuditQuery {
             since: None,
             until: None,
             newest_first: false,
+            administrative: false,
             after: None,
             limit: PageRequest::DEFAULT_LIMIT,
         }
@@ -306,6 +311,7 @@ impl AuditQuery {
             })
             && self.since.is_none_or(|since| record.occurred_at >= since)
             && self.until.is_none_or(|until| record.occurred_at < until)
+            && (!self.administrative || crate::domain::signal::is_administrative(record))
     }
 
     /// Whether a record lies past the cursor, in the order asked.

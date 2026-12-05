@@ -3,6 +3,8 @@
 //! passkey, and signs in with it alone. The contexts run on their
 //! in-memory ports; the keys are real ones, in software.
 
+#[path = "support/personal_data.rs"]
+mod personal_data_support;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -229,21 +231,33 @@ async fn world() -> World {
         .await
         .expect("password");
 
+    let factors = FactorService::new(
+        identity.clone(),
+        tenants.clone(),
+        webauthn,
+        recovery_codes.clone(),
+    );
+    let personal_data = personal_data_support::personal_data(
+        &units_of_work,
+        &clock,
+        &identity,
+        &factors,
+        &sessions,
+    );
     let state = InteractionState {
         authentication,
         accounts,
         sessions,
-        factors: FactorService::new(
-            identity.clone(),
-            tenants.clone(),
-            webauthn,
-            recovery_codes.clone(),
-        ),
+        factors,
         external: None,
         digest,
         clock: clock.clone(),
         front_channel: None,
         attributes: None,
+        consents: None,
+        personal_data,
+        routing: None,
+        authorizations: None,
     };
     let router = public_router(
         Arc::new(Tenants {

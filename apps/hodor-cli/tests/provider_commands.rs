@@ -351,3 +351,148 @@ async fn an_operator_adds_a_saml_provider_without_a_secret() {
         "{refused:?}"
     );
 }
+
+#[tokio::test]
+async fn an_operator_adds_apple_and_microsoft() {
+    use hodor_adapters_crypto::testing::SigningKey;
+    let database = TestDatabase::start().await;
+    let tool = Tool {
+        database: &database,
+        keys: format!("test:{}", SecretKeys::generate(&OsRandom).expose()),
+    };
+    tool.run(
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+        None,
+    );
+    let key = SigningKey::p256().p8();
+    let added = tool.run(
+        &[
+            "provider",
+            "add",
+            "--tenant",
+            "acme",
+            "--alias",
+            "apple",
+            "--kind",
+            "apple",
+            "--name",
+            "Apple",
+            "--client-id",
+            "com.example.signin",
+            "--team-id",
+            "A1B2C3D4E5",
+            "--key-id",
+            "KEY1234567",
+        ],
+        Some(&key),
+    );
+    assert!(added.status.success(), "{added:?}");
+    let form_post = "https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post";
+    assert_eq!(
+        text(&added.stdout),
+        format!(
+            "created apple enabled https://appleid.apple.com {form_post}\n\
+             register this address at the provider: {form_post}"
+        )
+    );
+    // The key is held by the key provider: the file is stored nowhere.
+    let stored: String = sqlx::query_scalar(
+        "SELECT string_agg(to_jsonb(t)::text || encode(t.apple_key_material, 'base64'), '')
+         FROM federation.identity_provider t",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("dump");
+    let body: String = key
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    assert!(stored.contains("A1B2C3D4E5"));
+    assert!(!stored.contains(&body));
+
+    let added = tool.run(
+        &[
+            "provider",
+            "add",
+            "--tenant",
+            "acme",
+            "--alias",
+            "microsoft",
+            "--kind",
+            "microsoft",
+            "--name",
+            "Microsoft",
+            "--client-id",
+            "6731de76-14a6-49ae-97bc-6eba6914391e",
+            "--allowed-tenant",
+            "72f988bf-86f1-41af-91ab-2d7cd011db47",
+            "--allowed-tenant",
+            "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4",
+        ],
+        Some(CLIENT_SECRET),
+    );
+    assert!(added.status.success(), "{added:?}");
+    let callback = "https://auth.example/t/acme/account/providers/microsoft/callback";
+    assert_eq!(
+        text(&added.stdout),
+        format!(
+            "created microsoft enabled https://login.microsoftonline.com/organizations/v2.0 {callback}\n\
+             register this address at the provider: {callback}"
+        )
+    );
+
+    // Both ways of letting organizations in, or neither, are refused.
+    for extra in [&["--any-tenant"][..], &[][..]] {
+        let mut arguments = vec![
+            "provider",
+            "add",
+            "--tenant",
+            "acme",
+            "--alias",
+            "broken",
+            "--kind",
+            "microsoft",
+            "--name",
+            "Broken",
+            "--client-id",
+            "6731de76-14a6-49ae-97bc-6eba6914391e",
+        ];
+        if !extra.is_empty() {
+            arguments.extend(["--allowed-tenant", "72f988bf-86f1-41af-91ab-2d7cd011db47"]);
+        }
+        arguments.extend(extra);
+        let refused = tool.run(&arguments, Some(CLIENT_SECRET));
+        assert!(!refused.status.success());
+        assert!(
+            text(&refused.stderr).contains("federation.microsoft_invalid"),
+            "{refused:?}"
+        );
+    }
+    // A file that is not a key on P-256 is refused for Apple.
+    let refused = tool.run(
+        &[
+            "provider",
+            "add",
+            "--tenant",
+            "acme",
+            "--alias",
+            "bad-apple",
+            "--kind",
+            "apple",
+            "--name",
+            "Apple",
+            "--client-id",
+            "com.example.signin",
+            "--team-id",
+            "A1B2C3D4E5",
+            "--key-id",
+            "KEY1234567",
+        ],
+        Some("not a key"),
+    );
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused.stderr).contains("federation.client_secret_invalid"),
+        "{refused:?}"
+    );
+}

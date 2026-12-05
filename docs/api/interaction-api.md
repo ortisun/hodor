@@ -19,6 +19,8 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and re
 | `POST /interaction/sign-in/steps/passkey/options` | Ask for the challenge of signing in with a passkey |
 | `POST /interaction/sign-in/steps/passkey` | Submit what the passkey answered, in place of the identifier and the password |
 | `GET /interaction/sign-in/alternatives` | The ways to sign in, other than the identifier and the password, that the tenant offers |
+| `GET /interaction/sign-in/route` | The [route](#the-route-of-a-sign-in) of this sign-in before an address is given |
+| `POST /interaction/sign-in/route` | The route of an address, or of a domain, in this sign-in |
 | `POST /interaction/sign-in/steps/email_code/send` | Ask for a code by email, in place of the identifier and the password |
 | `POST /interaction/sign-in/steps/email_code` | Submit the code |
 | `POST /interaction/sign-in/steps/email_link/send` | Ask for a link by email, in place of the identifier and the password |
@@ -160,7 +162,7 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 
 | Situation | Status | Code |
 |---|---|---|
-| The tenant has not turned the method on | `403` | `authentication.method_not_offered` |
+| The tenant has not turned the method on, or its [routing rules](#the-route-of-a-sign-in) do not allow Hodor's own ways for the address. Nothing is sent | `403` | `authentication.method_not_offered` |
 | The sign-in has gone past the `identifier` step | `422` | `authentication.unexpected_step` |
 | Too much was asked about this address or from this address, or attempts on it are being limited | `429`, with `Retry-After` | `authentication.too_many_attempts` |
 | The same code or link was accepted for this sign-in by another request at the same moment | `409` | `authentication.transaction_modified_concurrently` |
@@ -251,7 +253,7 @@ There is no request that passes over the step: the person can only abandon the s
 | Another request advanced the sign-in at the same moment | `409` | `authentication.transaction_modified_concurrently` |
 | The wrong step was submitted | `422` | `authentication.unexpected_step` |
 | Attempts are being limited, on the password or a code | `429`, with `Retry-After` | `authentication.too_many_attempts` |
-| The tenant has not turned this way of signing in on | `403` | `authentication.method_not_offered` |
+| The tenant has not turned this way of signing in on; or, at the `identifier` step, the tenant's [routing rules](#the-route-of-a-sign-in) do not allow Hodor's own ways for what was typed. Nothing changes | `403` | `authentication.method_not_offered` |
 | The person, at the enrollment step, has a second factor by now | `409` | `authentication.enrollment_not_needed` |
 | The server is too busy to check a password | `503`, with `Retry-After` when known | `credential.hashing_overloaded` |
 | The CSRF token is missing or wrong | `403` | `request.csrf_token_invalid` |
@@ -270,6 +272,7 @@ A tenant may offer [identity providers](../architecture/contexts/federation.md#s
 | `POST /interaction/sign-in/providers/{alias}/password` | Sign in through a directory, with an identifier and a password |
 | `POST /interaction/sign-in/providers/{alias}/saml` | Where a SAML identity provider posts its response |
 | `GET /interaction/sign-in/providers/{alias}/saml/metadata` | Hodor's metadata for a SAML identity provider |
+| `POST /interaction/sign-in/providers/{alias}/form-post` | Where Apple posts its answer |
 
 `GET /interaction/sign-in/providers` needs no sign-in and answers with what the sign-in page shows, enabled providers only:
 
@@ -317,6 +320,16 @@ Only then is the answer used: the person is signed in, or the reason it was refu
 
 `GET /interaction/sign-in/providers/{alias}/saml/metadata` needs no sign-in and answers with Hodor's metadata for that provider, `application/samlmetadata+xml`, for an administrator to give the identity provider. A provider of another kind, or none, is `404`.
 
+#### Apple
+
+For a provider of the kind `apple`, choosing it answers with the address at Apple, as for any provider, asking for `response_mode=form_post`. Apple then makes the browser post its answer, from Apple's site, to `POST /interaction/sign-in/providers/{alias}/form-post`, form-encoded with `code`, `state` and, at the person's first authorization, `user`; or with `error` and `state` when the person cancelled. That route [works as the SAML one does](../architecture/contexts/federation.md#when-apples-answer-arrives):
+
+- It needs no cookie and no CSRF token, and its `Origin` is not checked. It changes nothing but the pending authorization of an Apple provider whose state hashes to `state`, and only once: it claims it with the hash of a new random receipt, exchanges the code at Apple, checks the ID token against that pending authorization's nonce, and keeps only the answer there. A `state` no pending authorization has is not checked at all, and nothing is asked of Apple for it.
+- Its body is at most the interaction interface's usual size; `user` is read only when it is JSON of at most 1024 bytes.
+- It answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the state is not a plain token of at most 80 characters. When Apple posted `error`, the answer is `303` to the same page with `error`, a plain word of at most 64 characters, and `state`, and nothing is claimed. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
+
+The page then finishes with `POST /interaction/sign-in/providers/{alias}/callback`, the state and the receipt, as for SAML.
+
 | Situation | Status | Code |
 |---|---|---|
 | The tenant has no enabled provider with this alias | `404` | `federation.provider_not_found` |
@@ -324,11 +337,50 @@ Only then is the answer used: the person is signed in, or the reason it was refu
 | The provider cannot be reached or describes itself wrongly | `503` | `federation.provider_unavailable` |
 | The server has no keys to keep secrets with (`HODOR_SECRET_KEYS`) | No provider is offered, and each of these routes answers `404` with `federation.provider_not_found` | |
 
+### The route of a sign-in
+
+A tenant's [routing rules](../architecture/contexts/federation.md#routing-and-home-realm-discovery) choose which providers the sign-in page offers and whether Hodor's own ways, a password, a passkey, a code or a link by email, are allowed. The page asks for the route of its sign-in; asking changes nothing.
+
+`GET /interaction/sign-in/route` needs no sign-in and answers the route before an address is given, for the sign-in's application, read from the pending authorization request the browser holds, and the address the request comes from:
+
+```json
+{
+  "routed": true,
+  "providers": [ { "alias": "corporate", "display_name": "Example Corp", "kind": "openid_connect" } ],
+  "own_ways": false,
+  "by_address": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `routed` | Whether a rule decided. When it is `false`, `providers` is every enabled provider and `own_ways` is `true`, as without rules |
+| `providers` | The providers to offer, in order, each as [the list of providers](#signing-in-through-an-identity-provider) writes one. May be empty |
+| `own_ways` | Whether Hodor's own ways are allowed: the identifier and the password, a passkey, a code or a link by email |
+| `by_address` | Whether a rule of the tenant, or of the sign-in's application, names a domain: the page then asks for the route of the address before it submits the identifier |
+
+`POST /interaction/sign-in/route` needs the sign-in cookie and the CSRF token, and takes one of:
+
+```json
+{ "address": "ana@example.com" }
+{ "domain": "example.com" }
+```
+
+`address` is what the person typed, at most 255 characters; its domain is what follows its last `@`. Something that is not an address has no domain, and is answered the route before an address. `domain` is a domain alone, as `domain_hint` gives it. The answer is `200` with the same fields. It is the same for every address of one domain whether or not anyone has it, and an address of a domain the tenant does not hold verified, another tenant's included, is answered as an address no rule routes.
+
+| Situation | Status | Code |
+|---|---|---|
+| No sign-in in progress for this browser, for the `POST` | `404` | `authentication.transaction_not_found` |
+| The CSRF token is missing or wrong | `403` | `request.csrf_token_invalid` |
+| Both `address` and `domain`, neither, or a value longer than 255 characters | `422` | `request.body_invalid` |
+
+The server holds the route itself at every way in, whatever the page shows: the `identifier` step, asking for a code or a link, registration and recovery are refused with `403` and `authentication.method_not_offered` for an address whose route does not allow Hodor's own ways, and a password or a passkey of a person whose own address has such a route is rejected as a wrong one ([how the server holds the route](../architecture/contexts/federation.md#how-the-server-holds-the-route)).
+
 ### A step-up
 
 When an application asks for more than the session has, the [authorization endpoint](../architecture/contexts/oauth.md#assurance-and-step-up) starts a [step-up](../architecture/contexts/authentication.md#step-up) itself: it gives the browser the sign-in cookie of the step-up and sends it to the sign-in page. The page finds the step-up with `GET /interaction/sign-in`, as it finds any sign-in in progress, and shows the step it names: the WebAuthn step, the code of the application, or the password when only the identifier is still known. The steps are submitted to the same routes as any sign-in.
 
-Allowing a [backchannel authentication request](#backchannel-authentication-requests) with a session that is not enough starts a step-up the same way, and sends the browser to `/account/sign-in?continue=account`. Nothing else starts a step-up through this interface: `POST /interaction/sign-in` always starts a new sign-in, from the first step, and replaces the cookie of a step-up in progress. When a step-up completes, the answer is the answer of a completed sign-in: the session cookie carries the session's new token, and `continue` names the authorization endpoint's resume address when the browser holds a pending authorization request; otherwise the page goes to the account page.
+Allowing a [backchannel authentication request](#backchannel-authentication-requests) with a session that is not enough starts a step-up the same way, and sends the browser to `/account/sign-in?continue=account`. The console interface starts one too, with [`POST /step-up`](console-interface.md#starting-a-step-up), when an administrator must prove who they are again; the console then submits its steps to the routes above itself, without the sign-in page. Nothing else starts a step-up through this interface: `POST /interaction/sign-in` always starts a new sign-in, from the first step, and replaces the cookie of a step-up in progress. When a step-up completes, the answer is the answer of a completed sign-in: the session cookie carries the session's new token, and `continue` names the authorization endpoint's resume address when the browser holds a pending authorization request; otherwise the page goes to the account page.
 
 ## How a sign-in is tied to one browser
 
@@ -363,7 +415,7 @@ A page on another site must not be able to make a person's browser act on their 
 
 Bodies must be JSON, which a plain cross-site form cannot send.
 
-The route a SAML identity provider posts its response to is outside all three, because another site is the one that sends it. It can do nothing but keep a response, once, on the pending authorization its relay state names; the response is read only when this origin's page finishes the sign-in with the cookie and the token ([above](#saml-identity-providers)).
+The route a SAML identity provider posts its response to, and the one Apple posts its answer to, are outside all three, because another site is the one that sends them. Each can do nothing but keep an answer, once, on the pending authorization its state names; the answer is used only when this origin's page finishes the sign-in with the cookie and the token ([above](#saml-identity-providers)).
 
 Starting a sign-in is the one changing request that carries no CSRF token, since there is no sign-in yet to derive one from. It is covered by the origin check, and a forged start does no harm: it gives the browser a fresh sign-in that nobody has typed anything into.
 
@@ -398,6 +450,7 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `GET /interaction/sessions` | List the person's sessions |
 | `DELETE /interaction/sessions/{session_id}` | End one of the person's sessions |
 | `DELETE /interaction/sessions` | End all of the person's sessions except this one |
+| `DELETE /interaction/sessions/{session_id}/applications/{client_id}` | Sign one application out of one of the person's sessions |
 | `POST /interaction/webauthn/registrations` | Begin registering a WebAuthn credential |
 | `POST /interaction/webauthn/registrations/{registration_id}` | Finish registering it |
 | `GET /interaction/factors` | List the person's factors |
@@ -413,6 +466,13 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `POST /interaction/email` | Ask to change the person's email address: a link goes to the new one |
 | `GET /interaction/attributes` | Read the tenant's custom attributes, with the person's values and which they may edit |
 | `PUT /interaction/attributes` | Replace the values of those the person may edit |
+| `GET /interaction/links` | The person's linked identities, and the providers they may link |
+| `POST /interaction/links/{alias}` | Begin linking an identity of a provider |
+| `POST /interaction/links/{alias}/callback` | Finish linking, with what the provider sent back |
+| `DELETE /interaction/links/{link_id}` | Unlink one of the person's identities |
+| `GET /interaction/data` | Download everything Hodor keeps about the person |
+| `GET /interaction/deletion` | How long the tenant waits before deleting an account its person asked to delete |
+| `POST /interaction/deletion` | Ask for the account's deletion |
 
 Every one of them needs a valid session cookie. Without one the answer is `401` with `session.not_authenticated`, whatever the reason: no cookie, an unknown token, an expired or a revoked session.
 
@@ -472,19 +532,35 @@ They are the ones the server kept when the session ended, read by the handle in 
       "last_activity_at": "2026-11-20T14:20:00Z",
       "expires_at": "2026-11-20T14:50:00Z",
       "address": "203.0.113.9",
-      "description": "Mozilla/5.0 …"
+      "description": "Mozilla/5.0 …",
+      "applications": [
+        { "client_id": "0193f1d0-…", "application": "Billing" }
+      ]
     }
   ]
 }
 ```
 
-`current` marks the session of the browser that asks. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs. A session's token never appears, in this list or anywhere else.
+`current` marks the session of the browser that asks. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
 
 ### Ending other sessions
 
 `DELETE /interaction/sessions/{session_id}` ends one session of the person: `204`. A session that is not theirs, does not exist or has already ended is answered with `404` and `session.not_found`, all three in the same way, so that one person cannot learn about another's sessions. Ending the current session this way is the same as signing out: it removes the cookie and makes the frames of front-channel logout, as `DELETE /interaction/session` does. Ending another session makes none: that session's browser is not here to load them.
 
 `DELETE /interaction/sessions` ends every session of the person except the current one: `200` with `{ "ended": 2 }`.
+
+### Signing an application out
+
+`DELETE /interaction/sessions/{session_id}/applications/{client_id}` signs one application out of one of the person's sessions: every active grant of the person for that client made in that session is revoked, and the client is told ([signing an application out of a session](../architecture/contexts/oauth.md#signing-an-application-out-of-a-session)). The answer is `204`. The session, and the other applications signed in with it, stay.
+
+When the session is the current one and the client has a front-channel logout address, the answer also sets the cookie `__Secure-hodor_signed_out`, as [signing out](#signing-out) does, naming the one frame the server kept; otherwise it tells the browser to forget that cookie. The page then asks [`GET /interaction/signed-out`](#the-frames-of-a-sign-out), and goes to `/account/signed-out?continue=sessions` only when there is a frame.
+
+| Situation | Status | Code |
+|---|---|---|
+| A session that is not the person's, has ended or does not exist, alike | `404` | `session.not_found` |
+| A client with no active grant of the person in that session that holds `openid`, or not a client identifier | `404` | `oauth.application_not_signed_in` |
+
+It needs the session's CSRF token and passes the origin check, as every change does.
 
 ### Registering a WebAuthn credential
 
@@ -668,7 +744,7 @@ answers `204`. Every other session of the person ends; this one stays. A message
 | The new password is not acceptable | `422` | the credential context's code, such as `credential.password_too_short`, `credential.password_reused` or `credential.password_breached` |
 | The list of breached passwords could not be read and the tenant refuses then | `503` | `credential.breach_check_unavailable` |
 | The server is too busy to hash a password | `503` | `credential.hashing_overloaded` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 The audit log records `credential.password_changed` and `authentication.password_changed`, with the person as the actor.
 
@@ -688,7 +764,7 @@ answers `202` with `{ "status": "accepted" }`, the same whether the address is f
 | Not an email address | `422` | `identity.email_invalid` |
 | It is the person's own address already | `409` | `identity.identifier_duplicate` |
 | Too many requests about this address or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 **Following the link.** The link opens `/account/confirm-email#token=…`, which sends, signed in or not, `POST /interaction/email/confirm` with `{ "token": "…" }`. The answer is `200` with the new address, `{ "email": "ana.souza@example.com" }`: it is now the person's primary address, verified, and the previous one is removed and told. This request carries no session cookie and no CSRF token, like those of [recovery](#registering-and-recovering-a-password), and the origin check applies.
 
@@ -723,13 +799,88 @@ The audit log records `authentication.email_change_requested` when a link is sen
 | A name the schema does not have | `422` | `identity.attribute_unknown` |
 | A required attribute the person may edit is left without a value | `422` | `identity.attribute_required` |
 | A change made at the same moment elsewhere | `409` | `identity.user_modified_concurrently` |
-| A body of another shape | `422` | `request.invalid_body` |
+| A body of another shape | `422` | `request.body_invalid` |
 
 The detail of each refusal of an attribute begins with its name, so that the page marks the field. The audit log records `identity.attributes_changed`, with the person's identifier only.
 
+### The person's data
+
+What Hodor keeps about the person, and their account's deletion ([a person's data](../architecture/contexts/identity.md#a-persons-data), [Decision 0122](../decisions/0122-a-persons-data-exported-and-erased.md)).
+
+`GET /interaction/data` answers the person's [export](../architecture/contexts/identity.md#the-export): `200`, `Content-Type: application/json`, `Content-Disposition: attachment; filename="hodor-<tenant>-data.json"` and `Cache-Control: no-store`. It needs a [recent sign-in](#a-recent-sign-in) and the CSRF token, as a change does, since it hands over everything at once; without a recent sign-in it is refused with `403` and `authentication.recent_sign_in_required`. Each answer records `identity.personal_data_exported`.
+
+```json
+{
+  "export": "hodor.personal_data.v1",
+  "tenant": "acme",
+  "exported_at": "2026-12-04T12:00:00Z",
+  "person": {
+    "id": "0193f1c2-…", "kind": "human", "status": "active",
+    "created_at": "2026-01-10T09:00:00Z", "updated_at": "2026-11-30T17:20:00Z",
+    "display_name": "Ana Silva", "locale": "pt-BR",
+    "identifiers": [
+      { "kind": "email", "value": "ana@example.com", "verified": true, "primary": true, "added_at": "2026-01-10T09:00:00Z" }
+    ],
+    "claims": { "given_name": "Ana", "family_name": "Silva" },
+    "attributes": { "department": "Sales" },
+    "deletion_due_at": null
+  },
+  "groups": [{ "id": "0193f1d0-…", "name": "Sales" }],
+  "organizations": [{ "id": "0193f1e0-…", "name": "Acme", "units": [{ "id": "0193f1e1-…", "name": "Engineering" }] }],
+  "factors": {
+    "authenticator_application": true,
+    "keys": [{ "id": "0193f1f0-…", "name": "My key", "passkey": false, "created_at": "2026-02-01T10:00:00Z", "last_used_at": "2026-11-30T17:19:00Z" }],
+    "recovery_codes_remaining": 9
+  },
+  "sessions": [
+    { "id": "0193f200-…", "started_at": "2026-12-04T11:58:00Z", "last_activity_at": "2026-12-04T12:00:00Z",
+      "expires_at": "2026-12-04T23:58:00Z", "ended_at": null, "end_reason": null,
+      "address": "203.0.113.7", "description": "Mozilla/5.0 …", "methods": ["password", "totp"], "assurance": "multi_factor",
+      "applications": [{ "client_id": "0193f210-…", "application": "Billing" }] }
+  ],
+  "consents": [{ "client_id": "0193f210-…", "application": "Billing", "scopes": ["openid", "profile"], "given_at": "2026-03-01T08:00:00Z", "expires_at": "2027-03-01T08:00:00Z" }],
+  "consent_history": [{ "client_id": "0193f210-…", "application": "Billing", "action": "given", "scopes": ["openid", "profile"], "by": "person", "at": "2026-03-01T08:00:00Z" }],
+  "linked_identities": [{ "id": "0193f220-…", "provider": "google", "display_name": "Google", "linked_at": "2026-05-02T12:00:00Z", "last_used_at": "2026-11-02T12:00:00Z" }],
+  "audit_records": {
+    "records": [
+      { "sequence": 4210, "action": "authentication.succeeded", "occurred_at": "2026-12-04T11:58:00.120000Z",
+        "actor": "person", "client": null, "address": "203.0.113.7",
+        "details": { "user_id": "0193f1c2-…", "session_id": "0193f200-…", "methods": ["password", "totp"] } },
+      { "sequence": 3002, "action": "identity.user_suspended", "occurred_at": "2026-10-01T09:00:00.000000Z",
+        "actor": "another_user", "client": null, "address": null,
+        "details": { "user_id": "0193f1c2-…", "reason": "a check of the account" } }
+    ],
+    "more": false
+  }
+}
+```
+
+The members are those [the export](../architecture/contexts/identity.md#the-export) lists; `claims` holds the [standard claims](#the-persons-profile) the person has, as the profile writes them; `factors.authenticator_application` is `null` where the installation offers none; a record of `audit_records` whose details name another user has `"details": null` and `"names_another_user": true`.
+
+`GET /interaction/deletion` answers how long the tenant waits, and needs a session only:
+
+```json
+{ "grace_days": 14 }
+```
+
+`POST /interaction/deletion` with `{ "confirmation": "delete" }` asks for [the account's deletion](../architecture/contexts/identity.md#deletion-asked-by-the-person). It needs a recent sign-in and the CSRF token. The answer is `202`, with when the deletion is due, and the session cookie forgotten: every session of the person has ended, this one included.
+
+```json
+{ "due_at": "2026-12-18T12:00:00Z" }
+```
+
+| Situation | Status | Code |
+|---|---|---|
+| No sign-in of the last five minutes | `403` | `authentication.recent_sign_in_required` |
+| The confirmation is not `delete` | `422` | `identity.deletion_not_confirmed` |
+| A deletion is due already, or the person is not Active | `409` | `identity.invalid_transition` |
+| A body of another shape | `422` | `request.body_invalid` |
+
+The person keeps the account by completing any sign-in before `due_at`. The audit log records `identity.deletion_requested`, then `identity.deletion_cancelled` or, when the moment passes, `identity.user_deactivated` and `identity.user_deleted` with `system` as the actor.
+
 ### Protection for these requests
 
-The `DELETE`, `PATCH`, `POST` and `PUT` requests above change something, so each must carry the CSRF token from `GET /interaction/session` in the `X-CSRF-Token` header. The token is derived from the session token, and only a page from this origin can read it. A request without it, or with a wrong one, is refused with `403` and `request.csrf_token_invalid`, and changes nothing. The origin check applies as everywhere.
+The `DELETE`, `PATCH`, `POST` and `PUT` requests above change something, and `GET /interaction/data` hands over everything at once, so each must carry the CSRF token from `GET /interaction/session` in the `X-CSRF-Token` header. The token is derived from the session token, and only a page from this origin can read it. A request without it, or with a wrong one, is refused with `403` and `request.csrf_token_invalid`, and changes nothing. The origin check applies as everywhere.
 
 The session cookie is `SameSite=Lax`, which already keeps a browser from attaching it to a `DELETE` another site starts. The token is a second, independent measure. The bodies are JSON, which a plain cross-site form cannot send.
 
@@ -742,6 +893,7 @@ When a third-party application asks for access a person has not agreed to, the a
 | `GET /interaction/consent` | What the waiting request asks for, to show it |
 | `POST /interaction/consent` | The person's answer |
 | `GET /interaction/consents` | The person's consents that stand |
+| `GET /interaction/consents/history` | The history of the person's consents |
 | `DELETE /interaction/consents/{client_id}` | Withdraw one |
 
 Each needs a valid session cookie, and is answered `401` with `session.not_authenticated` without one. The two that change something need the session's CSRF token in `X-CSRF-Token`, from `GET /interaction/session`, and pass the origin check, as [for a signed-in person](#protection-for-these-requests).
@@ -809,7 +961,105 @@ The page goes there, and the authorization endpoint answers the application: wit
 
 `sign_in_uri` is there only for a client that named a [login initiation address](../architecture/contexts/oauth.md#the-login-initiation-address): the address with `iss`, the tenant's issuer, added to its query, where the page links to start a sign-in at the client ([Decision 0084](../decisions/0084-managing-a-registration.md)). It is always an HTTPS address, and carries nothing of the person.
 
+`GET /interaction/consents/history` answers the person's latest 100 entries of [the history of their consents](../architecture/contexts/oauth.md#the-history-a-person-reads), newest first:
+
+```json
+{
+  "entries": [
+    {
+      "client_id": "0193f1d0-…",
+      "application": "Billing",
+      "action": "withdrawn",
+      "scopes": ["openid", "email", "invoices:read"],
+      "by": "person",
+      "at": "2026-12-01T10:12:40Z"
+    },
+    {
+      "client_id": "0193f1d0-…",
+      "application": "Billing",
+      "action": "given",
+      "scopes": ["openid", "email", "invoices:read"],
+      "by": "person",
+      "at": "2026-11-20T14:03:11Z"
+    }
+  ]
+}
+```
+
+`action` is `given`, `refused` or `withdrawn`; `by` is `person` or `administrator`; `application` is named as in the list of consents, and is empty for a client removed since. Only the person's own entries are read.
+
 `DELETE /interaction/consents/{client_id}` withdraws the person's consent for that client and revokes the grants made under it: `204`. A consent the person does not have, of another person, or already withdrawn, is `404` with `oauth.consent_not_found`, all alike, so that a person learns nothing about another's.
+
+## Linked identities
+
+A person who is signed in sees the identities of other providers linked to their account, links another, and unlinks one, on [the linked identities page](../architecture/hosted-pages.md#a-persons-linked-identities), by the rules of [linking from the account page](../architecture/contexts/federation.md#linking-from-the-account-page). Issue-176.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /interaction/links` | The person's links, and the providers they may link |
+| `POST /interaction/links/{alias}` | Begin linking an identity of a provider |
+| `POST /interaction/links/{alias}/callback` | Finish linking, with what the provider sent back |
+| `DELETE /interaction/links/{link_id}` | Unlink one |
+
+Each needs a valid session cookie, and is answered `401` with `session.not_authenticated` without one. The three that change something need the session's CSRF token in `X-CSRF-Token` and pass the origin check, as [for a signed-in person](#protection-for-these-requests). Without keys to keep secrets with (`HODOR_SECRET_KEYS`), the server links nothing: the list of providers is empty, and beginning is `404` with `federation.provider_not_found`.
+
+### The person's links
+
+`GET /interaction/links` answers:
+
+```json
+{
+  "links": [
+    {
+      "id": "0193f4a2-…",
+      "provider": "google",
+      "display_name": "Google",
+      "linked_at": "2026-11-02T09:15:00Z",
+      "last_used_at": "2026-12-03T18:40:12Z"
+    }
+  ],
+  "providers": [
+    { "alias": "google", "display_name": "Google", "kind": "openid_connect" },
+    { "alias": "github", "display_name": "GitHub", "kind": "github" }
+  ]
+}
+```
+
+`links` are the person's own, oldest first, each by its identifier and its provider; the subject is never answered. A link of a provider disabled since is still listed. `providers` are the tenant's enabled providers a person leaves for, OpenID Connect, GitHub and SAML; a directory is not among them.
+
+### Linking an identity
+
+`POST /interaction/links/{alias}` needs a session whose sign-in is [recent](#a-recent-sign-in): at most five minutes old. It keeps a pending authorization for the session and answers `200` with the address to send the browser to:
+
+```json
+{ "redirect": "https://accounts.example.com/authorize?response_type=code&…&state=link-…" }
+```
+
+The state of a link starts with `link-`, so that the page the provider sends the person back to, `/t/{slug}/account/providers/{alias}/callback`, tells it from a sign-in's. The page then sends what arrived in its address to `POST /interaction/links/{alias}/callback`, the code and the state, or for SAML the state and the receipt:
+
+```json
+{ "code": "…", "state": "link-…" }
+```
+
+The answer is `200` with `{ "status": "linked" }`, and the identity is the person's from then on: they can sign in through it.
+
+| Situation | Status | Code |
+|---|---|---|
+| Beginning: the sign-in is older than five minutes | `403` | `authentication.recent_sign_in_required` |
+| Beginning: the tenant has no enabled provider with this alias that a person leaves for | `404` | `federation.provider_not_found` |
+| Beginning: the provider cannot be reached or describes itself wrongly | `503` | `federation.provider_unavailable` |
+| Finishing: the identity is linked to an account already, this one included | `409` | `federation.identity_already_linked` |
+| Finishing: anything else, no pending link for this session, expired, another state, another provider, an answer that fails a check, alike | `422` | `federation.link_refused` |
+
+### Unlinking
+
+`DELETE /interaction/links/{link_id}` needs a recent sign-in too, and removes the link: `204`.
+
+| Situation | Status | Code |
+|---|---|---|
+| The sign-in is older than five minutes | `403` | `authentication.recent_sign_in_required` |
+| A link that is not the person's, or none, alike | `404` | `federation.link_not_found` |
+| The person would have no password, no passkey and no other link left | `409` | `federation.last_way_in` |
 
 ## Backchannel authentication requests
 
@@ -871,9 +1121,9 @@ These requests are made by a person who is not signed in and has no sign-in in p
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /interaction/registration` | `{ "email": "ana@example.com", "locale": "pt-BR" }` | `202`, always the same |
-| `POST /interaction/registration/complete` | `{ "token": "…", "password": "…", "display_name": "Ana" }` | `204` |
+| `POST /interaction/registration/complete` | `{ "token": "…", "password": "…", "display_name": "Ana" }` | `200`, a sign-in answer |
 | `POST /interaction/recovery` | `{ "email": "ana@example.com", "locale": "pt-BR" }` | `202`, always the same |
-| `POST /interaction/recovery/complete` | `{ "token": "…", "password": "…" }` | `204` |
+| `POST /interaction/recovery/complete` | `{ "token": "…", "password": "…" }` | `200`, a sign-in answer |
 
 `locale` and `display_name` are optional.
 
@@ -882,6 +1132,7 @@ A `202` means "if there is something to send, it was sent". Its body is `{ "stat
 | Situation | Status | Code |
 |---|---|---|
 | The tenant does not accept registrations | `403` | `authentication.registration_closed` |
+| The tenant's [routing rules](#the-route-of-a-sign-in) send the address's domain to its organization's provider and do not allow Hodor's own ways. Nothing is sent. The answer depends on the domain alone | `403` | `authentication.method_not_offered` |
 | Too many requests about this address or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
 | The token is unknown, used, replaced or expired | `404` | `authentication.verification_token_invalid` |
 | The password is not acceptable. The token stays good | `422` | the credential context's code, for example `credential.password_too_short` |
@@ -889,7 +1140,15 @@ A `202` means "if there is something to send, it was sent". Its body is `{ "stat
 
 These requests carry no cookie and no CSRF token: there is nothing of the person's in the browser yet for another site to abuse. A request that names another origin is still refused, and bodies must be JSON. A forged request can do no more than cause a message to be sent to an address, which the limits above bound.
 
-Neither completion signs the person in. The pages send them to sign in.
+**Signed in at the end.** Each completion then [signs the person in](../architecture/contexts/authentication.md#signed-in-at-the-end), with the password just set, through what the sign-in still asks. The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like):
+
+| Answer | When | Cookie |
+|---|---|---|
+| `{ "status": "completed" }`, with `continue` when an authorization request of this browser waits | Nothing more is asked | The session cookie is set |
+| `{ "status": "pending", "step": "totp", "csrf_token": "…" }` | The person's second factor, or under a policy that requires one the `enrollment` step, is asked next. The pages go to the sign-in page, which finds it | The sign-in cookie is set |
+| `{ "status": "failed" }` | No sign-in could be started: the person cannot reach what the tenant requires, may no longer sign in, or is routed to their organization's provider without Hodor's own ways. The pages send them to sign in | None |
+
+Recovery ends the person's other sessions before the new one starts.
 
 ## Accepting an invitation
 
@@ -913,7 +1172,7 @@ Accepting has two forms. Without a session cookie, it creates an account for an 
 | The token is unknown, accepted, withdrawn or expired | `404` | `identity.invitation_invalid` |
 | No session, and the address has an account | `409` | `authentication.invitation_needs_sign_in` |
 | A session, but its user does not have the invited address | `403` | `authentication.invitation_for_someone_else` |
-| No session, and no password given | `422` | `request.invalid_body` |
+| No session, and no password given | `422` | `request.body_invalid` |
 | The password is not acceptable. The invitation stays good | `422` | the credential context's code |
 | The server is too busy to hash a password | `503` | `credential.hashing_overloaded` |
 
@@ -938,4 +1197,3 @@ Every answer of these paths carries `RateLimit-Policy` and `RateLimit`. People b
 | Item | Planned in |
 |---|---|
 | The `__Host-` cookie variant for a tenant's own host | Phase 3 |
-| The history of a person's consents in the account pages | The account console, Phase 2 |

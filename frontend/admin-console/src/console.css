@@ -72,6 +72,14 @@ body {
   background: var(--color-background-muted);
 }
 
+/* The text area of a file of the policy editor: fixed width, a tab two spaces wide. */
+.console-editor textarea {
+  font-family: "IBM Plex Mono", var(--font-family-code);
+  font-size: 0.92em;
+  tab-size: 2;
+  white-space: pre;
+}
+
 /* ---------- The dangerous action ladder ---------- */
 
 .console-ladder {
@@ -155,4 +163,146 @@ body {
 
 .console-unit[data-depth="10"] {
   padding-inline-start: calc(var(--spacing-4) * 9);
+}
+
+/* ---------- The security posture ---------- */
+
+.console-overline {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.console-figure {
+  font-size: var(--font-size-3xl);
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.console-score {
+  position: relative;
+  width: 7.5rem;
+  height: 7.5rem;
+  flex: none;
+}
+
+.console-score svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+}
+
+.console-score__track {
+  stroke: var(--color-background-muted);
+}
+
+.console-score__value {
+  stroke: var(--color-accent);
+  stroke-linecap: round;
+}
+
+.console-score__label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+
+/* A line of counts, such as the hours of a signal or the days of the score. */
+.console-spark {
+  display: block;
+  width: 100%;
+  height: 2rem;
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+}
+
+.console-spark path {
+  vector-effect: non-scaling-stroke;
+}
+
+/* The severity of a finding: a shape and a word, and a color with them. */
+.console-severity {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1-5);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.console-severity svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  fill: currentColor;
+}
+
+.console-severity--high {
+  color: var(--color-text-red);
+}
+
+.console-severity--medium {
+  color: var(--color-text-orange);
+}
+
+.console-severity--low {
+  color: var(--color-text-yellow);
+}
+
+.console-findings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.console-findings > li + li {
+  border-top: 1px solid var(--color-border);
+}
+
+.console-finding {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  gap: var(--spacing-4);
+  align-items: start;
+  padding: var(--spacing-4) 0;
+}
+
+/* An accepted finding stays listed, dimmed; its acceptance says so in words too. */
+.console-finding--accepted {
+  opacity: 0.7;
+}
+
+@media (max-width: 48rem) {
+  .console-finding {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.console-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--spacing-4);
+}
+
+.console-trend {
+  width: 16rem;
+  max-width: 100%;
+}
+
+.console-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

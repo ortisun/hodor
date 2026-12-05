@@ -35,11 +35,21 @@ pub enum Template {
     EmailInUse,
     /// The account's address was replaced; sent to the previous one.
     EmailChanged,
+    /// A second factor was put in use for the account. Names nothing of
+    /// the factor.
+    SecondFactorAdded,
+    /// The person asked for their account's deletion: when it is carried
+    /// out, and that signing in before then keeps the account.
+    AccountDeletionRequested,
+    /// An alert of the webhooks context was raised; sent to each of the
+    /// tenant's security contacts. Names the alert, never what its event
+    /// carries.
+    SecurityAlert,
 }
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::EmailVerification,
         Self::AlreadyRegistered,
         Self::PasswordRecovery,
@@ -51,6 +61,9 @@ impl Template {
         Self::EmailChangeVerification,
         Self::EmailInUse,
         Self::EmailChanged,
+        Self::SecondFactorAdded,
+        Self::AccountDeletionRequested,
+        Self::SecurityAlert,
     ];
 
     /// The name the template is stored and reported under.
@@ -68,6 +81,9 @@ impl Template {
             Self::EmailChangeVerification => "email_change_verification",
             Self::EmailInUse => "email_in_use",
             Self::EmailChanged => "email_changed",
+            Self::SecondFactorAdded => "second_factor_added",
+            Self::AccountDeletionRequested => "account_deletion_requested",
+            Self::SecurityAlert => "security_alert",
         }
     }
 
@@ -100,13 +116,22 @@ impl Template {
             Self::AlreadyRegistered
             | Self::PasswordChanged
             | Self::EmailInUse
-            | Self::EmailChanged => &["tenant_name"],
+            | Self::EmailChanged
+            | Self::SecondFactorAdded => &["tenant_name"],
             Self::OrganizationInvitation => {
                 &["link", "tenant_name", "organization_name", "expires_at"]
             }
             Self::BackchannelAuthenticationRequest => {
                 &["link", "tenant_name", "application_name", "expires_at"]
             }
+            Self::AccountDeletionRequested => &["tenant_name", "due_at"],
+            Self::SecurityAlert => &[
+                "tenant_name",
+                "alert",
+                "severity",
+                "occurred_at",
+                "alert_id",
+            ],
         }
     }
 
@@ -181,6 +206,46 @@ impl Template {
                  Se foi você, não há nada a fazer.\n\n\
                  Se não foi você, escolha uma nova senha agora na página de entrada \
                  e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::SecondFactorAdded, Language::English) => (
+                "A second factor was added to your account at {tenant_name}",
+                "Hello,\n\n\
+                 A second factor, an authenticator application, a security key or a passkey, \
+                 was just added to your account at {tenant_name}.\n\n\
+                 If it was you, there is nothing to do.\n\n\
+                 If it was not you, someone holds your account: sign in, end your other sessions, \
+                 change your password and remove the factor on your security page, \
+                 and tell the people who run {tenant_name}.\n",
+            ),
+            (Self::SecondFactorAdded, Language::Portuguese) => (
+                "Um segundo fator foi adicionado à sua conta em {tenant_name}",
+                "Olá,\n\n\
+                 Um segundo fator, um aplicativo autenticador, uma chave de segurança ou uma chave de acesso, \
+                 acaba de ser adicionado à sua conta em {tenant_name}.\n\n\
+                 Se foi você, não há nada a fazer.\n\n\
+                 Se não foi você, alguém tem acesso à sua conta: entre, encerre suas outras sessões, \
+                 troque sua senha e remova o fator na sua página de segurança, \
+                 e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::AccountDeletionRequested, Language::English) => (
+                "Your account at {tenant_name} will be deleted",
+                "Hello,\n\n\
+                 You asked for your account at {tenant_name} to be deleted. \
+                 It will be deleted on {due_at}, with everything kept about you, \
+                 and you were signed out everywhere.\n\n\
+                 If you change your mind, sign in before then: signing in keeps your account.\n\n\
+                 If it was not you, someone holds your account: sign in now, \
+                 change your password and tell the people who run {tenant_name}.\n",
+            ),
+            (Self::AccountDeletionRequested, Language::Portuguese) => (
+                "Sua conta em {tenant_name} será excluída",
+                "Olá,\n\n\
+                 Você pediu a exclusão da sua conta em {tenant_name}. \
+                 Ela será excluída em {due_at}, com tudo o que guardamos sobre você, \
+                 e você saiu de todas as sessões.\n\n\
+                 Se mudar de ideia, entre antes disso: entrar mantém a sua conta.\n\n\
+                 Se não foi você, alguém tem acesso à sua conta: entre agora, \
+                 troque sua senha e avise as pessoas responsáveis por {tenant_name}.\n",
             ),
             (Self::EmailChangeVerification, Language::English) => (
                 "Confirm your new email address for {tenant_name}",
@@ -305,6 +370,28 @@ impl Template {
                  The request stops waiting on {expires_at}.\n\n\
                  If you did not expect it, deny it there or ignore this message: \
                  nothing is approved unless you approve it.\n",
+            ),
+            (Self::SecurityAlert, Language::English) => (
+                "Security alert for {tenant_name}: {alert}",
+                "Hello,\n\n\
+                 Hodor raised a security alert in {tenant_name}: {alert}.\n\n\
+                 Severity: {severity}\n\
+                 When: {occurred_at}\n\
+                 Alert: {alert_id}\n\n\
+                 Open the audit log of the console to see who and how. \
+                 You receive this message because this address is a security contact of \
+                 {tenant_name}.\n",
+            ),
+            (Self::SecurityAlert, Language::Portuguese) => (
+                "Alerta de segurança em {tenant_name}: {alert}",
+                "Olá,\n\n\
+                 O Hodor emitiu um alerta de segurança em {tenant_name}: {alert}.\n\n\
+                 Gravidade: {severity}\n\
+                 Quando: {occurred_at}\n\
+                 Alerta: {alert_id}\n\n\
+                 Abra o registro de auditoria do console para ver quem e como. \
+                 Você recebe esta mensagem porque este endereço é um contato de segurança de \
+                 {tenant_name}.\n",
             ),
             (Self::BackchannelAuthenticationRequest, Language::Portuguese) => (
                 "{application_name} pede que você aprove uma entrada em {tenant_name}",

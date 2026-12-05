@@ -8,17 +8,21 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, type MouseEvent, useCallback, useState } from "react";
 import { may } from "../actions";
 import { ENCRYPTED, type ApplicationClient } from "../client";
-import { describe, lifetime, moment, named, type Messages } from "../messages";
+import { describe, moment, named, type Messages } from "../messages";
 import { Confirm, Ladder } from "../parts/Confirm";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { RoleAssignments } from "./RoleAssignments";
+import { wholeIn } from "../parts/SettingsForm";
 import { ShownOnce } from "../parts/ShownOnce";
+import { ClaimMappers } from "./ClaimMappers";
 import { ClientForm } from "./ClientForm";
+import { ClientSections } from "./ClientSections";
 import { PrincipalOf } from "./names";
 import { ProviderStatus } from "./ProvidersScreen";
 import { Page, type ScreenProps } from "./shared";
@@ -95,6 +99,9 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
   const [open, setOpen] = useState<Open>(null);
   // A new secret, until the person has kept it.
   const [secret, setSecret] = useState<string | null>(null);
+  // How long a new secret lives, and how long the previous one keeps working, in days.
+  const [lifetimeDays, setLifetimeDays] = useState("365");
+  const [keepDays, setKeepDays] = useState("7");
 
   function follow(event: MouseEvent, screen: Parameters<typeof go>[0]) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
@@ -141,7 +148,11 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
   // `private_key_jwt`, of `use` `enc` otherwise, for encrypted answers.
   const usesKeys = found.type === "confidential";
   const close = () => setOpen(null);
-  const policy = found.tokenPolicy;
+  // Reads the client again without leaving the page: what it shows below stays as it is meanwhile.
+  const refresh = () => void client.getClient(found.id).then(replace, () => again());
+  const lifetime = wholeIn(lifetimeDays);
+  const keep = wholeIn(keepDays);
+  const rotationReady = lifetime !== null && lifetime >= 1 && lifetime <= 730 && keep !== null && keep <= 30;
 
   return (
     <Page
@@ -170,7 +181,7 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
 
       <Card>
         <VStack gap={3}>
-          <Heading level={2}>{text.settings}</Heading>
+          <Heading level={2}>{text.generalTitle}</Heading>
           <MetadataList>
             <MetadataListItem label={text.clientTypeLabel}>{named(text.clientTypes, found.type)}</MetadataListItem>
             <MetadataListItem label={text.methodLabel}>{named(text.methods, found.authenticationMethod)}</MetadataListItem>
@@ -240,9 +251,11 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
                 <span className="console-mono console-wrap">{found.linkerdIdentity}</span>
               </MetadataListItem>
             ) : null}
-            <MetadataListItem label={text.pkceLabel}>
-              {found.requirePkce ? text.pkceRequired : text.pkceNotRequired}
-            </MetadataListItem>
+            {found.tlsSubject !== null ? (
+              <MetadataListItem label={named(text.subjectMembers, found.tlsSubject.member)}>
+                <span className="console-mono console-wrap">{found.tlsSubject.value}</span>
+              </MetadataListItem>
+            ) : null}
             <MetadataListItem label={text.certificateBoundTitle}>
               {found.certificateBoundAccessTokens ? text.certificateBound : text.certificateNotBound}
             </MetadataListItem>
@@ -284,17 +297,19 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
         </VStack>
       </Card>
 
-      <Card>
-        <VStack gap={3}>
-          <Heading level={2}>{text.tokenLifetimes}</Heading>
-          <MetadataList>
-            <MetadataListItem label={text.accessTokenLifetime}>{lifetime(policy.accessTokenSeconds, text)}</MetadataListItem>
-            <MetadataListItem label={text.idTokenLifetime}>{lifetime(policy.idTokenSeconds, text)}</MetadataListItem>
-            <MetadataListItem label={text.refreshTokenLifetime}>{lifetime(policy.refreshTokenSeconds, text)}</MetadataListItem>
-            <MetadataListItem label={text.refreshIdleLifetime}>{lifetime(policy.refreshIdleSeconds, text)}</MetadataListItem>
-          </MetadataList>
-        </VStack>
-      </Card>
+      <ClientSections
+        found={found}
+        text={text}
+        mayChange={mayChange}
+        latest={refresh}
+        save={async (change) => {
+          const changed = await client.changeClientSection(found.id, change);
+          replace(changed);
+          say(text.clientChanged(changed.name));
+        }}
+      />
+
+      <ClaimMappers found={found} client={client} me={me} text={text} say={say} />
 
       {usesSecret || found.secrets.length > 0 ? (
         <Card>
@@ -374,16 +389,33 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
           title={text.rotateSecretTitle(found.name)}
           confirmLabel={text.rotateSecret}
           typed={found.name}
+          ready={rotationReady}
           text={text}
           onClose={close}
           onConfirm={async () => {
-            const made = await client.rotateSecret(found.id);
+            const made = await client.rotateSecret(found.id, lifetime ?? 365, keep ?? 7);
             close();
             setSecret(made.secret);
-            again();
+            refresh();
           }}
         >
           <Text>{text.rotateSecretLead}</Text>
+          <TextInput
+            label={text.newSecretLifetimeLabel}
+            description={text.secretLifetimeHint}
+            value={lifetimeDays}
+            onChange={setLifetimeDays}
+            autoComplete="off"
+            width="100%"
+          />
+          <TextInput
+            label={text.keepPreviousLabel}
+            description={text.keepPreviousHint}
+            value={keepDays}
+            onChange={setKeepDays}
+            autoComplete="off"
+            width="100%"
+          />
         </Confirm>
       ) : null}
 
@@ -399,7 +431,7 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
             await client.revokeSecret(found.id, open.secretId);
             close();
             say(text.secretRevoked);
-            again();
+            refresh();
           }}
         >
           <Text>{text.revokeSecretLead}</Text>
@@ -431,7 +463,7 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
             await client.removeKey(found.id, open.kid);
             close();
             say(text.keyRemoved(open.kid));
-            again();
+            refresh();
           }}
         >
           <Text>{text.removeKeyLead}</Text>

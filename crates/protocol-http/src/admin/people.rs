@@ -10,6 +10,8 @@
 use super::{
     Shared, UserBody, authorize, body, failed, parameter, problem, respond, user_not_found, written,
 };
+use crate::personal_data::attachment;
+use crate::tenant::TenantSlug;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
@@ -41,6 +43,10 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             "/registration-policy",
             get(read_registration_policy).put(set_registration_policy),
+        )
+        .route(
+            "/administrator-sessions",
+            get(read_administrator_sessions).put(set_administrator_sessions),
         )
 }
 
@@ -117,6 +123,32 @@ pub(super) async fn remove_user(
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+/// `GET /users/{user_id}/export`: everything Hodor keeps about a person,
+/// on their request. See `docs/api/admin-api.md`, "Exporting a person's
+/// data".
+pub(super) async fn export_user(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller =
+                authorize(&state, &tenant, &headers, "GET", "/users/{user_id}/export").await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            let bytes = state
+                .personal_data
+                .export(&tenant, &slug, id, caller)
+                .await
+                .map_err(failed)?;
+            Ok(attachment(bytes, &format!("hodor-{slug}-{id}.json")))
         }
         .await,
     )
@@ -286,6 +318,27 @@ impl From<&TenantSettings> for RegistrationPolicyBody {
     fn from(settings: &TenantSettings) -> Self {
         Self {
             registration: settings.registration,
+        }
+    }
+}
+
+/// How long administrators' sessions of the console last without
+/// activity, in minutes, and whether administrators must sign in with a
+/// security key or a passkey (Decision 0115).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdministratorSessionsBody {
+    idle_minutes: u32,
+    phishing_resistant_required: bool,
+}
+
+impl From<&TenantSettings> for AdministratorSessionsBody {
+    fn from(settings: &TenantSettings) -> Self {
+        Self {
+            idle_minutes: settings.administrator_sessions.idle_timeout_seconds / 60,
+            phishing_resistant_required: settings
+                .administrator_sessions
+                .phishing_resistant_required,
         }
     }
 }
@@ -462,5 +515,45 @@ pub(super) fn no_such_action() -> Box<Response> {
         StatusCode::NOT_FOUND,
         "route.not_found",
         "there is no such action on a user",
+    )
+}
+
+async fn read_administrator_sessions(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        read_policy::<AdministratorSessionsBody>(
+            &state,
+            &tenant,
+            &headers,
+            "/administrator-sessions",
+        )
+        .await,
+    )
+}
+
+async fn set_administrator_sessions(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        set_policy(
+            &state,
+            &tenant,
+            &headers,
+            "/administrator-sessions",
+            &bytes,
+            |asked: AdministratorSessionsBody, settings| {
+                settings.administrator_sessions.idle_timeout_seconds =
+                    asked.idle_minutes.saturating_mul(60);
+                settings.administrator_sessions.phishing_resistant_required =
+                    asked.phishing_resistant_required;
+            },
+        )
+        .await,
     )
 }

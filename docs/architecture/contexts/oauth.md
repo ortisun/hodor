@@ -786,7 +786,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 | `prompt` holds a value other than `none`, `login`, `consent`, `select_account` and `create`, or `none` with another | `invalid_request` |
 | `display` is not `page`, `popup` or `touch` | `invalid_request` |
 | `max_age` is not a whole number of seconds from 0 to 31 536 000 | `invalid_request` |
-| `login_hint`, `ui_locales`, `claims_locales` or `acr_values` is longer than 255 characters | `invalid_request` |
+| `login_hint`, `domain_hint`, `ui_locales`, `claims_locales` or `acr_values` is longer than 255 characters | `invalid_request` |
 | `claims` is longer than 4096 bytes, names more than 64 claims, or is not written as [the `claims` parameter](#the-claims-parameter) says | `invalid_request` |
 | `claims` asks for `acr` with a value or values, and `acr_values` is given too | `invalid_request` |
 | `organization` is not the identifier of an organization, a UUID | `invalid_request` |
@@ -801,7 +801,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 
 A type without a code, `id_token`, `token`, `id_token token` or `none`, has nothing to redeem: `code_challenge`, `code_challenge_method` and `dpop_jkt` are not read for it, as any parameter the endpoint does not use. The response type and the response mode are kept with the request, so that a request that waits for a sign-in or a consent is answered as it asked.
 
-`nonce`, `login_hint` and `ui_locales` are kept with the request for the [ID token and the pages](#what-a-request-may-ask-of-the-sign-in); `acr_values` and `max_age` decide [the assurance and the step-up](#assurance-and-step-up), and a request that leaves either out takes the client's [default](#defaults-for-a-sign-in) for it, if the client has one; `organization` names [the organization of the sign-in](#the-organization-of-a-sign-in); the `sub` of `id_token_hint` is kept to [compare with the person](#whether-the-person-must-sign-in); `claims` and `claims_locales` are kept for [the `claims` parameter](#the-claims-parameter), and an `acr` asked through `claims` as essential becomes the request's `acr_values`, so the client's default assurance levels apply only to a request that names levels in neither. Parameters the endpoint does not know are ignored, as RFC 6749 requires.
+`nonce`, `login_hint`, `domain_hint` and `ui_locales` are kept with the request for the [ID token and the pages](#what-a-request-may-ask-of-the-sign-in); `acr_values` and `max_age` decide [the assurance and the step-up](#assurance-and-step-up), and a request that leaves either out takes the client's [default](#defaults-for-a-sign-in) for it, if the client has one; `organization` names [the organization of the sign-in](#the-organization-of-a-sign-in); the `sub` of `id_token_hint` is kept to [compare with the person](#whether-the-person-must-sign-in); `claims` and `claims_locales` are kept for [the `claims` parameter](#the-claims-parameter), and an `acr` asked through `claims` as essential becomes the request's `acr_values`, so the client's default assurance levels apply only to a request that names levels in neither. Parameters the endpoint does not know are ignored, as RFC 6749 requires.
 
 **The last two checks read the tenant**, its registration policy and its published keys, so they are made once everything else has passed. The hint is checked as the end-session endpoint checks its own: an ID token of this tenant, signed by a key the tenant publishes, with the tenant's issuer, whose expiry is not checked, since OpenID Connect sends an ID token that may have expired long ago as a hint ([section 3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)). Its `aud` must be the client of the request: it says who that client believes is signed in, and only that client knows the person by that `sub`, which for a [pairwise client](#pairwise-subject-identifiers) is no user identifier. A hint is a hint, never a credential: it decides nothing but whether the browser's session answers the request.
 
@@ -2049,12 +2049,13 @@ The authorization endpoint already checks and keeps these parameters ([checking 
 | `acr_values` | The weakest of the tenant's levels named here is what the person must reach; the session is [stepped up](#assurance-and-step-up) to it, or the answer is `unmet_authentication_requirements`. Without it, the client's default assurance levels, if it has any |
 | `id_token_hint` | The browser's session answers the request only when its person is the one the hint names. Otherwise the person signs in again, or with `prompt=none` the answer is `login_required`; a person who then signs in as someone else gets `login_required` too |
 | `display` | `page`, `popup` or `touch`. The pages are one layout that fits a whole window, a small one opened for them and a touch screen alike, so each value shows the same pages. `wap`, pages for telephones without a modern browser, is not offered |
-| `login_hint` | The sign-in page starts with the identifier filled in. The person can change it; it is a hint, never a claim |
+| `login_hint` | The sign-in page starts with the identifier filled in. The person can change it; it is a hint, never a claim. When the tenant [routes by domain](federation.md#how-the-sign-in-page-follows-the-route), the page asks for the route of the address at once |
+| `domain_hint` | Not of OpenID Connect: the domain of the person's organization, as Microsoft's identity platform reads it. The sign-in page asks for the [route](federation.md#how-the-sign-in-page-follows-the-route) of that domain at once, and goes to the organization's provider when a rule sends the domain to one provider alone. A hint, never a claim: the route is what the tenant's rules say of the domain |
 | `ui_locales` | The pages use the first of these languages they have, before the browser's own |
 | `claims` | Asks for the person's claims one by one, in the ID token, at UserInfo or both; an essential `acr` is a level to reach, and a `sub` with a value names the person expected ([the `claims` parameter](#the-claims-parameter)) |
 | `claims_locales` | Kept. Every claim of a person has one language, which answers whatever is asked ([the `claims` parameter](#the-claims-parameter)) |
 
-`login_hint` and `ui_locales` reach the pages in the address of the sign-in page, as `login_hint` and `ui_locales`.
+`login_hint`, `domain_hint` and `ui_locales` reach the pages in the address of the sign-in page, as `login_hint`, `domain_hint` and `ui_locales`.
 
 ### Discovery
 
@@ -2223,7 +2224,7 @@ Issue-100. When a person's session at Hodor ends, every application they signed 
 
 ### Which sessions, which clients
 
-**When.** Whenever a session is ended on purpose: its event `session.revoked` ([the session context](session.md)). That is the person signing out, or ending their other sessions, through [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person); [logout initiated by the relying party](#logout-initiated-by-the-relying-party); an administrator ending a session (`DELETE /sessions/{session_id}` of [the administration interface](../../api/admin-api.md)); a password reset, which ends every session of the person; and a SCIM directory [deprovisioning](provisioning.md) the person. A session that runs out by itself, idle or at its absolute end, has no event and sends nothing; nor does one that ends because its person was suspended, which happens at its next request.
+**When.** Whenever a session is ended on purpose: its event `session.revoked` ([the session context](session.md)). That is the person signing out, or ending their other sessions, through [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person); [logout initiated by the relying party](#logout-initiated-by-the-relying-party); an administrator ending a session (`DELETE /sessions/{session_id}` of [the administration interface](../../api/admin-api.md)); a password reset, which ends every session of the person; and a SCIM directory [deprovisioning](provisioning.md) the person. And for one client, when the person [signs that application out](#signing-an-application-out-of-a-session) of the session: its event `oauth.application_signed_out`. A session that runs out by itself, idle or at its absolute end, has no event and sends nothing; nor does one that ends because its person was suspended, which happens at its next request.
 
 **Which clients.** Every client that was issued a code in that session for a request with the scope `openid`, that is, every client with a [grant](#the-authorization-code) made in the session with `openid` among its scopes, whatever the grant's status since. Of those, the ones that, when the session ends:
 
@@ -2235,7 +2236,7 @@ A client gets **one** logout token for a session, however many codes it got in i
 **Rules:**
 
 - **A tenant's sessions only ever reach its own clients.** The handler runs in the session's tenant and reads that tenant's grants and clients only, under row-level security.
-- **Deliveries are made once.** The outbox hands `session.revoked` to the OAuth context's handler, beside the audit log and the fan-out of webhooks; it writes one delivery per client inside the dispatcher's transaction, unique per client and session, so an event handled again makes none twice.
+- **Deliveries are made once per event.** The outbox hands `session.revoked` and `oauth.application_signed_out` to the OAuth context's handler, beside the audit log and the fan-out of webhooks; it writes one delivery per client inside the dispatcher's transaction, unique per event and client, so an event handled again makes none twice. A client signed out of a session and signed in again in it is told again when the session ends; one signed out that never came back gets a second logout token for the same `sid` then, which it handles as a repeated one ([Decision 0119](../../decisions/0119-the-account-pages-completed.md)).
 - **The address is the client's at the time of each attempt.** A client whose address was changed is sent to the new one; one that lost its address or was disabled before the attempt gets nothing, and its delivery is [set aside](#deliveries-and-retries) at once.
 
 ### The logout token
@@ -2327,7 +2328,7 @@ It goes to the audit log. It carries no address and no token, and it is not in [
 | Port | Purpose |
 |---|---|
 | `SessionClients` | The clients issued a code with `openid` in a session, from the tenant's grants |
-| `LogoutDeliveryStore` | Store a tenant's deliveries, unique per client and session; hold a client while its leases are counted; take a delivery for a lease, skipping one another worker holds; count a client's leased deliveries; record what an attempt did |
+| `LogoutDeliveryStore` | Store a tenant's deliveries, unique per event and client; hold a client while its leases are counted; take a delivery for a lease, skipping one another worker holds; count a client's leased deliveries; record what an attempt did |
 | `DueLogoutDeliveries` | Find the deliveries that are due, across tenants. Not bound to a tenant; only the worker is given it |
 | `TenantIssuer` | The issuer of a tenant, for the worker, which has no request to read it from |
 | `ClientStore`, `ApplicationStore` | Whether a client has an address, and whether it and its application are enabled |
@@ -2344,7 +2345,8 @@ It goes to the audit log. It carries no address and no token, and it is not in [
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `client_id` | `uuid` | References `oauth.client` with the tenant; removed with it |
-| `session_id`, `user_id` | `uuid` | The session and the person. Not references: contexts do not reference each other's tables. Unique with the client |
+| `session_id`, `user_id` | `uuid` | The session and the person. Not references: contexts do not reference each other's tables |
+| `event_id` | `uuid` | The event that made the delivery, `session.revoked` or `oauth.application_signed_out`. Unique with the client (migration 0169); a delivery made before it took the delivery's own identifier |
 | `status` | `text` | `pending`, `delivered`, `set_aside` |
 | `attempts` | `integer` | |
 | `next_attempt_at`, `leased_until` | `timestamptz` | |
@@ -2383,7 +2385,7 @@ Issue-139. When a person's session at Hodor ends in their browser, every applica
 
 ### When, and which clients
 
-**When.** A session ends in the browser that holds it: the person signs out, on the account page or on the [sign-out page](#asking-the-person), through `DELETE /interaction/session` of [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person), or ends that same session from the list of their sessions; or the end-session endpoint ends the session [at once](#what-happens) for a hint that proves it. A session ended any other way, by the person ending their other sessions, by an administrator, by a password reset or by a SCIM directory deprovisioning the person, has no page in its own browser to load frames in: its clients are told through [back-channel logout](#back-channel-logout) if they have an address for it, or not at all. The console says so beside the address.
+**When.** A session ends in the browser that holds it: the person signs out, on the account page or on the [sign-out page](#asking-the-person), through `DELETE /interaction/session` of [the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person), or ends that same session from the list of their sessions; or the end-session endpoint ends the session [at once](#what-happens) for a hint that proves it. And for one client, when the person [signs that application out](#signing-an-application-out-of-a-session) of the session the browser holds: one frame, for that client alone. A session ended any other way, by the person ending their other sessions, by an administrator, by a password reset or by a SCIM directory deprovisioning the person, has no page in its own browser to load frames in: its clients are told through [back-channel logout](#back-channel-logout) if they have an address for it, or not at all. The console says so beside the address.
 
 **Which clients.** Those [back-channel logout](#which-sessions-which-clients) finds: every client with a grant made in the session with `openid` among its scopes, whatever the grant's status since. Of those, the ones that, when the session ends, have a front-channel logout address and are enabled, and so is their application. A client gets **one** frame, however many codes it got in the session. A client with both addresses is told both ways, and handles the second notice of one logout as it handles a repeated logout token.
 
@@ -2466,6 +2468,39 @@ The HTTP layer ends the session through the session context, then asks the OAuth
 | `created_at`, `expires_at` | `timestamptz` | `expires_at` is 120 seconds after `created_at`, by a check constraint |
 
 An index on `expires_at` serves the cleanup.
+
+## Signing an application out of a session
+
+Issue-176. A person signs one application out of one of their sessions on [the sessions page](../hosted-pages.md#a-persons-sessions), and the other applications of the session stay signed in ([Decision 0119](../../decisions/0119-the-account-pages-completed.md)).
+
+### The applications of a session
+
+The applications signed in with a session are the clients with an **active** [grant](#the-authorization-code) of the person made in that session whose scopes hold `openid`, each once. A client that used a request without `openid` signed nobody in, and is not listed. A grant revoked, for any reason, takes its client off the list until the client gets a new grant in the session. Each is named as [the list of consents](#what-the-page-shows) names it: its application's name, or a registered client's own `client_name`. `GET /interaction/sessions` of [the interaction interface](../../api/interaction-api.md#listing-sessions) answers them with each session.
+
+### What signing out does
+
+`DELETE /interaction/sessions/{session_id}/applications/{client_id}`, for a session of the person that is active:
+
+1. Every active grant of the person for that client made in that session is revoked, with the reason `signed_out`, in one unit of work. A refresh of their families is refused from then on, and their access tokens are no longer in force: introspection answers them inactive and UserInfo refuses them ([the register of access tokens](#revocation-introspection-and-metadata)). A resource server that checks tokens on its own accepts one until it expires.
+2. `oauth.application_signed_out` is recorded, with the client, the person and the session, and `oauth.grant_revoked` for each grant.
+3. The client is told through [back-channel logout](#back-channel-logout): the worker's fan-out hears the event and makes one delivery for that client, with the logout token of that session, its `sub` and `sid` as for the session's end, when the client has a back-channel logout address and is enabled with its application.
+4. When the session is the browser's own, the client is told through [front-channel logout](#front-channel-logout) too: the server keeps one frame for it, when it has a front-channel logout address and is enabled with its application, and the browser loads it on the signed-out page, which comes back to the sessions page.
+
+| Rule | Why |
+|---|---|
+| Only the person's own active session, in the tenant of the address. One that is not theirs, has ended or does not exist is `404` `session.not_found`, all alike | A person never signs another's applications out, nor learns of their sessions |
+| A client with no active `openid` grant of the person in that session is `404` `oauth.application_not_signed_in` | Nothing to sign out |
+| The session and the other clients' grants are untouched | The acceptance: signing one application out leaves the others |
+| The application may sign the person in again without asking, while the session lasts | Signing an application out ends what it holds, not the person's session at Hodor. Ending the session ends both |
+| Another session's browser is not told through the front channel | It is not here to load a frame, as when another session is ended |
+
+### Events
+
+| Event type | When |
+|---|---|
+| `oauth.application_signed_out` | A person signed an application out of a session. It carries the client, the user and the session |
+
+It goes to the audit log, with the person as its actor.
 
 ## Session management
 
@@ -2746,6 +2781,10 @@ It never shows the redirect address or anything else a client an administrator m
 
 The account page's list of consents names a registered client by its own name too.
 
+### The history a person reads
+
+A person reads their own history on the account page, through `GET /t/{slug}/interaction/consents/history` ([the interaction interface](../../api/interaction-api.md#the-persons-consents)): their latest 100 entries, newest first, each with the client named as the list of consents names it, what happened, the scopes, by whom and when (Issue-176). The audiences are not shown. Only their own entries, of the tenant of the address, are read; the history is not changed by reading it.
+
 ### Withdrawing a consent
 
 A consent is withdrawn by the person, at `DELETE /t/{slug}/interaction/consents/{client_id}`, or by an administrator of the tenant, at `DELETE /api/v1/admin/users/{user_id}/consents/{client_id}` ([the administration interface](../../api/admin-api.md#consents)).
@@ -2768,7 +2807,7 @@ Withdrawing also records `oauth.grant_revoked` for each grant it revokes. No eve
 
 | Port | Purpose |
 |---|---|
-| `ConsentStore` | Load a person's consent for a client; store it; list a person's consents; append to the history |
+| `ConsentStore` | Load a person's consent for a client; store it; list a person's consents; append to the history; read a person's latest entries of the history |
 | `AuthorizationRequestStore` | As for a sign-in, and record the answer to a request that waits for consent, only if it has none |
 | `GrantStore` | As before, and list a person's active grants for a client |
 
@@ -2890,7 +2929,7 @@ Administrators reach them through [the administration interface](../../api/admin
 
 ### Storage
 
-`oauth.claim_mapper` holds `tenant_id`, `id` (the key, with the tenant), `client_id`, referenced with the tenant so that mappers go with their client, `claim`, `claim_normalized` (its lowercase form, unique per client), `targets` (`text[]`), `scope`, `source` (`jsonb`), `created_at`, `updated_at` and `version`. Check constraints keep the claim's length, the targets to the three, the source an object with a known `kind`, and a constant to 2048 bytes as PostgreSQL writes it, which holds every constant of 1024 bytes as Hodor writes it. It is a tenant table under row-level security (migration 0072). The lock of a client is a `SELECT … FOR UPDATE` of its row of `oauth.client`.
+`oauth.claim_mapper` holds `tenant_id`, `id` (the key, with the tenant), `client_id`, referenced with the tenant so that mappers go with their client, `claim`, `claim_normalized` (its lowercase form, unique per client), `targets` (`text[]`), `scope`, `source` (`jsonb`), `created_at`, `updated_at` and `version`. Check constraints keep the claim's length, the targets to the three, the source an object with a known `kind`, `custom_attribute` among them since migration 0162, and a constant to 2048 bytes as PostgreSQL writes it, which holds every constant of 1024 bytes as Hodor writes it. It is a tenant table under row-level security (migration 0072). The lock of a client is a `SELECT … FOR UPDATE` of its row of `oauth.client`.
 
 ## Client registration
 
@@ -2940,7 +2979,7 @@ A policy is a set of limits an administrator writes. Every registration and ever
 | Authentication methods | Its `token_endpoint_auth_method`, among `client_secret_basic`, `client_secret_post`, `private_key_jwt` and `none`, each once. `none` makes a public client, which only a policy that lists it allows. The methods of workloads, `spiffe_jwt`, `tls_client_auth`, `spiffe_x509` and `linkerd_identity`, are never registered | `client_secret_basic`, `private_key_jwt` |
 | Subject types | Its `subject_type`, `public`, `pairwise` or both | `public` |
 | Hosts | Any host, or a list of 1 to 50 hosts: every address the registration names, whatever its member, must have one of them as its host, compared exactly. A host is written in lowercase as an address writes it, without a port: a name of letters, digits, `.` and `-`, at most 253 characters, or an IP address, version 6 in brackets. An address without a host, such as one of a private-use scheme, is allowed only where any host is | Any host |
-| Confidential clients without PKCE | `confidential_clients_without_pkce`, `true` or `false`: whether a confidential client that registers itself is made with `require_pkce` off. A public client always uses PKCE, whatever this says, and nothing the registration sends changes it. Not a limit on what a registration names, so no registration is refused for it. For a tenant that runs the conformance suite's Dynamic plan, which sends no code challenge ([Decision 0089](../../decisions/0089-confidential-clients-registered-without-pkce.md)) | `false` |
+| Confidential clients without PKCE | `confidential_clients_without_pkce`, `true` or `false`: whether a confidential client that registers itself is made with `require_pkce` off. A public client always uses PKCE, whatever this says, and nothing the registration sends changes it. Not a limit on what a registration names, so no registration is refused for it. For a tenant that runs the conformance suite's Dynamic plan, which sends no code challenge ([Decision 0089](../../decisions/0089-confidential-clients-registered-without-pkce.md)). While registration is on, `true` is a finding of the [security posture](../../api/admin-api.md#the-security-posture), `registration_without_pkce` | `false` |
 
 The policy also decides what no administrator can change: a registered client is never first party, and its person is always asked for consent. What a registration may be beyond these limits is what [a client may be](#what-a-client-may-be): the policy narrows, it never widens.
 
@@ -3757,10 +3796,8 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | Keeping the signing keys of a client that uses neither `private_key_jwt` nor `self_signed_tls_client_auth`, to check its signed request objects: a registration's `jwks` keeps only its keys of `use` `enc` for such a client | 0.5.0, with the Dynamic plan, Issue-137 |
 | Removing a client from the administration interface: an administrator disables it; only a registered client removes itself | Not scheduled |
 | A software statement sent with a change of a registration (RFC 7592): a change that carries one is refused with `unapproved_software_statement` | When a tenant needs it, by [the rules of a statement](#when-a-software-statement-is-accepted) |
-| The issuers of software statements in the admin console: they are named through the administration interface and the command-line tool | With the console pages of clients |
-| A check of the [security posture](../../api/admin-api.md#the-security-posture) for a tenant whose registration policy lets confidential clients go without PKCE: the registration settings keep no actor, which every finding names ([Decision 0089](../../decisions/0089-confidential-clients-registered-without-pkce.md)) | With the console's posture screen, Requirement-Console-07 |
 | `contacts`, `software_id` and `software_version` of a registration, and members with a language tag: ignored, and left out of the answer | When a client needs them |
-| Setting a client's application type, addresses a person is shown and login initiation address through the administration interface, the command-line tool or the console: only a registration sets them, and the administration interface shows them | With the console pages of clients |
+| Setting a client's application type, addresses a person is shown and login initiation address through the administration interface, the command-line tool or the console: only a registration sets them; the administration interface and the console's page of the client show them | Not scheduled |
 | The settings of client registration and initial access tokens in the admin console: they are set through the administration interface and the command-line tool | With the console pages of clients |
 | An initial access token with a policy of its own, narrower than the tenant's, and a policy of its own for open registration | When a tenant needs it ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)) |
 | Limits of the policy per member of an address, such as hosts for redirect addresses apart from hosts for `jwks_uri` | When a tenant needs it ([Decision 0075](../../decisions/0075-the-registration-settings-of-a-tenant.md)) |

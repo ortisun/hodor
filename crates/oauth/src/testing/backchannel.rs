@@ -10,8 +10,8 @@ use crate::api::{
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
-    DestinationCheck, DomainError, ErrorKind, HttpClient, HttpRequest, HttpResponse, TenantContext,
-    TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    DestinationCheck, DomainError, ErrorKind, EventId, HttpClient, HttpRequest, HttpResponse,
+    TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_session::api::SessionId;
 use std::collections::BTreeMap;
@@ -112,7 +112,7 @@ impl LogoutDeliveryStore for InMemoryLogoutDeliveries {
         let taken = rows.iter().any(|((owner, _), kept)| {
             *owner == tenant
                 && kept.snapshot().client_id == state.client_id
-                && kept.snapshot().session_id == state.session_id
+                && kept.snapshot().event_id == state.event_id
         });
         if taken {
             return Ok(false);
@@ -491,7 +491,7 @@ async fn read(
 /// Panics when an implementation breaks a rule.
 pub async fn run_logout_delivery_contract(ports: LogoutDeliveryStorePorts<'_>) {
     the_clients_of_a_session_are_those_with_an_openid_grant_in_it(ports).await;
-    a_delivery_is_stored_whole_once_per_client_and_session(ports).await;
+    a_delivery_is_stored_whole_once_per_event_and_client(ports).await;
     a_delivery_names_a_client_of_its_own_tenant(ports).await;
     what_an_attempt_did_is_stored_and_leases_are_counted(ports).await;
     due_deliveries_are_found_across_tenants_longest_waiting_first(ports).await;
@@ -544,27 +544,42 @@ async fn the_clients_of_a_session_are_those_with_an_openid_grant_in_it(
     );
 }
 
-async fn a_delivery_is_stored_whole_once_per_client_and_session(
-    ports: LogoutDeliveryStorePorts<'_>,
-) {
+async fn a_delivery_is_stored_whole_once_per_event_and_client(ports: LogoutDeliveryStorePorts<'_>) {
     let tenant = tenant();
     let client = a_client(ports, &tenant).await;
-    let session = SessionId::generate();
-    let delivery = LogoutDelivery::make(client.id(), session, UserId::generate(), moment());
+    let other_client = a_client(ports, &tenant).await;
+    let (event, session) = (EventId::generate(), SessionId::generate());
+    let delivery = LogoutDelivery::make(event, client.id(), session, UserId::generate(), moment());
     assert!(insert(ports, &tenant, &delivery).await.expect("stored"));
     assert_eq!(
         read(ports, &tenant, delivery.id()).await.as_ref(),
         Some(&delivery)
     );
-    let again = LogoutDelivery::make(client.id(), session, UserId::generate(), moment());
+    let again = LogoutDelivery::make(event, client.id(), session, UserId::generate(), moment());
     assert!(
         !insert(ports, &tenant, &again).await.expect("ignored"),
-        "a client gets one delivery per session"
+        "a client gets one delivery per event"
     );
     assert!(read(ports, &tenant, again.id()).await.is_none());
+    let to_another_client = LogoutDelivery::make(
+        event,
+        other_client.id(),
+        session,
+        UserId::generate(),
+        moment(),
+    );
+    assert!(
+        insert(ports, &tenant, &to_another_client)
+            .await
+            .expect("stored"),
+        "one event reaches each of its clients"
+    );
+    // The same session ending after the client was signed out of it is a
+    // second event, told again.
     let another = LogoutDelivery::make(
+        EventId::generate(),
         client.id(),
-        SessionId::generate(),
+        session,
         UserId::generate(),
         moment(),
     );
@@ -593,6 +608,7 @@ async fn a_delivery_names_a_client_of_its_own_tenant(ports: LogoutDeliveryStoreP
     let (home, other) = (tenant(), tenant());
     let client = a_client(ports, &home).await;
     let delivery = LogoutDelivery::make(
+        EventId::generate(),
         client.id(),
         SessionId::generate(),
         UserId::generate(),
@@ -639,6 +655,7 @@ async fn what_an_attempt_did_is_stored_and_leases_are_counted(ports: LogoutDeliv
     let mut made: Vec<LogoutDelivery> = Vec::new();
     for _ in 0..3 {
         let delivery = LogoutDelivery::make(
+            EventId::generate(),
             client.id(),
             SessionId::generate(),
             UserId::generate(),
@@ -713,7 +730,13 @@ async fn due_deliveries_are_found_across_tenants_longest_waiting_first(
         a_client(ports, &second).await,
     );
     let make = |client: ClientId, at: Timestamp| {
-        LogoutDelivery::make(client, SessionId::generate(), UserId::generate(), at)
+        LogoutDelivery::make(
+            EventId::generate(),
+            client,
+            SessionId::generate(),
+            UserId::generate(),
+            at,
+        )
     };
     let oldest = make(a.id(), base);
     let newer = make(b.id(), base + Duration::seconds(5));

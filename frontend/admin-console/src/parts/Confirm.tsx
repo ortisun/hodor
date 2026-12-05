@@ -9,9 +9,15 @@ import { ACTIONS, type ActionName } from "../actions";
 import { Failure } from "../client";
 import { describe, type Messages } from "../messages";
 
-/** The level of an action, as steps and words. */
-export function Ladder({ action, text }: { action: ActionName; text: Messages }) {
+/**
+ * The level of an action, as steps and words. The words say what the
+ * dialog asks: "type to confirm" only when it asks for a name to be typed,
+ * `typed`; a dialog of level 2 and above that does not says "confirm the
+ * consequence", as its form or its consequences are the confirmation.
+ */
+export function Ladder({ action, typed = false, text }: { action: ActionName; typed?: boolean; text: Messages }) {
   const { level } = ACTIONS[action];
+  const friction = level >= 2 && !typed ? 1 : level;
   return (
     <span className="console-ladder">
       <span className="console-ladder__steps" aria-hidden="true">
@@ -22,7 +28,7 @@ export function Ladder({ action, text }: { action: ActionName; text: Messages })
           />
         ))}
       </span>
-      {text.level(level)} · {text.levelFriction[level] ?? ""}
+      {text.level(level)} · {text.levelFriction[friction] ?? ""}
     </span>
   );
 }
@@ -101,7 +107,7 @@ export function Confirm({
 
   return (
     <Dialog isOpen onOpenChange={onClose} width={520} purpose="form">
-      <DialogHeader title={title} subtitle={<Ladder action={action} text={text} />} />
+      <DialogHeader title={title} subtitle={<Ladder action={action} typed={mustType} text={text} />} />
       <form noValidate onSubmit={swallow}>
         <VStack gap={4} padding={4}>
           {failure !== null ? <Banner status="error" title={describe(failure, text)} role="alert" /> : null}

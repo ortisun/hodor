@@ -228,6 +228,39 @@ async fn an_export_verifies_without_the_database_and_holds_only_its_tenant() {
     let broken = offline(&["audit", "verify", "--file", path]);
     assert!(!broken.status.success());
     std::fs::remove_file(&file).expect("removed");
+
+    // Each export is recorded in acme's chain, by the system, with its run
+    // and its count; globex, whose records were never exported, has none.
+    record_events(&database).await;
+    let exports: Vec<(String, serde_json::Value, serde_json::Value)> = sqlx::query_as(
+        "SELECT t.slug, r.actor, r.details FROM audit.record r
+         JOIN tenant.tenant t ON t.id = r.tenant_id
+         WHERE r.action = 'audit.exported' ORDER BY r.sequence",
+    )
+    .fetch_all(database.owner())
+    .await
+    .expect("the records of the exports");
+    assert_eq!(exports.len(), 2, "{exports:?}");
+    for (slug, actor, _) in &exports {
+        assert_eq!(slug, "acme");
+        assert_eq!(actor, &serde_json::json!({ "kind": "system" }));
+    }
+    assert_eq!(
+        exports[0].2,
+        serde_json::json!({
+            "first_sequence": 1,
+            "last_sequence": records,
+            "records": records,
+            "next_sequence": null,
+        })
+    );
+    assert_eq!(exports[1].2["first_sequence"], 2);
+    assert_eq!(exports[1].2["records"], 1);
+    // The chain, the records of the exports included, still verifies.
+    assert!(
+        succeeded(&cli(&database, &["audit", "verify", "--tenant", "acme"]))
+            .starts_with("intact: ")
+    );
 }
 
 #[tokio::test]
@@ -250,7 +283,7 @@ async fn a_chain_cut_by_retention_verifies_from_its_anchor() {
 
     assert_eq!(
         succeeded(&cli(&database, &["tenant", "retention", "--slug", "acme"])),
-        "acme retention audit-records forever sessions installation"
+        "acme retention audit-records forever sessions installation account-deletion-grace 14"
     );
     let refused = cli(
         &database,
@@ -276,11 +309,26 @@ async fn a_chain_cut_by_retention_verifies_from_its_anchor() {
                 "--audit-records",
                 "30",
                 "--sessions",
-                "3"
+                "3",
+                "--account-deletion-grace",
+                "0"
             ],
         )),
-        "acme retention audit-records 30 sessions 3"
+        "acme retention audit-records 30 sessions 3 account-deletion-grace 0"
     );
+    let refused = cli(
+        &database,
+        &[
+            "tenant",
+            "retention",
+            "--slug",
+            "acme",
+            "--account-deletion-grace",
+            "31",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("tenant.settings_invalid"));
     record_events(&database).await;
 
     let audit = AuditService::new(
@@ -425,4 +473,159 @@ async fn a_chain_rewritten_whole_is_found_from_the_hash_kept_outside() {
     assert!(!found.status.success());
     assert!(text(&found.stderr).contains("the chain ends before a hash kept outside"));
     std::fs::remove_file(&anchors).expect("removed");
+}
+
+/// What `audit verify --file` said on its standard error, having failed.
+fn refused(path: &str) -> String {
+    let output = offline(&["audit", "verify", "--file", path]);
+    assert!(!output.status.success(), "{}", text(&output.stdout));
+    text(&output.stderr)
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_refused_saying_why() {
+    let cannot = "audit.export_unreadable: the export cannot be read: ";
+
+    let missing = scratch("missing.ndjson");
+    let said = refused(missing.to_str().expect("a path"));
+    assert!(
+        said.contains(&format!("{cannot}the file was not found")),
+        "{said}"
+    );
+
+    let file = scratch("unreadable.ndjson");
+    let path = file.to_str().expect("a path");
+    std::fs::write(&file, "{\"export\":\"hodor.audit.v1\"}\n").expect("written");
+    let said = refused(path);
+    assert!(
+        said.contains(&format!("{cannot}line 1 lacks the field tenant_id")),
+        "{said}"
+    );
+
+    std::fs::write(&file, "\n{\"export\":\"hodor.audit.v1\",\n").expect("written");
+    let said = refused(path);
+    assert!(
+        said.contains(&format!("{cannot}line 2 is not JSON")),
+        "{said}"
+    );
+
+    std::fs::write(&file, [0xff, 0xfe, 0x00]).expect("written");
+    let said = refused(path);
+    assert!(
+        said.contains(&format!("{cannot}the file is not UTF-8 text")),
+        "{said}"
+    );
+    std::fs::remove_file(&file).expect("removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_its_user_may_not_read_is_refused_saying_so() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = scratch("closed");
+    std::fs::create_dir(&folder).expect("created");
+    let file = folder.join("audit.ndjson");
+    std::fs::write(&file, "{}\n").expect("written");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).expect("closed");
+    // The superuser reads whatever the permissions say: there is nothing to
+    // check when the tests run as it.
+    let readable = std::fs::read(&file).is_ok();
+    let path = file.to_str().expect("a path");
+    let said = (!readable).then(|| refused(path));
+    // The same folder given as the hashes kept outside, with an export that
+    // is there.
+    let export = scratch("open.ndjson");
+    std::fs::write(&export, "{}\n").expect("written");
+    let kept = (!readable).then(|| {
+        let output = offline(&[
+            "audit",
+            "verify",
+            "--file",
+            export.to_str().expect("a path"),
+            "--anchors",
+            path,
+        ]);
+        assert!(!output.status.success());
+        text(&output.stderr)
+    });
+    std::fs::remove_file(&export).expect("removed");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("opened");
+    std::fs::remove_dir_all(&folder).expect("removed");
+    if let Some(said) = said {
+        assert!(
+            said.contains(
+                "audit.export_unreadable: the export cannot be read: \
+                 permission to read the file was denied"
+            ),
+            "{said}"
+        );
+    }
+    if let Some(kept) = kept {
+        assert!(
+            kept.contains(
+                "audit.kept_hashes_unreadable: the file of hashes kept outside cannot be \
+                 read: permission to read the file was denied"
+            ),
+            "{kept}"
+        );
+    }
+}
+
+#[test]
+fn a_file_of_kept_hashes_that_cannot_be_read_is_refused_saying_why() {
+    let cannot = "audit.kept_hashes_unreadable: the file of hashes kept outside cannot be read: ";
+    // The hashes kept outside are read before the export, which only has to
+    // be there.
+    let export = scratch("export.ndjson");
+    std::fs::write(&export, "{}\n").expect("written");
+    let export_path = export.to_str().expect("a path");
+    let anchors = scratch("anchors.ndjson");
+    let anchors_path = anchors.to_str().expect("a path");
+    let refused_with = |anchors: &str| {
+        let output = offline(&[
+            "audit",
+            "verify",
+            "--file",
+            export_path,
+            "--anchors",
+            anchors,
+        ]);
+        assert!(!output.status.success(), "{}", text(&output.stdout));
+        text(&output.stderr)
+    };
+
+    let said = refused_with(anchors_path);
+    assert!(
+        said.contains(&format!("{cannot}the file was not found")),
+        "{said}"
+    );
+
+    let secret = "a hash nobody else may read";
+    std::fs::write(
+        &anchors,
+        format!(
+            "{{\"tenant_id\":\"0193f0a1-0000-7000-8000-000000000000\",\"tenant\":\"acme\",\
+             \"sequence\":1,\"hash\":\"{secret}\",\"written_at\":\"2026-12-04T00:00:00Z\"}}\n"
+        ),
+    )
+    .expect("written");
+    let said = refused_with(anchors_path);
+    assert!(
+        said.contains(&format!(
+            "{cannot}line 1 has a field hash that is not 32 bytes in hexadecimal"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains(secret), "{said}");
+
+    std::fs::write(&anchors, "{\"tenant\":\"acme\"}\n").expect("written");
+    let said = refused_with(anchors_path);
+    assert!(
+        said.contains(&format!("{cannot}line 1 lacks the field tenant_id")),
+        "{said}"
+    );
+
+    std::fs::remove_file(&anchors).expect("removed");
+    std::fs::remove_file(&export).expect("removed");
 }

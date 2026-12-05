@@ -9,6 +9,17 @@ pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
 }
 
+/// `moment` cut to the microsecond, as finely as PostgreSQL keeps time: a
+/// time a service answers after storing it is then the time a later read
+/// answers, whatever the precision of the operating system's clock.
+#[must_use]
+pub fn to_the_microsecond(moment: Timestamp) -> Timestamp {
+    let nanoseconds = moment.nanosecond();
+    moment
+        .replace_nanosecond(nanoseconds - nanoseconds % 1_000)
+        .unwrap_or(moment)
+}
+
 /// Clock backed by the operating system.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
@@ -54,6 +65,17 @@ pub mod testing {
 mod tests {
     use super::testing::FixedClock;
     use super::*;
+
+    #[test]
+    fn a_moment_is_cut_to_the_microsecond() {
+        let moment = Timestamp::UNIX_EPOCH
+            .replace_nanosecond(307_610_419)
+            .expect("a moment");
+        let cut = to_the_microsecond(moment);
+        assert_eq!(cut.nanosecond(), 307_610_000);
+        assert_eq!(cut.unix_timestamp(), moment.unix_timestamp());
+        assert_eq!(to_the_microsecond(cut), cut);
+    }
 
     #[test]
     fn system_clock_reports_utc() {

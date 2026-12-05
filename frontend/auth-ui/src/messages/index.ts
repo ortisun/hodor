@@ -107,6 +107,21 @@ export function describe(failure: Failure, text: Messages): string {
     case "credential.webauthn_credential_exists":
     case "credential.webauthn_registration_not_found":
       return text.keyNoAnswer;
+    case "session.not_found":
+    case "oauth.application_not_signed_in":
+      return text.sessionGone;
+    case "federation.identity_already_linked":
+      return text.noticeIdentityAlreadyLinked;
+    case "federation.link_refused":
+      return text.noticeLinkRefused;
+    case "federation.last_way_in":
+      return text.lastWayIn;
+    case "federation.link_not_found":
+      return text.linkGone;
+    case "identity.deletion_not_confirmed":
+      return text.deletionNotConfirmed;
+    case "identity.invalid_transition":
+      return text.deletionNotHere;
     default: {
       const quote = failure.requestId ? ` ${text.requestIdentifier(failure.requestId)}` : "";
       return text.somethingWentWrong + quote;

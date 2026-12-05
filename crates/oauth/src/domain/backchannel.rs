@@ -7,7 +7,7 @@
 
 use crate::domain::client::{ClientId, MAX_REDIRECT_URI_LENGTH, is_port};
 use crate::domain::event::OauthEvent;
-use hodor_kernel::{DomainError, Timestamp, UserId};
+use hodor_kernel::{DomainError, EventId, Timestamp, UserId};
 use hodor_session::api::SessionId;
 use serde_json::{Value, json};
 use time::Duration;
@@ -34,6 +34,10 @@ pub const MAX_LOGOUT_ERROR_LENGTH: usize = 500;
 
 /// The event type a logout is made from.
 pub const SESSION_REVOKED: &str = "session.revoked";
+
+/// The event type the logout of one client from a session is made from,
+/// when the person signed that application out of it.
+pub const APPLICATION_SIGNED_OUT: &str = "oauth.application_signed_out";
 
 pub(crate) fn uri_invalid(reason: &'static str) -> DomainError {
     DomainError::invalid(
@@ -257,6 +261,9 @@ pub struct LogoutDeliverySnapshot {
     pub session_id: SessionId,
     /// Whose session it was: the token's `sub`.
     pub user_id: UserId,
+    /// The event that made it: the session's end, or the application
+    /// signed out of it. A client gets one delivery per event.
+    pub event_id: EventId,
     /// Where it is.
     pub status: LogoutDeliveryStatus,
     /// How many attempts were made.
@@ -286,9 +293,11 @@ fn shortened(reason: &str) -> String {
 }
 
 impl LogoutDelivery {
-    /// A delivery to `client_id` for the end of `session_id`, due at once.
+    /// A delivery to `client_id` for the end of `session_id`, or of the
+    /// client's part in it, made by the event `event_id`, due at once.
     #[must_use]
     pub fn make(
+        event_id: EventId,
         client_id: ClientId,
         session_id: SessionId,
         user_id: UserId,
@@ -300,6 +309,7 @@ impl LogoutDelivery {
                 client_id,
                 session_id,
                 user_id,
+                event_id,
                 status: LogoutDeliveryStatus::Pending,
                 attempts: 0,
                 next_attempt_at: now,

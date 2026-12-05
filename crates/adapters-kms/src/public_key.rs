@@ -59,7 +59,7 @@ fn unsigned(content: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The DER inside a PEM document labelled `PUBLIC KEY`.
-fn pem(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn pem(text: &str) -> Option<Vec<u8>> {
     let body = text
         .trim()
         .strip_prefix("-----BEGIN PUBLIC KEY-----")?

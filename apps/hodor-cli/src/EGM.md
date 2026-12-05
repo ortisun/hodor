@@ -13,8 +13,10 @@ its audience; `bind` knows the engine names `native` and `open_policy_agent`
 through a registry of names only, since the tool never evaluates), and
 `webhooks.rs` for `hodor-cli webhook`, `client_certificate_authorities.rs` for
 `hodor-cli client-certificate-authority`, `trust_domains.rs` for
-`hodor-cli trust-domain`, `mesh.rs` for `hodor-cli mesh linkerd-policy`, and
+`hodor-cli trust-domain`, `routing.rs` for `hodor-cli routing
+list|add|change|remove`, `mesh.rs` for `hodor-cli mesh linkerd-policy`, and
 `users.rs` for `hodor-cli user list`, `user claims` and `user attributes`,
+`held_keys.rs` for the port `HeldKeys` that holds Apple's private key,
 `attributes.rs` for `hodor-cli attribute define|list|remove`, and `lists.rs` for
 the options every list command of the administration interface's lists
 takes. It parses
@@ -44,6 +46,12 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant delete` | `--slug`, `--grace-days` | `TenantService::schedule_deletion` (`TenantCommand::Delete`) |
 | `hodor-cli tenant cancel-deletion` | `--slug` | `TenantService::cancel_deletion` (`TenantCommand::CancelDeletion`) |
 | `hodor-cli tenant purge-report` | `--slug` | `TenantPurgeService::report` and `PurgeReport::verify` (`TenantCommand::PurgeReport`) |
+| `hodor-cli tenant support-grants` | `--slug` | `SupportGrantService::list`; one line `<id> <state> <requester or -> <scope, comma-separated> expires <time or ->` per grant, newest first (`TenantCommand::SupportGrants`, `support_grant_line`) |
+| `hodor-cli tenant end-support-grant` | `--slug`, `--grant` | `SupportGrantService::end` as the system; prints `<id> ended` (`TenantCommand::EndSupportGrant`) |
+| `hodor-cli tenant domains` | `--slug` | `DomainService::list`; one line `<id> <name> <status> <outcome or -> <next check or ->` per domain, ordered by name (`TenantCommand::Domains`, `domains::line`) |
+| `hodor-cli tenant claim-domain` | `--slug`, `--domain` | `DomainService::claim` as the system; prints `<id> <name> unverified`, then `_hodor-challenge.<name> TXT hodor-domain-verification=<token>` (`domains::claimed`) |
+| `hodor-cli tenant verify-domain` | `--slug`, `--domain`, `--dns-resolvers` (`HODOR_DNS_RESOLVERS`, empty: the host's own) | `DomainService::verify` as the system, through `hodor_adapters_dns::DnsResolver`; prints `<name> <status> <outcome>` and exits with a non-zero status unless the record was found (`domains::checked`, `domains::NOT_VERIFIED`). The other domain commands look nothing up (`domains::NoLookups`) |
+| `hodor-cli tenant release-domain` | `--slug`, `--domain` | `DomainService::release` as the system; prints `<name> released` |
 | `hodor-cli tenant second-factor` | `--slug`, `--policy` (`required`, `not-required`) | `TenantService::change_settings` with `authentication.second_factor` (`TenantCommand::SecondFactor`) |
 | `hodor-cli tenant password-policy` | `--slug`, `--min-length`, `--max-length`, `--history-depth`, each optional | `TenantService::change_settings` with `password.min_length`, `password.max_length` and `password.history_depth`, only what was given; prints `<slug> password-policy min-length <n> max-length <n> history-depth <n>` (`TenantCommand::PasswordPolicy`) |
 | `hodor-cli tenant session-policy` | `--slug`, `--idle-seconds`, `--absolute-seconds`, each optional | `TenantService::change_settings` with `session.idle_timeout_seconds` and `session.absolute_timeout_seconds`, only what was given; prints `<slug> session-policy idle-seconds <n> absolute-seconds <n>` (`TenantCommand::SessionPolicy`) |
@@ -55,14 +63,17 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant dpop` | `--slug`, `--nonces` (`on`, `off`) | `TenantService::change_settings` with `dpop.nonces_required`; prints `<slug> dpop nonces <on\|off>` (`TenantCommand::Dpop`) |
 | `hodor-cli tenant session-management` | `--slug`, `--enabled` (`on`, `off`) | `TenantService::change_settings` with `session_management.enabled`; prints `<slug> session-management enabled <on\|off>` (`TenantCommand::SessionManagement`) |
 | `hodor-cli tenant scim-deprovisioning` | `--slug`, `--policy` (`deactivate`, `delete`) | `TenantService::change_settings` with `provisioning.deprovisioning`; prints `<slug> scim-deprovisioning <policy>` (`TenantCommand::ScimDeprovisioning`) |
-| `hodor-cli tenant retention` | `--slug`, `--audit-records <days\|forever>`, `--sessions <days\|installation>`; neither to only print | `TenantService::change_settings` with `retention`; prints `<slug> retention audit-records <days\|forever> sessions <days\|installation>` (`TenantCommand::Retention`, `days_or`) |
+| `hodor-cli tenant retention` | `--slug`, `--audit-records <days\|forever>`, `--sessions <days\|installation>`, `--account-deletion-grace <0 to 30>`; none to only print | `TenantService::change_settings` with `retention`; prints `<slug> retention audit-records <days\|forever> sessions <days\|installation> account-deletion-grace <days>` (`TenantCommand::Retention`, `days_or`) |
 | `hodor-cli tenant assurance-levels` | `--slug`, `--level <acr>=<requirement>` repeated; none to only print | `AssuranceLevels::new` then `TenantService::change_settings` with `authentication.assurance_levels`; prints `<slug> <acr> <requirement>` per level, weakest first (`TenantCommand::AssuranceLevels`) |
 | `hodor-cli admin bootstrap` | `--tenant`, `--email`, `--token-minutes` (default 60) | `bootstrap_administrator` (`AdminCommand::Bootstrap`) |
 | `hodor-cli audit verify` | `--tenant <slug>` or `--file <export>`, and `--anchors <file>` | `verify_audit`, which calls `AuditService::verify_against` with the kept hashes of the tenant, or `verify_audit_file`, which calls `hodor_audit::api::verify_export` and needs no database; prints `intact: <n> records`, with `, <first> to <last>` for a cut chain or an export and `; <k> hashes kept outside agree` with `--anchors` (`verdict`, `AuditCommand::Verify`) |
-| `hodor-cli audit export` | `--tenant`, `--from`, `--to` | `export_audit`, which calls `AuditService::export` and writes `AuditExport::to_ndjson` to standard output (`AuditCommand::Export`) |
-| `hodor-cli provider add` | `--tenant`, `--alias`, `--name`, `--kind` (`openid-connect`, `github`, `ldap`, `saml`; default `openid-connect`), `--issuer`, `--client-id`, `--scope` (repeatable), `--no-create-users`, `--base`, `--filter`, `--subject-attribute` (default `entryUUID`), `--email-attribute`, `--name-attribute`, `--sign-on-address`, `--certificate`, `--trust-email`, `--claim-attribute <claim>=<attribute>` (repeatable, such as `given_name=givenName` or `address.locality=l`; the `claim_attributes` of the directory or SAML settings), `--custom-attribute <name>=<claim>` (repeatable, any kind; the provider's `custom_attributes`, `federation.custom_attributes_invalid` without `=`); client secret from `HODOR_PROVIDER_CLIENT_SECRET` | `FederationService::create_provider` (`ProviderCommand::Add`, `run_provider`) |
+| `hodor-cli audit export` | `--tenant`, `--from`, `--to` | `export_audit`, which calls `AuditService::export` as the system, recording `audit.exported`, and writes `AuditExport::to_ndjson` to standard output (`AuditCommand::Export`) |
+| `hodor-cli provider add` | `--tenant`, `--alias`, `--name`, `--kind` (`openid-connect`, `github`, `ldap`, `saml`, `apple`, `microsoft`; default `openid-connect`), `--issuer`, `--client-id`, `--scope` (repeatable), `--no-create-users`, `--base`, `--filter`, `--subject-attribute` (default `entryUUID`), `--email-attribute`, `--name-attribute`, `--sign-on-address`, `--certificate`, `--trust-email`, `--claim-attribute <claim>=<attribute>` (repeatable, such as `given_name=givenName` or `address.locality=l`; the `claim_attributes` of the directory or SAML settings), `--custom-attribute <name>=<claim>` (repeatable, any kind; the provider's `custom_attributes`, `federation.custom_attributes_invalid` without `=`), `--team-id` and `--key-id` (Apple's settings), `--allowed-tenant` (repeatable) or `--any-tenant` (Microsoft's settings); client secret from `HODOR_PROVIDER_CLIENT_SECRET`, Apple's private key in PEM for `apple` | `FederationService::create_provider` with `HeldKeys` filled by `held_keys.rs:CliHeldKeys` over the keys context's `ImportedKeys` on the installation's key providers (`ProviderCommand::Add`, `run_provider`); prints the provider's line and the address to register at the provider, Apple's form post address for `apple` |
 | `hodor-cli provider list` | `--tenant`, the list options of `lists.rs` | `FederationService::find_providers`, every page (`ProviderCommand::List`) |
 | `hodor-cli provider disable` / `enable` | `--tenant`, `--alias` | `FederationService::provider_by_alias`, then `FederationService::set_provider_status` with `ProviderStatus::Disabled` or `ProviderStatus::Enabled` |
+| `hodor-cli routing list` | `--tenant` | `RoutingService::list` (`hodor_federation`, Decision 0125), by priority, then oldest first; for each rule the line `<id> <priority> <name>`, then `application <id or ->`, `domains`, `networks` and `providers` (by alias), each comma separated or `-`, and `own-ways on|off` (`routing.rs:line`) |
+| `hodor-cli routing add` / `change` | `--tenant`, `change` also `--rule <id>`; `--name`, `--priority` (1 to 1000, 100 unless given), `--application <id>`, `--domain`, `--network` (CIDR) and `--provider <alias>` (each repeatable, providers in order), `--own-ways on|off` (off unless given) | `RoutingService::create` or `RoutingService::replace` as the system; `change` replaces the whole rule, so what is not given is empty, off or 100; prints the rule as `list` does. A value the administration interface refuses is refused here with the same code (`RoutingCommand`, `RuleArguments`) |
+| `hodor-cli routing remove` | `--tenant`, `--rule <id>` | `RoutingService::remove` as the system; prints `<id> removed` |
 | `hodor-cli user list` | `--tenant`, the list options of `lists.rs` | `IdentityService::find`, every page, users of every kind; one line `<id> <kind> <status> <email or -> <display name>` each, the email address the first one the user has, normalized (`users.rs:listed`) |
 | `hodor-cli group list` / `organization list` | `--tenant`, the list options of `lists.rs` | `GroupService::find` and `OrganizationService::find`, every page; one line `<id> <name>` each (`memberships.rs`) |
 | The list options (`lists.rs`) | `--filter <field>=<value>`, repeatable; `--search <text>`; `--sort <field>` or `--sort=-<field>` | `ListOptions::query(shape)` writes them as the parameters of the administration interface, with `limit` 200, and reads them with `ListQuery::read`, so a list refuses here what the interface refuses, with `request.query_invalid`; a filter without `=` is refused the same way. `every(query, read)` reads page after page with `ListQuery::continued` |
@@ -70,6 +81,8 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli attribute define` | `--tenant`, `--name`, `--type text\|integer\|boolean\|date`, `--display-name`, `--max-length`, `--allowed-value` (repeatable), `--minimum`, `--maximum`, `--required`, `--editable-by person\|administrators`, `--scim-attribute` | `DefineArgs::settings` refuses a bound the type does not take with `identity.attribute_definition_invalid`, then `AttributeService::define`; prints `defined <name> <type>` (`attributes.rs:run`) |
 | `hodor-cli attribute list` | `--tenant` and the list options | `AttributeService::find` with the shape `CUSTOM_ATTRIBUTES`; one line `<name> <type> <required or optional> <editable by> <display name>` each |
 | `hodor-cli attribute remove` | `--tenant`, `--name` | `AttributeService::remove`; prints `removed <name> <how many people held a value>` |
+| `hodor-cli user break-glass` | `--tenant`, `--user` (as for `user claims`), `--reason`, or `--remove` | `BreakGlassService::mark`, printing `break-glass <id> marked <time>`, or `unmark`, printing `break-glass <id> removed` (`users.rs:run`, `UserCommand::BreakGlass`) |
+| `hodor-cli user break-glass-accounts` | `--tenant` | `BreakGlassService::list`; one line `<id> <email or -> uses <n> marked <time>` per mark, with `last-used <time>` after a use (`UserCommand::BreakGlassAccounts`) |
 | `hodor-cli user claims` | `--tenant`, `--user` (its identifier, or a username or email address it has; `identity.user_not_found` otherwise), and each optional: `--given-name`, `--family-name`, `--middle-name`, `--nickname`, `--profile`, `--picture`, `--website`, `--gender`, `--birthdate`, `--zoneinfo`, `--phone-number`, `--phone-number-verified true\|false`, `--formatted-address`, `--street-address`, `--locality`, `--region`, `--postal-code`, `--country` | Without any of them, only prints. Otherwise the person's claims with each given one set through `StandardClaims::set` (an empty value removes it, the others kept), `phone_number_verified` false for a new number unless given, then `IdentityService::change_claims`. Prints `<claim> <value>` per claim the person has, in the order of `ClaimField::ALL`, the parts of the address as `address.<part>` and a line break as `\n`, then `phone_number_verified <true\|false>` when there is a number (`users.rs:run`, `UserCommand::Claims`) |
 | `hodor-cli application add` | `--tenant`, `--name`, `--first-party` (third party unless given) | `ApplicationService::create_application`; prints `application <id> <name>` (`applications.rs:run_application`) |
 | `hodor-cli application list` | `--tenant`, the list options of `lists.rs` | `ApplicationService::find_applications`, every page; one line `<id> <status> first-party|third-party <name>` each |
@@ -95,6 +108,13 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli webhook remove` | `--tenant`, `--id` | `WebhookService::remove`; prints `removed <id>` |
 | `hodor-cli webhook deliveries` | `--tenant`, `--endpoint`, `--status` (`pending`, `delivered`, `set_aside`) | `WebhookService::deliveries`, the latest 100; one line `<id> <status> <attempts> <event type> <event id>` each |
 | `hodor-cli webhook redeliver` | `--tenant`, `--delivery` | `WebhookService::redeliver`; prints `pending <id>` |
+| `hodor-cli webhook alerts` | `--tenant` | `AlertService::settings`; prints `contact <address>` for each security contact, then `<alert> <severity> on\|off` |
+| `hodor-cli webhook set-alerts` | `--tenant`, `--contact` (repeated), `--off` (repeated) | `AlertService::replace`; prints what `alerts` prints |
+| `hodor-cli webhook streams` | `--tenant` | `AuditStreamService::list`; `<id> <format> <status> <place> <attempts>`, oldest first |
+| `hodor-cli webhook add-stream` | `--tenant`, `--format`, `--address`, `--certificate-authority <file>`, `--description` | `AuditStreamService::create`; prints `created <id> <format> <place>` and, for `json_lines`, `secret <whsec_…>` |
+| `hodor-cli webhook rotate-stream-secret` | `--tenant`, `--id`, `--overlap-hours` | `AuditStreamService::rotate_secret`; prints `secret <whsec_…>` and `previous-until <time>` |
+| `hodor-cli webhook retry-stream` | `--tenant`, `--id` | `AuditStreamService::retry`; prints `due <id>` |
+| `hodor-cli webhook remove-stream` | `--tenant`, `--id` | `AuditStreamService::remove`; prints `removed <id>` |
 | `hodor-cli admin grant` / `revoke` | `--tenant`, `--user`, `--role` (`tenant_administrator`, `tenant_auditor`, `certificate_signer` or `authentication_device_service`) | `AuthorizationService::assign` or `revoke` for a user who exists and is not Deleted; prints `granted <role> <id>` or `revoked <role> <id>` (`built_in_role`) |
 | `hodor-cli client list` | `--tenant`, `--application`, the list options of `lists.rs` | `ApplicationService::find_clients`, every page; one line `<id> <status> <type> <method> <name>` each |
 | `hodor-cli client rotate-secret` | `--tenant`, `--id`, `--lifetime-days` (default 365), `--keep-previous-days` (default 7) | `ApplicationService::rotate_client_secret`; prints `secret <value>` and `expires <time>`, once |
@@ -142,7 +162,7 @@ Commands, as typed, from the clap enums in `main.rs`:
 
 Global flags of the command groups (`Command` in `main.rs`):
 
-- `tenant`, `admin`, `audit`, `provider`, `user`, `application`, `client`,
+- `tenant`, `admin`, `audit`, `provider`, `routing`, `user`, `application`, `client`,
   `resource-server` and `mesh` take `--database-url` /
   `HODOR_DATABASE_URL`, the application role, connected with
   `Database::connect(&Secret, 2)`.
@@ -184,15 +204,18 @@ the application commands), `run_tenant`, `run_provider`,
   find the user with `IdentityService::find_by_login` or create a confirmed
   human user; refuse with `identity.user_may_not_sign_in` when
   `user.may_sign_in()` is false; assign `Role::TenantAdministrator` through
-  `AuthorizationService::assign`; issue a token through
-  `AccessTokenService::issue`. The doc comment on `AdminCommand::Bootstrap`
+  `AuthorizationService::assign`; for a break-glass account, record the use
+  `access_token` through `BreakGlassService::record_use`, so a failure
+  leaves no token; issue a token through `AccessTokenService::issue`. The doc comment on `AdminCommand::Bootstrap`
   says the token "is printed once" and running the command again issues a new
   one and leaves earlier ones as they are. The 1 to 43200 minute range is
   stated in the doc comment only; `main.rs` does not check it.
 - `webhooks.rs:run` builds `WebhookService` with `NoKeys` in place of the
   tenants' secret box when `HODOR_SECRET_KEYS` is not given: it refuses to
-  seal or open with `secret.keys_missing`, so `add` and `rotate-secret` are
-  refused and the other commands work.
+  seal or open with `secret.keys_missing`, so `add`, `rotate-secret`,
+  `add-stream` of `json_lines` and `rotate-stream-secret` are refused and
+  the other commands work. Stream addresses are checked by
+  `GuardedHttpClient` and `TlsSyslogSender` with the development hosts.
 - `run_provider` refuses with `secret.keys_missing` when no secret keys are
   given, because provider secrets are kept encrypted. For every kind except
   SAML it refuses with `federation.client_secret_invalid` when
@@ -222,6 +245,12 @@ the application commands), `run_tenant`, `run_provider`,
 - `audit verify` exits with an error when the chain or the export is broken
   and names the record where it breaks (`verify_audit`, `verify_audit_file`,
   `main`).
+- `audit verify --file` refuses a file it cannot read with
+  `audit.export_unreadable`, and `--anchors` with
+  `audit.kept_hashes_unreadable`, and says why: the file was not found,
+  permission was denied, it is not UTF-8 text, or the reason `verify_export`
+  or `KeptHash::read_all` gives (`verify_audit_file`, `kept_hashes`,
+  `unreadable_file`).
 - `probe` succeeds only when the first 12 bytes of the answer are exactly
   `HTTP/1.1 200`, with a 3 second connect, read and write timeout (`probe`).
 - Every error is returned from `main`, so the process exits non-zero.

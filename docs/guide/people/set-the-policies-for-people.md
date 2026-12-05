@@ -1,11 +1,22 @@
 # Set the tenant's policies for people
 
-Four settings of a tenant apply to all of its people: how long and how new passwords must be, how long sessions last, whether every sign-in needs a second factor, and whether anyone may register. Set them through the administration interface or with `hodor-cli`.
+Four settings of a tenant apply to all of its people: how long and how new passwords must be, how long sessions last, whether every sign-in needs a second factor, and whether anyone may register. Set them in the console, through the administration interface or with `hodor-cli`.
 
 ## Before you begin
 
-- A token whose role holds `users:write`, or `hodor-cli` on a machine that reaches the tenant's database.
-- Read the document first and send its `ETag` in `If-Match`, so that you do not undo a change another administrator just made.
+- The permission `users:write`, which the role `tenant_administrator` holds, for the console and the administration interface; or `hodor-cli` on a machine that reaches the tenant's database.
+- In the console, a sign-in of the last five minutes: the console asks you to prove who you are again otherwise. Each of these forms also asks you to type the tenant's slug.
+- Through the administration interface, read the document first and send its `ETag` in `If-Match`, so that you do not undo a change another administrator just made. The console does this for you.
+
+#### With the administration console
+
+Each policy is a card of **Settings**, **Tenant settings**:
+
+1. On the card of the policy, choose **Change**.
+2. Change the form: **Password policy**, the fewest and the most characters and how many previous passwords cannot be used again; **Session policy**, the minutes of inactivity and the hours after which a session ends; **Second factor**, whether every sign-in must prove one; **Registration**, whether anyone may register.
+3. Type the tenant's slug to confirm, and choose the form's button, such as **Save password policy**.
+
+The same screen holds the tenant's other settings: breached passwords, email sign-in, administrators' sessions, assurance levels, SCIM deprovisioning, the limits on requests and the retention ([the admin console](../../architecture/admin-console.md#the-tenants-settings)).
 
 ## To set the password policy
 

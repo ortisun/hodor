@@ -6,8 +6,9 @@ The outbound HTTP adapter: the implementations of the kernel's `HttpClient` port
 
 - `GuardedHttpClient` calls addresses somebody else chose, and decides whether a destination may be called at all.
 - `ServiceHttpClient` calls only the services the operator configured.
+- `TlsSyslogSender` writes the syslog messages of the audit streams over TLS, with the guarded client's rules for where it may connect (Decision 0121).
 
-See the `lib.rs` crate documentation, which points to `docs/security/outbound-http.md`. The modules `address`, `client` and `service` are private, and four items are re-exported (`lib.rs`).
+See the `lib.rs` crate documentation, which points to `docs/security/outbound-http.md`. The modules `address`, `client`, `service` and `syslog` are private, and five items are re-exported (`lib.rs`).
 
 ## Interface
 
@@ -26,6 +27,9 @@ See the `lib.rs` crate documentation, which points to `docs/security/outbound-ht
 - `ServiceHttpClient::trusting_only(origins, policy, authorities: &[u8])`: as `new`, but a server's certificate is trusted only if one of the PEM certificates in `authorities` issued it, for OpenBao behind an authority of the operator's own; no certificate, or one that cannot be read, is `http.certificate_authorities_invalid` (`service.rs`).
 - `ServiceHttpClient::check_origin(value: &str) -> Result<(), DomainError>` says whether `new` would accept an origin (`service.rs`).
 - `is_public(address: IpAddr) -> bool` returns whether an address may be called on someone else's word (`address.rs:is_public`).
+- `impl SyslogSender for TlsSyslogSender` (`syslog.rs`) implements the port `hodor_webhooks::api::SyslogSender`; `TlsSyslogSender::new(policy)` reads the operating system's roots once with `rustls-native-certs`, leaving out and logging any that does not read.
+  - `check(address, certificate_authority)` reads `host:port` (an IPv6 address in brackets; anything else is `http.url_invalid`), reads the certificate authority as one to four PEM certificates (`webhooks.audit_stream_certificate_authority_invalid`), and resolves the host by the guarded client's rules, without connecting.
+  - `send(address, certificate_authority, frames, time_limit)` resolves the host again, connects to the addresses it checked within `connect_timeout`, makes TLS with `rustls` (provider `aws-lc-rs`) checking the receiver against the stream's certificate authority or the system's roots, writes every frame, flushes and closes with the TLS notice, all within `time_limit` (`http.timed_out`); a refused connection or certificate, or a write that fails, is `http.unreachable`. It then reads and drops what the receiver still sends until the receiver closes its side, for at most `CLOSING_WAIT` (5 seconds) and never past `time_limit`, and answers delivered either way (`syslog.rs:closed_by_the_receiver`): dropping a connection with unread data makes Linux reset it, which can lose messages the receiver has not read yet.
 - Internal: `impl Resolve for PublicOnly` (`client.rs:48`) implements the `reqwest::dns::Resolve` trait for the private resolver.
 
 ## Invariants
@@ -52,6 +56,7 @@ See the `lib.rs` crate documentation, which points to `docs/security/outbound-ht
 
 - Name lookups through `tokio::net::lookup_host` for every host the guarded client connects to (`client.rs:PublicOnly::resolve`).
 - Outbound HTTP and HTTPS requests (GET or POST) through `reqwest` (`client.rs:GuardedHttpClient::send`).
+- TLS connections to syslog receivers (`syslog.rs:TlsSyslogSender::send`), and a read of the system's root certificates when one is built.
 - Warnings through `tracing::warn!` in these cases (`client.rs`):
   - a refused host or address;
   - a failed or truncated exchange, with the address removed through `without_url()`;

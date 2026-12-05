@@ -73,6 +73,89 @@ what routing needs to know about a tenant.
 | `is_system(&self, from)` | `bool` | Whether `from` is the system tenant. |
 | `schedule_deletion(&self, from, slug, grace, caller)` | `Tenant` | From the system tenant only (`tenant.not_found` otherwise), the deletion of the tenant with that slug. |
 
+### Support grants (`support.rs`)
+
+- Port (`ports.rs`): `SupportGrantStore` with `insert`, `update` (checked
+  by version: `Conflict` `tenant.support_grant_modified_concurrently`, or
+  `tenant.support_grant_not_found`), `get` and `list(uow, limit)`, newest
+  first, each in the unit of work of the tenant reached. Implemented by
+  `PgSupportGrantStore` and `testing::InMemorySupportGrants`.
+- `SupportGrantService::new(units_of_work, grants, directory, clock)`:
+
+| Entry point | Meaning |
+| --- | --- |
+| `system()` | The system tenant's context. |
+| `ask(from, slug, request, caller)` | From the system tenant only (`tenant.not_found` otherwise, and for an unknown slug); `tenant.system_tenant_protected` for the system tenant itself, `tenant.not_active` for a tenant that is not active. Writes the grant and `tenant.support_grant_requested` in the tenant asked. |
+| `asked(from, slug)`, `asked_one(from, slug, id)`, `withdraw(from, slug, id, caller)` | The same reach; `withdraw` ends the grant as the platform. |
+| `list(tenant)`, `get(tenant, id)` | The tenant's grants: the `LISTED_SUPPORT_GRANTS` = 100 newest, or one (`tenant.support_grant_not_found`). |
+| `approve`, `deny`, `end(tenant, id, caller)` | The tenant's answers, each recording its event. |
+| `state_of(grant)` | Its state now. |
+| `in_force(tenant, id, person)` | The grant, if it is active now and `person` asked for it; otherwise `Forbidden` `tenant.support_grant_not_in_force`. |
+| `admit(tenant, id, SupportRead { person, permission, operation, path }, caller)` | Checks the grant again in its own unit of work, records `tenant.support_grant_used` with the person as actor and commits, before anything is read. A refusal is `Forbidden` `tenant.support_grant_not_in_force` or `admin.forbidden`; a store that fails fails the read. |
+
+### Verified domains (`domains.rs`)
+
+- Ports (`ports.rs`): `DomainStore` (`insert`, `Conflict`
+  `tenant.domain_already_claimed` for a name the tenant has; `get`,
+  `find_by_name`, `list` ordered by name, `count` holding a lock of the
+  tenant's domains until the unit of work ends, `update` checked by
+  version, `tenant.domain_changed` or `tenant.domain_not_found`, and
+  `tenant.domain_taken` when it becomes held while another tenant holds the
+  name; `remove(id, version) -> bool`; `take` skipping and `lock` waiting
+  for a domain another unit of work holds), `DomainHolders`
+  (`holder(name)`, across tenants), `DueDomainChecks` (`due(now, limit)`,
+  across tenants, held and due and not leased, of tenants not deleted) and
+  `DomainResolver` (`txt(name) -> TxtAnswer`, never an error). Implemented
+  by `PgDomainStore`, `PgDomainHolders`, `PgDueDomainChecks`,
+  `hodor_adapters_dns::DnsResolver` and `testing::InMemoryDomains` and
+  `testing::FakeResolver`.
+- `DomainService::new(DomainPorts { units_of_work, store, holders,
+  resolver, random, clock })`:
+
+| Entry point | Meaning |
+| --- | --- |
+| `claim(tenant, name, caller)` | Reads the name, refuses one another tenant holds (`tenant.domain_taken`), a fifty-first (`tenant.too_many_domains`) or one claimed already; makes a token and records `tenant.domain_claimed`. |
+| `list(tenant)`, `get(tenant, id)`, `find(tenant, name)` | The tenant's domains, ordered by name, or one (`tenant.domain_not_found`). |
+| `verify(tenant, id, caller)` | Refuses a name another tenant holds, looks the record up outside any transaction, then locks the domain, refuses one changed meanwhile (`tenant.domain_changed`), records the check and its event if its state changed, and answers the domain as stored. |
+| `release(tenant, id, caller)` | Removes the domain in any state, as it was read, and records `tenant.domain_released`. |
+
+- `DomainChecker::new(service, due)`, for the worker: `lease_due(limit)`
+  leases up to `limit` domains due, each for `lease_length()` (the time
+  limit of a lookup and 20 seconds), skipping those another worker holds;
+  `check(lease)` looks the record up and records the check as the system
+  if the domain is still of the leased version, answering the outcome's
+  name or `CHECK_SKIPPED`. `CONCURRENCY` = 8. The leases of one
+  `lease_due` are one pass (`DomainCheckLease::pass`); once a pass's last
+  check is done, `take_failed_lookups()` answers its `LookupFailures {
+  domains, tenants, record_names }` if a lookup failed, and
+  `is_the_resolvers()` when more than one tenant's did, which the worker
+  logs once.
+
+### The security posture (`posture.rs`)
+
+- Port (`ports.rs`): `PostureStore` with `insert_acceptance` (`Conflict`
+  `tenant.posture_acceptance_exists` when the finding has one),
+  `acceptance(id)`, `acceptance_of(check, object_id)`, `acceptances()`
+  (newest first), `remove_acceptance(id) -> bool`,
+  `remove_acceptances_ended(before) -> u64`, `lock_posture()` (holds the
+  tenant's posture until the unit of work ends), `latest_day(day)` (the
+  latest row on or before `day`), `keep_day(day, oldest)`
+  (replaces the day's row and removes the days before `oldest`) and
+  `days(from, until)` (half-open, oldest first), each in the tenant's unit
+  of work. Implemented by `PgPostureStore` and `testing::InMemoryPosture`.
+- `PostureService::new(units_of_work, store, directory, clock)` (Decision
+  0116):
+
+| Entry point | Meaning |
+| --- | --- |
+| `now()` | The moment the posture is computed at. |
+| `accept(tenant, AcceptFinding { check, object_id, reason, days }, caller)` | Removes the acceptances that ended 90 days or more before, then the one the finding had, refuses past `MOST_ACCEPTANCES` = 500 (`Invalid` `tenant.posture_acceptances_too_many`), inserts the acceptance and records `tenant.posture_finding_accepted`. The interface checks first that the finding is in the posture. |
+| `withdraw(tenant, id, caller)` | Removes it and records `tenant.posture_acceptance_withdrawn`; `NotFound` `tenant.posture_acceptance_not_found`. |
+| `acceptances(tenant)` | Those in force and those that ended in the last 90 days, newest first. |
+| `keep_day(tenant, summary, at) -> PostureDay` | Holds the tenant's posture, compares the summary with the latest day kept and, when a check starts failing, records `tenant.posture_worsened` as the system (Decision 0121); keeps the summary as the score of the day of `at`, and removes the days older than `TREND_DAYS` = 30, all in one transaction. |
+| `trend(tenant, today)` | The days of the 30 before `today` that have a score, oldest first. |
+| `tenants_due()` | The active tenants of the directory not computed in the last hour (`COMPUTED_EVERY`), which the server computes once an hour. |
+
 ### Guards of the administration interface (`guards.rs`)
 
 `IdempotencyStore` (`claim(uow, &NewClaim) -> StoredClaim`, `answer(uow,

@@ -286,6 +286,10 @@ A person whose password is [temporary](credential.md#temporary-passwords), given
 
 The pages are described in [the hosted pages](../hosted-pages.md#choosing-a-new-password-at-a-sign-in).
 
+### Routing
+
+A tenant's [routing rules](federation.md#routing-and-home-realm-discovery) may say that some people sign in only through their organization's provider: Hodor's own ways, a password, a passkey, a code or a link by email, are not allowed for them. This context asks the route through its port `SignInRouting`, which the federation context answers, at every way in that reads an address or finds a person, as [how the server holds the route](federation.md#how-the-server-holds-the-route) lists: the identifier step, the password and the passkey, a code or a link by email, registration and recovery asked for, and the sign-in at their end. The flow is not changed: a refused identifier leaves the sign-in where it was, and a refused password or passkey is a rejection like any other. Without the port, as in an installation that offers no provider, nothing is routed.
+
 ### What makes a flow valid
 
 A flow is checked before it can be used. It is valid when:
@@ -323,6 +327,7 @@ Each execution of a flow is a **transaction**: the server-side record of how far
 | Rejections | How many times a step was rejected in this transaction |
 | Expires at | Ten minutes after the start |
 | Client | The address and browser description, passed on to the session |
+| Application | The application of the client whose pending authorization request the browser held when the sign-in started, or none. Read by the [routing rules](federation.md#which-rule-decides) |
 
 ![The states of a sign-in in progress: start makes it In progress; a satisfied step with more steps remaining, or a rejected step with attempts remaining, keeps it In progress; the last step satisfied makes it Completed; too many rejections make it Failed; ten minutes passed make it Expired; Completed, Failed and Expired end it](../../images/diagrams/authentication-sign-in-states.svg)
 
@@ -344,6 +349,7 @@ A sign-in form is the most probed surface of the system. The rules below hold fo
 - **A rejected password looks the same in every case**: wrong password, no such user, a user without a password, or a user who is suspended, pending or closed. The answer is one generic rejection, and the same amount of hashing work is done ([credential context](credential.md#checking-a-password-without-revealing-anything)).
 - **A user who may not sign in is never told why at this stage.** The password is still checked, and the answer is the generic rejection even when the password is right.
 - **Being limited is not a secret.** "Too many attempts, try again later" may be shown, because the limit applies to an identifier whether or not it belongs to anyone.
+- **Routing tells nothing about accounts.** When the tenant's [routing rules](federation.md#routing-and-home-realm-discovery) refuse Hodor's own ways for a domain, the identifier step is refused for every address of the domain alike, and a person of the domain who reached the password by typing a username is rejected as a wrong password is ([what discovery tells](federation.md#what-discovery-tells)).
 
 ## Protection against guessing
 
@@ -375,7 +381,9 @@ When the last step is satisfied:
 2. The satisfied methods must reach [what the sign-in must reach](#what-a-sign-in-must-reach), with the tenant's policy as it is now. If they do not, the sign-in fails as in step 1: `authentication.failed` is recorded and no session starts.
 3. The transaction is marked completed. Only one request can do this.
 4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts and the client details. A [step-up](#step-up) raises its session instead.
-5. `authentication.succeeded` is recorded.
+5. When the user is a [break-glass account](identity.md#break-glass-accounts), the use is recorded, `sign_in` for a new session and `step_up` for a raised one ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). If it cannot be recorded, the sign-in fails with the error and the token is never returned: the use of a break-glass account is never silent.
+6. When the person [asked for their account's deletion](identity.md#deletion-asked-by-the-person) and it is still due, it is cancelled: the identity context clears it and records `identity.deletion_cancelled`, with the person as the actor ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
+7. `authentication.succeeded` is recorded, in the same unit of work as the cancellation.
 
 The session token is returned to the caller, which hands it to the browser. Nothing else about the session leaves the server.
 
@@ -420,7 +428,7 @@ From there the steps that are not required are performed or passed over by their
 
 | Rule | Why |
 |---|---|
-| A step-up is started by the authorization endpoint, for the session the browser holds, never by the person | The browser cannot ask for a step-up of a session it does not hold, nor choose what is carried |
+| A step-up is started by the authorization endpoint, by the approval of a backchannel request, or by the console interface when an administrator must prove who they are again ([Decision 0115](../../decisions/0115-administrators-sessions.md)), always for the session the browser holds, never by the person choosing what it carries or demands | The browser cannot ask for a step-up of a session it does not hold, nor choose what is carried |
 | An alternative is never accepted in a step-up: it is accepted only while no step of the flow has been satisfied | The person is already identified. A person who wants to sign in as someone else signs in again (`prompt=login`) |
 | A step-up whose demanded assurance the person cannot reach is not started. It can be reached when the carried methods together with the methods of every remaining step the person has the means for amount to it | A person with no security key is not asked for a code that cannot help; the application is told at once (`unmet_authentication_requirements`) |
 | A step-up whose carried methods already reach what it must reach is not started either | There would be nothing to ask |
@@ -482,7 +490,7 @@ If the address acquired an account between asking and finishing, step 4 is refus
 
 If setting the password fails after the user was created, which happens only when the server is too busy to hash it, the account exists without a password. The person is told to try later, and gets in by recovering the password: the address is already verified.
 
-Finishing does not sign the person in. They sign in next, with the password they just chose.
+Finishing then [signs the person in](#signed-in-at-the-end), through what their sign-in still asks.
 
 ### Password recovery
 
@@ -503,8 +511,32 @@ Finishing does not sign the person in. They sign in next, with the password they
 6. Every session of the user is ended. Whoever had access with the old password loses it.
 7. The address the link was sent to is marked verified, since the person just proved they read it; the count of failed attempts for it is cleared, so that the person is not kept out by a lockout their own forgetting caused.
 8. `password_changed` is sent to the address, so that the owner hears of a change they did not make.
+9. The person is [signed in](#signed-in-at-the-end), through what their sign-in still asks: their second factor, when they have one.
 
-Finishing does not sign the person in.
+### Signed in at the end
+
+Finishing a registration or a recovery starts a sign-in for the person, with the password just set proven, as a [step-up](#step-up) starts one with the methods it carries (Issue-176, [Decision 0119](../../decisions/0119-the-account-pages-completed.md)):
+
+| Part of the transaction | At the start |
+|---|---|
+| Candidate | The person the token was for, loaded again: only one who may sign in |
+| Identifier key | The digest of the address the token was sent to, as the identifier step makes it |
+| Carried methods | `password`, proven now |
+| Current step | The first step of the tenant's flow whose method is not carried: the identifier and password steps are satisfied, and the second factor, or the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) under a policy that requires one, is asked as at any sign-in |
+| Session raised | None: a new session starts |
+
+| Outcome | What happens |
+|---|---|
+| Every step is satisfied | The sign-in [completes](#completing-a-sign-in) at once, and the answer carries the session token |
+| A step remains | The sign-in is kept, as any sign-in in progress, and the answer carries its identifier and secret, for the browser's sign-in cookie, and the step |
+| The person cannot reach what the sign-in must reach, or may no longer sign in | No sign-in is started; the person signs in as before |
+
+| Rule | Why |
+|---|---|
+| The second factor is still asked | Recovery proves the mailbox and the password, nothing of a security key: anyone who reads the person's mailbox must not pass their second factor (Threat-Identity-07) |
+| Recovery ends every session first, then starts the new one | Whoever had access with the old password loses it; the person who recovered keeps theirs |
+| An alternative is never offered in it | The person is already identified, as in a step-up |
+| `authentication.succeeded` is recorded when it completes, as for any sign-in | The audit log shows each sign-in |
 
 ### Limits
 
@@ -576,6 +608,16 @@ An administrator gives a person a [temporary password](credential.md#temporary-p
 
 At the person's next sign-in with it, they [choose a new one](#choosing-a-new-password-at-a-sign-in) before any session starts.
 
+### Asking for one's account's deletion
+
+The person asks on [the data page](../hosted-pages.md#a-persons-data), from a session of the last five minutes ([proving oneself again](#proving-oneself-again)), and confirms by typing `delete` ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
+
+1. The tenant's [account deletion grace](tenant.md#retention-policy) is read.
+2. The identity context [marks the deletion due](identity.md#deletion-asked-by-the-person) at now plus the grace, records `identity.deletion_requested`, and ends every session of the person, the one that asked included, and revokes every grant, with the reason `deletion_requested`, in one unit of work.
+3. `account_deletion_requested` is sent to the person's primary address, in their language, with the moment the deletion is due.
+
+A [sign-in the person completes](#completing-a-sign-in) before the moment cancels it.
+
 ## Invitations to an organization
 
 An administrator invites a person to an organization by their email address ([invitations](identity.md#invitations)). The person accepts with the link that arrives in their mailbox, and becomes a member.
@@ -632,6 +674,7 @@ Five minutes is enough to make one change after signing in, and short enough tha
 
 - **An authenticator application** is enrolled in two requests, [as the credential context describes](credential.md#enrolling): the secret is shown once, as a QR code and as text, with the tenant's name as the issuer and the person's primary login identifier as the account, and the person confirms with a code. An installation that cannot keep secrets (`HODOR_SECRET_KEYS`) offers no authenticator application.
 - **A security key or a passkey** is registered in two requests, [as the credential context describes](credential.md#registering-a-credential), with a name the person chooses.
+- **The person is told by email.** When an authenticator application is confirmed, or a security key or a passkey registered, here or at [the enrollment step](#enrolling-a-second-factor-during-a-sign-in), the message `second_factor_added` goes to the person's primary address, in their language, put in the queue right after the change, as `password_changed` is after a recovery. It names the tenant and nothing of the factor; whoever did not add it knows someone holds their account (Threat-Identity-06). A person without an address gets none, and an operator's `hodor-cli totp enroll` sends none.
 - **Recovery codes come with the first factor.** When adding a factor leaves the person with a second factor and no unused recovery code, a set is generated and returned with the answer, once. A person who already had codes keeps them.
 - **The same use cases run during a sign-in**, for a person whose tenant requires a second factor and who has none: [enrolling during a sign-in](#enrolling-a-second-factor-during-a-sign-in) needs no recent sign-in, since it comes right after the first factor of the sign-in it belongs to.
 
@@ -660,7 +703,7 @@ Every change, by the person or by an administrator, is recorded through the even
 
 | Use case | What it does |
 |---|---|
-| Start sign-in | Creates a transaction for the tenant's flow and returns its identifier, its secret and the first step |
+| Start sign-in | Creates a transaction for the tenant's flow, with the application it is made for when there is one, and returns its identifier, its secret and the first step |
 | Start step-up | For a session and the assurance an application asked for: creates a [step-up](#step-up) transaction, or answers that the assurance cannot be reached, or that the session already reaches it |
 | Assurance of methods | Says which assurance a list of methods amounts to, for the OAuth context |
 | Submit step | Runs the current step's authenticator with what was submitted. Returns the next step, a rejection, or completion with a session token |
@@ -678,14 +721,15 @@ Every change, by the person or by an administrator, is recorded through the even
 | Remove recovery codes | For an administrator |
 | Cancel sign-in | Ends a transaction |
 | Request registration | Sends a registration link, or a note that the address already has an account |
-| Complete registration | Uses a registration token: creates the user and sets the password |
+| Complete registration | Uses a registration token: creates the user, sets the password and [signs the person in](#signed-in-at-the-end) |
 | Request recovery | Sends a recovery link if the address belongs to a user who may sign in |
-| Reset password | Uses a recovery token: sets the password and ends the user's sessions |
+| Reset password | Uses a recovery token: sets the password, ends the user's sessions and [signs the person in](#signed-in-at-the-end) |
 | Choose a new password | For a sign-in waiting for `new_password`: sets the password without the mark and completes the sign-in |
 | Request an email change | For the signed-in person, or for an administrator: sends a link to the new address, or a note that it has an account |
 | Confirm an email change | Uses an `email_change` token: replaces the person's address and tells the previous one |
 | Change own password | For the signed-in person: checks the current password, sets the new one, ends the person's other sessions |
 | Give a temporary password | For an administrator: sets a password marked temporary and ends the person's sessions |
+| Ask for one's deletion | For the signed-in person: [marks their deletion due](#asking-for-ones-accounts-deletion) after the tenant's grace, ends what they hold and tells them by email |
 
 ### Ports
 
@@ -696,6 +740,7 @@ Every change, by the person or by an administrator, is recorded through the even
 | `VerificationTokenStore` | Store tokens; replace the earlier ones of an address or user; find a good one; use one up exactly once |
 | `EmailSignInStore` | Keep what was sent for a sign-in by email, in place of what was sent for it before; load it; use it up exactly once |
 | `Authenticator` | Perform one step, say whether the person has the means for it, and make a challenge when the step needs one. The built-in ones live in this context; other contexts and plugins add theirs |
+| `SignInRouting` | Whether Hodor's own ways are allowed for an address, or for none, in a sign-in of an application from an address. Answered by the federation context's [routing rules](federation.md#routing-and-home-realm-discovery) |
 
 This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on.
 
@@ -723,6 +768,7 @@ This context calls the `identity`, `credential`, `session`, `tenant` and `notifi
 | `status` | `text` | `in_progress`, `completed`, `failed`, `cancelled` |
 | `started_at`, `expires_at` | `timestamptz` | |
 | `client_address`, `client_description` | `text` | |
+| `application_id` | `uuid` | The application of the sign-in, for the [routing rules](federation.md#which-rule-decides); null when there is none. An application of the OAuth context; not a database foreign key. Added by migration 0182 |
 | `binding` | `bytea` | SHA-256 of the secret held by the browser |
 | `version` | `integer` | A stale update is rejected, which is what makes completion happen once |
 
@@ -773,9 +819,7 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Item | Planned in |
 |---|---|
 | Editing flows and simulating them | Phase 4 |
-| Setting the tenant's second factor policy from the console. The administration interface and the command-line tool set it | With the console's screens, Issue-175 |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
-| Telling a person by email that a second factor was put in use for their account | With the account console |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
 | Offering a choice between several second factors at one step. Today a person with both a security key and an authenticator application is asked for the key, which comes first, and cannot choose the code instead. A recovery code is a substitute, not a choice of factor | Phase 4, outside the plan of 0.2.0 |
 | Serializing two removals of a person's factors at the same moment, so that the policy holds even then | When a person's factors share one store |
@@ -784,7 +828,6 @@ All four are tenant tables under row-level security. The worker removes the rows
 | Further authenticators, risk signals, recognizing a user's own device | Phases 3 and 4 |
 | Signing in the browser that asked from a link opened on another device, such as a phone. Today a link signs in only the browser that asked for it, opened there | Not planned |
 | Marking an address verified when a code or a link sent to it is used, as password recovery does | Not planned |
-| Signing the person in at the end of registration or recovery. Today the person signs in with the password just chosen | With the account console, Phase 2 |
 | Adding a second email address to an account, beside the primary one. Today an address is changed, replacing the primary one | Not scheduled |
 | A temporary password that expires on its own, or one Hodor makes and shows once | Not scheduled |
 | Removing old transactions, counters and verification tokens | Later in Phase 1 |

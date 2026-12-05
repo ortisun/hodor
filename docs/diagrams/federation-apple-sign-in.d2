@@ -1,0 +1,29 @@
+# How a person signs in with Apple, whose answer is posted by a form from
+# Apple's site, message by message. Shown in
+# docs/architecture/contexts/federation.md, section "When Apple's answer
+# arrives".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+keys: Key provider {class: [hodor; participant]; icon: ../../site/diagrams/icons/key-management-service.svg}
+apple: Apple {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+browser -> hodor: "① choose Apple" {class: flow}
+hodor -> browser: "① the address at Apple" {class: reply}
+browser -> apple: "② go there, sign in" {class: flow}
+apple -> browser: "③ a form to post:\ncode, state, name" {class: reply}
+browser -> hodor: "③ post it to the\nform post address" {class: flow}
+hodor."④ make a receipt, claim the\npending authorization by\nthe state, once" {class: note}
+hodor -> keys: "⑤ sign a client secret" {class: flow}
+keys -> hodor: "⑤ the signature" {class: reply}
+hodor -> apple: "⑥ exchange the code" {class: flow}
+apple -> hodor: "⑥ the ID token" {class: reply}
+hodor."⑥ check the token\nagainst the nonce" {class: note}
+hodor."⑦ keep only the answer" {class: note}
+hodor -> browser: "⑦ to the callback page,\nwith the state and the receipt" {class: reply}
+browser -> hodor: "⑧ finish, with the state\nand the receipt" {class: flow}
+hodor."⑨ take the pending authorization,\ncheck the receipt, use the answer" {class: note}
+hodor -> browser: "⑨ signed in, or\n\"that did not work\"" {class: reply}

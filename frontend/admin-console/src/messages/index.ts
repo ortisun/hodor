@@ -26,6 +26,30 @@ export function chooseMessages(preferred: readonly string[]): Messages {
   return en;
 }
 
+/**
+ * The refusals whose `detail` names the reason in what the caller sent,
+ * such as the trust domain that is not a DNS name or the rule a setting
+ * breaks: the console says the refusal in words, then the reason.
+ */
+const NAMES_ITS_REASON = new Set([
+  "keys.authority_request_invalid",
+  "keys.authority_trust_domain_invalid",
+  "keys.authority_certificate_unsuitable",
+  "keys.intermediate_request_invalid",
+  "keys.intermediate_not_an_authority",
+  "keys.intermediate_path_length_invalid",
+  "keys.intermediate_name_outside_trust_domains",
+  "keys.intermediate_constraints_widened",
+  "keys.intermediate_constraints_unsupported",
+  "keys.intermediate_key_unsuitable",
+  "keys.intermediate_lifetime_invalid",
+  "federation.saml_invalid",
+  "tenant.settings_invalid",
+  "identity.claim_invalid",
+  "identity.attribute_invalid",
+  "identity.attribute_values_out_of_bounds",
+]);
+
 /** What to tell a person about a failure, in their language. */
 export function describe(failure: Failure, text: Messages): string {
   if (failure.status === 0) {
@@ -34,6 +58,13 @@ export function describe(failure: Failure, text: Messages): string {
   switch (failure.code) {
     case "admin.forbidden":
       return text.forbidden;
+    case "console.step_up_required":
+    case "console.reauthentication_required":
+      return text.stepUpNotDone;
+    case "console.step_up_unreachable":
+      return text.stepUpUnreachable;
+    case "console.enrollment_required":
+      return text.enrollmentTitle;
     case "identity.identifier_taken":
       return text.identifierTaken;
     case "identity.email_invalid":
@@ -52,6 +83,10 @@ export function describe(failure: Failure, text: Messages): string {
       return text.providersNotConfigured;
     case "federation.provider_modified_concurrently":
       return text.modifiedConcurrently;
+    case "request.precondition_failed":
+      return text.changedSinceOpened;
+    case "request.change_in_progress":
+      return text.changeInProgress;
     case "oauth.application_modified_concurrently":
     case "oauth.client_modified_concurrently":
     case "oauth.resource_server_modified_concurrently":
@@ -132,12 +167,26 @@ export function describe(failure: Failure, text: Messages): string {
       return text.spiffeIdTaken;
     case "oauth.client_linkerd_identity_taken":
       return text.linkerdIdentityTaken;
+    case "tenant.posture_finding_not_found":
+      return text.postureFindingNotFound;
+    case "tenant.posture_acceptance_not_found":
+      return text.postureAcceptanceNotFound;
+    case "tenant.posture_acceptances_too_many":
+      return text.postureAcceptancesTooMany;
+    case "federation.routing_rule_invalid":
+      // The server names the part or the alias; without it, the sentence of every rule of a part.
+      return failure.detail === null
+        ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
+        : text.routingRuleRefused(failure.detail);
     case "oauth.client_security_profile_unkept":
       // The server names the rule; without it, the sentence that says one is broken.
       return failure.detail === null
         ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
         : text.securityProfileUnkept(failure.detail);
     default:
+      if (failure.code !== null && failure.detail !== null && NAMES_ITS_REASON.has(failure.code)) {
+        return text.serverReason(text.valueInvalid[failure.code] ?? text.somethingWrong, failure.detail);
+      }
       if (failure.code !== null && text.valueInvalid[failure.code] !== undefined) {
         return text.valueInvalid[failure.code] ?? text.somethingWrong;
       }

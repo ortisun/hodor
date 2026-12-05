@@ -428,17 +428,7 @@ async fn the_console_is_another_application_at_its_own_addresses() {
     );
 
     for path in CONSOLE_PATHS {
-        let path = path
-            .replace("{user}", "0193f1c2-0000-7000-8000-000000000001")
-            .replace("{provider}", "0193f1c2-0000-7000-8000-000000000002")
-            .replace("{application}", "0193f1c2-0000-7000-8000-000000000003")
-            .replace("{client}", "0193f1c2-0000-7000-8000-000000000004")
-            .replace("{group}", "0193f1c2-0000-7000-8000-000000000005")
-            .replace("{organization}", "0193f1c2-0000-7000-8000-000000000006")
-            .replace("{service_account}", "0193f1c2-0000-7000-8000-000000000007")
-            .replace("{agent}", "0193f1c2-0000-7000-8000-000000000008")
-            .replace("{endpoint}", "0193f1c2-0000-7000-8000-000000000009")
-            .replace("{trust_domain}", "0193f1c2-0000-7000-8000-00000000000a");
+        let path = filled(path);
         assert!(
             !path.contains('{'),
             "{path} names a part the test does not fill"
@@ -456,11 +446,68 @@ async fn the_console_is_another_application_at_its_own_addresses() {
 
     // A screen the console does not have is not found, and the hosted
     // pages still answer with their own application.
-    let reply = get(&router, "/t/acme/console/keys").await;
+    let reply = get(&router, "/t/acme/console/nowhere").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert_eq!(get(&router, "/t/acme/account/sign-in").await.body, INDEX);
 
     let file = get(&router, &format!("{CONSOLE_ASSETS_PATH}/index-abc123.js")).await;
     assert_eq!(file.status, StatusCode::OK);
     assert_eq!(file.body, SCRIPT);
+}
+
+/// A console path with each part an address fills given a value: a whole
+/// number for a sequence or a version, an identifier for the others.
+fn filled(path: &str) -> String {
+    path.split('/')
+        .map(|part| match part {
+            "{sequence}" | "{version}" => "42",
+            part if part.starts_with('{') => "0193f1c2-0000-7000-8000-000000000001",
+            part => part,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The server answers with the console at every address the console has:
+/// a screen added to `src/address.ts` and not here would answer 404 once
+/// reloaded or opened from a link.
+#[test]
+fn the_console_is_served_at_every_address_it_has() {
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../frontend/admin-console/src/address.ts"),
+    )
+    .expect("the console's addresses");
+    let start = source
+        .find("const ADDRESSES = {")
+        .expect("the list of addresses");
+    let end = start + source[start..].find("} as const;").expect("its end");
+    let mut theirs: Vec<String> = source[start..end]
+        .lines()
+        .filter_map(|line| line.split_once(": \""))
+        .map(|(_, rest)| rest.trim_end_matches("\",").to_owned())
+        .map(|address| {
+            if address.is_empty() {
+                "/console".to_owned()
+            } else {
+                format!("/console/{address}")
+            }
+        })
+        .collect();
+    let mut ours: Vec<String> = CONSOLE_PATHS
+        .iter()
+        .map(|path| {
+            path.split('/')
+                .map(|part| match part {
+                    "{sequence}" | "{version}" => "{number}",
+                    part if part.starts_with('{') => "{id}",
+                    part => part,
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .collect();
+    theirs.sort();
+    ours.sort();
+    assert_eq!(ours, theirs);
 }

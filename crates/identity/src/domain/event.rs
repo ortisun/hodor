@@ -5,7 +5,7 @@
 //! personal data and stays in the identity tables.
 
 use crate::domain::identifier::IdentifierId;
-use hodor_kernel::{DomainEvent, UserId};
+use hodor_kernel::{DomainEvent, Timestamp, UserId};
 use serde::Serialize;
 
 /// An event of the identity context.
@@ -100,6 +100,26 @@ pub enum UserEvent {
         /// The user.
         user_id: UserId,
     },
+    /// The person asked for their account's deletion, carried out at
+    /// `due_at` unless they sign in before then.
+    DeletionRequested {
+        /// The person.
+        user_id: UserId,
+        /// When the deletion is carried out.
+        #[serde(with = "time::serde::rfc3339")]
+        due_at: Timestamp,
+    },
+    /// A sign-in of the person cancelled the deletion that was due.
+    DeletionCancelled {
+        /// The person.
+        user_id: UserId,
+    },
+    /// The person's data was exported, by the person or an administrator,
+    /// who is the actor.
+    PersonalDataExported {
+        /// The person.
+        user_id: UserId,
+    },
 }
 
 impl DomainEvent for UserEvent {
@@ -118,6 +138,9 @@ impl DomainEvent for UserEvent {
             Self::PrimaryIdentifierChanged { .. } => "identity.primary_identifier_changed",
             Self::ProfileChanged { .. } => "identity.profile_changed",
             Self::AttributesChanged { .. } => "identity.attributes_changed",
+            Self::DeletionRequested { .. } => "identity.deletion_requested",
+            Self::DeletionCancelled { .. } => "identity.deletion_cancelled",
+            Self::PersonalDataExported { .. } => "identity.personal_data_exported",
         }
     }
 }

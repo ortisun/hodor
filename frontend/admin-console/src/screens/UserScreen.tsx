@@ -13,12 +13,16 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type MouseEvent, useCallback, useState } from "react";
 import { may } from "../actions";
-import type { PersonFactors, PersonKey, Session, User } from "../client";
+import type { Failure, PersonFactors, PersonKey, Session, User } from "../client";
 import { moment, named } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
+import { saveFile } from "../parts/download";
+import { FormFailure } from "../parts/FormFailure";
 import { RoleAssignments } from "./RoleAssignments";
 import { Identifier } from "../parts/Identifier";
-import { Failed, useLoaded, Waiting } from "../parts/Loaded";
+import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
+import { ChangeEmailForm, ChangePersonForm, ClaimsForm, emailSent, PasswordForm } from "./PersonForms";
+import { PersonAttributes, PersonBreakGlass, PersonConsents } from "./PersonSections";
 import { Page, type ScreenProps } from "./shared";
 import { UserGroups, UserOrganizations } from "./UserMemberships";
 import { nameOf, StatusBadge } from "./UsersScreen";
@@ -26,10 +30,13 @@ import { nameOf, StatusBadge } from "./UsersScreen";
 type Row = { id: string; session: Session };
 type KeyRow = { id: string; key: PersonKey };
 
+/** The form or the dialog of the person that is open. */
+type Open = "change" | "email" | "password" | "claims" | "reactivate" | "remove";
+
 /** What is being removed from a person, when the dialog is open. */
 type Removing = { kind: "application" } | { kind: "key"; key: PersonKey } | { kind: "codes" };
 
-export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps & { id: string }) {
+export function UserScreen({ id, client, tenant, me, text, go, path, say }: ScreenProps & { id: string }) {
   const loadUser = useCallback(() => client.getUser(id), [client, id]);
   const [user, againUser, replaceUser] = useLoaded<User>(loadUser);
   const maySeeSessions = me.permissions.includes("sessions:read");
@@ -56,6 +63,32 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
   const [suspending, setSuspending] = useState(false);
   const [reason, setReason] = useState("");
   const [ending, setEnding] = useState<Session | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadFailure, setDownloadFailure] = useState<Failure | null>(null);
+  const mayExport = me.permissions.includes("users:export");
+
+  /**
+   * Saves everything kept about the person, for an administrator who
+   * answers the person's request. A sign-in of the last five minutes is
+   * asked for by the client's step-up, and the request sent again after it.
+   */
+  async function downloadData() {
+    if (downloading) {
+      return;
+    }
+    setDownloading(true);
+    setDownloadFailure(null);
+    try {
+      const file = `hodor-${tenant}-${id}.json`;
+      saveFile(file, await client.exportUser(id));
+      say(text.userDataDownloaded(file));
+    } catch (thrown) {
+      setDownloadFailure(asFailure(thrown));
+    } finally {
+      setDownloading(false);
+    }
+  }
+  const [open, setOpen] = useState<Open | null>(null);
 
   function back(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
@@ -93,6 +126,19 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
       ? 0
       : (shownFactors.authenticatorApplication?.inUse === true ? 1 : 0) + shownFactors.keys.length;
   const mayRemove = may(me.permissions, "removeFactor");
+  // The forms of a person's page are a person's: a workload's changes are on its own screen.
+  const person = shown.kind === "human" && shown.status !== "deleted";
+  const self = shown.id === me.user.id;
+  const close = () => setOpen(null);
+  const latest = () => {
+    close();
+    againUser();
+  };
+  const changed = (message: string) => (user: User) => {
+    replaceUser(user);
+    close();
+    say(message);
+  };
 
   return (
     <Page
@@ -100,14 +146,44 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
       above={above}
       lead={<StatusBadge status={shown.status} text={text} />}
       actions={
-        may(me.permissions, "suspendUser") && shown.status === "active" && shown.id !== me.user.id ? (
-          <Button variant="destructive" label={text.suspendUser} onClick={() => setSuspending(true)} />
-        ) : null
+        <HStack gap={2} wrap="wrap">
+          {mayExport ? (
+            <Button
+              label={text.downloadUserData}
+              isLoading={downloading}
+              onClick={() => void downloadData()}
+            />
+          ) : null}
+          {person && may(me.permissions, "changeUser") ? (
+            <Button label={text.personChange} onClick={() => setOpen("change")} />
+          ) : null}
+          {person && may(me.permissions, "changeEmail") ? (
+            <Button label={text.changeEmail} onClick={() => setOpen("email")} />
+          ) : null}
+          {person && may(me.permissions, "givePassword") ? (
+            <Button label={text.givePassword} onClick={() => setOpen("password")} />
+          ) : null}
+          {person &&
+          may(me.permissions, "reactivateUser") &&
+          (shown.status === "suspended" || shown.status === "deactivated") ? (
+            <Button label={text.reactivateUser} onClick={() => setOpen("reactivate")} />
+          ) : null}
+          {may(me.permissions, "suspendUser") && shown.status === "active" && !self ? (
+            <Button variant="destructive" label={text.suspendUser} onClick={() => setSuspending(true)} />
+          ) : null}
+          {person && may(me.permissions, "removeUser") && !self ? (
+            <Button variant="destructive" label={text.removeUser} onClick={() => setOpen("remove")} />
+          ) : null}
+        </HStack>
       }
     >
       {shown.status === "suspended" && shown.statusReason !== null ? (
         <Banner status="warning" title={text.suspendedBecause(shown.statusReason)} />
       ) : null}
+      {shown.deletionDueAt !== null ? (
+        <Banner status="warning" title={text.deletionAskedFor(moment(shown.deletionDueAt, text))} />
+      ) : null}
+      <FormFailure failure={downloadFailure} text={text} />
 
       <div className="console-split">
         <Card>
@@ -128,7 +204,12 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
 
         <Card>
           <VStack gap={3}>
-            <Heading level={2}>{text.standardClaims}</Heading>
+            <HStack justify="between" vAlign="center" wrap="wrap" gap={3}>
+              <Heading level={2}>{text.standardClaims}</Heading>
+              {person && may(me.permissions, "changeClaims") ? (
+                <Button label={text.personChange} onClick={() => setOpen("claims")} />
+              ) : null}
+            </HStack>
             {shown.claims.length === 0 ? (
               <Text color="secondary">{text.noStandardClaims}</Text>
             ) : (
@@ -169,6 +250,24 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
           </VStack>
         </Card>
       </div>
+
+      {person ? (
+        <>
+          <PersonAttributes
+            user={shown}
+            client={client}
+            me={me}
+            who={who}
+            typed={typed}
+            text={text}
+            say={say}
+            onChanged={replaceUser}
+            onLatest={againUser}
+          />
+          <PersonConsents user={shown} client={client} me={me} who={who} typed={typed} text={text} say={say} />
+          <PersonBreakGlass user={shown} client={client} me={me} who={who} typed={typed} text={text} say={say} />
+        </>
+      ) : null}
 
       {maySeeSessions ? (
         <Card>
@@ -377,6 +476,93 @@ export function UserScreen({ id, client, me, text, go, path, say }: ScreenProps 
             hasAutoFocus
             width="100%"
           />
+        </Confirm>
+      ) : null}
+
+      {open === "change" ? (
+        <ChangePersonForm
+          user={shown}
+          client={client}
+          who={who}
+          onLatest={latest}
+          onClose={close}
+          onSaved={changed(text.personChanged(who))}
+          text={text}
+        />
+      ) : null}
+      {open === "email" ? (
+        <ChangeEmailForm
+          user={shown}
+          client={client}
+          typed={typed}
+          who={who}
+          onClose={close}
+          onSent={(change) => {
+            close();
+            say(emailSent(change, text));
+          }}
+          text={text}
+        />
+      ) : null}
+      {open === "password" ? (
+        <PasswordForm
+          user={shown}
+          client={client}
+          typed={typed}
+          who={who}
+          onClose={close}
+          onGiven={() => {
+            close();
+            say(text.passwordGiven(who));
+            againSessions();
+          }}
+          text={text}
+        />
+      ) : null}
+      {open === "claims" ? (
+        <ClaimsForm
+          user={shown}
+          client={client}
+          who={who}
+          onLatest={latest}
+          onClose={close}
+          onSaved={changed(text.claimsChanged(who))}
+          text={text}
+        />
+      ) : null}
+      {open === "reactivate" ? (
+        <Confirm
+          action="reactivateUser"
+          title={text.reactivateTitle(who)}
+          confirmLabel={text.reactivateUser}
+          isDestructive={false}
+          onClose={close}
+          onConfirm={async () => changed(text.userReactivated(who))(await client.reactivateUser(shown.id))}
+          text={text}
+        >
+          <Text>{text.reactivateLead}</Text>
+        </Confirm>
+      ) : null}
+      {open === "remove" ? (
+        <Confirm
+          action="removeUser"
+          title={text.removeUserTitle(who)}
+          confirmLabel={text.removeUserButton}
+          typed={typed}
+          onClose={close}
+          onConfirm={async () => {
+            await client.removeUser(shown.id);
+            close();
+            say(text.userRemoved(who));
+            go({ name: "users" });
+          }}
+          text={text}
+        >
+          <ul className="console-facts">
+            <Consequence what={text.removeUserErased} value={text.removeUserErasedValue} />
+            <Consequence what={text.removeUserSessions} value={text.removeUserSessionsValue} />
+            <Consequence what={text.removeUserUndo} value={text.removeUserUndoValue} />
+          </ul>
         </Confirm>
       ) : null}
 

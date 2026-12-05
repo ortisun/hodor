@@ -5,6 +5,8 @@
 //! asking by their session. What is tested here is that difference: the
 //! handlers behind the routes are tested in `admin.rs`.
 
+#[path = "support/personal_data.rs"]
+mod personal_data_support;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -19,14 +21,18 @@ use hodor_identity::testing::InMemoryUsers;
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
-use hodor_kernel::{Caller, DomainError, TenantContext, TenantId, Timestamp, UserId};
+use hodor_kernel::{Caller, DomainError, TenantContext, Timestamp, UserId};
 use hodor_protocol_http::{
-    ADMIN_OPERATIONS, AdminState, CONSOLE_SESSION_HOURS, ConsoleState, Limits, ResolvedTenant,
-    TenantResolver, TenantStatus, admin_routes, console_routes, public_router,
+    ADMIN_CONDITIONAL_CHANGES, ADMIN_OPERATIONS, ADMIN_RECENT_AUTHENTICATION, AdminState,
+    ConsoleState, Limits, ResolvedTenant, TenantResolver, TenantStatus, admin_routes,
+    console_routes, public_router,
 };
-use hodor_session::api::{Assurance, ClientInfo, SessionService, SessionTimeouts, StartSession};
-use hodor_session::testing::{InMemorySessions, SequentialRandom};
-use hodor_tenant::api::TenantService;
+use hodor_session::api::{
+    AdministratorSessionService, Assurance, ClientInfo, SessionService, SessionTimeouts,
+    StartSession,
+};
+use hodor_session::testing::{InMemoryAdministratorSessions, InMemorySessions, SequentialRandom};
+use hodor_tenant::api::{CreateTenant, TenantService};
 use hodor_tenant::testing::InMemoryTenants;
 use http_body_util::BodyExt as _;
 use std::sync::Arc;
@@ -60,9 +66,21 @@ struct World {
     tokens: AccessTokenService,
     authorization: AuthorizationService,
     sessions: SessionService,
+    /// The tenants, for their administrator session policy.
+    tenants: TenantService,
+    /// People's passwords, for a step-up to check.
+    credentials: hodor_credential::api::CredentialService,
+    /// Completing a step-up, as the interaction interface would.
+    authentication: hodor_authentication::api::AuthenticationService,
+    /// People's security keys and passkeys.
+    keys_of_people: hodor_credential::testing::InMemoryWebAuthn,
+    units_of_work: InMemoryUnitOfWorkFactory,
     acme: TenantContext,
     globex: TenantContext,
 }
+
+/// The password every person of this world is given.
+const PASSWORD: &str = "a long enough password";
 
 /// Someone signed in: the cookie their browser sends and the CSRF token
 /// the console read from `/me`.
@@ -126,7 +144,7 @@ fn factors(
 ) -> (
     hodor_authentication::api::FactorService,
     hodor_credential::testing::InMemoryWebAuthn,
-    hodor_credential::api::TotpService,
+    hodor_credential::api::WebAuthnService,
 ) {
     let units = || Arc::new(units_of_work.clone());
     let keys = hodor_credential::testing::InMemoryWebAuthn::default();
@@ -158,11 +176,11 @@ fn factors(
     let service = hodor_authentication::api::FactorService::new(
         identity.clone(),
         tenants.clone(),
-        webauthn,
+        webauthn.clone(),
         recovery_codes,
     )
-    .with_totp(totp.clone());
-    (service, keys, totp)
+    .with_totp(totp);
+    (service, keys, webauthn)
 }
 
 /// The use cases of roles, bindings and policy versions on in-memory
@@ -235,7 +253,7 @@ fn authorization_services(
     )
 }
 
-fn world() -> World {
+async fn world() -> World {
     let units_of_work = InMemoryUnitOfWorkFactory::default();
     let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
     let digest = Arc::new(FakeDigest);
@@ -255,9 +273,10 @@ fn world() -> World {
         Arc::new(InMemoryRoleAssignments::default()),
         clock.clone(),
     );
+    let session_rows = InMemorySessions::default();
     let sessions = SessionService::new(
         units(),
-        Arc::new(InMemorySessions::default()),
+        Arc::new(session_rows.clone()),
         digest.clone(),
         Arc::new(SequentialRandom::default()),
         clock.clone(),
@@ -269,15 +288,48 @@ fn world() -> World {
         clock.clone(),
     );
 
-    let acme = TenantContext::assume(TenantId::generate());
-    let globex = TenantContext::assume(TenantId::generate());
     let oauth = applications(&units_of_work, clock.clone());
     let authorization_parts = authorization_services(&units_of_work, clock.clone());
+    let tenant_rows = InMemoryTenants::default();
     let tenants = TenantService::new(
         Arc::new(units_of_work.clone()),
-        Arc::new(InMemoryTenants::default()),
-        Arc::new(InMemoryTenants::default()),
+        Arc::new(tenant_rows.clone()),
+        Arc::new(tenant_rows.clone()),
         clock.clone(),
+    );
+    let mut contexts = Vec::new();
+    for slug in ["acme", "globex"] {
+        let created = tenants
+            .create(
+                CreateTenant {
+                    slug: slug.to_owned(),
+                    display_name: slug.to_owned(),
+                    open_registration: false,
+                    system: false,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("tenant");
+        contexts.push(TenantContext::assume(created.id()));
+    }
+    let (acme, globex) = (contexts[0].clone(), contexts[1].clone());
+    let (factor_service, keys_of_people, webauthn) =
+        factors(&units_of_work, clock.clone(), &identity, &tenants);
+    let credentials = hodor_credential::api::CredentialService::new(
+        units(),
+        Arc::new(hodor_credential::testing::InMemoryPasswords::default()),
+        Arc::new(hodor_credential::testing::FakeHasher::default()),
+        clock.clone(),
+    );
+    let authentication = sign_ins(
+        &units_of_work,
+        clock.clone(),
+        &identity,
+        &credentials,
+        &sessions,
+        &tenants,
+        webauthn,
     );
     let groups_and_organizations = memberships(
         &units_of_work,
@@ -332,26 +384,10 @@ fn world() -> World {
             },
         ),
         consents: oauth.1,
-        tenants: TenantService::new(
-            Arc::new(units_of_work.clone()),
-            Arc::new(InMemoryTenants::default()),
-            Arc::new(InMemoryTenants::default()),
-            clock.clone(),
-        ),
-        // People's factors are tested in `admin.rs`; here no tenant has a
-        // row, so only the routes' refusals are reached.
-        factors: factors(
-            &units_of_work,
-            clock.clone(),
-            &identity,
-            &hodor_tenant::api::TenantService::new(
-                units(),
-                Arc::new(hodor_tenant::testing::InMemoryTenants::default()),
-                Arc::new(hodor_tenant::testing::InMemoryTenants::default()),
-                clock.clone(),
-            ),
-        )
-        .0,
+        tenants: tenants.clone(),
+        // People's factors are tested in `admin.rs`; here they count for
+        // the rule of a security key or a passkey.
+        factors: factor_service.clone(),
         decisions: hodor_authorization::api::DecisionLog::new(
             Arc::new(units_of_work.clone()),
             Arc::new(hodor_authorization::testing::InMemoryDecisionLog::default()),
@@ -377,6 +413,24 @@ fn world() -> World {
         ),
         // Webhooks are tested in `admin.rs`; here they are not configured.
         webhooks: None,
+        alerts: hodor_webhooks::api::AlertService::new(
+            units(),
+            Arc::new(hodor_webhooks::testing::InMemoryAlertSettings::default()),
+            clock.clone(),
+        ),
+        audit_streams: {
+            let streams = hodor_webhooks::testing::InMemoryStreams::default();
+            hodor_webhooks::api::AuditStreamService::new(hodor_webhooks::api::AuditStreamPorts {
+                units_of_work: units(),
+                streams: Arc::new(streams.clone()),
+                records: Arc::new(streams),
+                secrets: None,
+                destinations: Arc::new(hodor_webhooks::testing::FakeDestinations),
+                syslog: Arc::new(hodor_webhooks::testing::RecordingSyslog::default()),
+                random: Arc::new(SequentialRandom::default()),
+                clock: clock.clone(),
+            })
+        },
         api_keys: hodor_credential::api::ApiKeyService::new(
             units(),
             Arc::new(hodor_credential::testing::InMemoryApiKeys::default()),
@@ -409,16 +463,51 @@ fn world() -> World {
             InMemoryTenants::default(),
             clock.clone(),
         ),
+        break_glass: hodor_identity::api::BreakGlassService::new(
+            units(),
+            Arc::new(hodor_identity::testing::InMemoryBreakGlassAccounts::over(
+                (*users).clone(),
+            )),
+            users.clone(),
+            clock.clone(),
+        ),
+        support_grants: hodor_tenant::testing::in_memory_support_grants(
+            units(),
+            hodor_tenant::testing::InMemorySupportGrants::default(),
+            tenant_rows.clone(),
+            clock.clone(),
+        ),
+        domains: hodor_tenant::testing::in_memory_domains(
+            units(),
+            hodor_tenant::testing::InMemoryDomains::default(),
+            hodor_tenant::testing::FakeResolver::default(),
+            clock.clone(),
+        ),
+        routing: hodor_federation::api::RoutingService::new(hodor_federation::api::RoutingPorts {
+            units_of_work: units(),
+            rules: Arc::new(hodor_federation::testing::InMemoryRoutingRules::default()),
+            providers: Arc::new(hodor_federation::testing::InMemoryFederation::default()),
+            verified: Arc::new(hodor_federation::testing::InMemoryVerifiedDomains::default()),
+            clock: clock.clone(),
+        }),
+        posture: hodor_tenant::testing::in_memory_posture(
+            units(),
+            hodor_tenant::testing::InMemoryPosture::default(),
+            tenant_rows,
+            clock.clone(),
+        ),
+        personal_data: personal_data_support::personal_data(
+            &units_of_work,
+            &clock,
+            &identity,
+            &factor_service,
+            &sessions,
+        ),
         accounts: hodor_authentication::api::AccountService::new(
             units(),
             Arc::new(hodor_authentication::testing::InMemoryVerificationTokens::default()),
             identity.clone(),
-            hodor_credential::api::CredentialService::new(
-                units(),
-                Arc::new(hodor_credential::testing::InMemoryPasswords::default()),
-                Arc::new(hodor_credential::testing::FakeHasher::default()),
-                clock.clone(),
-            ),
+            credentials.clone(),
             sessions.clone(),
             tenants.clone(),
             hodor_notification::api::Notifier::new(
@@ -450,6 +539,12 @@ fn world() -> World {
                     administration,
                     digest,
                     clock: clock.clone(),
+                    administrators: AdministratorSessionService::new(
+                        units(),
+                        Arc::new(InMemoryAdministratorSessions::new(session_rows)),
+                        clock.clone(),
+                    ),
+                    authentication: authentication.clone(),
                 }),
             ),
         Router::new(),
@@ -463,15 +558,77 @@ fn world() -> World {
         tokens,
         authorization,
         sessions,
+        tenants,
+        credentials,
+        authentication,
+        keys_of_people,
+        units_of_work,
         acme,
         globex,
     }
+}
+
+/// Signing in on in-memory stores: an identifier, a password, and a
+/// security key or a passkey when the person has one and must, as the
+/// server runs it.
+fn sign_ins(
+    units_of_work: &InMemoryUnitOfWorkFactory,
+    clock: Arc<FixedClock>,
+    identity: &IdentityService,
+    credentials: &hodor_credential::api::CredentialService,
+    sessions: &SessionService,
+    tenants: &TenantService,
+    webauthn: hodor_credential::api::WebAuthnService,
+) -> hodor_authentication::api::AuthenticationService {
+    use hodor_authentication::api::{
+        AuthFlow, Condition, FlowEngine, IdentifierAuthenticator, PasswordAuthenticator,
+        Requirement, WebAuthnAuthenticator,
+    };
+    let units = || Arc::new(units_of_work.clone());
+    let digest = Arc::new(FakeDigest);
+    let guard = hodor_authentication::api::AttemptGuard::new(
+        units(),
+        Arc::new(hodor_authentication::testing::InMemoryAttempts::default()),
+        digest.clone(),
+        clock.clone(),
+    );
+    let engine = FlowEngine::new()
+        .with(Arc::new(IdentifierAuthenticator::new(
+            identity.clone(),
+            digest.clone(),
+        )))
+        .with(Arc::new(PasswordAuthenticator::new(
+            credentials.clone(),
+            identity.clone(),
+            tenants.clone(),
+            guard,
+        )))
+        .with(Arc::new(WebAuthnAuthenticator::new(webauthn)));
+    hodor_authentication::api::AuthenticationService::new(
+        units(),
+        Arc::new(hodor_authentication::testing::InMemoryTransactions::default()),
+        engine,
+        AuthFlow::built_in().with_step(
+            WebAuthnAuthenticator::KIND,
+            WebAuthnAuthenticator::KIND,
+            Requirement::Conditional(Condition::MultiFactorNotReached),
+        ),
+        identity.clone(),
+        sessions.clone(),
+        tenants.clone(),
+        digest,
+        Arc::new(SequentialRandom::default()),
+        clock,
+    )
+    .expect("the flow is valid")
 }
 
 struct Reply {
     status: StatusCode,
     /// The `ETag` of the answer, if it has one.
     tag: Option<String>,
+    /// The cookies the answer sets.
+    cookies: Vec<String>,
     body: serde_json::Value,
 }
 
@@ -489,6 +646,7 @@ struct With<'a> {
     origin: Option<&'a str>,
     authorization: Option<&'a str>,
     if_match: Option<&'a str>,
+    support_grant: Option<&'a str>,
     body: Option<serde_json::Value>,
 }
 
@@ -509,6 +667,27 @@ impl World {
             .await
             .expect("user")
             .id();
+        let password = hodor_kernel::Secret::from(PASSWORD.to_owned());
+        self.credentials
+            .set_password(
+                tenant,
+                user,
+                hodor_credential::api::NewPassword {
+                    password: &password,
+                    rules: hodor_credential::api::PasswordRules {
+                        min_length: 12,
+                        max_length: 128,
+                        history_depth: 5,
+                        reject_breached: false,
+                        refuse_when_unreachable: false,
+                    },
+                    own_names: &[],
+                },
+                false,
+                Caller::system(),
+            )
+            .await
+            .expect("password");
         for role in roles {
             self.authorization
                 .assign(tenant, user, *role, Caller::system())
@@ -588,6 +767,9 @@ impl World {
         if let Some(value) = with.if_match {
             request = request.header(header::IF_MATCH, value);
         }
+        if let Some(value) = with.support_grant {
+            request = request.header("hodor-support-grant", value);
+        }
         let request = match with.body {
             Some(body) => request
                 .header(header::CONTENT_TYPE, "application/json")
@@ -610,6 +792,13 @@ impl World {
                 .get(header::ETAG)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned),
+            cookies: parts
+                .headers
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .map(str::to_owned)
+                .collect(),
             body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
         }
     }
@@ -632,7 +821,7 @@ fn new_user() -> Option<serde_json::Value> {
 
 #[tokio::test]
 async fn every_operation_is_refused_without_a_session() {
-    let world = world();
+    let world = world().await;
     for (method, path, _) in ADMIN_OPERATIONS {
         let method: Method = method.parse().expect("method");
         let reply = world
@@ -656,7 +845,7 @@ async fn every_operation_is_refused_without_a_session() {
 
 #[tokio::test]
 async fn me_says_who_the_person_is_and_what_they_may_do() {
-    let world = world();
+    let world = world().await;
     let ana = world
         .signed_in("ana@example.com", &[Role::TenantAuditor])
         .await;
@@ -689,12 +878,20 @@ async fn me_says_who_the_person_is_and_what_they_may_do() {
     );
     assert_eq!(me.body["signed_in_at"], "1970-01-01T00:00:00Z");
     // The tenant lets the session live for a day; the console does not.
-    assert_eq!(me.body["console_until"], "1970-01-01T12:00:00Z");
+    assert_eq!(
+        me.body["console_session"],
+        serde_json::json!({
+            "state": "active",
+            "started_at": "1970-01-01T00:00:00Z",
+            "until": "1970-01-01T12:00:00Z",
+            "idle_timeout_seconds": 900,
+        })
+    );
 }
 
 #[tokio::test]
 async fn a_person_without_a_role_is_known_and_may_do_nothing() {
-    let world = world();
+    let world = world().await;
     let bia = world.signed_in("bia@example.com", &[]).await;
 
     let me = world
@@ -726,7 +923,7 @@ async fn a_person_without_a_role_is_known_and_may_do_nothing() {
 
 #[tokio::test]
 async fn a_session_reads_and_with_its_token_changes() {
-    let world = world();
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
@@ -763,7 +960,7 @@ async fn a_session_reads_and_with_its_token_changes() {
 
 #[tokio::test]
 async fn a_change_without_the_token_of_the_session_is_refused() {
-    let world = world();
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
@@ -804,7 +1001,7 @@ async fn a_change_without_the_token_of_the_session_is_refused() {
 
 #[tokio::test]
 async fn a_change_from_another_site_is_refused_even_with_the_token() {
-    let world = world();
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
@@ -828,7 +1025,7 @@ async fn a_change_from_another_site_is_refused_even_with_the_token() {
 
 #[tokio::test]
 async fn a_role_without_the_permission_is_refused() {
-    let world = world();
+    let world = world().await;
     let auditor = world
         .signed_in("auditor@example.com", &[Role::TenantAuditor])
         .await;
@@ -849,34 +1046,617 @@ async fn a_role_without_the_permission_is_refused() {
     assert_eq!(reply.code(), "admin.forbidden");
 }
 
+impl World {
+    fn reading(cookie: &str) -> With<'_> {
+        With {
+            cookie: Some(cookie),
+            ..With::default()
+        }
+    }
+
+    fn changing<'a>(person: &'a SignedIn, body: serde_json::Value) -> With<'a> {
+        With {
+            cookie: Some(&person.cookie),
+            csrf_token: Some(&person.csrf_token),
+            origin: Some("https://auth.example"),
+            body: Some(body),
+            ..With::default()
+        }
+    }
+
+    /// Starts a step-up through the console interface and completes it
+    /// with the password, as the console's dialog would through the
+    /// interaction interface. Answers the cookie of the raised session.
+    async fn step_up(&self, person: &SignedIn) -> String {
+        use hodor_authentication::api::{SignIn, StepInput, TransactionId};
+        let started = self
+            .send(
+                Method::POST,
+                &console("/step-up"),
+                World::changing(person, serde_json::json!({})),
+            )
+            .await;
+        assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+        assert_eq!(started.body["status"], "pending");
+        assert_eq!(started.body["step"], "password");
+        assert!(started.body["csrf_token"].is_string());
+        let cookie = started
+            .cookies
+            .iter()
+            .find(|cookie| cookie.starts_with("__Secure-hodor_signin="))
+            .expect("the sign-in cookie of the step-up");
+        assert!(cookie.contains("Path=/t/acme/interaction"), "{cookie}");
+        let value = cookie
+            .split(';')
+            .next()
+            .and_then(|pair| pair.split_once('='))
+            .map(|(_, value)| value)
+            .expect("a value");
+        let (id, secret) = value.split_once('.').expect("id.secret");
+        let id: TransactionId = id.parse().expect("a transaction");
+        let completed = self
+            .authentication
+            .submit(
+                &self.acme,
+                id,
+                secret,
+                StepInput::Password(hodor_kernel::Secret::from(PASSWORD.to_owned())),
+            )
+            .await
+            .expect("the password");
+        let SignIn::Completed { token, .. } = completed else {
+            panic!("the step-up completes with the password: {completed:?}");
+        };
+        format!("__Secure-hodor_session={}", token.expose())
+    }
+
+    /// The CSRF token and the state of the administrator session `GET /me`
+    /// answers for a cookie.
+    async fn me(&self, cookie: &str) -> Reply {
+        self.send(Method::GET, &console("/me"), World::reading(cookie))
+            .await
+    }
+
+    async fn change_policy(&self, tenant: &TenantContext, idle_minutes: u32, rule: bool) {
+        let mut settings = self
+            .tenants
+            .get(tenant)
+            .await
+            .expect("tenant")
+            .snapshot()
+            .settings
+            .clone();
+        settings.administrator_sessions.idle_timeout_seconds = idle_minutes * 60;
+        settings.administrator_sessions.phishing_resistant_required = rule;
+        self.tenants
+            .change_settings(tenant, settings, Caller::system())
+            .await
+            .expect("settings");
+    }
+
+    /// Gives a person a key, as a finished registration would.
+    async fn give_key(&self, user: UserId) {
+        use hodor_credential::api::WebAuthnStore as _;
+        use hodor_kernel::Clock as _;
+        use hodor_kernel::UnitOfWorkFactory as _;
+        let key = hodor_credential::testing::stored_credential(
+            user,
+            hodor_credential::api::WebAuthnCredentialId::generate()
+                .as_uuid()
+                .as_bytes()
+                .to_vec(),
+            self.clock.now(),
+        );
+        let mut uow = self.units_of_work.begin(&self.acme).await.expect("begin");
+        self.keys_of_people
+            .insert(uow.as_mut(), &key)
+            .await
+            .expect("insert");
+        uow.commit().await.expect("commit");
+    }
+}
+
 #[tokio::test]
-async fn a_sign_in_older_than_the_console_allows_is_refused() {
-    let world = world();
+async fn an_idle_console_session_is_refused_while_the_persons_session_still_works() {
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
-    let with = || With {
-        cookie: Some(&root.cookie),
-        ..With::default()
-    };
+    let token = root.cookie.trim_start_matches("__Secure-hodor_session=");
 
     world
         .clock
-        .advance(Duration::hours(CONSOLE_SESSION_HOURS) - Duration::seconds(1));
-    let still = world.send(Method::GET, &console("/users"), with()).await;
-    assert_eq!(still.status, StatusCode::OK);
+        .advance(Duration::minutes(15) - Duration::seconds(1));
+    let still = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(still.status, StatusCode::OK, "{}", still.body);
 
-    world.clock.advance(Duration::seconds(1));
-    for path in ["/users", "/me"] {
-        let late = world.send(Method::GET, &console(path), with()).await;
-        assert_eq!(late.status, StatusCode::UNAUTHORIZED, "{path}");
-        assert_eq!(late.code(), "console.not_authenticated", "{path}");
+    world.clock.advance(Duration::minutes(15));
+    let idle = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(idle.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(idle.code(), "console.reauthentication_required");
+    assert!(idle.body.get("assurance").is_none(), "{}", idle.body);
+    let me = world.me(&root.cookie).await;
+    assert_eq!(me.status, StatusCode::OK, "/me is never refused for it");
+    assert_eq!(
+        me.body["console_session"],
+        serde_json::json!({ "state": "reauthentication_required" })
+    );
+    // The person's own session, which the account pages use, still works.
+    let session = world
+        .sessions
+        .find_by_token(&world.acme, token)
+        .await
+        .expect("find");
+    assert!(session.is_some(), "the person's session is still active");
+}
+
+#[tokio::test]
+async fn console_requests_keep_it_and_12_hours_end_it_whatever_the_activity() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let mut minutes = 0;
+    while minutes < 12 * 60 - 14 {
+        world.clock.advance(Duration::minutes(14));
+        minutes += 14;
+        let reply = world
+            .send(
+                Method::GET,
+                &console("/users"),
+                World::reading(&root.cookie),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "after {minutes} minutes");
+    }
+    world.clock.advance(Duration::minutes(12 * 60 - minutes));
+    let late = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(late.code(), "console.reauthentication_required");
+}
+
+#[tokio::test]
+async fn a_shorter_idle_limit_of_the_tenant_applies_at_once_and_to_it_only() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    world.change_policy(&world.globex, 5, true).await;
+    world.clock.advance(Duration::minutes(6));
+    let reply = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::OK,
+        "another tenant's policy does not reach Acme: {}",
+        reply.body
+    );
+
+    world.change_policy(&world.acme, 5, false).await;
+    world.clock.advance(Duration::minutes(5));
+    let reply = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(reply.code(), "console.reauthentication_required");
+}
+
+#[tokio::test]
+async fn a_step_up_inside_the_console_starts_a_new_console_session() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    world.clock.advance(Duration::minutes(20));
+    let idle = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(idle.code(), "console.reauthentication_required");
+
+    let raised = world.step_up(&root).await;
+    let old = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(
+        old.code(),
+        "console.not_authenticated",
+        "the raised session has a new token"
+    );
+    let me = world.me(&raised).await;
+    assert_eq!(me.body["console_session"]["state"], "active", "{}", me.body);
+    assert_eq!(
+        me.body["console_session"]["started_at"],
+        "1970-01-01T00:20:00Z"
+    );
+    let users = world
+        .send(Method::GET, &console("/users"), World::reading(&raised))
+        .await;
+    assert_eq!(users.status, StatusCode::OK, "{}", users.body);
+}
+
+#[tokio::test]
+async fn a_step_up_needs_the_token_of_the_session() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let refused = world
+        .send(
+            Method::POST,
+            &console("/step-up"),
+            With {
+                cookie: Some(&root.cookie),
+                origin: Some("https://auth.example"),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "request.csrf_token_invalid");
+    let anonymous = world
+        .send(Method::POST, &console("/step-up"), With::default())
+        .await;
+    assert_eq!(anonymous.code(), "console.not_authenticated");
+}
+
+#[tokio::test]
+async fn a_sensitive_action_without_a_recent_sign_in_is_refused_by_the_server() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let ana = world.user(&world.acme, "ana@example.com", &[]).await;
+    let suspend = console(&format!("/users/{ana}:suspend"));
+    let reason = || serde_json::json!({ "reason": "left" });
+
+    world
+        .clock
+        .advance(Duration::minutes(5) + Duration::seconds(1));
+    let refused = world
+        .send(Method::POST, &suspend, World::changing(&root, reason()))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.body);
+    assert_eq!(refused.code(), "console.step_up_required");
+    assert_eq!(refused.body["max_age"], 300);
+    let still = world
+        .identity
+        .get(&world.acme, ana)
+        .await
+        .expect("ana")
+        .may_sign_in();
+    assert!(still, "nothing was done");
+    // An action of level 1 needs no recent sign-in.
+    let renamed = world
+        .send(
+            Method::PATCH,
+            &console(&format!("/users/{ana}")),
+            World::changing(&root, serde_json::json!({ "display_name": "Ana" })),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+
+    let raised = world.step_up(&root).await;
+    let me = world.me(&raised).await;
+    let after = SignedIn {
+        user: root.user,
+        cookie: raised,
+        csrf_token: me.body["csrf_token"].as_str().expect("token").to_owned(),
+    };
+    let suspended = world
+        .send(Method::POST, &suspend, World::changing(&after, reason()))
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK, "{}", suspended.body);
+}
+
+#[tokio::test]
+async fn every_operation_that_needs_a_recent_sign_in_is_refused_without_one() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    world.clock.advance(Duration::minutes(6));
+    for (method, path) in ADMIN_RECENT_AUTHENTICATION {
+        // The authority is off in this world: its operations are not
+        // routed.
+        if path.starts_with("/certificate-authority") {
+            continue;
+        }
+        let concrete_path = concrete(path)
+            .replace("{key_id}", "k")
+            .replace("{name}", "n")
+            .replace("{slug}", "globex");
+        let method: Method = method.parse().expect("method");
+        let reply = world
+            .send(
+                method.clone(),
+                &console(&concrete_path),
+                World::changing(&root, serde_json::json!({})),
+            )
+            .await;
+        assert_eq!(
+            (reply.status, reply.code()),
+            (StatusCode::UNAUTHORIZED, "console.step_up_required"),
+            "{method} {path}: {}",
+            reply.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_person_without_the_permission_learns_nothing_of_a_recent_sign_in() {
+    let world = world().await;
+    let audit = world
+        .signed_in("audit@example.com", &[Role::TenantAuditor])
+        .await;
+    world.clock.advance(Duration::minutes(6));
+    let reply = world
+        .send(
+            Method::POST,
+            &console(&format!("/users/{}:suspend", UserId::generate())),
+            World::changing(&audit, serde_json::json!({ "reason": "x" })),
+        )
+        .await;
+    assert_eq!(reply.code(), "admin.forbidden");
+}
+
+#[tokio::test]
+async fn the_administration_interface_does_not_ask_for_a_recent_sign_in() {
+    let world = world().await;
+    let root = world
+        .user(
+            &world.acme,
+            "root@example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let ana = world.user(&world.acme, "ana@example.com", &[]).await;
+    let (_, secret) = world
+        .tokens
+        .issue(
+            &world.acme,
+            root,
+            "test",
+            Duration::hours(1),
+            Caller::system(),
+        )
+        .await
+        .expect("token");
+    world.clock.advance(Duration::minutes(30));
+    let bearer = format!("Bearer {}", secret.expose());
+    let reply = world
+        .send(
+            Method::POST,
+            &format!("/t/acme/api/v1/admin/users/{ana}:suspend"),
+            With {
+                authorization: Some(&bearer),
+                body: Some(serde_json::json!({ "reason": "left" })),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn under_the_rule_an_administrator_without_a_key_reaches_only_enrollment() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    world.change_policy(&world.acme, 15, true).await;
+
+    let users = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(users.status, StatusCode::FORBIDDEN);
+    assert_eq!(users.code(), "console.enrollment_required");
+    let me = world.me(&root.cookie).await;
+    assert_eq!(me.status, StatusCode::OK);
+    assert_eq!(
+        me.body["console_session"],
+        serde_json::json!({ "state": "enrollment_required" })
+    );
+    let step_up = world
+        .send(
+            Method::POST,
+            &console("/step-up"),
+            World::changing(&root, serde_json::json!({})),
+        )
+        .await;
+    assert_eq!(step_up.status, StatusCode::CONFLICT);
+    assert_eq!(step_up.code(), "console.step_up_unreachable");
+
+    // With a key, the person is asked to prove who they are with it.
+    world.give_key(root.user).await;
+    let users = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            World::reading(&root.cookie),
+        )
+        .await;
+    assert_eq!(users.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(users.code(), "console.reauthentication_required");
+    assert_eq!(users.body["assurance"], "phishing_resistant");
+    let me = world.me(&root.cookie).await;
+    assert_eq!(
+        me.body["console_session"],
+        serde_json::json!({
+            "state": "reauthentication_required",
+            "assurance": "phishing_resistant",
+        })
+    );
+    let step_up = world
+        .send(
+            Method::POST,
+            &console("/step-up"),
+            World::changing(&root, serde_json::json!({})),
+        )
+        .await;
+    assert_eq!(step_up.status, StatusCode::OK, "{}", step_up.body);
+    assert_eq!(step_up.body["step"], "password");
+}
+
+#[tokio::test]
+async fn the_catalog_of_the_console_names_its_operations_and_only_dangerous_ones_need_a_recent_sign_in()
+ {
+    let catalog = include_str!("../../../frontend/admin-console/src/actions.ts");
+    let start = catalog.find("export const ACTIONS").expect("the catalog");
+    let end = catalog[start..].find("} as const").expect("its end") + start;
+    let mut checked = 0;
+    let mut rest = &catalog[start + "export const ACTIONS = {".len()..end];
+    // Each entry is `name: { … }`, on one line or several, with comments
+    // between them.
+    while let Some(open) = rest.find(": {") {
+        let name = rest[..open]
+            .rsplit(|character: char| !character.is_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        // The entry ends at the first brace outside a string: a path
+        // has braces of its own.
+        let mut quoted = false;
+        let close = rest[open + 3..]
+            .char_indices()
+            .find(|(_, character)| {
+                if *character == '"' {
+                    quoted = !quoted;
+                }
+                !quoted && *character == '}'
+            })
+            .map(|(at, _)| at + open + 3)
+            .expect("an entry ends");
+        let entry = &rest[open + 3..close];
+        rest = &rest[close + 1..];
+        let level: u8 = entry
+            .split("level:")
+            .nth(1)
+            .and_then(|after| after.split(',').next())
+            .and_then(|level| level.trim().parse().ok())
+            .unwrap_or_else(|| panic!("{name} has a level"));
+        let operations: Vec<&str> = entry
+            .split("operations:")
+            .nth(1)
+            .and_then(|after| after.split('[').nth(1))
+            .and_then(|after| after.split(']').next())
+            .map(|list| {
+                list.split(',')
+                    .map(|operation| operation.trim().trim_matches('"'))
+                    .filter(|operation| !operation.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(!operations.is_empty(), "{name} names no operation");
+        for operation in operations {
+            let (method, path) = operation
+                .split_once(' ')
+                .unwrap_or_else(|| panic!("{operation} is a method and a path"));
+            assert!(
+                ADMIN_OPERATIONS
+                    .iter()
+                    .any(|(m, p, _)| *m == method && *p == path),
+                "{name}: {operation} is not an operation of the interface"
+            );
+            // Decision 0118: an action of level 2 and above needs a recent
+            // sign-in, and one below does not.
+            if level >= 2 {
+                assert!(
+                    ADMIN_RECENT_AUTHENTICATION.contains(&(method, path)),
+                    "{name}: {operation} is not in the table of operations that need a recent sign-in"
+                );
+            } else {
+                assert!(
+                    !ADMIN_RECENT_AUTHENTICATION.contains(&(method, path)),
+                    "{name} is below level 2, and {operation} needs a recent sign-in"
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= 90, "only {checked} operations were read");
+    for (method, path) in ADMIN_RECENT_AUTHENTICATION {
+        assert!(
+            ADMIN_OPERATIONS
+                .iter()
+                .any(|(m, p, _)| m == method && p == path),
+            "{method} {path} is not an operation of the interface"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_console_sends_each_change_with_the_tag_of_the_read_the_server_checks() {
+    // `READ_OF` in the console's `src/operations.ts` names, for each change
+    // that takes `If-Match`, the read whose tag it sends: the server's
+    // table of conditional changes, written again (Decision 0118).
+    let operations = include_str!("../../../frontend/admin-console/src/operations.ts");
+    let start = operations.find("export const READ_OF").expect("the table");
+    let body = &operations[start..];
+    let body = &body[body.find("= {").expect("its start") + 3..body.find("\n};").expect("its end")];
+    let mut console: Vec<(String, String, String)> = Vec::new();
+    let mut quoted: Vec<&str> = body.split('"').skip(1).step_by(2).collect();
+    while quoted.len() >= 2 {
+        let read = quoted.remove(1);
+        let change = quoted.remove(0);
+        let (method, path) = change
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("{change} is a method and a path"));
+        console.push((method.to_owned(), path.to_owned(), read.to_owned()));
+    }
+    assert!(
+        console.len() >= 40,
+        "only {} changes were read",
+        console.len()
+    );
+    for (method, path, read) in &console {
+        assert!(
+            ADMIN_CONDITIONAL_CHANGES
+                .iter()
+                .any(|(m, p, r, _)| m == method && p == path && r == read),
+            "{method} {path} sends the tag of {read}, which the server does not check it against"
+        );
     }
 }
 
 #[tokio::test]
 async fn a_session_of_another_tenant_is_not_known_here() {
-    let world = world();
+    let world = world().await;
     let user = world
         .user(
             &world.globex,
@@ -914,7 +1694,7 @@ async fn a_session_of_another_tenant_is_not_known_here() {
 
 #[tokio::test]
 async fn a_suspended_administrator_loses_the_console() {
-    let world = world();
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
@@ -952,7 +1732,7 @@ async fn a_suspended_administrator_loses_the_console() {
 
 #[tokio::test]
 async fn each_interface_knows_people_in_its_own_way_only() {
-    let world = world();
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
@@ -1071,7 +1851,7 @@ fn memberships(
 
 #[tokio::test]
 async fn the_console_follows_the_conventions_of_the_interface() {
-    let world = world();
+    let world = world().await;
     let root = world
         .signed_in("root@example.com", &[Role::TenantAdministrator])
         .await;
@@ -1132,4 +1912,165 @@ async fn the_console_follows_the_conventions_of_the_interface() {
         )
         .await;
     assert_eq!(missing.status, StatusCode::PRECONDITION_REQUIRED);
+}
+
+#[tokio::test]
+async fn the_console_ignores_a_support_grant_header() {
+    // A support grant is read through with an access token of the system
+    // tenant only; a console session answers as its own person, whatever
+    // the header says.
+    let world = world().await;
+    let grant = UserId::generate().to_string();
+    let nobody = world.signed_in("nobody@example.com", &[]).await;
+    let refused = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            With {
+                cookie: Some(&nobody.cookie),
+                support_grant: Some(&grant),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "admin.forbidden");
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            &console("/users"),
+            With {
+                cookie: Some(&root.cookie),
+                support_grant: Some(&grant),
+                ..With::default()
+            },
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+}
+
+#[tokio::test]
+async fn the_posture_is_the_same_through_the_console_and_accepting_needs_a_recent_sign_in() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let (_, secret) = world
+        .tokens
+        .issue(
+            &world.acme,
+            root.user,
+            "test",
+            Duration::hours(1),
+            Caller::system(),
+        )
+        .await
+        .expect("token");
+    let bearer = format!("Bearer {}", secret.expose());
+    let through_the_interface = |path: &'static str| {
+        let world = &world;
+        let bearer = bearer.clone();
+        async move {
+            world
+                .send(
+                    Method::GET,
+                    &format!("/t/acme/api/v1/admin{path}"),
+                    With {
+                        authorization: Some(&bearer),
+                        ..With::default()
+                    },
+                )
+                .await
+        }
+    };
+    for path in ["/posture", "/posture/findings"] {
+        let console_reply = world
+            .send(Method::GET, &console(path), World::reading(&root.cookie))
+            .await;
+        assert_eq!(
+            console_reply.status,
+            StatusCode::OK,
+            "{}",
+            console_reply.body
+        );
+        let interface_reply = through_the_interface(path).await;
+        assert_eq!(interface_reply.status, StatusCode::OK);
+        let mut console_body = console_reply.body.clone();
+        let mut interface_body = interface_reply.body.clone();
+        for body in [&mut console_body, &mut interface_body] {
+            if let Some(object) = body.as_object_mut() {
+                object.remove("computed_at");
+            }
+        }
+        assert_eq!(console_body, interface_body, "{path}");
+    }
+
+    // Accepting is refused five minutes after the sign-in, and given once
+    // the person proves who they are again.
+    let tenant = world.acme.tenant_id().to_string();
+    let acceptance = serde_json::json!({
+        "check": "fewer_than_two_break_glass_accounts",
+        "object_id": tenant,
+        "reason": "The accounts are sealed tomorrow",
+        "days": 1,
+    });
+    world.clock.advance(Duration::minutes(6));
+    let refused = world
+        .send(
+            Method::POST,
+            &console("/posture/acceptances"),
+            World::changing(&root, acceptance.clone()),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (StatusCode::UNAUTHORIZED, "console.step_up_required"),
+        "{}",
+        refused.body
+    );
+    let raised = world.step_up(&root).await;
+    let me = world.me(&raised).await;
+    let after = SignedIn {
+        user: root.user,
+        cookie: raised,
+        csrf_token: me.body["csrf_token"].as_str().expect("token").to_owned(),
+    };
+    let accepted = world
+        .send(
+            Method::POST,
+            &console("/posture/acceptances"),
+            World::changing(&after, acceptance),
+        )
+        .await;
+    assert_eq!(accepted.status, StatusCode::CREATED, "{}", accepted.body);
+    let posture = world
+        .send(
+            Method::GET,
+            &console("/posture"),
+            World::reading(&after.cookie),
+        )
+        .await;
+    assert_eq!(posture.body["findings"]["accepted"], 1);
+
+    // Withdrawing needs the permission only.
+    world.clock.advance(Duration::minutes(6));
+    let withdrawn = world
+        .send(
+            Method::DELETE,
+            &console(&format!(
+                "/posture/acceptances/{}",
+                accepted.body["id"].as_str().expect("id")
+            )),
+            World::changing(&after, serde_json::Value::Null),
+        )
+        .await;
+    assert_eq!(
+        withdrawn.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        withdrawn.body
+    );
 }

@@ -30,7 +30,7 @@ through `crate::api`.
 
 ### `template.rs`
 
-- `Template { EmailVerification, AlreadyRegistered, PasswordRecovery, PasswordChanged, OrganizationInvitation, SignInCode, SignInLink, BackchannelAuthenticationRequest }`
+- `Template { EmailVerification, AlreadyRegistered, PasswordRecovery, PasswordChanged, OrganizationInvitation, SignInCode, SignInLink, BackchannelAuthenticationRequest, EmailChangeVerification, EmailInUse, EmailChanged, SecondFactorAdded, AccountDeletionRequested, SecurityAlert }`
   with `ALL`, `key()`, `from_key(&str)`, `variables()` and
   `render(recipient, locale, variables) -> Result<Email, DomainError>`.
 
@@ -47,6 +47,9 @@ through `crate::api`.
 | `EmailChangeVerification` | `email_change_verification` | `link`, `tenant_name`, `expires_at` |
 | `EmailInUse` | `email_in_use` | `tenant_name` |
 | `EmailChanged` | `email_changed` | `tenant_name` |
+| `SecondFactorAdded` | `second_factor_added` | `tenant_name` |
+| `AccountDeletionRequested` | `account_deletion_requested` | `tenant_name`, `due_at` |
+| `SecurityAlert` | `security_alert` | `tenant_name`, `alert`, `severity`, `occurred_at`, `alert_id` |
 
 - `Email { recipient, subject, body }`; its `Debug` shows only the subject.
 

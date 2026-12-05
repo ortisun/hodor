@@ -114,8 +114,8 @@ class Browser:
         self.cookies = {}
         self.csrf_token = None
 
-    def call(self, method, path, body=None):
-        headers = {}
+    def call(self, method, path, body=None, headers=None):
+        headers = dict(headers or {})
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         if self.csrf_token and method != "GET":
@@ -142,6 +142,23 @@ class Browser:
         if named.status != 200:
             return named
         return self.call("POST", f"{base}/steps/password", {"password": password})
+
+
+def from_the_link(tenant, kind, token, password):
+    """Completes a registration or a recovery from the link in the mailbox,
+    `kind` being `registration` or `recovery`, in a browser of its own, as
+    the page does. Both end signed in when the sign-in asks nothing more
+    (Decision 0119): the answer is a sign-in answer, and the browser holds
+    the session it started."""
+    browser = Browser()
+    answer = browser.call("POST", f"/t/{tenant}/interaction/{kind}/complete", {"token": token, "password": password})
+    return browser, answer
+
+
+def ended_signed_in(browser, answer):
+    """Whether a completion from a link answered `completed` and left the browser signed in."""
+    return (answer.status == 200 and answer.json().get("status") == "completed"
+            and "__Secure-hodor_session" in browser.cookies)
 
 
 def compose():
@@ -244,8 +261,13 @@ def the_link(first, second, tokens):
     check(crossed.status == 404 and crossed.code == "authentication.verification_token_invalid",
           f"the link of {first} is refused by {second}")
     for tenant, password in [(first, PASSWORD_AT_FIRST), (second, PASSWORD_AT_SECOND)]:
-        done = request("POST", f"{SERVER}/t/{tenant}{complete}", {"token": tokens[tenant], "password": password})
-        check(done.status == 204, f"the link of {tenant} finished the registration there")
+        browser, done = from_the_link(tenant, "registration", tokens[tenant], password)
+        check(ended_signed_in(browser, done), f"the link of {tenant} finished the registration there, signed in")
+        session = browser.call("GET", f"/t/{tenant}/interaction/session")
+        check(session.status == 200 and session.json().get("methods") == ["password"],
+              f"the session it started in {tenant} was proven by the password")
+        out = browser.call("DELETE", f"/t/{tenant}/interaction/session")
+        check(out.status == 204, f"that browser signs out of {tenant}")
     again = request("POST", f"{SERVER}/t/{first}{complete}",
                     {"token": tokens[first], "password": PASSWORD_AT_FIRST})
     check(again.status == 404, "a link that was used does not work a second time")

@@ -160,7 +160,8 @@ const RULES: &[Rule] = &[
         ],
     ),
     adapter("hodor-adapters-kms", &["hodor-kernel", "hodor-keys"]),
-    adapter("hodor-adapters-http", &["hodor-kernel"]),
+    // The syslog transport of the audit streams (Decision 0121).
+    adapter("hodor-adapters-http", &["hodor-kernel", "hodor-webhooks"]),
     adapter(
         "hodor-adapters-policy-check",
         &["hodor-kernel", "hodor-authorization-opa"],
@@ -170,6 +171,8 @@ const RULES: &[Rule] = &[
         "hodor-adapters-ldap",
         &["hodor-kernel", "hodor-federation", "hodor-test-containers"],
     ),
+    // Only the tenant context's port: the records of verified domains.
+    adapter("hodor-adapters-dns", &["hodor-tenant"]),
     adapter(
         "hodor-adapters-smtp",
         &["hodor-kernel", "hodor-notification"],

@@ -1,6 +1,8 @@
 //! In-memory log and the contract every audit log passes.
 
-use crate::api::{AuditLog, AuditQuery, AuditRecord, ChainAnchor, ChainHead};
+use crate::api::{
+    AuditLog, AuditQuery, AuditRecord, ChainAnchor, ChainHead, Signal, SignalCount, hour_of,
+};
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
     Actor, ClientActorId, CorrelationId, DomainError, EventEnvelope, EventId, EventMetadata,
@@ -132,6 +134,36 @@ impl AuditLog for InMemoryAuditLog {
         }
         found.truncate(query.limit as usize);
         Ok(found)
+    }
+
+    async fn count_signals(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> Result<Vec<SignalCount>, DomainError> {
+        let mut counts: BTreeMap<(Signal, Timestamp), u64> = BTreeMap::new();
+        for record in self
+            .rows()
+            .get(&uow.tenant().tenant_id())
+            .into_iter()
+            .flatten()
+            .filter(|record| record.occurred_at >= from && record.occurred_at < until)
+        {
+            if let Some(signal) = Signal::of(record) {
+                *counts
+                    .entry((signal, hour_of(record.occurred_at)))
+                    .or_default() += 1;
+            }
+        }
+        Ok(counts
+            .into_iter()
+            .map(|((signal, hour), count)| SignalCount {
+                signal,
+                hour,
+                count,
+            })
+            .collect())
     }
 
     async fn anchor(&self, uow: &mut dyn UnitOfWork) -> Result<Option<ChainAnchor>, DomainError> {
@@ -507,6 +539,209 @@ pub async fn run_search_contract(ports: Ports<'_>) {
     }
     let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
     assert_eq!(ports.log.anchor(uow.as_mut()).await.expect("anchor"), None);
+}
+
+/// Runs what the security posture asks of an audit log: a search of the
+/// administrative changes alone, and the count of each signal by hour,
+/// neither reaching another tenant's records. Each run uses tenants of its
+/// own.
+///
+/// # Panics
+///
+/// Panics if the implementation breaks a rule.
+pub async fn run_posture_contract(ports: Ports<'_>) {
+    let tenant = TenantContext::assume(TenantId::generate());
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    let id = tenant.tenant_id();
+    let ana = UserId::generate();
+    let hour = 3600;
+    let events = [
+        // 1: an administrative change.
+        event_of(
+            id,
+            "identity.user_suspended",
+            Actor::User(ana),
+            None,
+            10,
+            serde_json::json!({}),
+        ),
+        // 2 to 4: a sign-in, its session and its token.
+        event_of(
+            id,
+            "authentication.succeeded",
+            Actor::User(ana),
+            None,
+            20,
+            serde_json::json!({}),
+        ),
+        event_of(
+            id,
+            "session.administrator_session_started",
+            Actor::User(ana),
+            None,
+            30,
+            serde_json::json!({}),
+        ),
+        event_of(
+            id,
+            "oauth.access_token_issued",
+            Actor::User(ana),
+            None,
+            40,
+            serde_json::json!({}),
+        ),
+        // 5: a change by the system is no administrator's.
+        event_of(
+            id,
+            "tenant.settings_changed",
+            Actor::System,
+            None,
+            50,
+            serde_json::json!({}),
+        ),
+        // 6: an administrative change in the next hour.
+        event_of(
+            id,
+            "oauth.client_created",
+            Actor::User(ana),
+            None,
+            hour + 10,
+            serde_json::json!({}),
+        ),
+        // 7 to 9: failures and a reuse in the next hour, and a revocation
+        // that is no reuse.
+        event_of(
+            id,
+            "authentication.failed",
+            Actor::Anonymous,
+            None,
+            hour + 20,
+            serde_json::json!({}),
+        ),
+        event_of(
+            id,
+            "oauth.refresh_token_family_revoked",
+            Actor::Anonymous,
+            None,
+            hour + 30,
+            serde_json::json!({ "reason": "refresh_token_reused" }),
+        ),
+        event_of(
+            id,
+            "oauth.refresh_token_family_revoked",
+            Actor::Anonymous,
+            None,
+            hour + 40,
+            serde_json::json!({ "reason": "revoked_by_client" }),
+        ),
+        // 10: a failure two hours later.
+        event_of(
+            id,
+            "authentication.failed",
+            Actor::Anonymous,
+            None,
+            2 * hour + 1,
+            serde_json::json!({}),
+        ),
+    ];
+    for event in &events {
+        append_event(&ports, &tenant, event).await;
+    }
+    for event in &events {
+        let mut theirs = event.clone();
+        theirs.metadata.event_id = EventId::generate();
+        theirs.metadata.tenant_id = elsewhere.tenant_id();
+        append_event(&ports, &elsewhere, &theirs).await;
+    }
+
+    let administrative = |newest_first: bool, actor: Option<Actor>| AuditQuery {
+        administrative: true,
+        newest_first,
+        actor,
+        ..AuditQuery::default()
+    };
+    let sequences = |records: Vec<AuditRecord>| -> Vec<u64> {
+        records.into_iter().map(|record| record.sequence).collect()
+    };
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        sequences(
+            ports
+                .log
+                .search(uow.as_mut(), &administrative(false, None))
+                .await
+                .expect("search")
+        ),
+        [1, 6]
+    );
+    assert_eq!(
+        sequences(
+            ports
+                .log
+                .search(uow.as_mut(), &administrative(true, Some(Actor::User(ana))))
+                .await
+                .expect("search")
+        ),
+        [6, 1]
+    );
+    assert!(
+        ports
+            .log
+            .search(
+                uow.as_mut(),
+                &administrative(true, Some(Actor::User(UserId::generate())))
+            )
+            .await
+            .expect("search")
+            .is_empty()
+    );
+
+    let start = Timestamp::UNIX_EPOCH;
+    let counts = ports
+        .log
+        .count_signals(uow.as_mut(), start, start + Duration::hours(3))
+        .await
+        .expect("count");
+    let mut counted: Vec<(Signal, i64, u64)> = counts
+        .into_iter()
+        .map(|count| {
+            (
+                count.signal,
+                (count.hour - start).whole_hours(),
+                count.count,
+            )
+        })
+        .collect();
+    counted.sort_unstable();
+    assert_eq!(
+        counted,
+        [
+            (Signal::SignInsSucceeded, 0, 1),
+            (Signal::SignInsFailed, 1, 1),
+            (Signal::SignInsFailed, 2, 1),
+            (Signal::RefreshTokenReuse, 1, 1),
+        ]
+    );
+    let before_the_last = ports
+        .log
+        .count_signals(
+            uow.as_mut(),
+            start + Duration::seconds(20),
+            start + Duration::hours(2),
+        )
+        .await
+        .expect("count");
+    assert_eq!(
+        before_the_last.iter().map(|count| count.count).sum::<u64>(),
+        3
+    );
+    let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    let theirs = ports
+        .log
+        .count_signals(uow.as_mut(), start, start + Duration::hours(3))
+        .await
+        .expect("count");
+    assert_eq!(theirs.iter().map(|count| count.count).sum::<u64>(), 4);
 }
 
 async fn head(ports: &Ports<'_>, tenant: &TenantContext) -> ChainHead {

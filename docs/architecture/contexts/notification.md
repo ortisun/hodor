@@ -64,6 +64,7 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 | `already_registered` | Someone tried to register with an address that already has an account | `tenant_name` |
 | `password_recovery` | A person asked to choose a new password | `link`, `tenant_name`, `expires_at` |
 | `password_changed` | A password was changed | `tenant_name` |
+| `second_factor_added` | A second factor was put in use for the account: an authenticator application, a security key or a passkey ([adding a factor](authentication.md#adding-a-factor)) | `tenant_name` |
 | `email_change_verification` | A person, or an administrator for them, asked to make this address the account's ([changing an email address](authentication.md#changing-an-email-address)) | `link`, `tenant_name`, `expires_at` |
 | `email_in_use` | A person asked to move their account to this address, which another account has | `tenant_name` |
 | `email_changed` | The account's address was replaced; sent to the previous address | `tenant_name` |
@@ -71,6 +72,8 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 | `sign_in_code` | A person asked for a code to sign in with | `code`, `tenant_name`, `expires_at` |
 | `sign_in_link` | A person asked for a link to sign in with | `link`, `tenant_name`, `expires_at` |
 | `backchannel_authentication_request` | An application asked, through the backchannel, for the person's approval of a sign-in, in a tenant that sends these messages ([telling the person](oauth.md#telling-the-person)) | `link`, `tenant_name`, `application_name`, `expires_at` |
+| `account_deletion_requested` | A person asked for their account's deletion ([asking for one's account's deletion](authentication.md#asking-for-ones-accounts-deletion)): when it will be done, and that signing in before then keeps the account | `tenant_name`, `due_at` |
+| `security_alert` | An [alert](webhooks.md#alerts) was raised; sent to each of the tenant's security contacts, in English | `tenant_name`, `alert`, the alert's sentence; `severity`; `occurred_at`; `alert_id` |
 
 Rules:
 

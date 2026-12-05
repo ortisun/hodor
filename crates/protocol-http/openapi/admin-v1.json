@@ -3,7 +3,7 @@
   "info": {
     "title": "Hodor administration interface",
     "version": "1.0.0",
-    "description": "Users, their sessions and second factors, the audit log, the identity providers, the keys, the applications, the assurance levels, the roles and their permissions, the bindings of resource servers to engines, the policy versions, the record of decisions and the webhooks of a tenant, for the people who run it. Paths are relative to https://{host}/t/{slug}/api/v1/admin. Every operation needs an access token whose user holds a role with the permission named in `x-hodor-permission`."
+    "description": "Users, their sessions and second factors, the audit log, the identity providers, the keys, the applications, the assurance levels, the roles and their permissions, the bindings of resource servers to engines, the policy versions, the record of decisions and the webhooks of a tenant, for the people who run it. Paths are relative to https://{host}/t/{slug}/api/v1/admin. Every operation needs an access token whose user holds a role with the permission named in `x-hodor-permission`. A platform administrator reads a tenant only through a support grant the tenant approved: with their access token of the system tenant and the header `Hodor-Support-Grant` naming the grant, for a `GET` whose permission is in the grant's scope; a refusal of the grant is `403` with `admin.support_grant_not_in_force`, and each read is recorded in the tenant's audit log before it is answered, or answered `500` with `admin.support_read_not_recorded`."
   },
   "servers": [
     {
@@ -1653,6 +1653,107 @@
         }
       }
     },
+    "/users/{user_id}/export": {
+      "get": {
+        "operationId": "exportUser",
+        "summary": "Export everything Hodor keeps about a person, on their request",
+        "description": "The document `hodor.personal_data.v1`, the same the person downloads from the account pages: their profile, claims, custom attributes and identifiers, groups and organizations, factors without any secret, sessions, consents and their history, linked identities, and the latest 10,000 audit records about them, none of which names another user. Recorded as `identity.personal_data_exported`. Never cached. Through the console it needs a sign-in of the last five minutes.",
+        "x-hodor-permission": "users:export",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The export, as an attachment named `hodor-<tenant>-<user_id>.json`.",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "export",
+                    "tenant",
+                    "exported_at",
+                    "person",
+                    "groups",
+                    "organizations",
+                    "factors",
+                    "sessions",
+                    "consents",
+                    "consent_history",
+                    "linked_identities",
+                    "audit_records"
+                  ],
+                  "properties": {
+                    "export": {
+                      "type": "string",
+                      "const": "hodor.personal_data.v1"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant has no such user (`identity.user_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/{user_id}/consents": {
       "get": {
         "operationId": "listUserConsents",
@@ -2283,7 +2384,7 @@
       "get": {
         "operationId": "exportAuditRecords",
         "summary": "Export a run of the audit log as NDJSON",
-        "description": "A run of the chain without gaps: a first line naming the tenant and what the run follows, one line per record with its hash, and a last line with the count, the last sequence and hash, and `next` when the run asked for is longer than 100,000 records. It takes no filter. `hodor-cli audit verify --file` checks it without the database.",
+        "description": "A run of the chain without gaps: a first line naming the tenant and what the run follows, one line per record with its hash, and a last line with the count, the last sequence and hash, and `next` when the run asked for is longer than 100,000 records. It takes no filter. Recorded as `audit.exported`, with the run's first and last sequence and how many records it holds, never their content. `hodor-cli audit verify --file` checks it without the database.",
         "x-hodor-permission": "audit:read",
         "parameters": [
           {
@@ -2409,10 +2510,10 @@
         }
       }
     },
-    "/posture/findings": {
+    "/posture": {
       "get": {
-        "operationId": "listPostureFindings",
-        "summary": "Read the findings of the tenant's security posture, computed now",
+        "operationId": "readPosture",
+        "summary": "Read the score of the tenant's security posture, computed now, with its counts, its checks and its trend over 30 days; keeps it as today's score",
         "x-hodor-permission": "audit:read",
         "responses": {
           "401": {
@@ -2443,7 +2544,53 @@
             }
           },
           "200": {
-            "description": "Every finding, in the order of the checks, then the oldest first. A client marked for access tokens through the browser is one.",
+            "description": "The posture.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Posture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/findings": {
+      "get": {
+        "operationId": "listPostureFindings",
+        "summary": "Read every finding of the tenant's security posture, computed now, with its acceptance in force",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every finding, by severity, then in the order of the checks, then the oldest first.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2459,6 +2606,320 @@
                       }
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/signals": {
+      "get": {
+        "operationId": "readPostureSignals",
+        "summary": "Count the live signals of the security posture over the last 24 hours, hour by hour",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The signals, in a fixed order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostureSignals"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/changes": {
+      "get": {
+        "operationId": "listPostureChanges",
+        "summary": "Read the latest 20 administrative changes of the audit log",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The changes, the newest first, written as the audit log writes a record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditRecord"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/acceptances": {
+      "get": {
+        "operationId": "listPostureAcceptances",
+        "summary": "Read the acceptances of findings in force and those that ended in the last 90 days",
+        "x-hodor-permission": "audit:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The acceptances, the newest first, with no pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PostureAcceptance"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "acceptPostureFinding",
+        "summary": "Accept a finding of the security posture as a known risk, for a reason and a number of days. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "posture:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostureAcceptanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The acceptance; it replaces the one the finding had.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostureAcceptance"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "The check and the object identifier name no finding of the posture now (`tenant.posture_finding_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`request.idempotency_key_in_progress` or `request.idempotency_answer_not_kept`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A reason or a number of days that breaks its rule (`tenant.posture_acceptance_invalid`), more than 500 acceptances (`tenant.posture_acceptances_too_many`), another body (`request.body_invalid`), or `request.idempotency_key_invalid` or `request.idempotency_key_reused`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/posture/acceptances/{acceptance_id}": {
+      "delete": {
+        "operationId": "withdrawPostureAcceptance",
+        "summary": "Withdraw an acceptance: its finding counts again at once",
+        "x-hodor-permission": "posture:write",
+        "parameters": [
+          {
+            "name": "acceptance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The acceptance is withdrawn."
+          },
+          "404": {
+            "description": "The tenant has no acceptance with the identifier (`tenant.posture_acceptance_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2549,6 +3010,8 @@
               "enum": [
                 "openid_connect",
                 "github",
+                "apple",
+                "microsoft",
                 "ldap",
                 "saml"
               ]
@@ -3202,6 +3665,402 @@
             "$ref": "#/components/responses/Unprocessable"
           }
         }
+      }
+    },
+    "/routing-rules": {
+      "get": {
+        "operationId": "listRoutingRules",
+        "summary": "List the tenant's routing rules, ordered by priority, then oldest first",
+        "x-hodor-permission": "identity-providers:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RoutingRule"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "At most 50, so the list has no pages."
+      },
+      "post": {
+        "operationId": "addRoutingRule",
+        "summary": "Add a routing rule",
+        "x-hodor-permission": "identity-providers:write",
+        "description": "What is left out is `100`, `null`, `[]` and `false`. Recorded as `federation.routing_rule_created`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has 50 routing rules already, `federation.too_many_routing_rules`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value breaks its rule, the rule offers no provider and not Hodor's own ways, or it names a provider the tenant does not have: `federation.routing_rule_invalid`, whose `detail` names the field or the alias. Nothing is stored. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/routing-rules/{rule_id}": {
+      "get": {
+        "operationId": "getRoutingRule",
+        "summary": "Read one routing rule",
+        "x-hodor-permission": "identity-providers:read",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No routing rule of that identifier: `federation.routing_rule_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceRoutingRule",
+        "summary": "Replace a routing rule",
+        "x-hodor-permission": "identity-providers:write",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "description": "Replaces the whole rule, what is left out included. Recorded as `federation.routing_rule_changed`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingRuleBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The rule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingRule"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No routing rule of that identifier: `federation.routing_rule_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the rule at the same moment: `federation.routing_rule_modified_concurrently`. Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value breaks its rule, the rule offers no provider and not Hodor's own ways, or it names a provider the tenant does not have: `federation.routing_rule_invalid`, whose `detail` names the field or the alias. Nothing is stored.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeRoutingRule",
+        "summary": "Remove a routing rule",
+        "x-hodor-permission": "identity-providers:write",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No routing rule of that identifier: `federation.routing_rule_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "description": "Recorded as `federation.routing_rule_removed`. Through the console, it needs a sign-in of the last five minutes."
       }
     },
     "/keys/{key_set}": {
@@ -6507,6 +7366,145 @@
           },
           "422": {
             "description": "A value out of its bounds (`tenant.settings_invalid`, its message naming the rule), or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      }
+    },
+    "/administrator-sessions": {
+      "get": {
+        "operationId": "readAdministratorSessions",
+        "summary": "Read how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey",
+        "x-hodor-permission": "users:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, 15 minutes and no rule when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdministratorSessionPolicy"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setAdministratorSessions",
+        "summary": "Set how long administrators' sessions of the console last without activity, and whether administrators must sign in with a security key or a passkey, from the next request of the console. Through the console interface it needs a sign-in of the last five minutes",
+        "x-hodor-permission": "users:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdministratorSessionPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdministratorSessionPolicy"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "An idle limit outside 5 to 15 minutes (`tenant.settings_invalid`), or a body that is not this document (`request.body_invalid`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18358,6 +19356,2223 @@
           }
         }
       }
+    },
+    "/users/{user_id}/break-glass": {
+      "get": {
+        "operationId": "getBreakGlassAccount",
+        "summary": "Read a person's mark as a break-glass account, with the uses counted since it was set",
+        "x-hodor-permission": "users:read",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The mark.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassAccount"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No person of the tenant has the identifier (`identity.user_not_found`), or the person is not marked (`identity.break_glass_account_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "markBreakGlassAccount",
+        "summary": "Mark a person as a break-glass account, or mark them again after a use: the reason is replaced and the count of uses starts again from nothing. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "users:write",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakGlassMark"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The mark as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakGlassAccount"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No person of the tenant has the identifier: `identity.user_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant already marks ten persons (`identity.break_glass_accounts_too_many`). Or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A service account or an agent (`identity.break_glass_account_not_a_person`), a reason empty or longer than 500 characters (`identity.break_glass_reason_invalid`), or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unmarkBreakGlassAccount",
+        "summary": "Take a person's mark as a break-glass account away. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "users:write",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The mark is taken away."
+          },
+          "404": {
+            "description": "No person of the tenant has the identifier (`identity.user_not_found`), or the person is not marked (`identity.break_glass_account_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/break-glass-accounts": {
+      "get": {
+        "operationId": "listBreakGlassAccounts",
+        "summary": "List the tenant's break-glass accounts, oldest mark first, with their uses since they were marked",
+        "x-hodor-permission": "users:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every mark of the tenant, with no pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BreakGlassAccount"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains": {
+      "get": {
+        "operationId": "listDomains",
+        "summary": "List the tenant's domains, at most 50, ordered by name",
+        "x-hodor-permission": "domains:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The domains.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Domain"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "claimDomain",
+        "summary": "Claim a domain, and be given the DNS TXT record that proves it",
+        "x-hodor-permission": "domains:write",
+        "description": "A claim blocks nobody: another tenant may claim the same name with its own record. Only a verified domain is held, by one tenant at a time.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDomain"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Claimed, `unverified`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant claimed the name already, `tenant.domain_already_claimed`; another tenant holds it verified, `tenant.domain_taken`; or the tenant has 50 domains, `tenant.too_many_domains`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The name is not a domain name Hodor takes, `tenant.domain_name_invalid`, or the body is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{domain_id}": {
+      "get": {
+        "operationId": "getDomain",
+        "summary": "Read one of the tenant's domains",
+        "x-hodor-permission": "domains:read",
+        "parameters": [
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No domain of that identifier in the tenant: `tenant.domain_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "releaseDomain",
+        "summary": "Release a domain in any state: routing and a host on it stop at once, and another tenant can hold its name. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "domains:write",
+        "parameters": [
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Released."
+          },
+          "404": {
+            "description": "No domain of that identifier in the tenant: `tenant.domain_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "description": "The domain changed while it was being released, `tenant.domain_changed`. Or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/domains/{domain_id}:verify": {
+      "post": {
+        "operationId": "verifyDomain",
+        "summary": "Look the domain's TXT record up now, through the installation's resolver, and record the check",
+        "x-hodor-permission": "domains:write",
+        "description": "An `unverified` domain becomes `verified` when one TXT record at the record's name holds its value exactly, and stays `unverified` otherwise, `last_check` saying what was found. A `verified` or `failing` domain is checked as the worker checks it.",
+        "parameters": [
+          {
+            "name": "domain_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The domain as the check left it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No domain of that identifier in the tenant: `tenant.domain_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another tenant holds the name, `tenant.domain_taken`; or the domain changed while it was being checked, `tenant.domain_changed`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/support-grants": {
+      "get": {
+        "operationId": "listSupportGrants",
+        "summary": "List the support grants asked of the tenant: the 100 asked most recently, newest first",
+        "x-hodor-permission": "support-grants:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SupportGrant"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/support-grants/{grant_id}": {
+      "get": {
+        "operationId": "getSupportGrant",
+        "summary": "Read a support grant asked of the tenant",
+        "x-hodor-permission": "support-grants:read",
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant has no grant with the identifier: `tenant.support_grant_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      }
+    },
+    "/support-grants/{grant_id}:approve": {
+      "post": {
+        "operationId": "approveSupportGrant",
+        "summary": "Approve a support grant waiting for an answer, as it was asked: it is in force from now for its minutes. Through the console, needs a recent sign-in",
+        "x-hodor-permission": "support-grants:write",
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grant as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant has no grant with the identifier: `tenant.support_grant_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The grant does not wait for an answer (`tenant.support_grant_invalid_transition`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/support-grants/{grant_id}:deny": {
+      "post": {
+        "operationId": "denySupportGrant",
+        "summary": "Deny a support grant waiting for an answer",
+        "x-hodor-permission": "support-grants:write",
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grant as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant has no grant with the identifier: `tenant.support_grant_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The grant does not wait for an answer (`tenant.support_grant_invalid_transition`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/support-grants/{grant_id}:end": {
+      "post": {
+        "operationId": "endSupportGrant",
+        "summary": "End a support grant waiting for an answer or in force, at once",
+        "x-hodor-permission": "support-grants:write",
+        "parameters": [
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grant as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "The tenant has no grant with the identifier: `tenant.support_grant_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The grant is neither waiting nor in force (`tenant.support_grant_invalid_transition`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/tenants/{slug}/support-grants": {
+      "post": {
+        "operationId": "askSupportGrant",
+        "summary": "Ask another tenant for a support grant, as a platform administrator. Served only in the system tenant; anywhere else the path does not exist.",
+        "x-hodor-permission": "support-grants:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The slug of the tenant, never `system`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupportGrantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The grant, `requested`, written in the tenant asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No tenant has the slug (`tenant.not_found`), or the caller's tenant is not the system tenant.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The slug is `system` (`tenant.system_tenant_protected`), or the tenant is not active (`tenant.not_active`). Or `request.idempotency_key_in_progress` or `request.idempotency_answer_not_kept`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A reason, a scope or a number of minutes that breaks its rule (`tenant.support_grant_reason_invalid`, `tenant.support_grant_scope_invalid`, `tenant.support_grant_minutes_invalid`), another body (`request.body_invalid`), or `request.idempotency_key_invalid` or `request.idempotency_key_reused`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listAskedSupportGrants",
+        "summary": "List the support grants asked of another tenant, newest first, as the tenant reads them. Served only in the system tenant; anywhere else the path does not exist.",
+        "x-hodor-permission": "support-grants:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The slug of the tenant, never `system`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SupportGrant"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No tenant has the slug (`tenant.not_found`), or the caller's tenant is not the system tenant.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The slug is `system`: `tenant.system_tenant_protected`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants/{slug}/support-grants/{grant_id}": {
+      "get": {
+        "operationId": "getAskedSupportGrant",
+        "summary": "Read a support grant asked of another tenant. Served only in the system tenant; anywhere else the path does not exist.",
+        "x-hodor-permission": "support-grants:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The slug of the tenant, never `system`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No tenant has the slug (`tenant.not_found`), or the caller's tenant is not the system tenant. Or the tenant has no grant with the identifier: `tenant.support_grant_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The slug is `system`: `tenant.system_tenant_protected`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      }
+    },
+    "/tenants/{slug}/support-grants/{grant_id}:withdraw": {
+      "post": {
+        "operationId": "withdrawSupportGrant",
+        "summary": "Withdraw a support grant asked of another tenant, waiting or in force: it ends at once. Served only in the system tenant; anywhere else the path does not exist.",
+        "x-hodor-permission": "support-grants:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "description": "The slug of the tenant, never `system`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "grant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The grant as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportGrant"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No tenant has the slug (`tenant.not_found`), or the caller's tenant is not the system tenant. Or the tenant has no grant with the identifier: `tenant.support_grant_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The grant is neither waiting nor in force, or the slug is `system` (`tenant.system_tenant_protected`) (`tenant.support_grant_invalid_transition`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/alerts": {
+      "get": {
+        "operationId": "readAlerts",
+        "summary": "Read the tenant's security contacts and which of the five alerts are on",
+        "x-hodor-permission": "webhooks:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The tenant's choices, and every alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceAlerts",
+        "summary": "Replace the security contacts and the alerts turned off. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertSettingsChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The choices now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertSettings"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "More than 10 contacts, an address that breaks its rule or comes twice (`webhooks.security_contacts_invalid`), an alert that is not one of the five or named twice (`webhooks.alert_unknown`), or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/audit-streams": {
+      "get": {
+        "operationId": "listAuditStreams",
+        "summary": "List the tenant's audit streams, oldest first",
+        "x-hodor-permission": "webhooks:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every stream, without any secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditStream"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAuditStream",
+        "summary": "Make a stream of the audit log to a security event management system, placed at the chain head; a `json_lines` stream's secret is in this answer and never again. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAuditStream"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The stream and, for `json_lines`, its secret. Sent with `Cache-Control: no-store`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStreamWithSecret"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has 5 streams already: `webhooks.too_many_audit_streams`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A format that is not `syslog` or `json_lines` (`webhooks.audit_stream_format_unknown`), an address that breaks its format's rule (`webhooks.audit_stream_address_invalid`), leads somewhere that may not be called (`webhooks.audit_stream_address_forbidden`) or resolves to nothing (`webhooks.audit_stream_address_unresolvable`), a certificate authority that is not 1 to 4 certificates in PEM or given to a `json_lines` stream (`webhooks.audit_stream_certificate_authority_invalid`), a description that breaks its rule (`webhooks.description_invalid`), or another body. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installation has no keys to seal the secrets of streams with, for a `json_lines` stream: `webhooks.not_configured`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/audit-streams/{audit_stream_id}": {
+      "get": {
+        "operationId": "getAuditStream",
+        "summary": "Read one audit stream, with its place and status, without its secret",
+        "x-hodor-permission": "webhooks:read",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStream"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeAuditStream",
+        "summary": "Remove an audit stream with its secrets. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/audit-streams/{audit_stream_id}:retry": {
+      "post": {
+        "operationId": "retryAuditStream",
+        "summary": "Make an audit stream due at once, whatever its status",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream, due now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStream"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/audit-streams/{audit_stream_id}:rotate-secret": {
+      "post": {
+        "operationId": "rotateAuditStreamSecret",
+        "summary": "Give a `json_lines` stream a new secret, in this answer and never again; the one it replaces keeps signing for the overlap. Through the console it needs a recent sign-in",
+        "x-hodor-permission": "webhooks:write",
+        "parameters": [
+          {
+            "name": "audit_stream_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookSecretRotation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The stream and its new secret. Sent with `Cache-Control: no-store`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditStreamWithSecret"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No stream of that identifier: `webhooks.audit_stream_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A `syslog` stream has no secret: `webhooks.audit_stream_without_secret`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An overlap that is not 0 to 168 hours, or a body that is not of the expected shape. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The installation has no keys to seal the secrets of streams with, for a `json_lines` stream: `webhooks.not_configured`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18446,6 +21661,14 @@
               "string",
               "null"
             ]
+          },
+          "deletion_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a deletion the person asked for on their account pages is carried out, unless they sign in before then; `null` when none is due."
           },
           "display_name": {
             "type": [
@@ -18769,7 +21992,9 @@
           "directory",
           "saml",
           "metadata_address",
-          "custom_attributes"
+          "custom_attributes",
+          "apple",
+          "microsoft"
         ],
         "properties": {
           "id": {
@@ -18785,6 +22010,8 @@
             "enum": [
               "openid_connect",
               "github",
+              "apple",
+              "microsoft",
               "ldap",
               "saml"
             ]
@@ -18822,7 +22049,7 @@
               "null"
             ],
             "format": "uri",
-            "description": "The address to register at the provider. `null` for a directory, which nobody leaves for."
+            "description": "The address to register at the provider: for Apple, its form post address, the return address registered at Apple. `null` for a directory, which nobody leaves for, and for a SAML provider, which is given `metadata_address`."
           },
           "created_at": {
             "type": "string",
@@ -18880,6 +22107,28 @@
             ],
             "format": "uri",
             "description": "Hodor's metadata for a SAML identity provider, to give it; `null` for every other kind."
+          },
+          "apple": {
+            "description": "What only an Apple provider has; `null` for every other kind. Its private key is never answered.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppleSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "microsoft": {
+            "description": "What only a provider of Microsoft accounts of several organizations has; `null` for every other kind.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MicrosoftSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18900,7 +22149,7 @@
           "issuer": {
             "type": "string",
             "format": "uri",
-            "description": "May be left out for the kind `github`."
+            "description": "May be left out for the kinds `github`, `apple` and `microsoft`."
           },
           "client_id": {
             "type": "string",
@@ -18909,7 +22158,7 @@
           "client_secret": {
             "type": "string",
             "writeOnly": true,
-            "description": "Required for every kind but `saml`, which has none."
+            "description": "Required for every kind but `saml`, which has none. For `apple`, Apple's private key, the `.p8` file in PEM, which is handed to the key provider and never answered."
           },
           "scopes": {
             "type": "array",
@@ -18925,6 +22174,8 @@
             "enum": [
               "openid_connect",
               "github",
+              "apple",
+              "microsoft",
               "ldap",
               "saml"
             ],
@@ -18954,6 +22205,12 @@
                 "department": "dept"
               }
             ]
+          },
+          "apple": {
+            "$ref": "#/components/schemas/AppleInput"
+          },
+          "microsoft": {
+            "$ref": "#/components/schemas/MicrosoftInput"
           }
         }
       },
@@ -19004,6 +22261,12 @@
                 "department": "dept"
               }
             ]
+          },
+          "apple": {
+            "$ref": "#/components/schemas/AppleChanges"
+          },
+          "microsoft": {
+            "$ref": "#/components/schemas/MicrosoftInput"
           }
         }
       },
@@ -19017,8 +22280,14 @@
           "client_secret": {
             "type": "string",
             "writeOnly": true
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$",
+            "description": "For Apple, and only for Apple: the identifier of the new key. Required with an Apple provider's new key."
           }
-        }
+        },
+        "description": "A new client secret. For Apple, the new private key and its identifier, together."
       },
       "DirectorySettings": {
         "type": "object",
@@ -23221,7 +26490,7 @@
         "required": [
           "kind"
         ],
-        "description": "Where the value comes from. `attribute` names `attribute`: `display_name`, `username`, `email`, `email_verified` or `locale`. `groups` has nothing else. `group_member` names `group_id`, a group of the tenant. `organization` names `attribute`: `id` or `name`. `constant` names `value`, any JSON value but null, at most 1024 bytes. `custom_attribute` names `attribute`, the name of one of the tenant's custom attributes, which is not checked against the schema.",
+        "description": "Where the value comes from. `attribute` names `attribute`: `display_name`, `username`, `email`, `email_verified`, `locale`, or a standard claim of the person: `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `phone_number_verified` or `address`. `groups` has nothing else. `group_member` names `group_id`, a group of the tenant. `organization` names `attribute`: `id` or `name`. `constant` names `value`, any JSON value but null, at most 1024 bytes. `custom_attribute` names `attribute`, the name of one of the tenant's custom attributes, which is not checked against the schema.",
         "properties": {
           "kind": {
             "type": "string",
@@ -24627,21 +27896,37 @@
           "object",
           "detail",
           "set_by",
-          "since"
+          "since",
+          "accepted"
         ],
         "properties": {
           "check": {
             "type": "string",
             "enum": [
-              "client_marked_for_browser_access_tokens"
+              "administrator_without_phishing_resistant_factor",
+              "break_glass_account_used",
+              "fewer_than_two_break_glass_accounts",
+              "binding_fails_open",
+              "audit_stream_failing",
+              "client_marked_for_browser_access_tokens",
+              "administrator_role_unused",
+              "signing_key_past_rotation",
+              "retired_signing_key_still_published",
+              "client_weakened_setting",
+              "registration_without_pkce",
+              "identity_provider_trusts_email",
+              "domain_verification_failing",
+              "password_policy_below_baseline",
+              "client_secret_expiring",
+              "session_lifetime_above_baseline"
             ]
           },
           "severity": {
             "type": "string",
             "enum": [
-              "low",
+              "high",
               "medium",
-              "high"
+              "low"
             ]
           },
           "summary": {
@@ -24649,14 +27934,25 @@
           },
           "object": {
             "type": "object",
-            "description": "What the finding is about: for a client, its `type`, `id`, `application_id` and `name`.",
+            "description": "What the finding is about: its `type`, its `id`, and a `name` to show or `null`; a client also has its `application_id`.",
             "required": [
               "type",
-              "id"
+              "id",
+              "name"
             ],
             "properties": {
               "type": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "user",
+                  "client",
+                  "key",
+                  "identity_provider",
+                  "resource_server",
+                  "audit_stream",
+                  "domain",
+                  "tenant"
+                ]
               },
               "id": {
                 "type": "string"
@@ -24665,21 +27961,42 @@
                 "type": "string"
               },
               "name": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
           "detail": {
             "type": "object",
-            "description": "For a marked client, the `scopes` of its mark."
+            "description": "What the check found, by check: see the table of checks of the security posture."
           },
           "set_by": {
-            "type": "object",
-            "description": "Who made the setting found, written as the actor of an audit record is."
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it."
           },
           "since": {
-            "type": "string",
-            "format": "date-time"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the finding started to hold, or `null` when nothing keeps it."
+          },
+          "accepted": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PostureAcceptanceInForce"
+              }
+            ],
+            "description": "The acceptance in force, or `null`. An accepted finding does not count in the score."
           }
         }
       },
@@ -25256,6 +28573,12 @@
             "minimum": 0,
             "maximum": 3650,
             "description": "Days an ended session is kept; `null` follows the installation's retention of `sessions`, the default."
+          },
+          "account_deletion_grace_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30,
+            "description": "Days between a person asking for their account's deletion and the deletion, 14 by default. Optional in a `PUT`, kept as it is when left out."
           }
         }
       },
@@ -25380,6 +28703,26 @@
             "type": "integer",
             "maximum": 2592000,
             "description": "Seconds after which a session ends whatever happens, at most 30 days."
+          }
+        }
+      },
+      "AdministratorSessionPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idle_minutes",
+          "phishing_resistant_required"
+        ],
+        "properties": {
+          "idle_minutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 15,
+            "description": "Minutes without a request of the console after which an administrator session ends. Its 12 hours are fixed."
+          },
+          "phishing_resistant_required": {
+            "type": "boolean",
+            "description": "Whether an administrator session starts only on a session whose assurance is phishing-resistant: administrators sign in with a security key or a passkey."
           }
         }
       },
@@ -25658,6 +29001,1308 @@
             "editable_by": "person"
           }
         ]
+      },
+      "BreakGlassAccount": {
+        "type": "object",
+        "description": "A person marked as one of the tenant's break-glass accounts, with the uses counted since the mark was set.",
+        "required": [
+          "user_id",
+          "name",
+          "reason",
+          "marked_at",
+          "marked_by",
+          "uses",
+          "first_used_at",
+          "last_used_at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's primary address, or their username."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "marked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "marked_by": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "client",
+                  "system",
+                  "anonymous"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "description": "Who marked it, written as the actor of an audit record."
+          },
+          "uses": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sign-ins, step-ups and access tokens of `hodor-cli admin bootstrap` since it was marked."
+          },
+          "first_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "BreakGlassMark": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Why the tenant keeps the account; trimmed."
+          }
+        }
+      },
+      "SupportGrant": {
+        "type": "object",
+        "description": "A support grant: one platform administrator's read of the tenant, for a reason, a time and permissions that only read.",
+        "required": [
+          "id",
+          "state",
+          "requested_by",
+          "reason",
+          "scope",
+          "minutes",
+          "requested_at",
+          "answered_by",
+          "answered_at",
+          "expires_at",
+          "ended_by",
+          "ended_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "active",
+              "denied",
+              "ended",
+              "expired"
+            ]
+          },
+          "requested_by": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "description": "The platform administrator who asked, by their identifier in the system tenant, and their primary address there when they asked. Only they read through the grant.",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "The permissions, sorted, each once."
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 480
+          },
+          "requested_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "answered_by": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "client",
+                      "system",
+                      "anonymous"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a request expires unanswered, or when an approved grant ends; `null` once denied or ended."
+          },
+          "ended_by": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "client",
+                      "system",
+                      "anonymous"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "SupportGrantRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "scope",
+          "minutes"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "scope": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "enum": [
+                "users:read",
+                "sessions:read",
+                "audit:read",
+                "identity-providers:read",
+                "keys:read",
+                "applications:read",
+                "assurance-levels:read",
+                "credentials:read",
+                "decisions:read",
+                "roles:read",
+                "bindings:read",
+                "policies:read",
+                "groups:read",
+                "organizations:read",
+                "workloads:read",
+                "webhooks:read",
+                "access-entries:read",
+                "certificate-authority:read"
+              ]
+            },
+            "description": "Permissions of the tenant auditor role but `tenants:read` and `support-grants:read`."
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 480,
+            "description": "How long the grant lasts once approved."
+          }
+        }
+      },
+      "PostureAcceptanceInForce": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason",
+          "accepted_by",
+          "accepted_at",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "accepted_by": {
+            "type": "object",
+            "description": "Written as the actor of an audit record is."
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PostureAcceptance": {
+        "type": "object",
+        "required": [
+          "id",
+          "check",
+          "object_id",
+          "reason",
+          "accepted_by",
+          "accepted_at",
+          "expires_at",
+          "in_force"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "administrator_without_phishing_resistant_factor",
+              "break_glass_account_used",
+              "fewer_than_two_break_glass_accounts",
+              "binding_fails_open",
+              "client_marked_for_browser_access_tokens",
+              "administrator_role_unused",
+              "signing_key_past_rotation",
+              "retired_signing_key_still_published",
+              "client_weakened_setting",
+              "registration_without_pkce",
+              "identity_provider_trusts_email",
+              "domain_verification_failing",
+              "password_policy_below_baseline",
+              "client_secret_expiring",
+              "session_lifetime_above_baseline"
+            ]
+          },
+          "object_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "accepted_by": {
+            "type": "object",
+            "description": "Written as the actor of an audit record is."
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "in_force": {
+            "type": "boolean",
+            "description": "Whether it is in force now; `false` once its days have passed."
+          }
+        }
+      },
+      "PostureAcceptanceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check",
+          "object_id",
+          "reason",
+          "days"
+        ],
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "administrator_without_phishing_resistant_factor",
+              "break_glass_account_used",
+              "fewer_than_two_break_glass_accounts",
+              "binding_fails_open",
+              "client_marked_for_browser_access_tokens",
+              "administrator_role_unused",
+              "signing_key_past_rotation",
+              "retired_signing_key_still_published",
+              "client_weakened_setting",
+              "registration_without_pkce",
+              "identity_provider_trusts_email",
+              "domain_verification_failing",
+              "password_policy_below_baseline",
+              "client_secret_expiring",
+              "session_lifetime_above_baseline"
+            ]
+          },
+          "object_id": {
+            "type": "string",
+            "description": "The `id` of the finding's `object`."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Why the risk is accepted; 1 to 500 characters once trimmed."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          }
+        }
+      },
+      "Posture": {
+        "type": "object",
+        "required": [
+          "score",
+          "computed_at",
+          "findings",
+          "checks",
+          "trend"
+        ],
+        "properties": {
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "100 less 20 for each failing check of severity high, 10 for medium and 5 for low; a check fails when it has a finding not accepted."
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "findings": {
+            "type": "object",
+            "description": "The findings not accepted by severity, and the accepted ones apart.",
+            "required": [
+              "high",
+              "medium",
+              "low",
+              "accepted"
+            ],
+            "properties": {
+              "high": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medium": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "low": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "accepted": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "checks": {
+            "type": "array",
+            "description": "Every check, in the order of the table of checks.",
+            "items": {
+              "type": "object",
+              "required": [
+                "check",
+                "severity",
+                "findings",
+                "accepted"
+              ],
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "enum": [
+                    "administrator_without_phishing_resistant_factor",
+                    "break_glass_account_used",
+                    "fewer_than_two_break_glass_accounts",
+                    "binding_fails_open",
+                    "client_marked_for_browser_access_tokens",
+                    "administrator_role_unused",
+                    "signing_key_past_rotation",
+                    "retired_signing_key_still_published",
+                    "client_weakened_setting",
+                    "registration_without_pkce",
+                    "identity_provider_trusts_email",
+                    "domain_verification_failing",
+                    "password_policy_below_baseline",
+                    "client_secret_expiring",
+                    "session_lifetime_above_baseline"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "findings": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The findings not accepted."
+                },
+                "accepted": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "trend": {
+            "type": "array",
+            "description": "The score of each of the 30 days before today that has one, oldest first, then today's. Days are UTC dates.",
+            "items": {
+              "type": "object",
+              "required": [
+                "day",
+                "score"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "score": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              }
+            }
+          }
+        }
+      },
+      "PostureSignals": {
+        "type": "object",
+        "required": [
+          "from",
+          "until",
+          "signals"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The start of the hour 24 hours before the current one."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Now."
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "signal",
+                "total",
+                "hours"
+              ],
+              "properties": {
+                "signal": {
+                  "type": "string",
+                  "enum": [
+                    "sign_ins_succeeded",
+                    "sign_ins_failed",
+                    "lockouts",
+                    "step_ups",
+                    "refresh_token_reuse",
+                    "authorization_denials"
+                  ]
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hours": {
+                  "type": "array",
+                  "minItems": 25,
+                  "maxItems": 25,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "description": "The counts of the 25 hours from `from`, oldest first; the last is the current hour so far."
+                }
+              }
+            }
+          }
+        }
+      },
+      "Domain": {
+        "type": "object",
+        "description": "A domain the tenant claimed, with the DNS record that proves it and the state of its checks.",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "record",
+          "claimed_by",
+          "claimed_at",
+          "verified_at",
+          "last_check",
+          "failing_since",
+          "lookup_failing_since",
+          "lost_at",
+          "next_check_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "The domain, lowercased, in the ASCII form DNS writes."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unverified",
+              "verified",
+              "failing"
+            ],
+            "description": "A `failing` domain is still verified until 72 hours after `failing_since`."
+          },
+          "record": {
+            "type": "object",
+            "required": [
+              "type",
+              "name",
+              "value"
+            ],
+            "description": "What to publish at the domain's DNS provider. The same for as long as the domain is claimed.",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "TXT"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "description": "`_hodor-challenge.` followed by the domain."
+              },
+              "value": {
+                "type": "string",
+                "description": "`hodor-domain-verification=` followed by the token."
+              }
+            }
+          },
+          "claimed_by": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "client",
+                  "system",
+                  "anonymous"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          "claimed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last proved after being unverified."
+          },
+          "last_check": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "at",
+                  "outcome"
+                ],
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "found",
+                      "record_missing",
+                      "record_mismatch",
+                      "lookup_failed"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the first of the definitive failures in a row was found: the record missing or not matching."
+          },
+          "lookup_failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the lookups of a held domain started failing. A failed lookup never unverifies a domain."
+          },
+          "lost_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it lost its verification after 72 hours of failures."
+          },
+          "next_check_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the worker checks it next; `null` while it is `unverified`."
+          }
+        }
+      },
+      "NewDomain": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The domain, such as `example.com`; an internationalized name in its `xn--` form."
+          }
+        }
+      },
+      "RoutingRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "priority",
+          "application_id",
+          "domains",
+          "networks",
+          "providers",
+          "own_ways",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Lower is tried first; then the oldest. The rules of the sign-in's application are tried before the tenant's."
+          },
+          "application_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The application whose sign-ins the rule applies to; `null` for every sign-in of the tenant."
+          },
+          "domains": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A domain name, lowercased, without a final dot, an internationalized name in its `xn--` form."
+            },
+            "description": "The domains of the addresses the rule routes. A domain routes only while the tenant holds it verified."
+          },
+          "networks": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A range of IP addresses as CIDR, such as `203.0.113.0/24` or `2001:db8::/32`; an address alone is a range of one. The bits after the prefix are zero."
+            },
+            "description": "The ranges the sign-ins it applies to come from."
+          },
+          "providers": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "The alias of one of the tenant's identity providers."
+            },
+            "description": "What the sign-in page offers, in order. A disabled provider is left out of the route."
+          },
+          "own_ways": {
+            "type": "boolean",
+            "description": "Whether a person the rule routes may sign in with a password, a passkey, or a code or a link by email. When `false`, the server refuses them all."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RoutingRuleBody": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "description": "A routing rule offers at least one provider, or Hodor's own ways.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Lower is tried first; then the oldest. The rules of the sign-in's application are tried before the tenant's.",
+            "default": 100
+          },
+          "application_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The application whose sign-ins the rule applies to; `null` for every sign-in of the tenant."
+          },
+          "domains": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A domain name, lowercased, without a final dot, an internationalized name in its `xn--` form."
+            },
+            "description": "The domains of the addresses the rule routes. A domain routes only while the tenant holds it verified."
+          },
+          "networks": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "A range of IP addresses as CIDR, such as `203.0.113.0/24` or `2001:db8::/32`; an address alone is a range of one. The bits after the prefix are zero."
+            },
+            "description": "The ranges the sign-ins it applies to come from."
+          },
+          "providers": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "The alias of one of the tenant's identity providers."
+            },
+            "description": "What the sign-in page offers, in order. A disabled provider is left out of the route."
+          },
+          "own_ways": {
+            "type": "boolean",
+            "description": "Whether a person the rule routes may sign in with a password, a passkey, or a code or a link by email. When `false`, the server refuses them all.",
+            "default": false
+          }
+        }
+      },
+      "AlertSettings": {
+        "type": "object",
+        "required": [
+          "security_contacts",
+          "alerts",
+          "updated_at"
+        ],
+        "properties": {
+          "security_contacts": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 254
+            },
+            "description": "The addresses each alert is sent to by email."
+          },
+          "alerts": {
+            "type": "array",
+            "description": "Every alert, in a fixed order.",
+            "items": {
+              "type": "object",
+              "required": [
+                "alert",
+                "severity",
+                "event_type",
+                "on"
+              ],
+              "properties": {
+                "alert": {
+                  "type": "string",
+                  "enum": [
+                    "administrator_role_given",
+                    "key_revoked",
+                    "policy_published",
+                    "break_glass_account_used",
+                    "posture_worsened"
+                  ]
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "medium"
+                  ]
+                },
+                "event_type": {
+                  "type": "string",
+                  "description": "The event type that raises it."
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null` until the tenant first changes them."
+          }
+        }
+      },
+      "AlertSettingsChange": {
+        "type": "object",
+        "required": [
+          "security_contacts",
+          "turned_off"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "security_contacts": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 254
+            }
+          },
+          "turned_off": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "administrator_role_given",
+                "key_revoked",
+                "policy_published",
+                "break_glass_account_used",
+                "posture_worsened"
+              ]
+            },
+            "description": "The alerts turned off; every other is on."
+          }
+        }
+      },
+      "AuditStream": {
+        "type": "object",
+        "required": [
+          "id",
+          "format",
+          "address",
+          "description",
+          "certificate_authority",
+          "status",
+          "place",
+          "attempts",
+          "next_attempt_at",
+          "last_error",
+          "failing_since",
+          "last_delivered_at",
+          "secrets",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "syslog",
+              "json_lines"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "`host:port` for `syslog`; an HTTPS address for `json_lines`."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "certificate_authority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `syslog`, the only roots its receiver's certificate is checked against, in PEM; `null` for the operating system's."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "delivering",
+              "failing"
+            ]
+          },
+          "place": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The sequence of the last record delivered."
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Failed attempts in a row since the last delivery."
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_delivered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "secrets": {
+            "type": "array",
+            "description": "For a `json_lines` stream, the secrets that sign now, newest first; never the secrets themselves. Empty for `syslog`.",
+            "items": {
+              "type": "object",
+              "required": [
+                "created_at",
+                "expires_at"
+              ],
+              "properties": {
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "expires_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "`null` for the current secret."
+                }
+              }
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AuditStreamWithSecret": {
+        "type": "object",
+        "required": [
+          "audit_stream",
+          "secret"
+        ],
+        "properties": {
+          "audit_stream": {
+            "$ref": "#/components/schemas/AuditStream"
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`whsec_` and the Base64 of 32 bytes, shown here and never again; `null` for `syslog`."
+          }
+        }
+      },
+      "NewAuditStream": {
+        "type": "object",
+        "required": [
+          "format",
+          "address"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "syslog",
+              "json_lines"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "certificate_authority": {
+            "type": "string",
+            "maxLength": 16384,
+            "description": "`syslog` only: 1 to 4 certificates in PEM."
+          }
+        }
+      },
+      "AppleSettings": {
+        "type": "object",
+        "description": "Sign in with Apple: the team and the key at Apple. The key itself is handed to the key provider and never answered.",
+        "required": [
+          "team_id",
+          "key_id"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$",
+            "description": "The identifier of the team at Apple."
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$",
+            "description": "The identifier Apple gave the private key. Changed only with the key."
+          }
+        }
+      },
+      "MicrosoftSettings": {
+        "type": "object",
+        "description": "Which Microsoft tenants a provider of Microsoft accounts lets in: those listed, or any.",
+        "required": [
+          "allowed_tenants",
+          "any_tenant"
+        ],
+        "properties": {
+          "allowed_tenants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100,
+            "description": "The Microsoft tenants whose people may sign in, sorted. Empty when `any_tenant` is true."
+          },
+          "any_tenant": {
+            "type": "boolean",
+            "description": "Whether people of any organization may sign in."
+          }
+        }
+      },
+      "AppleInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Sign in with Apple's settings as given. The key is given as `client_secret`.",
+        "required": [
+          "team_id",
+          "key_id"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$"
+          },
+          "key_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$"
+          }
+        }
+      },
+      "AppleChanges": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A change of Apple's settings. The key identifier changes only with the key, through the client secret.",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "pattern": "^[A-Z0-9]{10}$"
+          }
+        }
+      },
+      "MicrosoftInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The Microsoft tenants let in: a list of 1 to 100, or `any_tenant` true, never both and never neither. Replaced whole in a change.",
+        "properties": {
+          "allowed_tenants": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          },
+          "any_tenant": {
+            "type": "boolean",
+            "default": false
+          }
+        }
       }
     },
     "parameters": {

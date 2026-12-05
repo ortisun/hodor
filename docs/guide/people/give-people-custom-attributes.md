@@ -4,12 +4,21 @@ Keep facts of your own about the people of a tenant, such as their department, a
 
 ## Before you begin
 
-- A token of an administrator whose role holds `users:write` ([the first administrator](../../api/admin-api.md#the-first-administrator)), or `hodor-cli` with `HODOR_DATABASE_URL`.
+- The permission `users:write`, which the role `tenant_administrator` holds, in the console or with a token of the administration interface ([the first administrator](../../api/admin-api.md#the-first-administrator)); or `hodor-cli` with `HODOR_DATABASE_URL`.
 - Decide for each attribute who keeps it. An attribute that grants anything, through a condition or a token, is one only administrators edit, which is the default ([the threat it answers](../../security/threat-model.md#people-and-their-attributes)).
 
 ## To define an attribute
 
 Each attribute has a name that never changes, a type that never changes, and bounds ([the schema](../../architecture/contexts/identity.md#the-schema)).
+
+#### With the administration console
+
+1. Under **Directory**, choose **Custom attributes**, then **Define an attribute**.
+2. Give its **Name**, **Display name** and **Type**, then its bounds: for a text the most characters and the **Allowed values**, one a line; for an integer the least and the most.
+3. Choose whether it is **Required**, who may edit it, **Administrators only** or **The person too**, and its **SCIM attribute** if SCIM sets it.
+4. Choose **Define attribute**.
+
+To change one, choose it in the table, then **Change**; the name and the type cannot change. To remove one, choose **Remove** and type its name: every person's value of it goes with it, after a sign-in of the last five minutes.
 
 #### With hodor-cli
 
@@ -36,6 +45,14 @@ curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/custom-attributes/depar
 The answer is `201` with the attribute. Sending it again with other bounds replaces it, with the `ETag` of its read in `If-Match`; a bound that would leave out a value someone holds is refused with `409` and `identity.attribute_values_out_of_bounds`, which says how many people hold one.
 
 ## To set a person's attributes
+
+#### With the administration console
+
+1. Under **Directory**, choose **Users**, then the person.
+2. Under **Custom attributes**, choose **Change**. Each attribute of the schema has a field of its type; a required one is marked.
+3. Fill in the values, leave a field empty to remove a value, and choose **Save attributes**.
+
+A person's **Standard claims**, such as their given name or address, are changed the same way, from **Change** under **Standard claims**.
 
 #### With hodor-cli
 

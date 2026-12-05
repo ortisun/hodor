@@ -1,5 +1,6 @@
-//! In-memory stores, stand-ins for the outbound ports, and the contract
-//! every implementation of the stores passes.
+//! In-memory stores, stand-ins for the outbound ports, and the contracts
+//! every implementation of the stores passes: of endpoints and deliveries
+//! here, of alerts and streams in `streams`.
 
 use crate::api::{
     Delivery, DeliveryId, DeliveryQuery, DeliveryStatus, DeliveryStore, DueDeliveries, Endpoint,
@@ -12,6 +13,12 @@ use hodor_kernel::{
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use time::Duration;
+
+mod streams;
+pub use streams::{
+    InMemoryAlertSettings, InMemoryStreams, Mailed, RecordingMailbox, RecordingSyslog, StreamPorts,
+    SyslogSent, run_stream_contract, stream_secret, syslog_stream,
+};
 
 #[derive(Debug, Default)]
 struct Rows {

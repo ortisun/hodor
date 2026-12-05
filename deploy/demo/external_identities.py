@@ -33,6 +33,8 @@ from demo import (
     MAIL,
     SERVER,
     Browser,
+    ended_signed_in,
+    from_the_link,
     Failed,
     OPENER,
     Answer,
@@ -219,9 +221,8 @@ def no_takeover(tenant):
     asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{address} asks to register with a password")
     _, token = link_from_message(address, tenant)
-    done = request("POST", f"{SERVER}/t/{tenant}/interaction/registration/complete",
-                   {"token": token, "password": PASSWORD})
-    check(done.status == 204, f"{address} has an account with a password")
+    browser, done = from_the_link(tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done), f"{address} has an account with a password, and is signed in")
     answer = through_openid(Browser(), tenant, "someone-else", address)
     check(rejected(answer), "someone at the provider with the same address, vouched for, is refused")
     own = Browser().sign_in(tenant, address, PASSWORD)

@@ -8,6 +8,7 @@
 use crate::application::backchannel::ports::SessionClients;
 use crate::application::pairwise::{PairwiseSubjects, session_for};
 use crate::application::ports::{ApplicationStore, ClientStore};
+use crate::domain::client::ClientId;
 use crate::domain::frontchannel::{FrontChannelLogout, HandleHash, SignedOutHandle, frame_address};
 use hodor_kernel::{
     Clock, Digest, DomainError, RandomSource, TenantContext, UnitOfWork, UnitOfWorkFactory,
@@ -118,14 +119,29 @@ impl FrontChannelLogoutService {
         issuer: &str,
         session: SessionId,
     ) -> Result<Vec<String>, DomainError> {
+        self.frames_of(tenant, issuer, session, None).await
+    }
+
+    /// The frames of the clients of `session`, or of `only` that one.
+    async fn frames_of(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        session: SessionId,
+        only: Option<ClientId>,
+    ) -> Result<Vec<String>, DomainError> {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let mut told = Vec::new();
-        for client_id in self
-            .ports
-            .sessions
-            .clients_of(uow.as_mut(), session)
-            .await?
-        {
+        let clients = match only {
+            Some(client) => vec![client],
+            None => {
+                self.ports
+                    .sessions
+                    .clients_of(uow.as_mut(), session)
+                    .await?
+            }
+        };
+        for client_id in clients {
             let Some(client) = self.ports.clients.get(uow.as_mut(), client_id).await? else {
                 continue;
             };
@@ -173,6 +189,38 @@ impl FrontChannelLogoutService {
         session: SessionId,
     ) -> Result<Option<SignedOutHandle>, DomainError> {
         let frames = self.frames_for(tenant, issuer, session).await?;
+        self.keep(tenant, session, frames).await
+    }
+
+    /// Makes and keeps the one frame of `client`, which the person just
+    /// signed out of `session` in the session's own browser, and answers
+    /// the handle the browser gets for it; `None` when the client is not to
+    /// be told: it has no front-channel logout address, or it or its
+    /// application is disabled. See `docs/architecture/contexts/oauth.md`,
+    /// "Signing an application out of a session".
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn sign_out_application(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        session: SessionId,
+        client: ClientId,
+    ) -> Result<Option<SignedOutHandle>, DomainError> {
+        let frames = self
+            .frames_of(tenant, issuer, session, Some(client))
+            .await?;
+        self.keep(tenant, session, frames).await
+    }
+
+    async fn keep(
+        &self,
+        tenant: &TenantContext,
+        session: SessionId,
+        frames: Vec<String>,
+    ) -> Result<Option<SignedOutHandle>, DomainError> {
         let Some((kept, handle)) = FrontChannelLogout::keep(
             session,
             frames,

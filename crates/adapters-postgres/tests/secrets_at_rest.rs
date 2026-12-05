@@ -197,6 +197,8 @@ fn provider() -> CreateProvider {
             creates_users: true,
             trusts_email: false,
             directory: None,
+            apple: None,
+            microsoft: None,
             custom_attributes: Default::default(),
         },
         client_secret: Secret::from("the-client-secret".to_owned()),
@@ -427,7 +429,7 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
     ),
     (
         "federation.pending_authorization",
-        "saml_receipt_hash",
+        "receipt_hash",
         "a hash of a random receipt",
     ),
     (
@@ -444,6 +446,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "keys.key_version",
         "key_material",
         "sealed by the key provider, not the secret box",
+    ),
+    (
+        "federation.identity_provider",
+        "apple_key_material",
+        "what the key provider handed back for Apple's key, as for a key version",
     ),
     ("keys.key_version", "public_rsa_modulus", "a public key"),
     ("keys.key_version", "public_rsa_exponent", "a public key"),

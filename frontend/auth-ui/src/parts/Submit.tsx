@@ -5,13 +5,15 @@ interface SubmitProps {
   label: string;
   busy: boolean;
   text: Messages;
+  /** The form cannot be sent yet: what it asks for is not typed. */
+  disabled?: boolean;
 }
 
 /**
  * The button that sends a form. While the request is on its way it stays
  * where it is and keeps focus, and says that work is going on.
  */
-export function Submit({ label, busy, text }: SubmitProps) {
+export function Submit({ label, busy, text, disabled = false }: SubmitProps) {
   return (
     <Button
       type="submit"
@@ -20,6 +22,7 @@ export function Submit({ label, busy, text }: SubmitProps) {
       width="100%"
       label={busy ? text.working : label}
       isLoading={busy}
+      isDisabled={disabled}
     />
   );
 }

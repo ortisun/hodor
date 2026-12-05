@@ -1,0 +1,24 @@
+# How an audit stream sends the audit log to a security event management
+# system, in order, holding its place while the receiver fails. The numbers
+# are the steps of the numbered list under the diagram. Shown in
+# docs/architecture/contexts/webhooks.md, section "Audit streams".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+worker: hodor-worker {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-worker.svg}
+streams: webhooks.audit_stream {class: [actor; participant]; icon: ../../site/diagrams/icons/postgresql.svg}
+audit: The audit log {class: [actor; participant]; icon: ../../site/diagrams/icons/audit.svg}
+receiver: "The security event\nmanagement system" {class: [actor; participant]; icon: ../../site/diagrams/icons/security-events.svg}
+
+worker -> streams: "① lease a stream with\nrecords after its place" {class: flow}
+worker -> audit: "② read up to 100 records\nafter the place" {class: flow}
+worker -> receiver: "③ syslog over TLS, or\nJSON lines over HTTPS" {class: flow}
+taken: "The receiver took them" {
+  class: sequence-group
+  worker -> streams: "④ the place moves to\nthe last record sent" {class: flow}
+}
+failed: "Any other answer, or none" {
+  class: sequence-group
+  worker -> streams: "⑤ again from the same record later;\nfailing after 8 in a row" {class: flow}
+}

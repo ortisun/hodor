@@ -4,7 +4,7 @@ The `session` context owns sessions: the record that a user signed in to a tenan
 
 It does not sign anyone in. The `authentication` context decides that a user proved who they are and asks this context to start a session. Everything after that, such as the session's expiry and its revocation, belongs here.
 
-This page specifies the part built in Milestone 1. Sessions of individual applications inside a browser session, trusted devices and limits on concurrent sessions are added by later phases.
+This page specifies the part built in Milestone 1, and what the account pages ask of it since Issue-176. Trusted devices and limits on concurrent sessions are added by later phases.
 
 ## What a session is
 
@@ -67,6 +67,35 @@ Rules:
 - Revoking is final and can be repeated without effect. An expired session can still be revoked, which records why.
 - Replacing the token gives the session a new secret and makes the old one useless at once. It is done whenever what the session is allowed to do increases, so that a token captured earlier cannot ride along.
 
+## A person's own sessions
+
+A person sees and ends their own sessions on [the sessions page](../hosted-pages.md#a-persons-sessions) of the account pages, through [the interaction interface](../../api/interaction-api.md#listing-sessions) (Requirement-Session-04 and 06, for the person; [Decision 0119](../../decisions/0119-the-account-pages-completed.md)).
+
+| What the person sees | Where it comes from |
+|---|---|
+| Their active sessions, newest first | List a user's sessions |
+| The device of each | The browser's description kept when the session started, read into words by the page. Nothing else is kept of a device |
+| The address, the start and the last activity | The session, as stored |
+| The applications signed in with each | The [OAuth context](oauth.md#signing-an-application-out-of-a-session): the clients with an active grant made in the session whose scopes hold `openid`. This context does not know which applications a session served |
+
+| Rule | Why |
+|---|---|
+| Only the person's own sessions are listed, and only those of the tenant of the address | A person never learns of another's sessions |
+| Ending a session that is not the person's, does not exist or has ended is answered the same | The same |
+| Signing an application out of a session leaves the session active | The person's other applications still use it |
+| Ending a session tells its applications, as any revocation does | `session.revoked` reaches back-channel logout |
+
+## Administrator sessions
+
+The admin console keeps a record of its own beside a person's session: an **administrator session**, with its own last activity, idle limit and 12 hours ([Decision 0115](../../decisions/0115-administrators-sessions.md)). It belongs to this context because it is a fact about a session, and it is specified, with its rules and its states, in [the admin console](../admin-console.md#administrator-sessions). This context keeps it and computes its state; the console interface decides when to ask.
+
+| Rule | Where it is enforced |
+|---|---|
+| At most one per person's session; a new one replaces the one that ended | The store keeps one row per session |
+| It starts only for an active session whose sign-in is at most five minutes old and whose assurance reaches what is required | `AdministratorSession::start` |
+| In force until the idle limit passes without activity, at most 12 hours after it started | `AdministratorSession::state_at`, against the limits given at each request |
+| Activity is recorded at most every 15 seconds | `AdministratorSession::record_activity` |
+
 ## Operations
 
 | Use case | What it does |
@@ -79,6 +108,7 @@ Rules:
 | Revoke a user's sessions | Ends all of a user's active sessions, optionally keeping one: used when a password changes, where the session that made the change survives. It can also run in the caller's unit of work, as [deprovisioning](provisioning.md#deprovisioning) does |
 | Replace token | Gives a session a new token |
 | Raise session | Adds the methods of a step-up to a session, raises its assurance and replaces its token, as [raising a session](#raising-a-session) says |
+| Admit an administrator | For a session the console interface recognized: finds its administrator session and records the activity when it is in force; otherwise starts a new one when it may, or says that the person must prove who they are again |
 
 ### Events
 
@@ -87,6 +117,7 @@ Rules:
 | `session.started` | A session started; carries the user, the assurance and the methods |
 | `session.revoked` | A session was ended on purpose; carries the reason |
 | `session.raised` | A step-up raised a session; carries the user, the new assurance and the methods proven |
+| `session.administrator_session_started` | An administrator session started; carries the session, the user and the assurance |
 
 Expiry produces no event, since nothing happens at that moment. Events carry identifiers and never a token or its hash. The address and browser description stay in the session row. The OAuth context hears `session.revoked`, with its `session_id` and `user_id`, to tell the applications signed in to with the session that it ended ([back-channel logout](oauth.md#back-channel-logout)); the session context does not know it does. When the session ends in its own browser, the HTTP layer also asks the OAuth context for the frames of [front-channel logout](oauth.md#front-channel-logout), which tell the same applications through that browser; the session context does not take part in that either.
 
@@ -95,6 +126,7 @@ Expiry produces no event, since nothing happens at that moment. Events carry ide
 | Port | Purpose |
 |---|---|
 | `SessionStore` | Store and load sessions; find one by the hash of its token; list and revoke a user's sessions |
+| `AdministratorSessionStore` | Find the administrator session of a session; store one, replacing the one before |
 | `Digest` | Compute SHA-256. Defined in the kernel because every context that stores tokens needs it |
 | `RandomSource` | Produce the token's random bytes |
 
@@ -122,10 +154,22 @@ A tenant table under row-level security. A token is looked up by tenant and hash
 
 Rows of expired and revoked sessions stay for seven days, then [the cleanup job](../../operations/deployment.md#cleanup) of the worker removes them.
 
+### `session.administrator_session`
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `session_id` | `uuid` | Primary key, and a foreign key to `session.session`: removed with the session |
+| `id` | `uuid` | The administrator session's identifier, new each time one starts |
+| `user_id` | `uuid` | The session's user |
+| `started_at`, `last_activity_at` | `timestamptz` | |
+| `absolute_expires_at` | `timestamptz` | 12 hours after `started_at` |
+| `assurance` | `text` | The session's assurance when it started |
+
+A tenant table under row-level security (migration 0160). The idle limit is not stored: it is the tenant's, read at each request.
+
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
 | Removing old rows | Later in Phase 1 |
-| Sessions of individual applications, and signing them out | Phase 2 |
 | Limits on concurrent sessions, trusted devices | Phase 4 |

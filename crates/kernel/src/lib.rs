@@ -20,7 +20,7 @@ pub mod signature;
 pub mod tenant;
 pub mod uow;
 
-pub use clock::{Clock, SystemClock, Timestamp};
+pub use clock::{Clock, SystemClock, Timestamp, to_the_microsecond};
 pub use encryption::{
     ContentEncryption, EncryptedObject, JsonWebEncryption, KeyManagement, RecipientKey,
 };

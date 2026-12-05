@@ -491,6 +491,18 @@ pub trait ConsentStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         entry: &ConsentHistoryEntry,
     ) -> Result<(), DomainError>;
+
+    /// The person's latest `limit` entries of the history, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn history_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        limit: usize,
+    ) -> Result<Vec<ConsentHistoryEntry>, DomainError>;
 }
 
 /// Stores authorization codes, by the hash of the code.

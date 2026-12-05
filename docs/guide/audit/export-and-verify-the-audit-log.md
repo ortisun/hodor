@@ -4,13 +4,21 @@ Write a part of the tenant's audit log to a file, and check it on any machine, w
 
 ## Before you begin
 
-- For the administration interface, an access token with the permission `audit:read`. For `hodor-cli audit export`, `HODOR_DATABASE_URL`, as for the other commands.
+- For the console, the permission `audit:read` and a sign-in of the last five minutes: the console asks you to prove who you are again otherwise. For the administration interface, an access token with the permission `audit:read`. For `hodor-cli audit export`, `HODOR_DATABASE_URL`, as for the other commands.
 - `hodor-cli` on the machine that verifies. Verifying a file needs no database and no network.
 - To check against the hashes kept outside, the file the worker writes them to, `HODOR_AUDIT_ANCHOR_URL` ([the hashes kept outside](../../operations/deployment.md#the-hashes-of-the-audit-log-kept-outside)), or a copy of it.
 
 ## To export the audit log
 
 An export is a run of the chain without gaps, given by the sequences it starts and ends at. It takes no filter: a search leaves records out, and a run with gaps could not show that nothing was removed.
+
+#### With the administration console
+
+1. Under **Audit**, choose **Audit records**. The card **The chain** shows its head, the last sequence and its hash, and the anchor of the last cut.
+2. Choose **Export**. Give **From sequence** and **To sequence**, or leave them empty for the whole chain.
+3. Type the tenant's slug to confirm, and choose **Export records**. The browser saves the file the server names, such as `audit-acme-1-500.ndjson`.
+
+When the run is longer than 100,000 records, the screen says where the next part starts: export again from there.
 
 #### With the administration interface
 
@@ -63,7 +71,7 @@ This checks the whole chain from its anchor, and finds a chain cut short or rewr
 
 ## What changes
 
-Nothing in the tenant. The export is a file of personal data, as the log is: keep it as carefully.
+The export is recorded in the tenant's audit log as `audit.exported`: who exported, the first and last sequence of the run, and how many records it holds, never what they say. The next export holds that record. Nothing else changes. The export is a file of personal data, as the log is: keep it as carefully.
 
 ## Related
 

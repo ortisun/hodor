@@ -110,6 +110,24 @@ impl ConsentStore for InMemoryConsents {
         lock(&self.history).push((tenant, entry.clone()));
         Ok(())
     }
+
+    async fn history_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        limit: usize,
+    ) -> Result<Vec<ConsentHistoryEntry>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // Written in order, so the latest is last; entries at the same
+        // moment keep the order they were written in, newest first.
+        Ok(lock(&self.history)
+            .iter()
+            .rev()
+            .filter(|(owner, entry)| *owner == tenant && entry.user_id == user)
+            .map(|(_, entry)| entry.clone())
+            .take(limit)
+            .collect())
+    }
 }
 
 /// A [`ConsentService`] on in-memory stores, against the clients of
@@ -214,6 +232,7 @@ fn asked(client: ClientId) -> AuthorizationRequest {
         prompt: Vec::new(),
         max_age: None,
         login_hint: None,
+        domain_hint: None,
         ui_locales: None,
         acr_values: None,
         first_party: false,
@@ -242,6 +261,7 @@ pub async fn run_consent_contract(ports: ConsentStorePorts<'_>) {
     a_consent_is_stored_whole_and_replaced(ports).await;
     only_standing_consents_are_listed_newest_first(ports).await;
     the_history_keeps_what_happened(ports).await;
+    the_history_of_a_person_is_read_newest_first_and_limited(ports).await;
     rows_reference_their_own_tenant(ports).await;
 }
 
@@ -356,6 +376,80 @@ async fn the_history_keeps_what_happened(ports: ConsentStorePorts<'_>) {
         .await
         .expect("the same thing may happen twice");
     uow.commit().await.expect("commit");
+}
+
+async fn the_history_of_a_person_is_read_newest_first_and_limited(ports: ConsentStorePorts<'_>) {
+    let tenant = tenant();
+    let client = a_client(ports, &tenant).await;
+    let user = UserId::generate();
+    let entry = |action, by, at| ConsentHistoryEntry {
+        user_id: user,
+        client_id: client.id(),
+        action,
+        scopes: vec!["openid".to_owned(), "email".to_owned()],
+        audiences: vec!["https://api.example.com".to_owned()],
+        by,
+        at,
+    };
+    let given = entry(ConsentAction::Given, ConsentActor::Person, moment());
+    let withdrawn = entry(
+        ConsentAction::Withdrawn,
+        ConsentActor::Administrator,
+        moment() + Duration::hours(1),
+    );
+    let refused = entry(
+        ConsentAction::Refused,
+        ConsentActor::Person,
+        moment() + Duration::hours(2),
+    );
+    let someone_else = ConsentHistoryEntry {
+        user_id: UserId::generate(),
+        ..refused.clone()
+    };
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    for written in [&given, &withdrawn, &refused, &someone_else] {
+        ports
+            .consents
+            .record(uow.as_mut(), written)
+            .await
+            .expect("record");
+    }
+    uow.commit().await.expect("commit");
+
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        ports
+            .consents
+            .history_of(uow.as_mut(), user, 100)
+            .await
+            .expect("history"),
+        vec![refused.clone(), withdrawn.clone(), given],
+        "the person's own, whole, newest first"
+    );
+    assert_eq!(
+        ports
+            .consents
+            .history_of(uow.as_mut(), user, 2)
+            .await
+            .expect("history"),
+        vec![refused, withdrawn],
+        "the latest only"
+    );
+    drop(uow);
+    let mut uow = ports
+        .units_of_work
+        .begin(&self::tenant())
+        .await
+        .expect("begin");
+    assert!(
+        ports
+            .consents
+            .history_of(uow.as_mut(), user, 100)
+            .await
+            .expect("history")
+            .is_empty(),
+        "another tenant reads none of it"
+    );
 }
 
 async fn rows_reference_their_own_tenant(ports: ConsentStorePorts<'_>) {

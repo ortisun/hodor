@@ -15,7 +15,8 @@ words (comment on `index.ts:describe`).
   `newPasswordLabel`, `createAccount`, `noticeRegistered`, `unreachable`,
   `somethingWentWrong`. Some are functions: `signingInAs(identifier)`,
   `attemptsLeft(count)`, `checkMailbox(email)`, `signedInSince(moment)`,
-  `continueWith(provider)`, `directoryIdentifierLabel(directory)`,
+  `continueWith(provider)`, `takingYouTo(provider)`,
+  `directoryIdentifierLabel(directory)`,
   `tryAgainInSeconds(seconds)`, `tryAgainInMinutes(minutes)`,
   `requestIdentifier(identifier)`. The profile page has `profileLink`,
   `profileTitle`, `profileLead`, the headings `profileNamesHeading`,
@@ -28,11 +29,51 @@ words (comment on `index.ts:describe`).
   `claimInvalid(label)`. The signed-out page has `signedOutTitle`,
   `signedOutTelling` and `signedOutFrameTitle`, the title of each of its
   frames.
+  Routing, the sentences of docs/architecture/hosted-pages.md:
+  `takingYouTo(provider)`, `organizationSignsYouInWith`,
+  `continueWithPassword`, `organizationSignInUnavailable` and
+  `organizationOwnProvider`.
+- `en.ts:en`, the groups of the account pages:
+  - Preferences: `languageName` (the catalog's own name for its language,
+    shown in the language field), `languageLabel`, `appearanceLabel`,
+    `appearanceDevice`, `appearanceLight`, `appearanceDark`.
+  - Account page: the links `sessionsLink` and `identitiesLink`; the
+    history of agreements `consentHistoryTitle`, `historyRemovedApplication`
+    and the functions `historyGiven(application)`,
+    `historyRefused(application)`, `historyWithdrawn(application)`,
+    `historyWithdrawnByAdministrator(application)`, `historyWhen(when)`,
+    `historyScopes(scopes)`.
+  - Sessions page: `sessionsTitle`, `sessionsLead`, `thisBrowser`,
+    `sessionApplications`, `sessionNoApplications`, `endSession`,
+    `endOtherSessions`, `sessionEnded`, `noticeApplicationSignedOut`,
+    `applicationSignedOutTelling` (the signed-out page, when it comes back
+    to the sessions page), `sessionGone`, and the functions
+    `deviceWords(browser, system)` (either may be `null`; both `null` is an
+    unknown device), `sessionFrom(address)`, `sessionStarted(when)`,
+    `sessionLastUsed(when)`, `signOutOf(application)`,
+    `otherSessionsEnded(count)`, `applicationSignedOut(application)`.
+  - Linked identities page: `identitiesTitle`, `identitiesLead`,
+    `identitiesNone`, `identitiesNoProviders`,
+    `identitiesSignInAgainLead`, `noticeIdentityLinked`,
+    `noticeIdentityAlreadyLinked`, `noticeLinkRefused`, `lastWayIn`,
+    `linkGone`, and the functions
+    `linkedIdentity(provider, linkedOn, lastUsed)`,
+    `linkProvider(provider)`, `unlinkProvider(provider)`,
+    `identityUnlinked(provider)`.
+  - Data page: `dataLink` (on the account page), `dataTitle`,
+    `downloadHeading`, `downloadLead`, `downloadData`, `deleteHeading`,
+    `deleteLead`, `deleteSignsOut`, `deleteConfirmLabel`, `deleteAccount`,
+    `deletionNotConfirmed`, `deletionNotHere`, `deletionMessageSent`,
+    `deletionKeep`, `signInToKeep`, `dataSignInAgainLead`, and the functions
+    `dataDownloaded(file)`, `deletionGrace(days)` (`0` is "within
+    minutes"), `deletionRequested(when)`. The word to type is `delete` in
+    every language.
 - `en.ts:Messages` - `typeof en`, the shape every language must have.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese catalog (`locale: "pt-BR"`),
   typed as `Messages`, with the same keys as `en`.
 - `index.ts`:
-  - `LANGUAGES` - `[en, ptBR]`.
+  - `LANGUAGES` - `[en, ptBR]`. The language field at the end of every
+    page offers them in this order.
   - `chooseMessages(preferred: readonly string[]): Messages` - the first
     preferred language tag that matches a catalog's `locale` exactly (case
     ignored), or failing that by its primary subtag; `en` otherwise.
@@ -52,7 +93,14 @@ words (comment on `index.ts:describe`).
     minutes otherwise, rounded up); `authentication.registration_closed`,
     `authentication.verification_token_invalid`,
     `credential.hashing_overloaded` and `credential.breach_check_unavailable`
-    (`passwordNotChecked`) have their own words; anything else is
+    (`passwordNotChecked`) have their own words; so do `session.not_found`
+    and `oauth.application_not_signed_in` (`sessionGone`),
+    `federation.identity_already_linked` (`noticeIdentityAlreadyLinked`),
+    `federation.link_refused` (`noticeLinkRefused`),
+    `federation.last_way_in` (`lastWayIn`), `federation.link_not_found`
+    (`linkGone`), `identity.deletion_not_confirmed`
+    (`deletionNotConfirmed`) and `identity.invalid_transition`
+    (`deletionNotHere`); anything else is
     `somethingWentWrong`, followed by `requestIdentifier(requestId)` when the
     failure carries one.
   - Re-exports `type Messages`.

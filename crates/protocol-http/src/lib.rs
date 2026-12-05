@@ -29,6 +29,7 @@ mod key_set;
 mod logout;
 mod openid;
 mod pages;
+mod personal_data;
 mod policy_agent;
 mod problem;
 mod registration;
@@ -42,8 +43,8 @@ mod token;
 
 pub use admin::{
     ADMIN_CHANGES_WITHOUT_A_READ, ADMIN_CONDITIONAL_CHANGES, ADMIN_LISTS, ADMIN_OPENAPI,
-    ADMIN_OPERATIONS, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE, CONSOLE_SESSION_HOURS,
-    ConsoleState, IfMatch, admin_routes, console_routes,
+    ADMIN_OPERATIONS, ADMIN_RECENT_AUTHENTICATION, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE,
+    ConsoleState, IfMatch, admin_routes, console_routes, record_posture,
 };
 pub use authority_bundle::authority_bundle_routes;
 pub use authorization_api::{
@@ -70,6 +71,7 @@ pub use pages::{
     CONSOLE_ASSETS_PATH, CONSOLE_CONTENT_SECURITY_POLICY, CONSOLE_PATHS, PAGE_ASSETS_PATH,
     PAGE_PATHS, PAGES_CONTENT_SECURITY_POLICY, PROVIDER_CALLBACK_PAGE, Pages,
 };
+pub use personal_data::PersonalData;
 pub use policy_agent::policy_agent_routes;
 pub use problem::Problem;
 pub use registration::{RegistrationState, registration_routes};

@@ -38,7 +38,13 @@ surface through `pub mod api`.
   - [application](./application/EGM.md): the three ports, `Notifier` and
     `DeliveryService`.
   - [domain](./domain/EGM.md): `Message` lifecycle and retries, `Template`
-    rendering and `NotificationEvent`.
+    rendering and `NotificationEvent`. Among the templates is
+    `second_factor_added`, which tells a person that a second factor was
+    put in use for their account and names nothing of the factor,
+    `account_deletion_requested`, which tells a person when the deletion
+    they asked for is carried out and that signing in keeps the account,
+    and `security_alert`, which tells a tenant's security contacts that an
+    alert was raised and names nothing of what its event carries.
 
 ## Invariants
 

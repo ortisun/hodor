@@ -47,6 +47,7 @@ Configuration (`Config`, clap, command name `hodor-server`):
 | `--password-hash-queue` | `HODOR_PASSWORD_HASH_QUEUE` | four times the concurrency |
 | `--breached-passwords-range-url` | `HODOR_BREACHED_PASSWORDS_RANGE_URL` | `https://api.pwnedpasswords.com/range/` (`DEFAULT_RANGE_ADDRESS`) |
 | `--breached-passwords-file` | `HODOR_BREACHED_PASSWORDS_FILE` | unset; set and not empty, `BreachedPasswordFile::open` must succeed or the server does not start, and the range service is not asked |
+| `--dns-resolvers` | `HODOR_DNS_RESOLVERS` | empty: the servers of the host's own configuration; IP addresses with an optional port separated by commas, and a value that does not read stops the server (`configuration.dns_resolvers_invalid`) |
 
 Routers, as assembled in `run`:
 
@@ -62,6 +63,10 @@ Routers, as assembled in `run`:
   With the same `KeyService` it decrypts encrypted request objects, given
   `with_encryption` with `AwsLcEncryption`; without keys such an object
   does not decrypt (Issue-152, Decision 0096).
+  The same `AuthorizationCodeService` is given to the `InteractionState`
+  as `authorizations` once the endpoint is built, so that a sign-in and its
+  route know the application of the request the browser holds; its
+  `routing` is the `RoutingService` of `routing_service` (Decision 0125).
 - Front-channel logout, only when `keys` built a `KeyService` and
   `HODOR_SECRET_KEYS` is set, as for the token and end-session endpoints:
   a `FrontChannel` over the `FrontChannelLogoutService` of
@@ -144,6 +149,21 @@ Routers, as assembled in `run`:
   (`ApiKeyService::revoke_all_of_in`, `revoke_credentials`). `api_keys`
   builds the `ApiKeyService` over `PgApiKeyStore` that the administration
   interface and the Authorization API (`ApiKeyAccess`) use.
+- The identity services that remove people are given
+  `with_eraser(Arc::new(PgPersonalDataEraser))`: the `IdentityService` of
+  `administration`, the one inside its `WorkloadService`, and the one of the
+  SCIM `ProvisioningService`. A user marked Deleted through any of them, a
+  person or a workload, is erased from every context in the same unit of
+  work.
+- `personal_data(config, database)` builds the `PersonalData` that the
+  export of a person's data reads, each part from its own context: identity,
+  groups, organizations, factors (`factor_service`, with WebAuthn on the
+  relying party of `HODOR_PUBLIC_URL`), sessions, consents, the audit log
+  and, only when `HODOR_SECRET_KEYS` is set, the `FederationService` for
+  linked accounts. It is always given to the `InteractionState` of
+  `interaction` and to the `AdminState` of `administration`, as
+  `personal_data`; a relying party that does not read from
+  `HODOR_PUBLIC_URL` stops the server at startup.
 - `HODOR_CERTIFICATE_AUTHORITY` (`certificate_authority`, read by
   `AuthoritySetting::parse`): `off` by default; `on` or `development`
   builds an `AuthorityService` in `authority` (over `PgAuthorityStore`,
@@ -189,6 +209,12 @@ Adapters implemented here:
   name `database`, calling `Database::ping`.
 - `TenantLockout` implements `hodor_federation::api::LockoutPolicy`, reading
   the tenant's lockout settings into `LockoutRules`.
+- `ServerHeldKeys` (`held_keys.rs`), built by `held_keys(setting)`,
+  implements `hodor_federation::api::HeldKeys` over the keys context's
+  `ImportedKeys` on `key_providers`: an Apple provider's private key is
+  imported where `HODOR_KEY_PROVIDER` says, and signs Apple's client secrets
+  there. It is given to the `FederationService` of `external_sign_in` and of
+  `administration` with `with_held_keys` (Decision 0124).
 - `custom_attributes(database, identity)` builds the `AttributeService` on
   `PgAttributeSchemaRepository`, given to the interaction and
   administration states, to `ExternalSignIn::with_attributes` and to
@@ -246,10 +272,31 @@ assurance being needed (`StrongerAssuranceNeeded`), a `totp` step when
 secrets can be kept, conditional on the sign-in not being multi-factor yet,
 an `enrollment` step last, conditional on the assurance not being reached
 (`AssuranceNotReached`), whose `EnrollmentAuthenticator` uses the same
-`FactorService` as the factor routes, built earlier for it, and the
+`FactorService` as the factor routes, built earlier for it by
+`factor_service`, `with_notices` over a `Notifier` on `PgMessageQueue`, so
+that a second factor a person adds is told to them by email, and the
 alternatives `passkey`, `email_code` and `email_link`, the last two
 `EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
-where the tenant turned them on), `authorization` (given the interaction's
+where the tenant turned them on; the `AuthenticationService` is wired
+`with_break_glass`, so a sign-in or a step-up of a break-glass account is
+recorded before it completes; the password, passkey, email code and email
+link ways in, accounts (registration and recovery) and the
+`AuthenticationService` (the identifier step) are each given `with_routing` the same
+`RoutingService`, as `SignInRouting`, so a person the tenant's routing rules
+send to a provider is refused every way of Hodor's own), `routing_service`
+(`RoutingService` over `PgRoutingRuleStore`, `PgProviderStore` and
+`PgVerifiedDomains`, given to `interaction` and to `administration` as
+`AdminState.routing`), `break_glass` (`BreakGlassService` over
+`PgBreakGlassAccountStore`) and `support_grants` (`SupportGrantService` over
+`PgSupportGrantStore` and `PgTenantDirectory`), both given to
+`administration`, `domains` (`DomainService` over `PgDomainStore`,
+`PgDomainHolders` and `hodor_adapters_dns::DnsResolver` on the servers of
+`HODOR_DNS_RESOLVERS`, given to `administration`), `posture` (`PostureService` over `PgPostureStore` and
+`PgTenantDirectory`, given to `administration`; a third
+`AdminState` is handed to `record_postures`, spawned at start, which every
+`POSTURE_PASS` = one hour computes and keeps the posture of each active
+tenant without a score for the day, through
+`hodor_protocol_http::record_posture`, logging a failure and going on), `authorization` (given the interaction's
 `AuthenticationService`, for step-ups, and `tenant_service`, for the
 assurance levels, which `administration` and the discovery document read
 too),
@@ -267,8 +314,10 @@ secret box and `AwsLcHmacSha256`, given to the token endpoint, to
 `PgFrontChannelLogoutStore`, with `Sha256Digest`, `OsRandom` and
 `SystemClock`), `consents` (the
 `ConsentService` over `PgConsentStore`, which the authorization endpoint,
-the consent routes and the administration interface use),
-`administration`,
+the consent routes and the administration interface use, and which
+`interaction` also gives its `InteractionState` as `consents`, for the
+applications signed in with each session and for signing one out),
+`administration`, `personal_data`,
 `development_hosts`, `directory_hosts`, `wait_for`, `stop_signal`, `main`
 and `run`.
 

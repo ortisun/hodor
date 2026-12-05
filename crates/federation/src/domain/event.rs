@@ -5,6 +5,7 @@
 //! a long time and read by many.
 
 use crate::domain::provider::ProviderId;
+use crate::domain::routing::RoutingRuleId;
 use hodor_kernel::{DomainEvent, UserId};
 use serde::Serialize;
 
@@ -55,6 +56,23 @@ pub enum FederationEvent {
         provider_id: ProviderId,
         /// The user.
         user_id: UserId,
+        /// How: `sign_in` when a provider created the person,
+        /// `account_page` when the person linked it.
+        through: &'static str,
+    },
+    /// Linking from the account page was refused. The person is told only
+    /// that it did not work, or that the identity is linked already; this
+    /// is where the reason is kept.
+    LinkRefused {
+        /// The provider, if the tenant has it.
+        provider_id: Option<ProviderId>,
+        /// The person of the session that tried.
+        user_id: UserId,
+        /// Why, as a fixed name.
+        reason: &'static str,
+        /// What the check of the provider's answer said, if that is why.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     /// A sign-in through a provider was refused. The person is told only
     /// that it did not work; this is where the reason is kept.
@@ -73,6 +91,31 @@ pub enum FederationEvent {
         provider_id: ProviderId,
         /// The user.
         user_id: UserId,
+        /// How: `account_page` when the person unlinked it; absent when
+        /// the operator's use case did.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        through: Option<&'static str>,
+    },
+    /// A routing rule was added.
+    RoutingRuleCreated {
+        /// The rule.
+        rule_id: RoutingRuleId,
+        /// What administrators read.
+        name: String,
+    },
+    /// A routing rule was replaced.
+    RoutingRuleChanged {
+        /// The rule.
+        rule_id: RoutingRuleId,
+        /// What administrators read.
+        name: String,
+    },
+    /// A routing rule was removed.
+    RoutingRuleRemoved {
+        /// The rule.
+        rule_id: RoutingRuleId,
+        /// What administrators read.
+        name: String,
     },
 }
 
@@ -87,6 +130,10 @@ impl DomainEvent for FederationEvent {
             Self::IdentityLinked { .. } => "federation.identity_linked",
             Self::IdentityUnlinked { .. } => "federation.identity_unlinked",
             Self::SignInRefused { .. } => "federation.sign_in_refused",
+            Self::LinkRefused { .. } => "federation.link_refused",
+            Self::RoutingRuleCreated { .. } => "federation.routing_rule_created",
+            Self::RoutingRuleChanged { .. } => "federation.routing_rule_changed",
+            Self::RoutingRuleRemoved { .. } => "federation.routing_rule_removed",
         }
     }
 }

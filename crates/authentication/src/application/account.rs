@@ -8,7 +8,10 @@
 
 use crate::application::guard::AttemptGuard;
 use crate::application::ports::VerificationTokenStore;
+use crate::application::ports::{RoutingQuestion, SignInRouting};
+use crate::application::routing::{Routing, own_ways_allowed};
 use crate::domain::attempt::LockoutRules;
+use crate::domain::engine::method_not_offered;
 use crate::domain::event::AuthenticationEvent;
 use crate::domain::verification::{
     TokenPurpose, VerificationSecret, VerificationToken, VerificationTokenHash,
@@ -80,6 +83,7 @@ pub struct AccountService {
     random: Arc<dyn RandomSource>,
     clock: Arc<dyn Clock>,
     public_url: String,
+    routing: Routing,
 }
 
 impl std::fmt::Debug for AccountService {
@@ -177,6 +181,37 @@ impl AccountService {
             random,
             clock,
             public_url: public_url.trim_end_matches('/').to_owned(),
+            routing: None,
+        }
+    }
+
+    /// Refuses registration and recovery asked for an address whose route,
+    /// with no application, does not allow Hodor's own ways, with
+    /// `authentication.method_not_offered`, nothing sent. Without it,
+    /// nothing is routed.
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
+        self.routing = Some(routing);
+        self
+    }
+
+    /// Refuses `request` when the route of its address, with no
+    /// application, does not allow Hodor's own ways. The answer depends on
+    /// the address's domain alone.
+    async fn hold_to_route(
+        &self,
+        tenant: &TenantContext,
+        request: &AccountRequest<'_>,
+    ) -> Result<(), DomainError> {
+        let question = RoutingQuestion {
+            address: Some(request.email),
+            application: None,
+            client_address: request.address,
+        };
+        if own_ways_allowed(&self.routing, tenant, question).await? {
+            Ok(())
+        } else {
+            Err(method_not_offered())
         }
     }
 
@@ -206,6 +241,7 @@ impl AccountService {
         }
         self.admit(tenant, settings, "registration", &request, caller)
             .await?;
+        self.hold_to_route(tenant, &request).await?;
         let Ok(email) = NormalizedIdentifier::parse(IdentifierKind::Email, request.email) else {
             return Ok(());
         };
@@ -360,6 +396,20 @@ impl AccountService {
         self.identity.get(tenant, user).await
     }
 
+    /// Whether the signed-in person has a password, as the account pages
+    /// ask before unlinking their last identity of a provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn has_password(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+    ) -> Result<bool, DomainError> {
+        self.credentials.has_password(tenant, user).await
+    }
+
     /// Replaces the signed-in person's display name and standard claims,
     /// as the person gives them on the account page. See
     /// `docs/api/interaction-api.md`, "The person's profile".
@@ -400,6 +450,7 @@ impl AccountService {
         let settings = settings.snapshot();
         self.admit(tenant, settings, "recovery", &request, caller)
             .await?;
+        self.hold_to_route(tenant, &request).await?;
         let Ok(email) = NormalizedIdentifier::parse(IdentifierKind::Email, request.email) else {
             return Ok(());
         };
@@ -740,6 +791,84 @@ impl AccountService {
         )?;
         uow.commit().await?;
         Ok(email)
+    }
+
+    /// How many days the tenant waits before carrying out a deletion a
+    /// person asks for now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the tenant cannot be read.
+    pub async fn deletion_grace(&self, tenant: &TenantContext) -> Result<u32, DomainError> {
+        Ok(self
+            .tenants
+            .get(tenant)
+            .await?
+            .snapshot()
+            .settings
+            .retention
+            .account_deletion_grace_days)
+    }
+
+    /// Asks, for the signed-in person, for their account's deletion after
+    /// the tenant's grace period, once they typed `delete`: every session
+    /// and grant ends, and the person is told by email when it is due.
+    /// Answers that moment. The caller has checked that the sign-in is
+    /// recent. See `docs/architecture/contexts/identity.md`, "Deletion
+    /// asked by the person".
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `identity.deletion_not_confirmed` unless
+    /// `confirmation` is the word `delete`, and `Conflict` with
+    /// `identity.invalid_transition` unless the person is active with no
+    /// deletion due already.
+    pub async fn request_deletion(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        confirmation: &str,
+        caller: Caller,
+    ) -> Result<Timestamp, DomainError> {
+        if !confirmation.trim().eq_ignore_ascii_case("delete") {
+            return Err(DomainError::invalid(
+                "identity.deletion_not_confirmed",
+                "type the word delete to ask for the account's deletion",
+            ));
+        }
+        let found = self.tenants.get(tenant).await?;
+        let settings = found.snapshot();
+        let grace = Duration::days(i64::from(
+            settings.settings.retention.account_deletion_grace_days,
+        ));
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let person = self
+            .identity
+            .request_deletion_in(uow.as_mut(), user_id, grace, caller)
+            .await?;
+        let due_at = person.deletion_due_at().ok_or_else(|| {
+            DomainError::internal(
+                "identity.deletion_unknown",
+                "a deletion asked for has no moment",
+            )
+        })?;
+        if let Some(address) = person.primary_identifier(IdentifierKind::Email) {
+            let variables = [
+                ("tenant_name", settings.display_name.clone()),
+                ("due_at", written(due_at)),
+            ];
+            self.enqueue(
+                uow.as_mut(),
+                address.value.display(),
+                Template::AccountDeletionRequested,
+                locale_of(&[person.snapshot().profile.locale.as_deref()]),
+                &variables,
+                due_at.max(self.clock.now() + NOTICE_LIFETIME),
+            )
+            .await?;
+        }
+        uow.commit().await?;
+        Ok(due_at)
     }
 
     /// Changes the signed-in person's own password: the current one must

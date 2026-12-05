@@ -501,6 +501,54 @@ pub struct SessionManagementPolicy {
     pub enabled: bool,
 }
 
+/// How long an administrator session of the console lasts without a
+/// request of the console, and whether one starts only on a
+/// phishing-resistant sign-in. Its 12 hours are fixed. Specified in
+/// `docs/architecture/contexts/tenant.md`, "Administrator session
+/// policy", and Decision 0115.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdministratorSessionPolicy {
+    /// Seconds without a request of the console after which an
+    /// administrator session ends, from 5 to 15 minutes.
+    pub idle_timeout_seconds: u32,
+    /// Whether an administrator session starts only on a session whose
+    /// assurance is phishing-resistant.
+    pub phishing_resistant_required: bool,
+}
+
+impl AdministratorSessionPolicy {
+    /// The shortest idle limit a tenant may set.
+    pub const SHORTEST_IDLE_SECONDS: u32 = 5 * MINUTE;
+    /// The longest idle limit, and the default: Requirement-Console-01.
+    pub const LONGEST_IDLE_SECONDS: u32 = 15 * MINUTE;
+
+    /// The idle limit as a duration.
+    #[must_use]
+    pub fn idle_timeout(&self) -> Duration {
+        Duration::seconds(i64::from(self.idle_timeout_seconds))
+    }
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if !(Self::SHORTEST_IDLE_SECONDS..=Self::LONGEST_IDLE_SECONDS)
+            .contains(&self.idle_timeout_seconds)
+        {
+            return Err(invalid(
+                "the idle limit of administrator sessions must be between 5 and 15 minutes",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Default for AdministratorSessionPolicy {
+    fn default() -> Self {
+        Self {
+            idle_timeout_seconds: Self::LONGEST_IDLE_SECONDS,
+            phishing_resistant_required: false,
+        }
+    }
+}
+
 /// Whether the tenant offers client-initiated backchannel authentication,
 /// how long a request lives at most and how long a client waits between
 /// two polls; the least an approval must reach, whether the person is
@@ -577,9 +625,10 @@ impl Default for BackchannelAuthenticationPolicy {
     }
 }
 
-/// How long a tenant keeps its audit records and its ended sessions:
+/// How long a tenant keeps its audit records, its ended sessions and an
+/// account whose person asked for its deletion:
 /// `docs/architecture/contexts/tenant.md`, "Retention policy".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionPolicy {
     /// Days an audit record is kept after it was recorded; `None`, the
     /// default, keeps it forever.
@@ -587,9 +636,30 @@ pub struct RetentionPolicy {
     /// Days an ended session is kept after it ended or expired; `None`,
     /// the default, follows the installation's retention of `sessions`.
     pub sessions_days: Option<u32>,
+    /// Days between a person asking for their account's deletion and the
+    /// deletion. Settings stored before it existed read as 14.
+    #[serde(default = "RetentionPolicy::default_account_deletion_grace_days")]
+    pub account_deletion_grace_days: u32,
+}
+
+impl Default for RetentionPolicy {
+    fn default() -> Self {
+        Self {
+            audit_records_days: None,
+            sessions_days: None,
+            account_deletion_grace_days: Self::default_account_deletion_grace_days(),
+        }
+    }
 }
 
 impl RetentionPolicy {
+    /// The most days an account waits for its deletion.
+    pub const LONGEST_ACCOUNT_DELETION_GRACE_DAYS: u32 = 30;
+
+    const fn default_account_deletion_grace_days() -> u32 {
+        14
+    }
+
     /// The fewest days an audit record is kept.
     pub const SHORTEST_AUDIT_RECORDS_DAYS: u32 = 30;
     /// The most days a tenant may keep anything for.
@@ -609,6 +679,11 @@ impl RetentionPolicy {
         {
             return Err(invalid(
                 "ended sessions are kept between 0 and 3650 days, or as the installation keeps them",
+            ));
+        }
+        if self.account_deletion_grace_days > Self::LONGEST_ACCOUNT_DELETION_GRACE_DAYS {
+            return Err(invalid(
+                "an account waits between 0 and 30 days for the deletion its person asked for",
             ));
         }
         Ok(())
@@ -651,6 +726,12 @@ pub struct TenantSettings {
     /// policy existed read as the default.
     #[serde(default)]
     pub session_management: SessionManagementPolicy,
+    /// How long administrators' sessions of the console last without
+    /// activity, and whether administrators sign in with a security key
+    /// or a passkey. Settings stored before this policy existed read as
+    /// the default: 15 minutes, no rule.
+    #[serde(default)]
+    pub administrator_sessions: AdministratorSessionPolicy,
     /// Whether backchannel authentication is offered, and its bounds.
     /// Settings stored before this policy existed read as the default,
     /// off.
@@ -677,6 +758,7 @@ impl TenantSettings {
     pub fn validate(&self) -> Result<(), DomainError> {
         self.password.validate()?;
         self.session.validate()?;
+        self.administrator_sessions.validate()?;
         self.lockout.validate()?;
         self.groups.validate()?;
         self.pushed_requests.validate()?;
@@ -891,6 +973,35 @@ mod tests {
             DpopPolicy::default(),
             "settings stored before the policy read as the default"
         );
+    }
+
+    #[test]
+    fn administrator_sessions_idle_out_after_15_minutes_unless_the_tenant_sets_less() {
+        let mut settings = TenantSettings::default();
+        assert_eq!(
+            settings.administrator_sessions.idle_timeout(),
+            Duration::minutes(15)
+        );
+        assert!(!settings.administrator_sessions.phishing_resistant_required);
+        let mut stored = serde_json::to_value(&settings).expect("serializes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("administrator_sessions");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings read");
+        assert_eq!(
+            read.administrator_sessions,
+            AdministratorSessionPolicy::default(),
+            "settings stored before the policy read as the default"
+        );
+        for seconds in [5 * MINUTE, 10 * MINUTE, 15 * MINUTE] {
+            settings.administrator_sessions.idle_timeout_seconds = seconds;
+            settings.validate().expect("within 5 to 15 minutes");
+        }
+        for seconds in [5 * MINUTE - 1, 15 * MINUTE + 1, 30 * MINUTE] {
+            settings.administrator_sessions.idle_timeout_seconds = seconds;
+            assert!(settings.validate().is_err(), "{seconds} is refused");
+        }
     }
 
     #[test]
@@ -1167,23 +1278,38 @@ mod tests {
         let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
         assert_eq!(read.retention, RetentionPolicy::default());
         assert_eq!(read.retention.audit_records_days, None);
+        assert_eq!(read.retention.account_deletion_grace_days, 14);
 
-        for (audit, sessions, valid) in [
-            (Some(30), Some(0), true),
-            (Some(3650), Some(3650), true),
-            (None, None, true),
-            (Some(29), None, false),
-            (Some(3651), None, false),
-            (None, Some(3651), false),
+        let mut stored = serde_json::to_value(TenantSettings::default()).expect("serializes");
+        stored["retention"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("account_deletion_grace_days");
+        let read: TenantSettings = serde_json::from_value(stored).expect("still reads");
+        assert_eq!(read.retention.account_deletion_grace_days, 14);
+
+        for (audit, sessions, grace, valid) in [
+            (Some(30), Some(0), 0, true),
+            (Some(3650), Some(3650), 30, true),
+            (None, None, 14, true),
+            (Some(29), None, 14, false),
+            (Some(3651), None, 14, false),
+            (None, Some(3651), 14, false),
+            (None, None, 31, false),
         ] {
             let settings = TenantSettings {
                 retention: RetentionPolicy {
                     audit_records_days: audit,
                     sessions_days: sessions,
+                    account_deletion_grace_days: grace,
                 },
                 ..TenantSettings::default()
             };
-            assert_eq!(settings.validate().is_ok(), valid, "{audit:?} {sessions:?}");
+            assert_eq!(
+                settings.validate().is_ok(),
+                valid,
+                "{audit:?} {sessions:?} {grace}"
+            );
         }
     }
 }

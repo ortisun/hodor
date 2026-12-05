@@ -178,7 +178,8 @@ async fn a_password_of_the_list_file_is_refused_at_registration_and_recovery() {
         json!({ "token": token, "password": PASSWORD }),
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed", "{body}");
 
     let (status, _) = post(&server, "recovery", json!({ "email": "ana@example.com" })).await;
     assert_eq!(status, StatusCode::ACCEPTED);
@@ -197,7 +198,8 @@ async fn a_password_of_the_list_file_is_refused_at_registration_and_recovery() {
         json!({ "token": token, "password": "a different long passphrase" }),
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed", "{body}");
 }
 
 #[tokio::test]
@@ -236,7 +238,8 @@ async fn the_range_service_is_asked_for_five_characters_and_nothing_of_the_passw
     // A range the service does not answer is a list that cannot be read:
     // the tenant allows by default, and the audit log says so.
     let (status, body) = register(&server, &database, "bia@example.com", PASSWORD).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "completed", "{body}");
 
     let asked = range.asked();
     assert!(!asked.is_empty());
@@ -288,7 +291,7 @@ async fn a_list_that_cannot_be_read_is_refused_or_allowed_as_the_tenant_chose() 
     .await;
 
     let (status, body) = register(&server, &database, "ana@example.com", PASSWORD).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "allowed by default: {body}");
+    assert_eq!(status, StatusCode::OK, "allowed by default: {body}");
 
     choose_when_unreachable(&database, &tenant, BreachedUnreachable::Refuse).await;
     let (status, body) = register(&server, &database, "bia@example.com", PASSWORD).await;

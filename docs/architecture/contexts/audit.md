@@ -4,7 +4,7 @@ The `audit` context keeps the record of what happened: who did what, in which te
 
 No context depends on `audit`, and `audit` knows nothing about the others. It hears their events, which is all it needs.
 
-This page specifies recording, the chain and verifying it, built in Milestone 1; and searching, retention, export and the hashes kept outside the database, built in Milestone 21 ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). Delivery to other systems is added by Issue-172.
+This page specifies recording, the chain and verifying it, built in Milestone 1; and searching, retention, export and the hashes kept outside the database, built in Milestone 21 ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). The records about a person, for the export of their data, and what the log keeps once a person is erased, are built in Milestone 23 ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)). Delivery to a security event management system is the [audit streams](webhooks.md#audit-streams) of the webhooks context, built in Issue-172 ([Decision 0121](../../decisions/0121-alerts-and-audit-streams.md)): they read the records after a sequence, in the tenant's unit of work, and write each as the export writes it.
 
 ## How a record comes to exist
 
@@ -130,6 +130,51 @@ A tenant's records are read in the order of the chain, oldest first or newest fi
 
 A search runs in the tenant's unit of work, under row-level security, like every read: it never reaches another tenant's record. The administration interface takes these filters in [its grammar for lists](../../api/admin-api.md#the-audit-log).
 
+A search may also keep only the **administrative changes**, which the [security posture](../../api/admin-api.md#the-security-posture) asks for.
+
+### Administrative changes
+
+An administrative change is a record whose actor is a person or a workload, `user:<identifier>`, and whose action is not one of those a sign-in, a token or a person's own account writes. Those are kept in one list of the context, `SELF_SERVICE`, and are:
+
+| Written by | Actions |
+|---|---|
+| Signing in and sessions | Every action of the authentication and session contexts |
+| Codes and tokens | `oauth.authorization_code_issued`, `oauth.access_token_issued`, `oauth.id_token_issued`, `oauth.browser_access_token_issued`, `oauth.client_access_token_issued`, `oauth.refresh_token_family_started`, `oauth.refresh_token_rotated`, `oauth.refresh_token_family_revoked`, `oauth.access_token_revoked`, `oauth.token_exchanged`, `oauth.initial_access_token_used` |
+| A person's answers | `oauth.consent_given`, `oauth.consent_refused`, `oauth.backchannel_authentication_requested`, `oauth.backchannel_authentication_approved`, `oauth.backchannel_authentication_denied` |
+| A person's own account | `credential.password_changed`, `credential.totp_enrolled`, `credential.webauthn_registered`, `credential.recovery_codes_generated`, `credential.breach_check_unavailable`, `federation.identity_linked`, `identity.deletion_requested`, `identity.deletion_cancelled`, `identity.personal_data_exported` |
+| Uses and limits | `identity.break_glass_account_used`, `tenant.support_grant_used`, `tenant.request_limit_reached` |
+
+Everything else a person or a workload is the actor of is administrative: what they change of the tenant through the console, the administration interface or SCIM. A new event a person writes about themself is added to the list with the event.
+
+### Counting signals
+
+The posture's [live signals](../../api/admin-api.md#live-signals-and-recent-changes) count records of the last hours, hour by hour: `authentication.succeeded`, `authentication.failed`, `authentication.locked_out`, `session.raised`, and `oauth.refresh_token_family_revoked` whose `reason` is `refresh_token_reused`. The count runs in the tenant's unit of work and keeps nothing.
+
+## Records about a person
+
+[The export of a person's data](identity.md#the-export) holds the audit records about the person: those whose actor is `user:<the person>`, and those whose [targets](#the-client-and-the-address) hold the person's identifier. They are read with two searches, by the actor and by the target, in the tenant's unit of work, merged newest first, at most 10,000; `more` says when there are older ones, which a search of the log finds.
+
+A record about a person may name others: the administrator who suspended them, from the administrator's address, or another person the record is also about. Each record is written for the export by these rules, which take the person's identifier and the identifiers the identity context says are other users of the tenant:
+
+| Field | Written |
+|---|---|
+| `sequence`, `action`, `occurred_at` | As recorded |
+| `actor` | `person` when the person caused it; `another_user` for any other user, never with the identifier; `client:<identifier>`, `system` or `anonymous` as recorded |
+| `client` | As recorded: a client is not a person |
+| `address` | Only when the person caused it; `null` otherwise |
+| `details` | As recorded, unless a value in them, at any depth, is the identifier of another user of the tenant; then `null`, and `names_another_user` is `true` |
+
+The hashes, the event's and the correlation's identifiers are left out: the export is the person's, not a part of the chain to verify.
+
+## A person erased
+
+When a person is [erased](identity.md#erasure), their audit records are kept as they are: the chain covers every field of every record, and the log is [append-only](#append-only) for every role. What the records keep of the person:
+
+- **Their identifier**, as the actor and in the details. Once erased, it points at a row that says only that someone existed and was deleted. No event carries a name, an address, a value of a claim or an attribute, or what was typed: that is [a rule of every context](#no-secrets-by-construction).
+- **The address of each request they made**, on the records it caused. The [tenant's retention](tenant.md#retention-policy) removes it with the record; a tenant that must not keep addresses past a time sets its retention to that time, from 30 days.
+
+The log also shows the deletion itself: `identity.deletion_requested` and `identity.deletion_cancelled` with the person as the actor, then `identity.user_deactivated` and `identity.user_deleted` with the administrator who removed them, or `system` when the worker carried out the deletion they asked for. An [export of the log](#exporting) made before the erasure is a copy outside Hodor, which the tenant handles as it handles the log.
+
 ## Retention and the anchor
 
 A tenant decides how long its audit records are kept: forever, the default, or from 30 to 3650 days after they were recorded ([the retention policy](tenant.md#retention-policy)). When it sets a retention, the worker removes the oldest records, from the start of the chain, once they are older than it.
@@ -173,7 +218,26 @@ An export is never a search. A search leaves records out, and a run with gaps ca
 | Each record | Every field of the record, the hashes in hexadecimal and the times in RFC 3339 to the microsecond |
 | Last | `end`; how many records; the last record's sequence and hash; and `next`, the sequence the next part starts at when the run asked for was longer than one export holds, or `null` |
 
-One export holds at most 100,000 records. Verifying it checks that the first record follows `after`, every record follows the one before it and gives its own hash, and the last line agrees with the last record, so a file cut short is found.
+**Every export is recorded.** In the transaction that reads the run, the audit context records `audit.exported` with who asked, an administrator through the administration interface or the console, or the system for `hodor-cli audit export`; the first and last sequence of the run, `null` for an export of no record; how many records it holds; and where the next part starts. It records nothing of what the records hold. The record joins the tenant's chain after the run, so an export never holds its own record, and the next export does. An export whose record cannot be written is not answered. Personal data that leaves Hodor in a file is thus in the log, where a security event management system reads it through a [stream](webhooks.md#audit-streams), as every other record.
+
+One export holds at most 100,000 records. An [audit stream](webhooks.md#audit-streams) writes each record as this line, with the tenant's identifier first, so that a security event management system can recompute the hashes of what it received. Verifying it checks that the first record follows `after`, every record follows the one before it and gives its own hash, and the last line agrees with the last record, so a file cut short is found.
+
+A file that is not an export is refused with `audit.export_unreadable`, and the message says why, after `the export cannot be read:`. A file of [hashes kept outside](#hashes-kept-outside) given to `--anchors` that does not read is refused the same way, with `audit.kept_hashes_unreadable` and `the file of hashes kept outside cannot be read:`. Either names the line and the field, never what a record or a hash holds, so it can be pasted into a ticket.
+
+| Reason | Means | Export | Kept hashes |
+|---|---|---|---|
+| `the file was not found` | No file at the path given to `--file` or `--anchors`; in a container, the path inside it | Yes | Yes |
+| `permission to read the file was denied` | The user `hodor-cli` runs as cannot read the file or a folder above it; in a container, that user is the image's, not yours | Yes | Yes |
+| `the file is not UTF-8 text` | The bytes are not text, such as a compressed file | Yes | Yes |
+| `the file is empty` | No line other than blank ones. A file of kept hashes with no line holds no hashes, and is not refused | Yes | No |
+| `line N is not JSON` | The line does not parse, such as a line cut in two | Yes | Yes |
+| `line N is not a JSON object` | The line parses but is a list, a string or a number | Yes | Yes |
+| `line N does not name the format hodor.audit.v1` | The first line is not the first line of an export | Yes | No |
+| `line N lacks the field x` | A field the format requires is missing | Yes | Yes |
+| `line N has a field x that is not …` | A field holds the wrong kind of value, such as a hash that is not 32 bytes in hexadecimal | Yes | Yes |
+| `line N follows the last line` | Something was added after the line with `end` | Yes | No |
+
+A file that reads but whose records do not chain is not refused: the command answers where the chain breaks, as in [Verifying](#verifying).
 
 ## Hashes kept outside
 
@@ -218,8 +282,10 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 |---|---|
 | Record event | Appends a record for an event. Run by the worker for every event |
 | Search records | Returns a tenant's records that match the filters, in the order of the chain, a page at a time. Served to administrators by [the administration interface](../../api/admin-api.md#the-audit-log) |
+| Records about a person | Returns the [records about a person](#records-about-a-person), newest first, at most a number, and whether there are more; a rule of the domain writes each for an export |
+| Count signals | Counts the records of each [signal](#counting-signals) of a tenant, hour by hour, between two moments |
 | Read the chain | Returns the chain head and the latest anchor |
-| Export | Returns a run of the chain without gaps, with what precedes it and what follows it |
+| Export | Returns a run of the chain without gaps, with what precedes it and what follows it, and records `audit.exported` in the same transaction |
 | Verify chain | Checks a tenant's chain from its latest anchor, and against hashes kept outside when given, and reports the first break |
 | Apply retention | Cuts the oldest records past the tenant's retention, through the cut function, and records `audit.chain_cut` |
 
@@ -227,13 +293,14 @@ Two functions owned by the schema's owner remove records, each for one tenant an
 
 | Port | Purpose |
 |---|---|
-| `AuditLog` | Lock a tenant's chain head; append a record and move the head; read records in order; search them; read the latest anchor; cut the start of the chain |
+| `AuditLog` | Lock a tenant's chain head; append a record and move the head; read records in order; search them; count the records of each signal by hour; read the latest anchor; cut the start of the chain |
 
 ### Events
 
 | Event | When | Data |
 |---|---|---|
 | `audit.chain_cut` | Retention removed records from the start of the tenant's chain | `through_sequence` and `through_hash`, the anchor; `removed`, how many records |
+| `audit.exported` | A run of the chain was exported; the actor is who asked | `first_sequence` and `last_sequence`, the run, both `null` when it holds no record; `records`, how many; `next_sequence`, where the next part starts, or `null`. Never a record's content |
 
 ## Storage
 
@@ -278,5 +345,4 @@ All three are tenant tables under row-level security. `audit.record` and `audit.
 
 | Item | Planned in |
 |---|---|
-| Delivery to other systems | Issue-172 |
 | Partitioning records by month | When the volume calls for it |

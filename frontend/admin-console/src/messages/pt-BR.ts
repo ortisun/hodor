@@ -1,8 +1,31 @@
-// The copy of the console in Brazilian Portuguese.
+// The copy of the console in Brazilian Portuguese. The copy of an area of
+// screens is in a file of its own, `pt-BR-<area>.ts`, spread here.
 
 import type { Messages } from "./en";
+import { ptBRAuthorization, ptBRAuthorizationInvalid } from "./pt-BR-authorization";
+import { ptBRClients, ptBRClientsInvalid } from "./pt-BR-clients";
+import { ptBROAuth, ptBROAuthInvalid } from "./pt-BR-oauth";
+import { ptBRPolicies, ptBRPoliciesInvalid } from "./pt-BR-policies";
+import { ptBRPosture, ptBRPostureInvalid } from "./pt-BR-posture";
+import { ptBRDirectory, ptBRDirectoryInvalid } from "./pt-BR-directory";
+import { ptBRSecurity, ptBRSecurityInvalid } from "./pt-BR-security";
+import { ptBRTenant, ptBRTenantInvalid } from "./pt-BR-tenant";
+import { ptBRProviders, ptBRProvidersInvalid } from "./pt-BR-providers";
+import { ptBRAlerts, ptBRAlertsInvalid } from "./pt-BR-alerts";
+import { ptBRRouting, ptBRRoutingInvalid } from "./pt-BR-routing";
 
 export const ptBR: Messages = {
+  ...ptBRClients,
+  ...ptBROAuth,
+  ...ptBRAuthorization,
+  ...ptBRPolicies,
+  ...ptBRPosture,
+  ...ptBRDirectory,
+  ...ptBRSecurity,
+  ...ptBRTenant,
+  ...ptBRProviders,
+  ...ptBRAlerts,
+  ...ptBRRouting,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -23,7 +46,7 @@ export const ptBR: Messages = {
   // Autorização
   authorization: "Autorização",
   authorizationLead:
-    "Os papéis dos resource servers do tenant, o engine que responde por cada um, o que está publicado para o Open Policy Agent e as últimas decisões.",
+    "Os servidores de recursos do tenant, seus papéis e o engine que responde por cada um. Dê um papel a um usuário, um cliente ou um grupo.",
   rolesTitle: "Papéis",
   noRoles: "Nenhum papel ainda",
   noRolesHint: "Defina um papel pela interface de administração ou com hodor-cli authorization role define.",
@@ -53,25 +76,8 @@ export const ptBR: Messages = {
   unbound: (namespace: string) => `${namespace} não está mais ligado.`,
   unbindConsequence: "Toda decisão sobre ele",
   unbindConsequenceValue: "Negada até ser ligado de novo",
-  policiesTitle: "Políticas do Open Policy Agent",
-  policiesPublishedWithCli:
-    "As versões são publicadas e revertidas com hodor-cli policy publish e rollback: só a linha de comando tem a chave que assina os bundles.",
-  nothingPublished: "Nada está publicado.",
-  latestRevision: (revision: number, when: string) => `Revisão ${revision}, publicada ${when}.`,
-  activationPending: "Uma instância ainda não roda a revisão mais recente.",
-  instanceCurrent: "Roda a revisão mais recente",
-  instanceBehind: (revision: string) => `Roda a revisão ${revision}`,
-  decisionsTitle: "Últimas decisões",
-  effectFilter: "Efeito",
   effectAll: "Todas",
-  effectAllow: "Permitidas",
-  effectDeny: "Negadas",
-  effectIndeterminate: "Indeterminadas",
-  noDecisions: "Nenhuma decisão registrada",
   columnWhen: "Quando",
-  columnEffect: "Efeito",
-  columnReason: "Motivo",
-  columnAsked: "Pedido",
   heldRolesTitle: "Papéis",
   noHeldRoles: "Nenhum papel",
   columnWhere: "Onde",
@@ -91,7 +97,8 @@ export const ptBR: Messages = {
     authentication_device_service: "Serviço de dispositivo de autenticação",
   },
   sessionUntil: (time) => `Sessão do console até ${time}`,
-  sessionUntilHint: "O console pede que você entre de novo 12 horas depois de ter entrado.",
+  sessionUntilHint: (minutes) =>
+    `A sessão do console termina 12 horas depois de começar, ou depois de ${minutes} minutos sem uso; então você prova quem é de novo.`,
   searchOrRun: "Buscar ou executar um comando",
   paletteHint: "Vá para uma tela ou cole o identificador de um usuário",
   goTo: (screen) => `Ir para ${screen}`,
@@ -101,6 +108,39 @@ export const ptBR: Messages = {
   signOut: "Sair",
   signedInAs: (name) => `Você entrou como ${name}`,
 
+  // A sessão do console e provar quem você é de novo
+  idleWarning: "Sua sessão do console termina em breve sem atividade.",
+  staySignedIn: "Continuar conectado",
+  stepUpTitle: "Prove quem você é",
+  stepUpIdle: "Sua sessão do console terminou depois de um tempo sem uso. Prove quem você é para continuar; esta tela fica como estava.",
+  stepUpRecent: "Esta ação precisa de uma entrada dos últimos cinco minutos.",
+  stepUpKeyRequired: "Este tenant exige que administradores usem uma chave de segurança ou uma passkey.",
+  stepUpPassword: "Senha",
+  stepUpCode: "Código do seu aplicativo autenticador",
+  stepUpRecoveryCode: "Código de recuperação",
+  useRecoveryCode: "Usar um código de recuperação",
+  useKey: "Usar minha chave de segurança",
+  keyNoAnswer: "Sua chave de segurança não respondeu. Tente de novo.",
+  continueStepUp: "Continuar",
+  stepUpRejected: (left) => (left === 1 ? "Não deu certo. Resta 1 tentativa." : `Não deu certo. Restam ${left} tentativas.`),
+  stepUpFailed: "Provar quem você é falhou ou demorou demais.",
+  startAgain: "Começar de novo",
+  stepUpUnreachable:
+    "Esta conta não consegue provar quem é no console: ela entra por um provedor de identidade, só com uma passkey, ou sem a chave de segurança que o tenant exige.",
+  stepUpUnknownStep: "Este passo não pode ser concluído no console.",
+  signOutAndIn: "Sair e entrar de novo",
+  stepUpNotDone: "A ação não foi feita: você não provou quem é.",
+  reauthenticationTitle: "Prove quem você é para usar o console",
+  reauthentication: "Sua sessão do console terminou. Prove quem você é de novo para continuar.",
+  proveAgain: "Provar quem você é",
+  enrollmentTitle: "Adicione uma chave de segurança ou uma passkey",
+  enrollment: (tenant) =>
+    `O tenant ${tenant} exige que seus administradores entrem com uma chave de segurança ou uma passkey, e sua conta não tem nenhuma. Adicione uma na página de segurança da sua conta e volte.`,
+  goToSecurity: "Adicionar uma chave de segurança ou uma passkey",
+  backToConsole: "Voltar ao console",
+
+  overview: "Visão geral",
+  posture: "Postura de segurança",
   directory: "Diretório",
   users: "Usuários",
   audit: "Auditoria",
@@ -114,6 +154,12 @@ export const ptBR: Messages = {
   agents: "Agentes",
   webhooks: "Webhooks",
   security: "Segurança",
+  oauthSettings: "Configurações de OAuth",
+  clientRegistration: "Registro de clientes",
+  rolesAndPermissions: "Papéis e permissões",
+  policies: "Políticas",
+  decisions: "Decisões",
+  openResourceServer: "Suas permissões, papéis, engine e lista de controle de acesso",
   trustDomains: "Domínios de confiança",
 
   unreachable: "Não foi possível falar com o servidor. Verifique sua conexão e tente de novo.",
@@ -213,6 +259,11 @@ export const ptBR: Messages = {
   userSuspended: (who) => `${who} suspenso.`,
   notActive: "Este usuário não está ativo, então não há o que suspender.",
 
+  downloadUserData: "Baixar os dados da pessoa",
+  userDataDownloaded: (file) => `Os dados da pessoa foram salvos como ${file}.`,
+  deletionAskedFor: (when) =>
+    `A pessoa pediu a exclusão da conta, prevista para ${when}. Entrar antes disso a cancela.`,
+
   endSessionTitle: "Encerrar esta sessão",
   endSessionLead: (device) => `${device} precisa entrar de novo. As outras sessões do usuário não são afetadas.`,
   sessionEnded: "Sessão encerrada.",
@@ -251,7 +302,7 @@ export const ptBR: Messages = {
   levelFriction: ["sem confirmação", "confirme a consequência", "digite para confirmar"],
   typeToConfirm: (name) => `Digite ${name} para confirmar`,
 
-  auditLead: "Tudo o que aconteceu neste tenant, na ordem em que foi registrado, do mais antigo ao mais novo.",
+  auditLead: "Tudo o que aconteceu neste tenant, como foi registrado: filtre e leia dos mais antigos ou dos mais novos primeiro.",
   noRecords: "Ainda não há registros de auditoria",
   noRecordsHint: "Os registros aparecem um instante depois de algo acontecer.",
   columnSequence: "Número",
@@ -281,15 +332,12 @@ export const ptBR: Messages = {
   createsUsersYes: "Ganham uma conta",
   createsUsersNo: "São recusadas",
   providerStatus: { enabled: "Ativado", disabled: "Desativado" },
-  providerKinds: { openid_connect: "OpenID Connect", github: "GitHub", ldap: "Diretório (LDAP)" },
   trustsEmailLabel: "Endereços que ele informa",
   trustsEmailYes: "Tomados como verificados",
   trustsEmailNo: "Verificados só quando ele diz",
   directorySearch: "Onde ele procura",
   directoryBase: "Base",
   directoryFilter: "Filtro",
-  managedElsewhere:
-    "Por enquanto, as configurações e o segredo deste tipo de provedor são mudados pela interface de administração.",
   backToProviders: "Voltar para provedores de identidade",
   providerTitle: "Provedor de identidade",
   providerNotFound: "Este provedor de identidade não existe neste tenant.",
@@ -387,6 +435,7 @@ export const ptBR: Messages = {
     client_secret_basic: "Segredo, no cabeçalho Authorization",
     client_secret_post: "Segredo, no formulário",
     private_key_jwt: "Sua própria chave",
+    self_signed_tls_client_auth: "Sua própria chave, em um certificado",
     spiffe_jwt: "Um JWT-SVID da sua carga de trabalho",
     spiffe_x509: "Um X509-SVID repassado pelo proxy",
     tls_client_auth: "Um certificado repassado pelo proxy",
@@ -397,18 +446,21 @@ export const ptBR: Messages = {
     client_secret_basic: "Um segredo que o Hodor lhe dá, enviado no cabeçalho Authorization.",
     client_secret_post: "Um segredo que o Hodor lhe dá, enviado no formulário da requisição.",
     private_key_jwt: "Uma asserção assinada com sua própria chave privada, cuja chave pública é adicionada aqui.",
+    self_signed_tls_client_auth:
+      "Um certificado próprio, repassado pelo proxy na frente do Hodor, cuja chave pública é adicionada aqui.",
     spiffe_jwt:
       "O JWT-SVID que a malha de serviços ou o SPIRE dá à carga de trabalho, conferido com o bundle de um domínio de confiança deste tenant.",
     spiffe_x509:
       "O X509-SVID que o proxy na frente do Hodor repassa, conferido com o bundle de um domínio de confiança deste tenant.",
     tls_client_auth:
-      "O certificado que o proxy na frente do Hodor repassa, que traz o seu identificador SPIFFE ou a sua identidade do Linkerd.",
+      "O certificado que o proxy na frente do Hodor repassa, que traz o seu identificador SPIFFE ou a sua identidade do Linkerd, ou o valor com que foi registrado.",
     linkerd_identity: "A identidade que o proxy do Linkerd repassa, de um domínio de confiança conferido pela malha.",
   },
   grants: {
     authorization_code: "Código de autorização: uma pessoa entra",
     refresh_token: "Token de renovação: continua conectado",
     client_credentials: "Credenciais do cliente: age por si",
+    "urn:ietf:params:oauth:grant-type:token-exchange": "Troca de tokens: age por outra pessoa",
     "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
   },
 
@@ -466,7 +518,8 @@ export const ptBR: Messages = {
   secretCreated: (time) => `Criado ${time}`,
   rotateSecret: "Dar um novo segredo",
   rotateSecretTitle: (name) => `Dar um novo segredo a ${name}`,
-  rotateSecretLead: "O novo segredo vale na hora. O anterior mais recente continua valendo por 7 dias; todos os mais antigos param agora.",
+  rotateSecretLead:
+    "O novo segredo vale na hora. O anterior mais recente continua valendo pelos dias escolhidos abaixo; todos os mais antigos param agora.",
   revokeSecret: "Encerrar segredo",
   revokeSecretTitle: (name) => `Encerrar um segredo de ${name}`,
   revokeSecretLead: "O que ainda usa este segredo para de receber tokens na hora.",
@@ -491,10 +544,10 @@ export const ptBR: Messages = {
   clientDisabled: (name) => `${name} desativado.`,
   clientEnabled: (name) => `${name} ativado.`,
   workloadMethodLead:
-    "Um cliente que prova quem é com a identidade da sua carga de trabalho age como uma conta de serviço, pede só credenciais do cliente e não tem segredo.",
-  principalServiceAccountLabel: "Conta de serviço como a qual age",
-  principalServiceAccountHint: "O identificador da conta de serviço. Copie-o da página da conta de serviço.",
-  principalNotAnIdentifier: "Isto não é um identificador de conta de serviço. Copie-o da página da conta de serviço.",
+    "Um cliente que prova quem é com a identidade da sua carga de trabalho age como uma conta de serviço ou um agente, pede credenciais do cliente ou, para um agente, troca de tokens, e não tem segredo.",
+  principalServiceAccountLabel: "Age como",
+  principalServiceAccountHint: "O identificador da conta de serviço ou do agente. Copie-o da página dele.",
+  principalNotAnIdentifier: "Isto não é o identificador de uma conta de serviço ou de um agente. Copie-o da página dele.",
   identityKindLabel: "Identidade que o certificado traz",
   spiffeIdLabel: "Identificador SPIFFE",
   spiffeIdHint:
@@ -511,7 +564,7 @@ export const ptBR: Messages = {
   introspectionAlgorithmLabel: "Respostas de introspecção assinadas",
   introspectionAlgorithmHint:
     "O algoritmo com que o Hodor assina as respostas de introspecção quando o cliente as pede assinadas. ES256 se nenhum for escolhido; um cliente sujeito ao FAPI 2.0 Security Profile não usa RS256.",
-  dpopBoundLabel: "Vincular seus tokens a uma chave com DPoP",
+  dpopBoundLabel: "Tokens presos a uma chave com DPoP",
   dpopBoundHint:
     "Cada requisição de token deve vir com uma prova DPoP da chave do cliente, e seus tokens só valem com uma prova nova da mesma chave.",
   dpopBoundTitle: "Tokens vinculados a uma chave",
@@ -555,6 +608,10 @@ export const ptBR: Messages = {
   notEncrypted: "Sem criptografia",
   encryptionLabel: (kind) => `Criptografia de ${kind}`,
   contentEncryptionLabel: (kind) => `Criptografia do conteúdo de ${kind}`,
+  chooseUserHint: "Digite duas letras ou mais do nome, do endereço ou do nome de usuário da pessoa, ou cole o identificador.",
+  chooseGroupHint: "Digite duas letras ou mais do nome do grupo, ou cole o identificador.",
+  chooseNothingFound: "Ninguém com esse nome. Digite o começo de um nome, de um endereço ou de um nome de usuário.",
+  serverReason: (said, reason) => `${said} O servidor diz: ${reason}`,
   securityProfileUnkept: (rule) =>
     `Esta mudança quebra uma regra do perfil de segurança do cliente. O servidor a descreve em inglês: ${rule}.`,
 
@@ -595,9 +652,7 @@ export const ptBR: Messages = {
   addMember: "Adicionar membro",
   addMemberTitle: (group) => `Adicionar um membro a ${group}`,
   memberKindLabel: "Tipo de membro",
-  userIdentifierLabel: "Identificador do usuário",
   groupIdentifierLabel: "Identificador do grupo",
-  memberIdentifierHint: "Copie da página do usuário ou do grupo.",
   addUserConsequence: (group) => `O usuário será membro de ${group}.`,
   addGroupConsequence: (group) => `Todo membro do grupo que você adicionar também estará em ${group}, por meio dele.`,
   memberAdded: "Membro adicionado.",
@@ -656,7 +711,6 @@ export const ptBR: Messages = {
   putMemberTitle: (organization) => `Pôr um membro em ${organization}`,
   changeMemberUnits: "Alterar unidades",
   changeMemberUnitsTitle: "Alterar as unidades de um membro",
-  userIdentifierHint: "Copie da página do usuário.",
   memberUnitsLabel: "Unidades",
   putMemberLead: (organization) =>
     `O usuário passa a ser membro de ${organization}, nas unidades escolhidas. Quem já é membro continua, com estas unidades no lugar das suas.`,
@@ -711,6 +765,9 @@ export const ptBR: Messages = {
   secretCopied: "Segredo copiado.",
   secretKept: "Já guardei",
   changedConcurrently: "Outra pessoa mudou isto há um instante. Abra de novo para ver a mudança.",
+  changedSinceOpened: "Alguém mudou isto desde que você abriu. Nada foi mudado: veja a versão mais recente e faça sua mudança de novo.",
+  showLatest: "Mostrar a mais recente",
+  changeInProgress: "Outra mudança disto ainda está sendo feita. Espere um instante e tente de novo.",
   applicationNotFound: "Esta aplicação não existe neste tenant.",
   clientNotFound: "Este cliente não existe neste tenant.",
   tooManyApplications: "Este tenant já tem 100 aplicações, o máximo que pode ter.",
@@ -738,10 +795,6 @@ export const ptBR: Messages = {
   columnOwners: "Responsáveis",
   ownerCount: (count: number) => (count === 1 ? "1 responsável" : `${count} responsáveis`),
   ownersTitle: "Responsáveis",
-  ownersLabel: "Responsáveis",
-  ownersHint:
-    "O identificador de usuário de cada pessoa responsável, um por linha, de 1 a 10. Copie-o da página da pessoa.",
-  ownersNotIdentifiers: "Um responsável não é um identificador de usuário. Copie cada um da página da pessoa, um por linha.",
   saveWorkload: "Salvar",
   changeWorkloadTitle: (name: string) => `Mudar ${name}`,
   workloadKept: (name: string) =>
@@ -799,7 +852,6 @@ export const ptBR: Messages = {
   rotateApiKeyNew: "Uma chave nova",
   rotateApiKeyNewValue: "Mostrada uma vez",
   rotateApiKeyOld: "Esta chave",
-  rotateApiKeyOldValue: "Continua funcionando por sete dias",
   revokeApiKey: "Revogar",
   revokeApiKeyTitle: (name: string) => `Revogar ${name}`,
   revokeApiKeyLead: "O que ainda usa esta chave é recusado na hora. Não dá para desfazer.",
@@ -990,7 +1042,8 @@ export const ptBR: Messages = {
     "federation.display_name_invalid": "O nome deve ter de 1 a 64 caracteres.",
     "federation.issuer_invalid": "O emissor deve ser um endereço HTTPS sem consulta nem fragmento.",
     "federation.client_id_invalid": "O identificador do cliente deve ter de 1 a 255 caracteres.",
-    "federation.client_secret_invalid": "O servidor não aceita este segredo do cliente.",
+    "federation.client_secret_invalid":
+      "O servidor não aceita este segredo do cliente. Para a Apple, o arquivo precisa ser o arquivo .p8 que a Apple deu, com uma chave P-256.",
     "federation.scopes_invalid": "Os escopos devem ser no máximo 16 palavras, sem espaços dentro.",
     "oauth.application_name_invalid": "O nome deve ter de 1 a 100 caracteres, sem caracteres de controle.",
     "oauth.client_name_invalid": "O nome deve ter de 1 a 100 caracteres, sem caracteres de controle.",
@@ -1071,5 +1124,16 @@ export const ptBR: Messages = {
     "keys.bundle_endpoint_unresolvable": "O nome do endereço não leva a nenhum endereço.",
     "keys.bundle_endpoint_unreachable":
       "O endpoint de bundle não respondeu um bundle: nenhuma resposta em 10 segundos, uma resposta que não é de sucesso, um redirecionamento ou mais de 64 kibibytes.",
+    ...ptBRClientsInvalid,
+    ...ptBROAuthInvalid,
+    ...ptBRAuthorizationInvalid,
+    ...ptBRPoliciesInvalid,
+    ...ptBRPostureInvalid,
+    ...ptBRDirectoryInvalid,
+    ...ptBRSecurityInvalid,
+    ...ptBRTenantInvalid,
+    ...ptBRProvidersInvalid,
+    ...ptBRAlertsInvalid,
+    ...ptBRRoutingInvalid,
   },
 };

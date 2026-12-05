@@ -9,12 +9,24 @@ export interface Sent {
   path: string;
   body: unknown;
   csrfToken: string | null;
+  /** The tag the request was sent with, in `If-Match`. */
+  ifMatch: string | null;
+  /** Its `Idempotency-Key`. */
+  idempotencyKey: string | null;
 }
 
 type Answer = Response | (() => Response);
 
 export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** An answer of a read or a change of a resource, with the tag the server gives it. */
+export function tagged(status: number, body: unknown, tag: string): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ETag: `"${tag}"` },
+  });
 }
 
 /** A problem document, as the server writes them. */
@@ -37,11 +49,14 @@ export function scripted(script: Record<string, Answer[]>) {
     const url = typeof input === "string" ? input : input.toString();
     const method = init?.method ?? "GET";
     const path = url.replace("/t/acme", "");
+    const headers = new Headers(init?.headers);
     sent.push({
       method,
       path,
       body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      csrfToken: new Headers(init?.headers).get("X-CSRF-Token"),
+      csrfToken: headers.get("X-CSRF-Token"),
+      ifMatch: headers.get("If-Match"),
+      idempotencyKey: headers.get("Idempotency-Key"),
     });
     const answer = script[`${method} ${path}`]?.shift();
     if (answer === undefined) {
@@ -113,7 +128,13 @@ export function meBody(permissions: string[] = EVERYTHING, roles: string[] = ["t
     roles,
     permissions,
     signed_in_at: "2026-11-21T14:03:11Z",
-    console_until: "2026-11-22T02:03:11Z",
+    console_session: {
+      state: "active",
+      started_at: "2026-11-21T14:03:11Z",
+      until: "2026-11-22T02:03:11Z",
+      idle_timeout_seconds: 900,
+      assurance: "multi_factor",
+    },
     csrf_token: "token-of-the-session",
   };
 }
@@ -321,3 +342,199 @@ export function meshTrustDomainBody(more: Record<string, unknown> = {}) {
 
 /** What an administrator of trust domains holds. */
 export const KEYS = ["keys:read", "keys:write"];
+
+export const MAPPER = "0193f2e0-0000-7000-8000-000000000071";
+
+/** A claim mapper of the Billing web site, a constant in its ID tokens. */
+export function claimMapperBody(more: Record<string, unknown> = {}) {
+  return {
+    id: MAPPER,
+    client_id: WEB,
+    claim: "tier",
+    targets: ["id_token"],
+    scope: null,
+    source: { kind: "constant", value: "gold" },
+    created_at: "2026-11-22T14:03:11Z",
+    updated_at: "2026-11-22T14:03:11Z",
+    ...more,
+  };
+}
+
+// ---- Issue-175: security, directory and the tenant ----
+
+export const GRANT = "0193f3a0-0000-7000-8000-000000000081";
+export const PLATFORM_ADMINISTRATOR = "0193a0f1-0000-7000-8000-000000000082";
+export const AUTHORITY = "0193f3b0-0000-7000-8000-000000000083";
+export const INTERMEDIATE = "0193f3b1-0000-7000-8000-000000000084";
+export const CLIENT_AUTHORITY = "0193f1e4-0000-7000-8000-000000000085";
+export const KEY_VERSION = "0193f1c2-0000-7000-8000-000000000086";
+export const OLD_KEY_VERSION = "0193f1c2-0000-7000-8000-000000000087";
+export const EMERGENCY = "0193f1c2-0000-7000-8000-000000000088";
+
+/** The permissions of a tenant administrator over what Issue-175 brings to the console. */
+export const SECURITY = [
+  "users:read",
+  "users:write",
+  "credentials:write",
+  "audit:read",
+  "audit:write",
+  "keys:read",
+  "keys:write",
+  "applications:read",
+  "applications:write",
+  "certificate-authority:read",
+  "certificate-authority:write",
+  "certificate-authority:sign",
+  "assurance-levels:read",
+  "assurance-levels:write",
+  "support-grants:read",
+  "support-grants:write",
+  "groups:read",
+  "groups:write",
+];
+
+/** An attribute of the tenant's schema, as the console interface writes one. */
+export function attributeBody(name: string, more: Record<string, unknown> = {}) {
+  return {
+    name,
+    display_name: name,
+    type: "text",
+    max_length: 200,
+    allowed_values: null,
+    minimum: null,
+    maximum: null,
+    required: false,
+    editable_by: "administrators",
+    scim_attribute: null,
+    created_at: "2026-12-03T14:03:11Z",
+    updated_at: "2026-12-03T14:03:11Z",
+    ...more,
+  };
+}
+
+/** A break-glass mark. */
+export function markBody(more: Record<string, unknown> = {}) {
+  return {
+    user_id: EMERGENCY,
+    name: "emergency-1@example.com",
+    reason: "Sealed in the safe of the security office",
+    marked_at: "2026-12-04T10:00:00Z",
+    marked_by: { kind: "user", id: ANA },
+    uses: 0,
+    first_used_at: null,
+    last_used_at: null,
+    ...more,
+  };
+}
+
+/** A support grant asked of the tenant. */
+export function grantBody(more: Record<string, unknown> = {}) {
+  return {
+    id: GRANT,
+    state: "requested",
+    requested_by: { id: PLATFORM_ADMINISTRATOR, name: "support@hodor.example" },
+    reason: "Ticket 4512: ana@example.com cannot sign in since Tuesday",
+    scope: ["audit:read", "users:read"],
+    minutes: 60,
+    requested_at: "2026-12-04T10:00:00Z",
+    answered_by: null,
+    answered_at: null,
+    expires_at: "2026-12-05T10:00:00Z",
+    ended_by: null,
+    ended_at: null,
+    ...more,
+  };
+}
+
+/** A key version: nothing of the key. */
+export function keyVersionBody(id: string, more: Record<string, unknown> = {}) {
+  return {
+    id,
+    key_use: "sig",
+    algorithm: "ES256",
+    state: "active",
+    provider: "local",
+    created_at: "2026-11-21T14:03:11Z",
+    activated_at: "2026-11-21T14:03:11Z",
+    retiring_at: null,
+    retire_after: null,
+    retired_at: null,
+    revoked_at: null,
+    revocation_reason: null,
+    ...more,
+  };
+}
+
+/** The tenant's certificate authority, a root in force unless `more` says otherwise. */
+export function authorityBody(more: Record<string, unknown> = {}) {
+  return {
+    id: AUTHORITY,
+    kind: "root",
+    state: "active",
+    trust_domains: ["prod.example.com"],
+    common_name: "Example meshes",
+    lifetime_days: 1826,
+    intermediate_lifetime_days: 30,
+    for_development: false,
+    uri_constraints: true,
+    additional_dns_names: [],
+    key: { id: "0193f3a0-0000-7000-8000-0000000000aa", provider: "openbao", algorithm: "ES256" },
+    name_constraints: {
+      permitted_uris: ["prod.example.com"],
+      permitted_dns_names: ["prod.example.com"],
+      excluded_ip_ranges: ["0.0.0.0/0", "::/0"],
+    },
+    certificate: "-----BEGIN CERTIFICATE-----\nMIIBauthority\n-----END CERTIFICATE-----\n",
+    serial_number: "5f0c",
+    not_before: "2026-12-01T00:00:00Z",
+    not_after: "2031-12-01T00:00:00Z",
+    certificate_sha256: "9a1e",
+    chain: [],
+    bundle_endpoint: "https://id.example.com/t/acme/certificate-authority/bundle",
+    created_at: "2026-12-01T00:00:00Z",
+    activated_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    ...more,
+  };
+}
+
+/** An intermediate the tenant's authority signed. */
+export function intermediateBody(more: Record<string, unknown> = {}) {
+  return {
+    id: INTERMEDIATE,
+    authority_id: AUTHORITY,
+    state: "active",
+    serial_number: "41c2",
+    subject: "CN=identity.linkerd.cluster.local",
+    uris: [],
+    dns_names: ["identity.linkerd.cluster.local"],
+    name_constraints: { permitted_dns_names: ["cluster.local"], excluded_dns_names: [], excluded_ip_ranges: [] },
+    not_before: "2026-12-01T00:00:00Z",
+    not_after: "2026-12-03T00:00:00Z",
+    certificate: "-----BEGIN CERTIFICATE-----\nMIIBintermediate\n-----END CERTIFICATE-----\n",
+    chain: ["-----BEGIN CERTIFICATE-----\nMIIBauthority\n-----END CERTIFICATE-----\n"],
+    certificate_sha256: "7be0",
+    public_key_sha256: "c41f",
+    request_sha256: "0d9a",
+    signed_at: "2026-12-01T00:00:00Z",
+    withdrawn_at: null,
+    withdrawal_reason: null,
+    ...more,
+  };
+}
+
+/** An authority for client certificates. */
+export function clientAuthorityBody(more: Record<string, unknown> = {}) {
+  return {
+    id: CLIENT_AUTHORITY,
+    name: "Example Corp issuing authority",
+    subject: "CN=Example Corp Issuing CA,O=Example Corp,C=GB",
+    issuer: "CN=Example Corp Root CA,O=Example Corp,C=GB",
+    not_before: "2026-01-01T00:00:00Z",
+    not_after: "2031-01-01T00:00:00Z",
+    fingerprint: "5f1c",
+    certificate: "-----BEGIN CERTIFICATE-----\nMIIBclient\n-----END CERTIFICATE-----\n",
+    added_at: "2026-12-02T14:03:11Z",
+    ...more,
+  };
+}

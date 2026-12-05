@@ -1,0 +1,23 @@
+# How a platform administrator reads a tenant through a support grant: the
+# grant is asked from the system tenant, written and approved in the tenant,
+# and each read at the tenant's own administration interface is checked and
+# recorded in the tenant's audit log. The numbers are the steps of the
+# numbered list under the diagram. Shown in
+# docs/architecture/admin-console.md, section "Support grants", and
+# docs/guide/administration/grant-support-access.md.
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+platform: Platform administrator {class: [actor; participant]; icon: ../../site/diagrams/icons/administrator.svg}
+system: System tenant's interface {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+tenant: Acme's interface {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+audit: Acme's audit log {class: [hodor; participant]; icon: ../../site/diagrams/icons/audit.svg}
+administrator: Acme's administrator {class: [actor; participant]; icon: ../../site/diagrams/icons/administrator.svg}
+
+platform -> system: "① POST /tenants/acme/support-grants" {class: flow}
+system -> audit: "② the grant, requested" {class: flow}
+administrator -> tenant: "③ POST /support-grants/{id}:approve" {class: flow}
+platform -> tenant: "④ GET /users/{id}, Hodor-Support-Grant" {class: flow}
+tenant -> audit: "⑤ tenant.support_grant_used, then the answer" {class: reply}
+administrator -> tenant: "⑥ POST /support-grants/{id}:end" {class: flow}

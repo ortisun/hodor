@@ -14,9 +14,13 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 
 - [How Hodor works](how-hodor-works.md)
 - [Applications: signing people in with OAuth 2.0 and OpenID Connect](applications/README.md)
+- [Authorization: roles, permissions, access control lists and policies](authorization/README.md)
 - [Tenants](tenants/README.md)
 - [People and their accounts](people/README.md)
+- [Identity providers: Apple, Microsoft and the others](identity-providers/README.md)
 - [The audit log: searched, kept and exported](audit/README.md)
+- [Administration: protecting the console, break-glass accounts, support grants and the security posture](administration/README.md)
+- [Keys and certificates: signing keys and the tenant's certificate authority](keys/README.md)
 
 ## Features of Hodor
 
@@ -30,13 +34,13 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 :   A tenant can require a second factor, and an application can ask for a stronger sign-in in the middle of a session. [What a sign-in must reach](../architecture/contexts/authentication.md#what-a-sign-in-must-reach)
 
 **Sign-in through other identity providers**
-:   People sign in through an OpenID Connect provider, GitHub, a SAML identity provider or an LDAP directory, and become people of the tenant. [The federation context](../architecture/contexts/federation.md)
+:   People sign in through an OpenID Connect provider, GitHub, Apple, Microsoft accounts of any organization, a SAML identity provider or an LDAP directory, and become people of the tenant. [Identity providers](identity-providers/README.md)
 
 **An OAuth 2.0 authorization server and OpenID Provider**
 :   Applications sign people in, get tokens and read who the person is, with the authorization code grant and PKCE, refresh tokens, client credentials and token exchange. [Applications](applications/README.md)
 
 **Authorization decisions**
-:   Applications ask whether someone may do something, and get an answer from roles, permissions and access control lists, or from Open Policy Agent. [The authorization context](../architecture/contexts/authorization.md)
+:   Applications ask whether someone may do something, and get an answer from roles, permissions and access control lists, or from Open Policy Agent. [Authorization](authorization/README.md)
 
 **Workloads and agents**
 :   Services and artificial intelligence agents have identities of their own, with clients, API keys and roles, and can prove who they are with the identity their service mesh gives them. [Service accounts and agents](../architecture/contexts/identity.md#service-accounts-and-agents) and [service meshes](../operations/service-mesh.md)
@@ -72,17 +76,17 @@ Each capability has a guide of its own, shaped the same way: what it is, how it 
 | Guide | What it covers | Status |
 |---|---|---|
 | [Applications](applications/README.md) | Applications that sign people in with OAuth 2.0 and OpenID Connect, and services that get tokens for themselves | Available |
-| [Tenants](tenants/README.md) | Creating a tenant, its address and its settings, and deleting it | In part: deleting a tenant |
+| [Tenants](tenants/README.md) | Creating a tenant, its address and its settings, its domains, routing people to their organization's provider, and deleting it | In part: verifying a domain, routing people by their domain, deleting a tenant |
 | [People and their accounts](people/README.md) | Managing a person, changing an email address, temporary passwords and the tenant's policies for people, and [custom attributes](people/give-people-custom-attributes.md); registering and signing in to come | Available in part |
 | [The audit log](audit/README.md) | Searching the audit log, keeping it for the tenant's time, exporting it and verifying it without the database | Available |
 | OpenID Connect | ID tokens, UserInfo, discovery, logout and the claims of a person | Coming |
 | Federation | Signing in through other identity providers and directories | Coming |
 | Multi-factor authentication | Second factors, passkeys, assurance levels and step-up | Coming |
-| Authorization | Roles, permissions, access control lists, Open Policy Agent and the Authorization API | Coming |
+| [Authorization](authorization/README.md) | Roles and permissions, giving them, access control lists, policies for Open Policy Agent and the record of decisions | In part: managing them; asking for decisions through the Authorization API to come |
 | Workloads and service meshes | Service accounts, agents, token exchange and service meshes | Coming |
-| Keys and certificates | Signing keys, trust domains and the certificate authority of a tenant | Coming |
+| [Keys and certificates](keys/README.md) | Signing keys, trust domains and the certificate authority of a tenant | In part: rotating and revoking keys, and the certificate authority |
 | Webhooks and events | Webhook endpoints, their deliveries and the events of a tenant | Coming |
-| Administration | The administration console, the administration interface and `hodor-cli` | Coming |
+| [Administration](administration/README.md) | The administration console, the administration interface and `hodor-cli` | In part: how the console protects itself, break-glass accounts, support grants and the security posture |
 
 Until a guide exists, the page of its subject in the [documentation map](../README.md) specifies it.
 

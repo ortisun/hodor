@@ -7,14 +7,18 @@ side: the outbox dispatch loop, which turns every outbox event into an audit
 record, the published ones into webhook deliveries and `session.revoked`
 into logout deliveries, the mail delivery loop, which sends queued messages
 over SMTP, the webhook loop, which sends webhook deliveries many at once,
+the audit stream loop, which sends the tenants' audit logs to their
+security event management systems, one batch per stream at a time,
 the logout loop, which signs and sends logout tokens many at once, the
 backchannel notification loop, which tells ping clients and pushes tokens
 to push clients many at once, the
 trust bundle loop, which fetches the bundles of trust domains from their
-endpoints again, five
+endpoints again, the domain check loop, which looks the records of
+verified domains up again, six
 cleanup loops, one removing pending authorizations that expired, one
 removing the records of access tokens that expired, one maintaining the
 record of decisions, one cutting each tenant's audit chain to its retention,
+one carrying out the deletions persons asked for once they are due,
 and one removing every other kind of row that stopped being useful once its
 retention passed, the anchor loop (`audit_anchor.rs`), which writes the
 latest hash of each tenant's audit chain outside the database, the rotation loop,
@@ -42,7 +46,7 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--mail-poll-interval-ms` | `HODOR_MAIL_POLL_INTERVAL_MS` | 1000 |
 | `--cleanup-interval-ms` | `HODOR_CLEANUP_INTERVAL_MS` | 60000 |
 | `--cleanup-batch-size` | `HODOR_CLEANUP_BATCH_SIZE` (rows per tenant per pass) | 500 |
-| `--cleanup-retention-days` | `HODOR_CLEANUP_RETENTION_DAYS` (`kind=days` pairs, read by `cleanup_retentions`; `pending_authorizations`, `access_tokens` and `audit_records` refused) | empty: every kind keeps its default |
+| `--cleanup-retention-days` | `HODOR_CLEANUP_RETENTION_DAYS` (`kind=days` pairs, read by `cleanup_retentions`; `pending_authorizations`, `access_tokens`, `audit_records` and `account_deletions` refused) | empty: every kind keeps its default |
 | `--audit-anchor-url` | `HODOR_AUDIT_ANCHOR_URL` (`file:///path`, `https://…`, or `http://` to `localhost`, `127.0.0.1` or `[::1]`; read by `audit_anchor::Destination::read`) | empty: nothing is written, said once |
 | `--audit-anchor-interval-seconds` | `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` (60 to 86400, `audit_anchor::interval`) | 3600 |
 | `--secret-keys` | `HODOR_SECRET_KEYS` | unset: keys do not rotate |
@@ -60,8 +64,14 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--webhook-time-limit-seconds` | `HODOR_WEBHOOK_TIME_LIMIT_SECONDS` | 10, from 1 to 30 |
 | `--webhook-in-flight-per-endpoint` | `HODOR_WEBHOOK_IN_FLIGHT_PER_ENDPOINT` | 4, from 1 to 32 |
 | `--webhook-concurrency` | `HODOR_WEBHOOK_CONCURRENCY` | 32, from 1 to 256 |
-| `--webhook-poll-interval-ms` | `HODOR_WEBHOOK_POLL_INTERVAL_MS` | 1000 |
+| `--webhook-poll-interval-ms` | `HODOR_WEBHOOK_POLL_INTERVAL_MS` | 1000, also the pause of the audit stream loop |
+| `--audit-stream-max-attempts` | `HODOR_AUDIT_STREAM_MAX_ATTEMPTS` | 8, from 1 to 20 |
+| `--audit-stream-first-retry-ms` | `HODOR_AUDIT_STREAM_FIRST_RETRY_MS` | 30000 |
+| `--audit-stream-time-limit-seconds` | `HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS` | 10, from 1 to 30 |
+| `--audit-stream-batch-size` | `HODOR_AUDIT_STREAM_BATCH_SIZE` | 100, from 1 to 1000 |
 | `--trust-bundle-poll-interval-ms` | `HODOR_TRUST_BUNDLE_POLL_INTERVAL_MS` | 5000 |
+| `--domain-check-poll-interval-ms` | `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS` | 60000 |
+| `--dns-resolvers` | `HODOR_DNS_RESOLVERS` | empty: the servers of the host's own configuration; a value that does not read stops the worker |
 | `--public-url` | `HODOR_PUBLIC_URL` | unset: no logout token is sent |
 | `--backchannel-logout-max-attempts` | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | 8, from 1 to 20 |
 | `--backchannel-logout-first-retry-ms` | `HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS` | 30000 |
@@ -81,21 +91,28 @@ Symbols:
   `PendingAuthorizationCleanup::new(platform, database)`,
   `AccessTokenCleanup::new(platform, database)`,
   `DecisionLogMaintenance::new(platform, database)`,
-  `AuditRetention::new(platform, audit)`, an `audit_anchor::AnchorWriter`
+  `AuditRetention::new(platform, audit)`,
+  `AccountDeletions::new(platform, database)`, an `audit_anchor::AnchorWriter`
   over `AuditChainHeads::new(platform)` when `HODOR_AUDIT_ANCHOR_URL` is set,
   one
   `ExpiredRowCleanup::new(kind, retention_days, platform, database)` for
   each of `ExpiredKind::ALL`, and
   `OutboxDispatcher::new(platform, database, [AuditHandler, WebhookFanOut,
-  BackChannelLogoutFanOut, BackchannelNotificationFanOut])`, the third over
+  BackChannelLogoutFanOut, BackchannelNotificationFanOut, AlertRaiser])`,
+  the last over `PgAlertSettingsStore` and `PgAlertMailbox`, the third over
   `PgSessionClients`, `PgClientStore`, `PgApplicationStore` and
-  `PgLogoutDeliveryStore`, the last over `PgBackchannelRequestStore` and
+  `PgLogoutDeliveryStore`, the fourth over `PgBackchannelRequestStore` and
   `PgBackchannelNotificationStore`,
   and, with `HODOR_SECRET_KEYS`, `KeyRotationJob::new(platform, KeyService,
   policy)` over `PgKeyStore` and `LocalKeyProvider` and `webhook_sender`
   (a `WebhookSender` over the PostgreSQL stores, `TenantSecretBox`,
   `AwsLcHmacSha256` and a `GuardedHttpClient` limited to the attempt's time
-  limit and 64 kibibytes of answer), and, with `HODOR_PUBLIC_URL` as well,
+  limit and 64 kibibytes of answer) and `audit_stream_sender` (an
+  `AuditStreamSender` over `PgAuditStreamStore`,
+  `PgDueAuditStreams::new(platform)`, `PgStreamRecords`,
+  `TenantSecretBox`, `AwsLcHmacSha256`, a `GuardedHttpClient` and a
+  `TlsSyslogSender` with the same limits; 8 streams at once,
+  `AUDIT_STREAM_CONCURRENCY`), and, with `HODOR_PUBLIC_URL` as well,
   `logout_sender` (a `BackChannelLogoutSender` over `PgClientStore`,
   `PgLogoutDeliveryStore`, `PgDueLogoutDeliveries::new(platform)`,
   `TenantIssuers`, a `KeyService` over `PgKeyStore` and `LocalKeyProvider`,
@@ -116,7 +133,11 @@ Symbols:
   whatever the keys, `bundle_refresher` (a `BundleRefresher` over a
   `TrustDomainService` of `PgTrustDomainStore`, `Sha256Digest` and a
   `GuardedHttpClient` limited to `FETCH_TIME_LIMIT` and
-  `MAX_BUNDLE_BYTES`, with `PgDueRefreshes::new(platform)`); then
+  `MAX_BUNDLE_BYTES`, with `PgDueRefreshes::new(platform)`) and
+  `domain_checker` (a `DomainChecker` over a `DomainService` of
+  `PgDomainStore`, `PgDomainHolders` and `hodor_adapters_dns::DnsResolver`
+  on the servers of `HODOR_DNS_RESOLVERS`, with
+  `PgDueDomainChecks::new(platform)`); then
   serves `ops_router(health)` and joins the loops.
 - `webhook_settings` reads and bounds the `HODOR_WEBHOOK_*` settings into
   `DeliverySettings`; a value out of bounds stops the worker.
@@ -140,9 +161,18 @@ Symbols:
   batch_size)` on each in turn: `CleanupJob` is
   `PendingAuthorizations(PendingAuthorizationCleanup)`,
   `AccessTokens(AccessTokenCleanup)`, `DecisionLog(DecisionLogMaintenance)`,
-  `AuditRecords(AuditRetention)` or `Expired(ExpiredRowCleanup)`, and `name`
-  is its `job` attribute, `audit_records` for `AuditRecords` and the kind's
-  name for `Expired`.
+  `AuditRecords(AuditRetention)`, `AccountDeletions(AccountDeletions)` or
+  `Expired(ExpiredRowCleanup)`, and `name` is its `job` attribute,
+  `audit_records` for `AuditRecords`, `account_deletions` for
+  `AccountDeletions` and the kind's name for `Expired`.
+- `AccountDeletions` finds, through `DueAccountDeletions` on the platform
+  pool, up to a batch of persons per tenant whose deletion is due, and calls
+  `IdentityService::carry_out_deletion` for each; a deletion cancelled since
+  it was found is left alone. Its `IdentityService` is wired with groups,
+  organizations, `PgPersonalDataEraser` and `WorkerPersonAccess`, which ends
+  the person's sessions (`SessionService::revoke_all_for_user_in`) and grants
+  (`AuthorizationCodeService::revoke_grants_of_in`) as the server's revoker
+  does.
 - `audit_anchor::anchor_loop` calls `AnchorWriter::pass(now)` now and after
   every interval: it reads every chain head, writes those that moved since
   its last successful write as `KeptHash::line()` lines, appended to the file
@@ -178,8 +208,9 @@ Symbols:
 - The rotation loop runs at start, then after every pause; a pass skipped
   because another worker held the lock pauses like any other, and a full
   pass without failures is followed by another at once (`rotation_loop`).
-- The outbox handlers are `AuditHandler`, `WebhookFanOut` and
-  `BackChannelLogoutFanOut`. Comment in
+- The outbox handlers are `AuditHandler`, `WebhookFanOut`,
+  `BackChannelLogoutFanOut`, `BackchannelNotificationFanOut` and
+  `AlertRaiser`, which needs no keys either. Comment in
   `run`: "Every event becomes an audit record, in the transaction that marks
   the event delivered." The fan-out runs without keys: deliveries are made
   whether or not this worker can send them.
@@ -212,6 +243,9 @@ Symbols:
 - Cuts the start of each tenant's audit chain that is older than the
   tenant's retention through `audit.cut_chain`, recording `audit.chain_cut`
   (`cleanup_loop`, job `audit_records`).
+- Removes each person whose deletion is due, with Hodor itself as the
+  actor: ends their sessions and grants, marks them Deleted and erases them
+  from every context (`cleanup_loop`, job `account_deletions`).
 - Appends to the file, or posts to the service, named by
   `HODOR_AUDIT_ANCHOR_URL` (`audit_anchor::anchor_loop`).
 - Sends mail through `SmtpSender` when `HODOR_SMTP_URL` is set
@@ -235,8 +269,8 @@ Symbols:
   `activated`, `retired`), `hodor.outbox.events`, `hodor.outbox.passes`,
   `hodor.notification.messages`, `hodor.notification.passes`,
   `hodor.cleanup.removed` and `hodor.cleanup.passes` (attribute `job` =
-  `pending_authorizations`, `access_tokens`, `decision_log` or the name of
-  an `ExpiredKind`), `hodor.policy.check.passes`
+  `pending_authorizations`, `access_tokens`, `decision_log`,
+  `account_deletions` or the name of an `ExpiredKind`), `hodor.policy.check.passes`
   (attribute `outcome`) and `hodor.policy.check.done` (attribute `kind`:
   `version`, `simulation`).
 - Fetches the bundles of trust domains from their bundle endpoints, through
@@ -245,11 +279,25 @@ Symbols:
   `hodor.keys.trust_bundle.fetches` (attribute `outcome`: `changed`,
   `unchanged`, `failed`, `skipped`) and `hodor.keys.trust_bundle.passes`
   (attribute `outcome`: `ok`, `error`).
+- Looks the records of verified domains up again, through the operator's
+  resolvers, eight at once on leases (`sending_loop` with
+  `DOMAIN_CHECKS`), and records each check (Decision 0123); counts them in
+  `hodor.tenant.domain_check.checks` (attribute `outcome`: `found`,
+  `record_missing`, `record_mismatch`, `lookup_failed`, `skipped`) and
+  `hodor.tenant.domain_check.passes` (attribute `outcome`: `ok`, `error`).
+  A failed lookup never unverifies a domain; `tell_failed_lookups` logs
+  one warning for a pass in which more than one tenant's lookups failed,
+  as the resolver's failure, and otherwise each record's name.
 - Sends webhook deliveries over HTTPS, through `GuardedHttpClient`, to the
   endpoints tenants registered, and records each attempt
   (`sending_loop`); counts them in `hodor.webhooks.attempts` (attribute
   `outcome`: `delivered`, `retrying`, `set_aside`, `skipped`) and
   `hodor.webhooks.passes` (attribute `outcome`: `ok`, `error`).
+- Sends audit streams, syslog over TLS through `TlsSyslogSender` and JSON
+  lines through `GuardedHttpClient`, and records each attempt
+  (`sending_loop`); counts them in `hodor.audit_streams.attempts`
+  (attribute `outcome`: `delivered`, `retrying`, `failing`, `skipped`) and
+  `hodor.audit_streams.passes` (attribute `outcome`: `ok`, `error`).
 - Signs logout tokens with the tenants' keys (`KeyService`, which makes the
   first key of an algorithm when there is none) and posts them, through
   `GuardedHttpClient`, to the back-channel logout addresses of clients

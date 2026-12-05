@@ -19,14 +19,58 @@ pub mod api {
     pub use crate::application::service::{CreateTenant, TenantService};
     pub use crate::domain::event::TenantEvent;
     pub use crate::domain::settings::{
-        ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AssuranceLevel, AssuranceLevels, AssuranceRequirement,
-        AuthenticationPolicy, BackchannelAuthenticationPolicy, BreachedUnreachable, Deprovisioning,
-        DpopPolicy, EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy,
-        ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy, RetentionPolicy,
-        SecondFactorPolicy, SessionManagementPolicy, SessionPolicy, TenantSettings,
+        ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AdministratorSessionPolicy, AssuranceLevel,
+        AssuranceLevels, AssuranceRequirement, AuthenticationPolicy,
+        BackchannelAuthenticationPolicy, BreachedUnreachable, Deprovisioning, DpopPolicy,
+        EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy, ProvisioningPolicy,
+        PushedRequestPolicy, RegistrationPolicy, RetentionPolicy, SecondFactorPolicy,
+        SessionManagementPolicy, SessionPolicy, TenantSettings,
     };
     pub use crate::domain::slug::Slug;
+
+    /// Support grants: `docs/architecture/contexts/tenant.md`, "Support
+    /// grants".
+    pub use crate::application::ports::SupportGrantStore;
+    pub use crate::application::support::{
+        LISTED_SUPPORT_GRANTS, SupportGrantService, SupportRead,
+    };
+    pub use crate::domain::support::{
+        EndedBy, FEWEST_SUPPORT_MINUTES, LONGEST_REQUESTER, LONGEST_SUPPORT_REASON,
+        MOST_SUPPORT_MINUTES, MOST_SUPPORT_PERMISSIONS, Refusal, RequestedBy,
+        SUPPORT_ANSWER_WINDOW, SupportGrant, SupportGrantEvent, SupportGrantId,
+        SupportGrantSnapshot, SupportGrantState, SupportGrantStatus, SupportRequest,
+        not_in_force as support_grant_not_in_force, scope_invalid as support_grant_scope_invalid,
+        support_grant_not_found,
+    };
     pub use crate::domain::tenant::{Tenant, TenantSnapshot, TenantStatus};
+
+    /// The security posture: `docs/architecture/contexts/tenant.md`, "The
+    /// security posture".
+    pub use crate::application::ports::PostureStore;
+    pub use crate::application::posture::PostureService;
+    pub use crate::domain::posture::{
+        AcceptFinding, CheckCount, ENDED_ACCEPTANCE_KEPT, FEWEST_ACCEPTANCE_DAYS,
+        LONGEST_ACCEPTANCE_REASON, LONGEST_FINDING_OBJECT, MOST_ACCEPTANCE_DAYS, MOST_ACCEPTANCES,
+        PostureAcceptance, PostureAcceptanceId, PostureAcceptanceSnapshot, PostureCheck,
+        PostureDay, PostureEvent, PostureSeverity, PostureSummary, TREND_DAYS,
+        posture_acceptance_not_found, posture_score,
+    };
+
+    /// Verified domains: `docs/architecture/contexts/tenant.md`,
+    /// "Verified domains".
+    pub use crate::application::domains::{
+        CHECK_SKIPPED, DomainCheckLease, DomainChecker, DomainPorts, DomainService, LookupFailures,
+    };
+    pub use crate::application::ports::{
+        DomainHolders, DomainResolver, DomainStore, DueDomainChecks,
+    };
+    pub use crate::domain::domains::{
+        CHECK_INTERVAL, CheckOutcome, DomainName, DomainStatus, GRACE, LONGEST_DOMAIN_NAME,
+        LOOKUP_TIME_LIMIT, MOST_DOMAINS, RECORD_LABEL, RECORD_VALUE_PREFIX, RETRY_INTERVAL,
+        TOKEN_BYTES, TOKEN_LENGTH, TenantDomain, TenantDomainEvent, TenantDomainId,
+        TenantDomainSnapshot, TxtAnswer, VerificationToken, domain_already_claimed, domain_changed,
+        domain_name_invalid, domain_not_found, domain_taken, too_many_domains,
+    };
 
     /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
     /// "Deletion and the purge".

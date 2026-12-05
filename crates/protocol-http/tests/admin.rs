@@ -5,6 +5,8 @@
 //! it lists is tried without a token, with tokens that are not good, with
 //! a role that lacks the permission and with another tenant's token.
 
+#[path = "support/held_keys.rs"]
+mod held_keys_support;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
@@ -95,6 +97,10 @@ struct World {
     endpoints: hodor_webhooks::testing::RecordingEndpoints,
     /// How many committed events were handed to the webhooks fan-out.
     fanned_out: AtomicUsize,
+    /// The audit streams of every tenant with the records they read, and
+    /// the syslog receivers they write to.
+    streams: hodor_webhooks::testing::InMemoryStreams,
+    syslog: hodor_webhooks::testing::RecordingSyslog,
     /// The bundle endpoints trust domains are fetched from.
     bundle_endpoints: hodor_keys::testing::FakeBundleEndpoints,
     /// The idempotency keys and locks of the conventions of the interface.
@@ -109,6 +115,13 @@ struct World {
     credentials: hodor_credential::api::CredentialService,
     /// People's change of address, as the account page finishes it.
     accounts: hodor_authentication::api::AccountService,
+    /// The tenants' break-glass accounts, whose uses a sign-in records.
+    break_glass: hodor_identity::api::BreakGlassService,
+    /// The support grants of every tenant, which can be made to fail.
+    support_grants: hodor_tenant::testing::InMemorySupportGrants,
+    /// The domains of every tenant, and the records DNS answers.
+    domains: hodor_tenant::testing::InMemoryDomains,
+    dns: hodor_tenant::testing::FakeResolver,
 }
 
 /// Ends a person's sessions when they are suspended or removed, as the
@@ -336,6 +349,13 @@ async fn world_with_keys(with_keys: bool) -> World {
     let identity = identity.with_person_access(Arc::new(EndSessions(sessions.clone())));
 
     let providers = InMemoryFederation::default();
+    let routing = hodor_federation::api::RoutingService::new(hodor_federation::api::RoutingPorts {
+        units_of_work: units(),
+        rules: Arc::new(hodor_federation::testing::InMemoryRoutingRules::default()),
+        providers: Arc::new(providers.clone()),
+        verified: Arc::new(hodor_federation::testing::InMemoryVerifiedDomains::default()),
+        clock: clock.clone(),
+    });
     let federation = FederationService::new(
         units(),
         Arc::new(providers.clone()),
@@ -343,7 +363,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         Arc::new(FakeSecretBox),
         clock.clone(),
     )
-    .allowing_directory_hosts(&["ldap.example.com:636".to_owned()]);
+    .allowing_directory_hosts(&["ldap.example.com:636".to_owned()])
+    .with_held_keys(Arc::new(held_keys_support::Held::new()));
 
     let keys = with_keys.then(|| {
         KeyService::new(
@@ -415,6 +436,24 @@ async fn world_with_keys(with_keys: bool) -> World {
             clock.clone(),
         )
     });
+    let streams = hodor_webhooks::testing::InMemoryStreams::default();
+    let syslog = hodor_webhooks::testing::RecordingSyslog::default();
+    let alerts = hodor_webhooks::api::AlertService::new(
+        units(),
+        Arc::new(hodor_webhooks::testing::InMemoryAlertSettings::default()),
+        clock.clone(),
+    );
+    let audit_streams =
+        hodor_webhooks::api::AuditStreamService::new(hodor_webhooks::api::AuditStreamPorts {
+            units_of_work: units(),
+            streams: Arc::new(streams.clone()),
+            records: Arc::new(streams.clone()),
+            secrets: with_keys.then(|| Arc::new(FakeSecretBox) as Arc<dyn hodor_kernel::SecretBox>),
+            destinations: Arc::new(hodor_webhooks::testing::FakeDestinations),
+            syslog: Arc::new(syslog.clone()),
+            random: Arc::new(SequentialRandom::default()),
+            clock: clock.clone(),
+        });
     let bundle_endpoints = hodor_keys::testing::FakeBundleEndpoints::default();
     let trust_domain_rows = hodor_keys::testing::InMemoryTrustDomains::default();
     // The certificate authority is on, for development, wherever the
@@ -479,6 +518,28 @@ async fn world_with_keys(with_keys: bool) -> World {
         clock.clone(),
         "https://auth.example",
     );
+    let break_glass = hodor_identity::api::BreakGlassService::new(
+        units(),
+        Arc::new(hodor_identity::testing::InMemoryBreakGlassAccounts::over(
+            (*users).clone(),
+        )),
+        users.clone(),
+        clock.clone(),
+    );
+    let support_grants = hodor_tenant::testing::InMemorySupportGrants::default();
+    let domains = hodor_tenant::testing::InMemoryDomains::default();
+    let dns = hodor_tenant::testing::FakeResolver::default();
+    let personal_data = hodor_protocol_http::PersonalData {
+        identity: identity.clone(),
+        groups: groups_and_organizations.0.clone(),
+        organizations: groups_and_organizations.1.clone(),
+        factors: factor_service.clone(),
+        sessions: sessions.clone(),
+        consents: Some(oauth.1.clone()),
+        federation: Some(federation.clone()),
+        audit: audit.clone(),
+        clock: clock.clone(),
+    };
     let state = AdminState {
         accounts: accounts.clone(),
         tokens: tokens.clone(),
@@ -539,6 +600,8 @@ async fn world_with_keys(with_keys: bool) -> World {
             clock.clone(),
         ),
         webhooks,
+        alerts,
+        audit_streams,
         api_keys: hodor_credential::api::ApiKeyService::new(
             units(),
             Arc::new(hodor_credential::testing::InMemoryApiKeys::default()),
@@ -566,7 +629,32 @@ async fn world_with_keys(with_keys: bool) -> World {
             digest: Arc::new(FakeDigest),
             clock: clock.clone(),
         }),
-        tenant_purge: hodor_tenant::testing::in_memory_purge(units(), tenant_rows, clock.clone()),
+        tenant_purge: hodor_tenant::testing::in_memory_purge(
+            units(),
+            tenant_rows.clone(),
+            clock.clone(),
+        ),
+        break_glass: break_glass.clone(),
+        support_grants: hodor_tenant::testing::in_memory_support_grants(
+            units(),
+            support_grants.clone(),
+            tenant_rows.clone(),
+            clock.clone(),
+        ),
+        domains: hodor_tenant::testing::in_memory_domains(
+            units(),
+            domains.clone(),
+            dns.clone(),
+            clock.clone(),
+        ),
+        routing,
+        posture: hodor_tenant::testing::in_memory_posture(
+            units(),
+            hodor_tenant::testing::InMemoryPosture::default(),
+            tenant_rows,
+            clock.clone(),
+        ),
+        personal_data,
     };
     let router = public_router(
         Arc::new(Tenants {
@@ -600,6 +688,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         webhooks: webhook_rows,
         endpoints: hodor_webhooks::testing::RecordingEndpoints::default(),
         fanned_out: AtomicUsize::new(0),
+        streams,
+        syslog,
         bundle_endpoints,
         idempotency_keys,
         resource_locks,
@@ -608,6 +698,10 @@ async fn world_with_keys(with_keys: bool) -> World {
         messages,
         credentials,
         accounts,
+        break_glass,
+        support_grants,
+        domains,
+        dns,
     };
     let acme = world.acme.clone();
     let (administrator, token) = world
@@ -887,6 +981,7 @@ impl Operation {
                 .replace("{intermediate_id}", &UserId::generate().to_string())
                 .replace("{token_id}", &UserId::generate().to_string())
                 .replace("{request_id}", &UserId::generate().to_string())
+                .replace("{grant_id}", &UserId::generate().to_string())
         )
     }
 }
@@ -933,7 +1028,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 209);
+    assert_eq!(served.len(), 249);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1005,12 +1100,19 @@ async fn with_the_authority_off_the_document_does_not_name_it() {
     ] {
         assert!(schemas.remove(schema).is_some(), "{schema}");
     }
+    // Nor does a support grant's scope offer its permission.
+    let scope = schemas["SupportGrantRequest"]["properties"]["scope"]["items"]["enum"]
+        .as_array_mut()
+        .expect("the permissions a grant may hold");
+    let before = scope.len();
+    scope.retain(|name| name != "certificate-authority:read");
+    assert_eq!(scope.len(), before - 1);
     assert_eq!(reply.body, whole);
-    assert!(
-        !reply.body["paths"]
-            .to_string()
-            .contains("certificate-authority")
-    );
+    let written = reply
+        .body
+        .to_string()
+        .replace("client-certificate-authorit", "");
+    assert!(!written.contains("certificate-authority"));
 }
 
 #[tokio::test]
@@ -1215,9 +1317,13 @@ async fn every_operation_is_refused_to_a_user_without_the_permission() {
             assert_eq!(operation.method, Method::GET, "{label}");
         } else {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
-            // The one read an auditor may not make: the requests waiting
-            // for a person, which only who answers them reads.
-            if operation.permission != Permission::BackchannelAuthenticationAnswer {
+            // The reads an auditor may not make: the requests waiting for
+            // a person, which only who answers them reads, and the export
+            // of a person's data, on their request.
+            if !matches!(
+                operation.permission,
+                Permission::BackchannelAuthenticationAnswer | Permission::UsersExport
+            ) {
                 assert_ne!(operation.method, Method::GET, "{label}");
             }
         }
@@ -1517,13 +1623,13 @@ async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() 
         .as_administrator(
             Method::PUT,
             &format!("/users/{id}/attributes"),
-            Some(serde_json::json!({ "department": "Sales", "badge_number": 4512 })),
+            Some(serde_json::json!({ "department": "Sales", "badge_number": 739182465 })),
         )
         .await;
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(
         set.body["attributes"],
-        serde_json::json!({ "department": "Sales", "badge_number": 4512 })
+        serde_json::json!({ "department": "Sales", "badge_number": 739182465 })
     );
     // A value that breaks the schema is refused, naming the attribute and
     // never the value.
@@ -1533,7 +1639,7 @@ async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() 
             "identity.attribute_invalid",
         ),
         (
-            serde_json::json!({ "department": "Sales", "badge_number": "4512" }),
+            serde_json::json!({ "department": "Sales", "badge_number": "739182465" }),
             "identity.attribute_invalid",
         ),
         (
@@ -1652,7 +1758,7 @@ async fn an_administrator_defines_custom_attributes_and_sets_a_persons_values() 
     ] {
         assert!(everything.contains(event), "{event}");
     }
-    for value in ["Sales", "4512", "Marketing"] {
+    for value in ["Sales", "739182465", "Marketing"] {
         assert!(!everything.contains(value), "{value} is in the audit log");
     }
 }
@@ -5014,6 +5120,7 @@ async fn agreed(world: &World, user: UserId, client: &str) {
         prompt: Vec::new(),
         max_age: None,
         login_hint: None,
+        domain_hint: None,
         ui_locales: None,
         acr_values: None,
         first_party: false,
@@ -8481,7 +8588,13 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
     let world = world().await;
     let application = new_application(&world, "Billing", true).await;
     let path = format!("/applications/{application}/clients");
-    let findings = || world.as_administrator(Method::GET, "/posture/findings", None);
+    let findings = || async {
+        let mut reply = world
+            .as_administrator(Method::GET, "/posture/findings", None)
+            .await;
+        reply.body["items"] = of_check(&reply.body, "client_marked_for_browser_access_tokens");
+        reply
+    };
     let none = findings().await;
     assert_eq!(none.status, StatusCode::OK, "{}", none.body);
     assert_eq!(none.body["items"], serde_json::json!([]));
@@ -8544,7 +8657,10 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
         )
         .await;
     assert_eq!(read.status, StatusCode::OK);
-    assert_eq!(read.body["items"], found.body["items"]);
+    assert_eq!(
+        of_check(&read.body, "client_marked_for_browser_access_tokens"),
+        found.body["items"]
+    );
 
     // Refused marks: one asking for a refresh token, one on a client that
     // never comes to the authorization endpoint, one whose tokens are
@@ -8656,7 +8772,176 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
         )
         .await;
     assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.body);
-    assert_eq!(theirs.body["items"], serde_json::json!([]));
+    assert_eq!(
+        of_check(&theirs.body, "client_marked_for_browser_access_tokens"),
+        serde_json::json!([])
+    );
+}
+
+/// The findings of one check, from an answer of `GET /posture/findings`.
+fn of_check(body: &serde_json::Value, check: &str) -> serde_json::Value {
+    serde_json::Value::Array(
+        body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|finding| finding["check"] == check)
+            .cloned()
+            .collect(),
+    )
+}
+
+#[tokio::test]
+async fn the_posture_names_every_administrator_without_a_security_key_or_a_passkey() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let check = "administrator_without_phishing_resistant_factor";
+    let findings = || async {
+        let reply = world
+            .as_administrator(Method::GET, "/posture/findings", None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        of_check(&reply.body, check)
+    };
+    // The administrator of this world has no key.
+    let found = findings().await;
+    let found = found.as_array().expect("findings");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(found[0]["object"]["type"], "user");
+    assert_eq!(found[0]["object"]["id"], world.administrator.to_string());
+    assert_eq!(
+        found[0]["detail"]["roles"],
+        serde_json::json!(["tenant_administrator"])
+    );
+    assert_eq!(found[0]["set_by"], serde_json::Value::Null);
+    assert!(found[0]["since"].is_string());
+
+    // An auditor counts, a person without a role does not, and a
+    // suspended administrator cannot sign in.
+    world.clock.advance(time::Duration::minutes(1));
+    let (auditor, _) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    world.person(&acme, "ana@example.com", &[]).await;
+    let (gone, _) = world
+        .person(&acme, "gone@example.com", &[Role::TenantAdministrator])
+        .await;
+    let suspended = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{gone}:suspend"),
+            Some(serde_json::json!({ "reason": "left" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK, "{}", suspended.body);
+    let named: Vec<String> = findings()
+        .await
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| finding["object"]["id"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(
+        named,
+        [world.administrator.to_string(), auditor.to_string()],
+        "oldest first"
+    );
+    assert_eq!(findings().await[1]["object"]["name"], "auditor@example.com");
+
+    // A key takes the finding away.
+    world.give_key(auditor).await;
+    let named: Vec<String> = findings()
+        .await
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| finding["object"]["id"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(named, [world.administrator.to_string()]);
+
+    // Another tenant's administrators are its own.
+    let globex = world.globex.clone();
+    let (theirs, globex_administrator) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let reply = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture/findings",
+            Some(&format!("Bearer {globex_administrator}")),
+            None,
+        )
+        .await;
+    let ids: Vec<String> = of_check(&reply.body, check)
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| finding["object"]["id"].as_str().expect("id").to_owned())
+        .collect();
+    assert_eq!(ids, [theirs.to_string()]);
+}
+
+#[tokio::test]
+async fn the_administrator_session_policy_is_read_and_replaced() {
+    let world = world().await;
+    let read = world
+        .as_administrator(Method::GET, "/administrator-sessions", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(
+        read.body,
+        serde_json::json!({ "idle_minutes": 15, "phishing_resistant_required": false })
+    );
+    let replaced = world
+        .replace(
+            "/administrator-sessions",
+            Some(serde_json::json!({ "idle_minutes": 10, "phishing_resistant_required": true })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(
+        replaced.body,
+        serde_json::json!({ "idle_minutes": 10, "phishing_resistant_required": true })
+    );
+    for minutes in [4, 16] {
+        let refused = world
+            .replace(
+                "/administrator-sessions",
+                Some(serde_json::json!({
+                    "idle_minutes": minutes, "phishing_resistant_required": false
+                })),
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{minutes}"
+        );
+        assert_eq!(refused.code(), "tenant.settings_invalid");
+    }
+    let partial = world
+        .replace(
+            "/administrator-sessions",
+            Some(serde_json::json!({ "idle_minutes": 10 })),
+        )
+        .await;
+    assert_eq!(partial.code(), "request.body_invalid");
+
+    let settings = world.tenants.get(&world.acme).await.expect("tenant");
+    let policy = settings.snapshot().settings.administrator_sessions;
+    assert_eq!(policy.idle_timeout_seconds, 600);
+    assert!(policy.phishing_resistant_required);
+    // Globex keeps its own.
+    let globex = world.tenants.get(&world.globex).await.expect("tenant");
+    assert_eq!(
+        globex.snapshot().settings.administrator_sessions,
+        hodor_tenant::api::AdministratorSessionPolicy::default()
+    );
 }
 
 #[tokio::test]
@@ -10734,6 +11019,91 @@ async fn the_audit_log_is_exported_as_a_run_and_its_chain_is_read() {
 }
 
 #[tokio::test]
+async fn every_export_is_recorded_in_its_own_tenant_with_who_exported_and_never_what() {
+    let world = world().await;
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    world
+        .as_administrator(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "ana@example.com" })),
+        )
+        .await;
+    world.record_audit().await;
+
+    let (status, _, body) = raw(&world, "/audit-records/export?from=1&to=2").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let last: serde_json::Value =
+        serde_json::from_str(body.lines().last().expect("a last line")).expect("JSON");
+    world.record_audit().await;
+
+    let recorded = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=audit.exported",
+            None,
+        )
+        .await;
+    assert_eq!(recorded.status, StatusCode::OK);
+    let items = recorded.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    let record = &items[0];
+    assert_eq!(record["actor"]["kind"], "user");
+    assert_eq!(record["actor"]["id"], world.administrator.to_string());
+    assert_eq!(
+        record["details"],
+        serde_json::json!({
+            "first_sequence": 1,
+            "last_sequence": 2,
+            "records": 2,
+            "next_sequence": null,
+        })
+    );
+    // The record follows the run: the export never held it, the next does.
+    let exported_through = last["last"]["sequence"].as_u64().expect("a sequence");
+    assert!(record["sequence"].as_u64().expect("a sequence") > exported_through);
+    let (_, _, whole) = raw(&world, "/audit-records/export").await;
+    assert!(whole.contains("\"action\":\"audit.exported\""), "{whole}");
+
+    // An export in acme records nothing in globex, and globex's own export
+    // is recorded in globex alone.
+    let bearer = format!("Bearer {globex_token}");
+    let globex = async |path: &str| {
+        world
+            .send(
+                Method::GET,
+                &format!("/t/globex/api/v1/admin{path}"),
+                Some(&bearer),
+                None,
+            )
+            .await
+    };
+    world.record_audit().await;
+    let none = globex("/audit-records?filter[action]=audit.exported").await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert_eq!(none.body["items"], serde_json::json!([]));
+    let theirs = globex("/audit-records/export").await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    world.record_audit().await;
+    let own = globex("/audit-records?filter[action]=audit.exported").await;
+    assert_eq!(own.body["items"].as_array().map(Vec::len), Some(1));
+    let ours = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=audit.exported",
+            None,
+        )
+        .await;
+    assert_eq!(ours.body["items"].as_array().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
 async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() {
     let world = world().await;
     let read = world
@@ -10742,7 +11112,11 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
     assert_eq!(read.status, StatusCode::OK);
     assert_eq!(
         read.body,
-        serde_json::json!({ "audit_records_days": null, "sessions_days": null })
+        serde_json::json!({
+            "audit_records_days": null,
+            "sessions_days": null,
+            "account_deletion_grace_days": 14
+        })
     );
     assert!(read.headers.get(header::ETAG).is_some());
 
@@ -10756,8 +11130,26 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(
         set.body,
-        serde_json::json!({ "audit_records_days": 365, "sessions_days": 30 })
+        serde_json::json!({
+            "audit_records_days": 365,
+            "sessions_days": 30,
+            "account_deletion_grace_days": 14
+        }),
+        "the grace left out is kept"
     );
+    let grace = world
+        .as_administrator(
+            Method::PUT,
+            "/retention",
+            Some(serde_json::json!({
+                "audit_records_days": 365,
+                "sessions_days": 30,
+                "account_deletion_grace_days": 0
+            })),
+        )
+        .await;
+    assert_eq!(grace.status, StatusCode::OK, "{}", grace.body);
+    assert_eq!(grace.body["account_deletion_grace_days"], 0);
     world.record_audit().await;
     let changed = world
         .as_administrator(
@@ -10766,9 +11158,17 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
             None,
         )
         .await;
-    assert_eq!(changed.body["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(changed.body["items"].as_array().map(Vec::len), Some(2));
 
     for (body, code) in [
+        (
+            serde_json::json!({
+                "audit_records_days": null,
+                "sessions_days": null,
+                "account_deletion_grace_days": 31
+            }),
+            "tenant.settings_invalid",
+        ),
         (
             serde_json::json!({ "audit_records_days": 29, "sessions_days": null }),
             "tenant.settings_invalid",
@@ -10817,4 +11217,3541 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
         )
         .await;
     assert_eq!(written.status, StatusCode::FORBIDDEN);
+}
+
+// Break-glass accounts and support grants: Issue-170, Decision 0117.
+
+impl World {
+    /// The audit records of Acme, as its administrator reads them.
+    async fn acme_records(&self) -> Vec<serde_json::Value> {
+        self.record_audit().await;
+        self.as_administrator(Method::GET, "/audit-records?limit=200", None)
+            .await
+            .body["items"]
+            .as_array()
+            .expect("items")
+            .clone()
+    }
+
+    /// A platform administrator: a person of the system tenant who holds
+    /// `support-grants:write` there, with a token of the system tenant.
+    async fn platform_administrator(&self, email: &str) -> (UserId, String) {
+        let system = self.system.clone();
+        self.person(&system, email, &[Role::TenantAdministrator])
+            .await
+    }
+
+    /// A request to the system tenant's interface.
+    async fn at_system(
+        &self,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        self.send(
+            method,
+            &format!("/t/system/api/v1/admin{path}"),
+            Some(&format!("Bearer {token}")),
+            body,
+        )
+        .await
+    }
+
+    /// Asks Acme for a grant of `scope` from the system tenant.
+    async fn ask_acme(&self, token: &str, scope: &[&str]) -> String {
+        let asked = self
+            .at_system(
+                Method::POST,
+                "/tenants/acme/support-grants",
+                token,
+                Some(serde_json::json!({
+                    "reason": "Ticket 4512: ana cannot sign in",
+                    "scope": scope,
+                    "minutes": 60,
+                })),
+            )
+            .await;
+        assert_eq!(asked.status, StatusCode::CREATED, "{}", asked.body);
+        asked.body["id"].as_str().expect("id").to_owned()
+    }
+
+    /// Asks and approves.
+    async fn active_grant(&self, token: &str, scope: &[&str]) -> String {
+        let grant = self.ask_acme(token, scope).await;
+        let approved = self
+            .as_administrator(
+                Method::POST,
+                &format!("/support-grants/{grant}:approve"),
+                None,
+            )
+            .await;
+        assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+        assert_eq!(approved.body["state"], "active");
+        grant
+    }
+
+    /// A read through a grant, at `tenant`'s own interface.
+    async fn through(&self, tenant: &str, path: &str, token: &str, grant: &str) -> Reply {
+        self.send_with(
+            Method::GET,
+            &format!("/t/{tenant}/api/v1/admin{path}"),
+            token,
+            &[("hodor-support-grant", grant)],
+            serde_json::Value::Null,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_break_glass_account_is_marked_used_reported_marked_again_and_unmarked() {
+    let world = world().await;
+    let (emergency, _) = world
+        .person(
+            &world.acme,
+            "emergency@example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let path = format!("/users/{emergency}/break-glass");
+    let unmarked = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(unmarked.status, StatusCode::NOT_FOUND);
+    assert_eq!(unmarked.code(), "identity.break_glass_account_not_found");
+
+    let marked = world
+        .as_administrator(
+            Method::PUT,
+            &path,
+            Some(serde_json::json!({ "reason": "  Sealed in the safe  " })),
+        )
+        .await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    assert_eq!(marked.body["reason"], "Sealed in the safe");
+    assert_eq!(marked.body["name"], "emergency@example.com");
+    assert_eq!(marked.body["uses"], 0);
+    assert_eq!(marked.body["first_used_at"], serde_json::Value::Null);
+    assert_eq!(
+        marked.body["marked_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator })
+    );
+    let read = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(read.body, marked.body);
+    assert!(read.headers.contains_key(header::ETAG), "a tagged read");
+
+    let findings = || async {
+        world
+            .as_administrator(Method::GET, "/posture/findings", None)
+            .await
+            .body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|finding| finding["check"] == "break_glass_account_used")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert!(findings().await.is_empty(), "no finding before a use");
+
+    world.clock.advance(Duration::minutes(30));
+    world
+        .break_glass
+        .record_use(
+            &world.acme,
+            emergency,
+            hodor_identity::api::BreakGlassUse::SignIn,
+            Some("a-session".to_owned()),
+            Caller::system(),
+        )
+        .await
+        .expect("used");
+    let found = findings().await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(found[0]["object"]["id"], emergency.to_string());
+    assert_eq!(found[0]["object"]["name"], "emergency@example.com");
+    assert_eq!(found[0]["detail"]["uses"], 1);
+    assert_eq!(
+        found[0]["set_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator })
+    );
+    assert_eq!(found[0]["since"], "1970-01-01T00:30:00Z");
+    let listed = world
+        .as_administrator(Method::GET, "/break-glass-accounts", None)
+        .await;
+    assert_eq!(listed.body["items"][0]["uses"], 1);
+    assert_eq!(
+        listed.body["items"][0]["last_used_at"],
+        "1970-01-01T00:30:00Z"
+    );
+
+    // Marked again after the use: the count starts again, the finding ends.
+    let again = world
+        .as_administrator(
+            Method::PUT,
+            &path,
+            Some(serde_json::json!({ "reason": "Changed and sealed again" })),
+        )
+        .await;
+    assert_eq!(again.body["uses"], 0);
+    assert!(findings().await.is_empty());
+
+    let removed = world.as_administrator(Method::DELETE, &path, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let listed = world
+        .as_administrator(Method::GET, "/break-glass-accounts", None)
+        .await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+
+    let actions: Vec<String> = world
+        .acme_records()
+        .await
+        .iter()
+        .filter_map(|record| record["action"].as_str())
+        .filter(|action| action.starts_with("identity.break_glass"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|a| *a == "identity.break_glass_account_marked")
+            .count(),
+        2
+    );
+    assert!(actions.contains(&"identity.break_glass_account_used".to_owned()));
+    assert!(actions.contains(&"identity.break_glass_account_unmarked".to_owned()));
+}
+
+#[tokio::test]
+async fn a_break_glass_mark_breaks_no_rule_and_stays_in_its_tenant() {
+    let world = world().await;
+    let (emergency, _) = world
+        .person(&world.acme, "emergency@example.com", &[])
+        .await;
+    let path = format!("/users/{emergency}/break-glass");
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "reason": "" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "identity.break_glass_reason_invalid",
+        ),
+        (
+            serde_json::json!({ "reason": "a".repeat(501) }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "identity.break_glass_reason_invalid",
+        ),
+        (
+            serde_json::json!({ "reason": "ok", "uses": 0 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world.as_administrator(Method::PUT, &path, Some(body)).await;
+        assert_eq!((refused.status, refused.code()), (status, code));
+    }
+    let robot = world
+        .as_administrator(
+            Method::POST,
+            "/service-accounts",
+            Some(serde_json::json!({ "name": "Robot", "owners": [emergency.to_string()] })),
+        )
+        .await;
+    let robot = robot.body["id"].as_str().expect("id").to_owned();
+    let refused = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/users/{robot}/break-glass"),
+            Some(serde_json::json!({ "reason": "no" })),
+        )
+        .await;
+    assert_eq!(refused.code(), "identity.break_glass_account_not_a_person");
+
+    world
+        .as_administrator(
+            Method::PUT,
+            &path,
+            Some(serde_json::json!({ "reason": "Sealed" })),
+        )
+        .await;
+    // Globex's administrator neither sees nor changes Acme's mark.
+    let globex = world.globex.clone();
+    let (_, globex_token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    let at_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
+        let token = globex_token.clone();
+        let path = format!("/t/globex/api/v1/admin{path}");
+        let world = &world;
+        async move {
+            world
+                .send(method, &path, Some(&format!("Bearer {token}")), body)
+                .await
+        }
+    };
+    let listed = at_globex(Method::GET, "/break-glass-accounts", None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+    for (method, body) in [
+        (Method::GET, None),
+        (Method::PUT, Some(serde_json::json!({ "reason": "taken" }))),
+        (Method::DELETE, None),
+    ] {
+        let refused = at_globex(method.clone(), &path, body).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(refused.code(), "identity.user_not_found", "{method}");
+    }
+    // And Acme's token is unknown at Globex.
+    let refused = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/break-glass-accounts",
+            Some(&format!("Bearer {}", world.administrator_token)),
+            None,
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let still = world.as_administrator(Method::GET, &path, None).await;
+    assert_eq!(still.body["reason"], "Sealed");
+}
+
+#[tokio::test]
+async fn a_platform_administrator_asks_from_the_system_tenant_and_the_tenant_answers() {
+    let world = world().await;
+    let (support, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.ask_acme(&token, &["users:read", "audit:read"]).await;
+
+    let seen = world
+        .as_administrator(Method::GET, &format!("/support-grants/{grant}"), None)
+        .await;
+    assert_eq!(seen.status, StatusCode::OK);
+    assert_eq!(seen.body["state"], "requested");
+    assert_eq!(
+        seen.body["requested_by"],
+        serde_json::json!({ "id": support, "name": "support@hodor.example" })
+    );
+    assert_eq!(
+        seen.body["scope"],
+        serde_json::json!(["audit:read", "users:read"])
+    );
+    assert_eq!(seen.body["expires_at"], "1970-01-02T00:00:00Z");
+    assert!(seen.headers.contains_key(header::ETAG));
+    let from_platform = world
+        .at_system(
+            Method::GET,
+            &format!("/tenants/acme/support-grants/{grant}"),
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(from_platform.body, seen.body);
+    let listed = world
+        .at_system(Method::GET, "/tenants/acme/support-grants", &token, None)
+        .await;
+    assert_eq!(listed.body["items"][0]["id"], grant.as_str());
+    // Globex was asked nothing, and does not see Acme's grant.
+    let globex = world
+        .at_system(Method::GET, "/tenants/globex/support-grants", &token, None)
+        .await;
+    assert_eq!(globex.body["items"], serde_json::json!([]));
+    let globex = world.globex.clone();
+    let (_, globex_token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    for (method, path) in [
+        (Method::GET, format!("/support-grants/{grant}")),
+        (Method::POST, format!("/support-grants/{grant}:approve")),
+        (Method::POST, format!("/support-grants/{grant}:end")),
+    ] {
+        let refused = world
+            .send(
+                method,
+                &format!("/t/globex/api/v1/admin{path}"),
+                Some(&format!("Bearer {globex_token}")),
+                None,
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(refused.code(), "tenant.support_grant_not_found", "{path}");
+    }
+
+    let denied = world
+        .as_administrator(Method::POST, &format!("/support-grants/{grant}:deny"), None)
+        .await;
+    assert_eq!(denied.body["state"], "denied");
+    assert_eq!(denied.body["expires_at"], serde_json::Value::Null);
+    assert_eq!(
+        denied.body["answered_by"],
+        serde_json::json!({ "kind": "user", "id": world.administrator })
+    );
+    let again = world
+        .as_administrator(
+            Method::POST,
+            &format!("/support-grants/{grant}:approve"),
+            None,
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.code(), "tenant.support_grant_invalid_transition");
+
+    let records = world.acme_records().await;
+    let asked = records
+        .iter()
+        .find(|record| record["action"] == "tenant.support_grant_requested")
+        .expect("the asking is in Acme's log");
+    assert_eq!(
+        asked["actor"],
+        serde_json::json!({ "kind": "user", "id": support })
+    );
+    assert_eq!(
+        asked["details"]["requested_by"]["name"],
+        "support@hodor.example"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|record| record["action"] == "tenant.support_grant_denied")
+    );
+}
+
+#[tokio::test]
+async fn asking_is_served_only_in_the_system_tenant_and_only_for_reads() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let ask = |scope: serde_json::Value, slug: &'static str, minutes: u32| {
+        let token = token.clone();
+        let world = &world;
+        async move {
+            world
+                .at_system(
+                    Method::POST,
+                    &format!("/tenants/{slug}/support-grants"),
+                    &token,
+                    Some(serde_json::json!({
+                        "reason": "Ticket", "scope": scope, "minutes": minutes
+                    })),
+                )
+                .await
+        }
+    };
+    for (scope, slug, minutes, status, code) in [
+        (
+            serde_json::json!(["users:write"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["tenants:read"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["support-grants:read"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["users:delete"]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!([]),
+            "acme",
+            60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_scope_invalid",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "acme",
+            14,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_minutes_invalid",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "acme",
+            481,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.support_grant_minutes_invalid",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "system",
+            60,
+            StatusCode::CONFLICT,
+            "tenant.system_tenant_protected",
+        ),
+        (
+            serde_json::json!(["users:read"]),
+            "initech",
+            60,
+            StatusCode::NOT_FOUND,
+            "tenant.not_found",
+        ),
+    ] {
+        let refused = ask(scope.clone(), slug, minutes).await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (status, code),
+            "{scope} {slug} {minutes}"
+        );
+    }
+    world
+        .tenants
+        .suspend(&world.globex, "unpaid", Caller::system())
+        .await
+        .expect("suspended");
+    let refused = ask(serde_json::json!(["users:read"]), "globex", 60).await;
+    assert_eq!(refused.code(), "tenant.not_active");
+
+    // From a tenant other than the system tenant, the routes do not exist.
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            "/tenants/globex/support-grants",
+            Some(serde_json::json!({ "reason": "x", "scope": ["users:read"], "minutes": 60 })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    assert_eq!(refused.code(), "route.not_found");
+    // An auditor of the system tenant reads grants and asks for none.
+    let system = world.system.clone();
+    let (_, auditor) = world
+        .person(&system, "auditor@hodor.example", &[Role::TenantAuditor])
+        .await;
+    let refused = world
+        .at_system(
+            Method::POST,
+            "/tenants/acme/support-grants",
+            &auditor,
+            Some(serde_json::json!({ "reason": "x", "scope": ["users:read"], "minutes": 60 })),
+        )
+        .await;
+    assert_eq!(refused.code(), "admin.forbidden");
+    let read = world
+        .at_system(Method::GET, "/tenants/acme/support-grants", &auditor, None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_read_through_an_approved_grant_answers_as_the_tenant_and_is_recorded_first() {
+    let world = world().await;
+    let (support, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+
+    let read = world.through("acme", "/users", &token, &grant).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let own = world.as_administrator(Method::GET, "/users", None).await;
+    assert_eq!(
+        read.body, own.body,
+        "the answer the tenant's administrator gets"
+    );
+    let one = world
+        .through(
+            "acme",
+            &format!("/users/{}", world.administrator),
+            &token,
+            &grant,
+        )
+        .await;
+    assert_eq!(one.status, StatusCode::OK);
+    assert!(
+        one.headers.contains_key(header::ETAG),
+        "a tagged read stays tagged"
+    );
+
+    let used: Vec<serde_json::Value> = world
+        .acme_records()
+        .await
+        .into_iter()
+        .filter(|record| record["action"] == "tenant.support_grant_used")
+        .collect();
+    assert_eq!(used.len(), 2);
+    let paths: BTreeSet<&str> = used
+        .iter()
+        .filter_map(|record| record["details"]["path"].as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        BTreeSet::from(["/users", format!("/users/{}", world.administrator).as_str()])
+    );
+    for record in &used {
+        assert_eq!(
+            record["actor"],
+            serde_json::json!({ "kind": "user", "id": support })
+        );
+        assert_eq!(record["details"]["grant_id"], grant.as_str());
+    }
+    assert!(
+        used.iter()
+            .any(|record| record["details"]["operation"] == "GET /users/{user_id}")
+    );
+    // The system tenant's own log records none of it.
+    world.record_audit().await;
+    let platform_log = world
+        .at_system(Method::GET, "/audit-records?limit=200", &token, None)
+        .await;
+    assert!(
+        !platform_log.body.to_string().contains("support_grant_used"),
+        "{}",
+        platform_log.body
+    );
+}
+
+#[tokio::test]
+async fn a_grant_reads_nothing_it_does_not_allow_and_changes_nothing() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world
+        .active_grant(&token, &["users:read", "audit:read"])
+        .await;
+    let recorded_before = world.units_of_work.committed_event_types().len();
+
+    // Outside the scope, a recent sign-in, or a change: forbidden.
+    let sessions = format!("/users/{}/sessions", world.administrator);
+    for path in [
+        "/keys/sig",
+        "/support-grants",
+        "/audit-records/export",
+        sessions.as_str(),
+    ] {
+        let refused = world.through("acme", path, &token, &grant).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(refused.code(), "admin.forbidden", "{path}");
+    }
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/users",
+            serde_json::json!({ "email": "mallory@example.com" }),
+        ),
+        (
+            Method::POST,
+            "/role-assignments",
+            serde_json::json!({ "user_id": UserId::generate(), "role": "tenant_administrator" }),
+        ),
+        (Method::PUT, "/retention", serde_json::json!({})),
+        (
+            Method::DELETE,
+            "/users/0193f1c2-0000-7000-8000-000000000000",
+            serde_json::Value::Null,
+        ),
+    ] {
+        let refused = world
+            .send_with(
+                method.clone(),
+                &format!("/t/acme/api/v1/admin{path}"),
+                &token,
+                &[("hodor-support-grant", &grant)],
+                body,
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(refused.code(), "admin.forbidden", "{method} {path}");
+    }
+    let users = world.as_administrator(Method::GET, "/users", None).await;
+    assert!(
+        !users.body.to_string().contains("mallory"),
+        "nothing was made"
+    );
+    assert_eq!(
+        world.units_of_work.committed_event_types().len(),
+        recorded_before,
+        "a refused request records nothing and changes nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_grant_is_good_only_for_its_person_in_its_tenant_while_in_force() {
+    let world = world().await;
+    let (support, token) = world.platform_administrator("support@hodor.example").await;
+    let (_, colleague) = world
+        .platform_administrator("colleague@hodor.example")
+        .await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+    let not_in_force = |reply: &Reply, label: &str| {
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
+        assert_eq!(reply.code(), "admin.support_grant_not_in_force", "{label}");
+    };
+
+    // Another platform administrator, another tenant, the system tenant,
+    // a grant that does not exist, a malformed one.
+    not_in_force(
+        &world.through("acme", "/users", &colleague, &grant).await,
+        "colleague",
+    );
+    not_in_force(
+        &world.through("globex", "/users", &token, &grant).await,
+        "globex",
+    );
+    not_in_force(
+        &world.through("system", "/users", &token, &grant).await,
+        "system",
+    );
+    let unknown = UserId::generate().to_string();
+    not_in_force(
+        &world.through("acme", "/users", &token, &unknown).await,
+        "unknown",
+    );
+    not_in_force(
+        &world.through("acme", "/users", &token, "nope").await,
+        "malformed",
+    );
+
+    // A grant only asked, then one ended by the tenant, then one withdrawn
+    // by the platform, then one expired.
+    let asked = world.ask_acme(&token, &["users:read"]).await;
+    not_in_force(
+        &world.through("acme", "/users", &token, &asked).await,
+        "asked",
+    );
+    world
+        .as_administrator(Method::POST, &format!("/support-grants/{grant}:end"), None)
+        .await;
+    not_in_force(
+        &world.through("acme", "/users", &token, &grant).await,
+        "ended",
+    );
+    let withdrawn = world.active_grant(&token, &["users:read"]).await;
+    let ended = world
+        .at_system(
+            Method::POST,
+            &format!("/tenants/acme/support-grants/{withdrawn}:withdraw"),
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(ended.body["state"], "ended");
+    assert_eq!(ended.body["ended_by"]["kind"], "user");
+    not_in_force(
+        &world.through("acme", "/users", &token, &withdrawn).await,
+        "withdrawn",
+    );
+    let expiring = world.active_grant(&token, &["users:read"]).await;
+    assert_eq!(
+        world
+            .through("acme", "/users", &token, &expiring)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    world.clock.advance(Duration::minutes(60));
+    // A new token: the first one has expired by now too.
+    let system = world.system.clone();
+    let token = world.token_for(&system, support, Duration::hours(1)).await;
+    not_in_force(
+        &world.through("acme", "/users", &token, &expiring).await,
+        "expired",
+    );
+    let administrator = world.administrator;
+    let acme = world.acme.clone();
+    let acme_token = world
+        .token_for(&acme, administrator, Duration::hours(1))
+        .await;
+    let expired = world
+        .send(
+            Method::GET,
+            &format!("/t/acme/api/v1/admin/support-grants/{expiring}"),
+            Some(&format!("Bearer {acme_token}")),
+            None,
+        )
+        .await;
+    assert_eq!(expired.body["state"], "expired");
+
+    // None of these refusals was recorded in any tenant's log.
+    let used = world
+        .units_of_work
+        .committed_event_types()
+        .iter()
+        .filter(|event| *event == "tenant.support_grant_used")
+        .count();
+    assert_eq!(used, 1, "only the one read that was answered");
+}
+
+#[tokio::test]
+async fn reading_through_a_grant_needs_a_platform_administrators_token() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+
+    // Acme's own administrator's token is unknown in the system tenant.
+    let refused = world
+        .through("acme", "/users", &world.administrator_token, &grant)
+        .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.code(), "admin.not_authenticated");
+    for bad in ["hodor_ak_not-a-key", "nonsense"] {
+        let refused = world.through("acme", "/users", bad, &grant).await;
+        assert_eq!(refused.code(), "admin.not_authenticated", "{bad}");
+    }
+    let missing = world
+        .send(Method::GET, "/t/acme/api/v1/admin/users", None, None)
+        .await;
+    assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
+    // A person of the system tenant without `support-grants:write`.
+    let system = world.system.clone();
+    let (_, auditor) = world
+        .person(&system, "auditor@hodor.example", &[Role::TenantAuditor])
+        .await;
+    let refused = world.through("acme", "/users", &auditor, &grant).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "admin.forbidden");
+    // The token is suspended with its person.
+    let support = world
+        .identity
+        .find_by_login(&system, "support@hodor.example")
+        .await
+        .expect("find")
+        .expect("support")
+        .id();
+    world
+        .identity
+        .suspend(&system, support, "left", Caller::system())
+        .await
+        .expect("suspended");
+    let refused = world.through("acme", "/users", &token, &grant).await;
+    assert_eq!(refused.code(), "admin.not_authenticated");
+}
+
+#[tokio::test]
+async fn a_read_whose_record_cannot_be_written_is_not_answered() {
+    let world = world().await;
+    let (_, token) = world.platform_administrator("support@hodor.example").await;
+    let grant = world.active_grant(&token, &["users:read"]).await;
+    // The grant is found in force, then its read cannot be recorded.
+    world.support_grants.fail_after(1);
+    let refused = world.through("acme", "/users", &token, &grant).await;
+    world.support_grants.recover();
+    assert_eq!(
+        refused.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.code(), "admin.support_read_not_recorded");
+    assert!(refused.body["items"].is_null(), "nothing was read");
+}
+
+// The security posture completed: Issue-171, Decision 0116.
+
+impl World {
+    /// A request to Acme's interface as its administrator, with a token
+    /// issued now: these tests let months pass.
+    async fn as_admin_now(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        let acme = self.acme.clone();
+        let token = self
+            .token_for(&acme, self.administrator, Duration::hours(1))
+            .await;
+        self.send(
+            method,
+            &format!("/t/acme/api/v1/admin{path}"),
+            Some(&format!("Bearer {token}")),
+            body,
+        )
+        .await
+    }
+
+    /// Acme's posture, as its administrator reads it.
+    async fn posture(&self) -> serde_json::Value {
+        self.record_audit().await;
+        let reply = self.as_admin_now(Method::GET, "/posture", None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        reply.body
+    }
+
+    /// Acme's findings, as `(check, object identifier)`.
+    async fn findings_named(&self) -> Vec<(String, String)> {
+        self.record_audit().await;
+        let reply = self
+            .as_admin_now(Method::GET, "/posture/findings", None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        reply.body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|finding| {
+                (
+                    finding["check"].as_str().expect("check").to_owned(),
+                    finding["object"]["id"].as_str().expect("id").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// Takes Acme's two findings of a new tenant away: a key for its
+    /// administrator, and two break-glass accounts without a role.
+    async fn keep_acme_clean(&self) -> Vec<UserId> {
+        self.give_key(self.administrator).await;
+        let acme = self.acme.clone();
+        let mut accounts = Vec::new();
+        for email in ["sealed-1@example.com", "sealed-2@example.com"] {
+            let (person, _) = self.person(&acme, email, &[]).await;
+            let marked = self
+                .as_admin_now(
+                    Method::PUT,
+                    &format!("/users/{person}/break-glass"),
+                    Some(serde_json::json!({ "reason": "Sealed in the safe" })),
+                )
+                .await;
+            assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+            accounts.push(person);
+        }
+        accounts
+    }
+
+    /// Records an event in a tenant's audit log as if it happened now.
+    async fn audit_event(
+        &self,
+        tenant: &TenantContext,
+        action: &str,
+        actor: hodor_kernel::Actor,
+        details: serde_json::Value,
+    ) {
+        self.record_audit().await;
+        let event = hodor_kernel::EventEnvelope {
+            metadata: hodor_kernel::EventMetadata {
+                event_id: hodor_kernel::EventId::generate(),
+                tenant_id: tenant.tenant_id(),
+                occurred_at: hodor_kernel::Clock::now(self.clock.as_ref()),
+                actor,
+                correlation_id: hodor_kernel::CorrelationId::generate(),
+                address: None,
+            },
+            event_type: action.to_owned(),
+            payload: details,
+        };
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.audit
+            .handle(uow.as_mut(), &event)
+            .await
+            .expect("recorded");
+        uow.commit().await.expect("commit");
+    }
+}
+
+fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(check, id)| ((*check).to_owned(), (*id).to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day() {
+    let world = world().await;
+    let posture = world.posture().await;
+    assert_eq!(posture["score"], 60, "{posture}");
+    assert_eq!(posture["computed_at"], "1970-01-01T00:00:00Z");
+    assert_eq!(
+        posture["findings"],
+        serde_json::json!({ "high": 2, "medium": 0, "low": 0, "accepted": 0 })
+    );
+    let checks = posture["checks"].as_array().expect("checks");
+    assert_eq!(checks.len(), 16, "every check, failing or not");
+    assert_eq!(
+        checks[0],
+        serde_json::json!({
+            "check": "administrator_without_phishing_resistant_factor",
+            "severity": "high",
+            "findings": 1,
+            "accepted": 0,
+        })
+    );
+    assert_eq!(checks[2]["check"], "fewer_than_two_break_glass_accounts");
+    assert_eq!(checks[4]["check"], "audit_stream_failing");
+    assert_eq!(checks[12]["check"], "domain_verification_failing");
+    assert_eq!(checks[12]["severity"], "medium");
+    assert_eq!(checks[15]["check"], "session_lifetime_above_baseline");
+    assert_eq!(checks[15]["severity"], "low");
+    assert_eq!(
+        posture["trend"],
+        serde_json::json!([{ "day": "1970-01-01", "score": 60 }])
+    );
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await;
+    let tenant = &findings.body["items"][1];
+    assert_eq!(tenant["check"], "fewer_than_two_break_glass_accounts");
+    assert_eq!(
+        tenant["object"],
+        serde_json::json!({ "type": "tenant", "id": world.acme.tenant_id().to_string(), "name": "acme" })
+    );
+    assert_eq!(tenant["detail"], serde_json::json!({ "accounts": 0 }));
+    assert_eq!(tenant["since"], serde_json::Value::Null);
+    assert_eq!(tenant["accepted"], serde_json::Value::Null);
+
+    // Later the same day the tenant fixes both: the day keeps its last
+    // score. Two days later, the trend has both days.
+    world.clock.advance(Duration::hours(1));
+    world.keep_acme_clean().await;
+    assert_eq!(world.posture().await["score"], 100);
+    world.clock.advance(Duration::days(2));
+    let later = world.posture().await;
+    assert_eq!(
+        later["trend"],
+        serde_json::json!([
+            { "day": "1970-01-01", "score": 100 },
+            { "day": "1970-01-03", "score": 100 },
+        ])
+    );
+
+    // An auditor reads it; a person without `audit:read` does not.
+    let acme = world.acme.clone();
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/posture",
+            Some(&format!("Bearer {auditor}")),
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let (_, nobody) = world.person(&acme, "ana@example.com", &[]).await;
+    let refused = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/posture",
+            Some(&format!("Bearer {nobody}")),
+            None,
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    // Globex's trend is its own.
+    let globex = world.globex.clone();
+    let (_, theirs) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture",
+            Some(&format!("Bearer {theirs}")),
+            None,
+        )
+        .await;
+    assert_eq!(read.body["score"], 60);
+    assert_eq!(
+        read.body["trend"],
+        serde_json::json!([{ "day": "1970-01-03", "score": 60 }])
+    );
+}
+
+#[tokio::test]
+async fn each_check_of_the_tenants_objects_finds_the_case_it_names_and_nothing_else() {
+    let world = world().await;
+    world.keep_acme_clean().await;
+    assert_eq!(world.findings_named().await, named(&[]));
+    let tenant = world.acme.tenant_id().to_string();
+    let application = new_application(&world, "Billing", false).await;
+    let clients = format!("/applications/{application}/clients");
+    let mut expected: Vec<(&str, String)> = Vec::new();
+    let check = |expected: &Vec<(&str, String)>| {
+        let mut sorted: Vec<(String, String)> = expected
+            .iter()
+            .map(|(check, id)| ((*check).to_owned(), id.clone()))
+            .collect();
+        sorted.sort();
+        sorted
+    };
+    let found = || async {
+        let mut found = world.findings_named().await;
+        found.sort();
+        found
+    };
+
+    // A resource server bound to an engine, then bound to fail open.
+    let server = world
+        .as_admin_now(
+            Method::POST,
+            "/resource-servers",
+            Some(serde_json::json!({
+                "application_id": application,
+                "audience": "https://api.billing.example.com",
+                "name": "Billing interface",
+                "scopes": [],
+            })),
+        )
+        .await;
+    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
+    let server = server.body["id"].as_str().expect("id").to_owned();
+    let binding = format!("/resource-servers/{server}/binding");
+    let bound = world
+        .as_admin_now(
+            Method::PUT,
+            &binding,
+            Some(serde_json::json!({ "engine": "native" })),
+        )
+        .await;
+    assert_eq!(bound.status, StatusCode::OK, "{}", bound.body);
+    assert_eq!(found().await, check(&expected));
+    let open = world
+        .as_admin_now(
+            Method::PUT,
+            &binding,
+            Some(serde_json::json!({ "engine": "native", "fail_open_actions": ["read"] })),
+        )
+        .await;
+    assert_eq!(open.status, StatusCode::OK, "{}", open.body);
+    expected.push(("binding_fails_open", server.clone()));
+    assert_eq!(found().await, check(&expected));
+
+    // Clients: one as it should be, one confidential without PKCE, one
+    // whose refresh tokens live 91 days, one whose secret ends in 14
+    // days and one in 15.
+    let new_client = |changes: serde_json::Value| {
+        let world = &world;
+        let clients = clients.clone();
+        async move {
+            let mut body = web_client();
+            for (key, value) in changes.as_object().expect("changes") {
+                body[key] = value.clone();
+            }
+            let created = world.as_admin_now(Method::POST, &clients, Some(body)).await;
+            assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+            created.body["id"].as_str().expect("id").to_owned()
+        }
+    };
+    new_client(serde_json::json!({})).await;
+    let without_pkce = new_client(serde_json::json!({ "require_pkce": false })).await;
+    let long_lived = new_client(serde_json::json!({
+        "token_policy": { "refresh_token_seconds": 91 * 86_400 }
+    }))
+    .await;
+    let expiring = new_client(serde_json::json!({ "secret_lifetime_days": 14 })).await;
+    new_client(serde_json::json!({ "secret_lifetime_days": 15 })).await;
+    // A client of client credentials needs no PKCE.
+    new_client(serde_json::json!({
+        "grant_types": ["client_credentials"],
+        "redirect_uris": [],
+        "allowed_scopes": [],
+        "require_pkce": false,
+    }))
+    .await;
+    expected.push(("client_weakened_setting", without_pkce.clone()));
+    expected.push(("client_weakened_setting", long_lived.clone()));
+    expected.push(("client_secret_expiring", expiring.clone()));
+    assert_eq!(found().await, check(&expected));
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await
+        .body;
+    let of = |check: &str, id: &str| {
+        findings["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|finding| finding["check"] == check && finding["object"]["id"] == id)
+            .cloned()
+            .expect("found")
+    };
+    assert_eq!(
+        of("client_weakened_setting", &without_pkce)["detail"],
+        serde_json::json!({ "settings": ["require_pkce_off"] })
+    );
+    assert_eq!(
+        of("client_weakened_setting", &long_lived)["detail"],
+        serde_json::json!({ "settings": ["refresh_token_lifetime"] })
+    );
+    let secret = of("client_secret_expiring", &expiring);
+    assert_eq!(secret["severity"], "low");
+    assert_eq!(secret["object"]["application_id"], application);
+    assert_eq!(secret["detail"]["expires_at"], "1970-01-15T00:00:00Z");
+    assert_eq!(secret["since"], "1970-01-01T00:00:00Z");
+    let fails_open = of("binding_fails_open", &server);
+    assert_eq!(fails_open["severity"], "high");
+    assert_eq!(
+        fails_open["object"]["name"],
+        "https://api.billing.example.com"
+    );
+    assert_eq!(
+        fails_open["detail"],
+        serde_json::json!({ "actions": ["read"] })
+    );
+    // High first, then medium, then low.
+    let severities: Vec<&str> = findings["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|finding| finding["severity"].as_str().expect("severity"))
+        .collect();
+    assert_eq!(severities, ["high", "medium", "medium", "low"]);
+
+    // Registration: on with its default policy, then letting confidential
+    // clients go without PKCE.
+    let on = world
+        .replace(
+            "/client-registration",
+            Some(serde_json::json!({ "enabled": true, "application_id": application })),
+        )
+        .await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert_eq!(found().await, check(&expected));
+    let loose = world
+        .replace(
+            "/client-registration",
+            Some(serde_json::json!({
+                "enabled": true,
+                "application_id": application,
+                "policy": { "confidential_clients_without_pkce": true },
+            })),
+        )
+        .await;
+    assert_eq!(loose.status, StatusCode::OK, "{}", loose.body);
+    expected.push(("registration_without_pkce", tenant.clone()));
+    assert_eq!(found().await, check(&expected));
+
+    // Identity providers: one as usual, one that trusts its addresses.
+    let usual = world
+        .as_admin_now(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider("usual")),
+        )
+        .await;
+    assert_eq!(usual.status, StatusCode::CREATED, "{}", usual.body);
+    let mut trusting = new_provider("trusting");
+    trusting["trusts_email"] = serde_json::json!(true);
+    let trusting = world
+        .as_admin_now(Method::POST, "/identity-providers", Some(trusting))
+        .await;
+    assert_eq!(trusting.status, StatusCode::CREATED, "{}", trusting.body);
+    expected.push((
+        "identity_provider_trusts_email",
+        trusting.body["id"].as_str().expect("id").to_owned(),
+    ));
+    assert_eq!(found().await, check(&expected));
+
+    // The tenant's policies: stricter ones are no finding, looser ones are.
+    let stricter = world
+        .replace(
+            "/password-policy",
+            Some(serde_json::json!({ "min_length": 15, "max_length": 128, "history_depth": 5 })),
+        )
+        .await;
+    assert_eq!(stricter.status, StatusCode::OK, "{}", stricter.body);
+    let shorter_sessions = world
+        .replace(
+            "/session-policy",
+            Some(serde_json::json!({ "idle_timeout_seconds": 600, "absolute_timeout_seconds": 3600 })),
+        )
+        .await;
+    assert_eq!(
+        shorter_sessions.status,
+        StatusCode::OK,
+        "{}",
+        shorter_sessions.body
+    );
+    assert_eq!(found().await, check(&expected));
+    world
+        .replace(
+            "/password-policy",
+            Some(serde_json::json!({ "min_length": 10, "max_length": 128, "history_depth": 5 })),
+        )
+        .await;
+    let breached = world
+        .replace(
+            "/breached-passwords",
+            Some(serde_json::json!({ "reject": false, "when_unreachable": "allow" })),
+        )
+        .await;
+    assert_eq!(breached.status, StatusCode::OK, "{}", breached.body);
+    world
+        .replace(
+            "/session-policy",
+            Some(serde_json::json!({ "idle_timeout_seconds": 600, "absolute_timeout_seconds": 86_400 })),
+        )
+        .await;
+    expected.push(("password_policy_below_baseline", tenant.clone()));
+    expected.push(("session_lifetime_above_baseline", tenant.clone()));
+    assert_eq!(found().await, check(&expected));
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await
+        .body;
+    let settings_of = |check: &str| {
+        findings["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|finding| finding["check"] == check)
+            .map(|finding| finding["detail"]["settings"].clone())
+            .expect("found")
+    };
+    assert_eq!(
+        settings_of("password_policy_below_baseline"),
+        serde_json::json!(["min_length", "reject_breached"])
+    );
+    assert_eq!(
+        settings_of("session_lifetime_above_baseline"),
+        serde_json::json!(["absolute_timeout"])
+    );
+
+    // Score: 100 less 20 for the binding, 10 for each of the four medium
+    // checks that fail, and 5 for each of the two low ones.
+    let posture = world.posture().await;
+    assert_eq!(posture["score"], 30, "{posture}");
+    assert_eq!(
+        posture["findings"],
+        serde_json::json!({ "high": 1, "medium": 5, "low": 2, "accepted": 0 })
+    );
+
+    // Globex finds none of it.
+    let globex = world.globex.clone();
+    let (_, theirs) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture/findings",
+            Some(&format!("Bearer {theirs}")),
+            None,
+        )
+        .await;
+    let checks: BTreeSet<&str> = read.body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|finding| finding["check"].as_str().expect("check"))
+        .collect();
+    assert_eq!(
+        checks,
+        BTreeSet::from([
+            "administrator_without_phishing_resistant_factor",
+            "fewer_than_two_break_glass_accounts",
+        ])
+    );
+}
+
+#[tokio::test]
+async fn keys_past_their_dates_and_roles_left_unused_are_found_in_time() {
+    let world = world().await;
+    let sealed = world.keep_acme_clean().await;
+    let acme = world.acme.clone();
+    let first = world
+        .as_admin_now(Method::POST, "/keys/sig:rotate", None)
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let first = first.body["id"].as_str().expect("id").to_owned();
+    // An auditor who never acts, one who opens the console, and a
+    // break-glass account who holds a role and never uses it.
+    let (reader, _) = world
+        .person(&acme, "reader@example.com", &[Role::TenantAuditor])
+        .await;
+    let (opener, _) = world
+        .person(&acme, "opener@example.com", &[Role::TenantAuditor])
+        .await;
+    world
+        .authorization
+        .assign(&acme, sealed[0], Role::TenantAuditor, Caller::system())
+        .await
+        .expect("role");
+    for person in [reader, opener, sealed[0]] {
+        world.give_key(person).await;
+    }
+    assert_eq!(world.findings_named().await, named(&[]));
+
+    // Thirty days on, nobody has gone unused for more than 30 days yet.
+    world.clock.advance(Duration::days(30));
+    assert_eq!(world.findings_named().await, named(&[]));
+    world
+        .audit_event(
+            &acme,
+            "session.administrator_session_started",
+            hodor_kernel::Actor::User(opener),
+            serde_json::json!({}),
+        )
+        .await;
+    // A sign-in is no use of a role.
+    world
+        .audit_event(
+            &acme,
+            "authentication.succeeded",
+            hodor_kernel::Actor::User(reader),
+            serde_json::json!({}),
+        )
+        .await;
+
+    // A day later, the administrator, who acted on the first day, and the
+    // reader are reported; the one who opened the console is not.
+    world.clock.advance(Duration::days(1));
+    let administrator = world.administrator.to_string();
+    let mut found = world.findings_named().await;
+    found.sort();
+    let mut expected = named(&[
+        ("administrator_role_unused", &administrator),
+        ("administrator_role_unused", &reader.to_string()),
+    ]);
+    expected.sort();
+    assert_eq!(found, expected);
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await
+        .body;
+    let mine = findings["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|finding| finding["object"]["id"] == administrator.as_str())
+        .cloned()
+        .expect("the administrator");
+    assert_eq!(mine["severity"], "medium");
+    assert_eq!(
+        mine["detail"],
+        serde_json::json!({
+            "roles": ["tenant_administrator"],
+            "last_used_at": "1970-01-01T00:00:00Z",
+        })
+    );
+    assert_eq!(mine["since"], "1970-01-31T00:00:00Z");
+    let theirs = findings["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|finding| finding["object"]["id"] == reader.to_string().as_str())
+        .cloned()
+        .expect("the reader");
+    assert_eq!(theirs["detail"]["last_used_at"], serde_json::Value::Null);
+
+    // A change by the administrator is a use.
+    let created = world
+        .as_admin_now(
+            Method::POST,
+            "/users",
+            Some(serde_json::json!({ "email": "new@example.com" })),
+        )
+        .await;
+    assert!(created.status.is_success(), "{}", created.body);
+    assert_eq!(
+        world.findings_named().await,
+        named(&[("administrator_role_unused", &reader.to_string())])
+    );
+
+    // The signing key made on the first day is due on day 90: a day after,
+    // the posture says rotation is not running.
+    world.clock.advance(Duration::days(59));
+    let present: Vec<String> = world
+        .findings_named()
+        .await
+        .into_iter()
+        .filter(|(check, _)| check.contains("signing_key"))
+        .map(|(_, id)| id)
+        .collect();
+    assert!(present.is_empty(), "{present:?}");
+    world
+        .clock
+        .advance(Duration::days(1) + Duration::seconds(1));
+    let keys = |found: Vec<(String, String)>| -> Vec<(String, String)> {
+        found
+            .into_iter()
+            .filter(|(check, _)| check.contains("signing_key"))
+            .collect()
+    };
+    assert_eq!(
+        keys(world.findings_named().await),
+        named(&[("signing_key_past_rotation", &first)])
+    );
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await
+        .body;
+    let key = findings["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|finding| finding["check"] == "signing_key_past_rotation")
+        .cloned()
+        .expect("the key");
+    assert_eq!(key["object"]["type"], "key");
+    assert_eq!(key["object"]["name"], "ES256");
+    assert_eq!(key["detail"]["rotation_due_at"], "1970-04-01T00:00:00Z");
+    assert_eq!(key["since"], "1970-04-02T00:00:00Z");
+
+    // Rotated: the replaced version stays published for its day of
+    // overlap, and a day after that it is reported.
+    let rotated = world
+        .as_admin_now(Method::POST, "/keys/sig:rotate", None)
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK);
+    assert!(keys(world.findings_named().await).is_empty());
+    world
+        .clock
+        .advance(Duration::days(2) + Duration::seconds(1));
+    assert_eq!(
+        keys(world.findings_named().await),
+        named(&[("retired_signing_key_still_published", &first)])
+    );
+}
+
+#[tokio::test]
+async fn an_accepted_finding_leaves_the_score_and_returns_when_its_acceptance_ends() {
+    let world = world().await;
+    let acme = world.acme.tenant_id().to_string();
+    let accept = |body: serde_json::Value| {
+        let world = &world;
+        async move {
+            world
+                .as_admin_now(Method::POST, "/posture/acceptances", Some(body))
+                .await
+        }
+    };
+    let accepted = accept(serde_json::json!({
+        "check": "fewer_than_two_break_glass_accounts",
+        "object_id": acme,
+        "reason": "  The second account is sealed on Monday  ",
+        "days": 2,
+    }))
+    .await;
+    assert_eq!(accepted.status, StatusCode::CREATED, "{}", accepted.body);
+    let id = accepted.body["id"].as_str().expect("id").to_owned();
+    assert_eq!(
+        accepted.body,
+        serde_json::json!({
+            "id": id,
+            "check": "fewer_than_two_break_glass_accounts",
+            "object_id": acme,
+            "reason": "The second account is sealed on Monday",
+            "accepted_by": { "kind": "user", "id": world.administrator.to_string() },
+            "accepted_at": "1970-01-01T00:00:00Z",
+            "expires_at": "1970-01-03T00:00:00Z",
+            "in_force": true,
+        })
+    );
+
+    // It stays listed, with its acceptance, and leaves the score.
+    let posture = world.posture().await;
+    assert_eq!(posture["score"], 80);
+    assert_eq!(
+        posture["findings"],
+        serde_json::json!({ "high": 1, "medium": 0, "low": 0, "accepted": 1 })
+    );
+    assert_eq!(posture["checks"][2]["accepted"], 1);
+    assert_eq!(posture["checks"][2]["findings"], 0);
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await;
+    let tenant = &of_check(&findings.body, "fewer_than_two_break_glass_accounts")[0];
+    assert_eq!(tenant["accepted"]["id"], id.as_str());
+    assert_eq!(
+        tenant["accepted"]["reason"],
+        "The second account is sealed on Monday"
+    );
+    assert_eq!(tenant["accepted"]["expires_at"], "1970-01-03T00:00:00Z");
+
+    // When it ends, the finding counts again; the acceptance is listed as
+    // ended.
+    world.clock.advance(Duration::days(2));
+    let posture = world.posture().await;
+    assert_eq!(posture["score"], 60);
+    assert_eq!(posture["findings"]["accepted"], 0);
+    let findings = world
+        .as_admin_now(Method::GET, "/posture/findings", None)
+        .await;
+    assert_eq!(
+        of_check(&findings.body, "fewer_than_two_break_glass_accounts")[0]["accepted"],
+        serde_json::Value::Null
+    );
+    let listed = world
+        .as_admin_now(Method::GET, "/posture/acceptances", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["items"][0]["id"], id.as_str());
+    assert_eq!(listed.body["items"][0]["in_force"], false);
+
+    // Accepted again, it replaces the ended one; withdrawn, it counts at
+    // once.
+    let again = accept(serde_json::json!({
+        "check": "fewer_than_two_break_glass_accounts",
+        "object_id": acme,
+        "reason": "Another week",
+        "days": 7,
+    }))
+    .await;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.body);
+    let again_id = again.body["id"].as_str().expect("id").to_owned();
+    assert_ne!(again_id, id);
+    let listed = world
+        .as_admin_now(Method::GET, "/posture/acceptances", None)
+        .await;
+    assert_eq!(listed.body["items"].as_array().expect("items").len(), 1);
+    assert_eq!(world.posture().await["score"], 80);
+    let withdrawn = world
+        .as_admin_now(
+            Method::DELETE,
+            &format!("/posture/acceptances/{again_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        withdrawn.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        withdrawn.body
+    );
+    assert_eq!(world.posture().await["score"], 60);
+    let gone = world
+        .as_admin_now(
+            Method::DELETE,
+            &format!("/posture/acceptances/{again_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "tenant.posture_acceptance_not_found");
+
+    // Giving and withdrawing are in the audit log, under the person.
+    world.record_audit().await;
+    let records = world
+        .as_admin_now(Method::GET, "/audit-records?limit=200", None)
+        .await
+        .body["items"]
+        .as_array()
+        .expect("items")
+        .clone();
+    let posture_records: Vec<&serde_json::Value> = records
+        .iter()
+        .filter(|record| {
+            record["action"]
+                .as_str()
+                .is_some_and(|action| action.starts_with("tenant.posture_"))
+                && record["action"] != "tenant.posture_worsened"
+        })
+        .collect();
+    assert_eq!(posture_records.len(), 3, "{posture_records:?}");
+    // When an acceptance ends or is withdrawn, the check fails again:
+    // the posture got worse, as the system saw when it next kept a score.
+    let worsened: Vec<&serde_json::Value> = records
+        .iter()
+        .filter(|record| record["action"] == "tenant.posture_worsened")
+        .collect();
+    assert!(!worsened.is_empty());
+    assert!(worsened.iter().all(|record| record["actor"]
+        == serde_json::json!({ "kind": "system" })
+        && record["details"]["newly_failing"]
+            == serde_json::json!(["fewer_than_two_break_glass_accounts"])));
+    assert!(posture_records.iter().all(|record| {
+        record["actor"]
+            == serde_json::json!({ "kind": "user", "id": world.administrator.to_string() })
+    }));
+    assert!(posture_records.iter().any(|record| {
+        record["action"] == "tenant.posture_finding_accepted"
+            && record["details"]["reason"] == "Another week"
+    }));
+}
+
+#[tokio::test]
+async fn an_acceptance_names_a_finding_of_the_posture_and_breaks_no_rule() {
+    let world = world().await;
+    let acme = world.acme.tenant_id().to_string();
+    let accept = |body: serde_json::Value| {
+        let world = &world;
+        async move {
+            world
+                .as_admin_now(Method::POST, "/posture/acceptances", Some(body))
+                .await
+        }
+    };
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "check": "binding_fails_open", "object_id": acme, "reason": "why", "days": 7 }),
+            StatusCode::NOT_FOUND,
+            "tenant.posture_finding_not_found",
+        ),
+        (
+            serde_json::json!({ "check": "fewer_than_two_break_glass_accounts", "object_id": "elsewhere", "reason": "why", "days": 7 }),
+            StatusCode::NOT_FOUND,
+            "tenant.posture_finding_not_found",
+        ),
+        (
+            serde_json::json!({ "check": "audit_delivery_failing", "object_id": acme, "reason": "why", "days": 7 }),
+            StatusCode::NOT_FOUND,
+            "tenant.posture_finding_not_found",
+        ),
+        (
+            serde_json::json!({ "check": "fewer_than_two_break_glass_accounts", "object_id": acme, "reason": "   ", "days": 7 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.posture_acceptance_invalid",
+        ),
+        (
+            serde_json::json!({ "check": "fewer_than_two_break_glass_accounts", "object_id": acme, "reason": "x".repeat(501), "days": 7 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.posture_acceptance_invalid",
+        ),
+        (
+            serde_json::json!({ "check": "fewer_than_two_break_glass_accounts", "object_id": acme, "reason": "why", "days": 0 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.posture_acceptance_invalid",
+        ),
+        (
+            serde_json::json!({ "check": "fewer_than_two_break_glass_accounts", "object_id": acme, "reason": "why", "days": 91 }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.posture_acceptance_invalid",
+        ),
+        (
+            serde_json::json!({ "check": "fewer_than_two_break_glass_accounts", "object_id": acme, "reason": "why", "days": 7, "forever": true }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = accept(body.clone()).await;
+        assert_eq!(refused.status, status, "{body}: {}", refused.body);
+        assert_eq!(refused.code(), code, "{body}");
+    }
+    let unknown = world
+        .as_admin_now(
+            Method::DELETE,
+            "/posture/acceptances/not-an-identifier",
+            None,
+        )
+        .await;
+    assert_eq!(unknown.code(), "tenant.posture_acceptance_not_found");
+
+    // An auditor reads the acceptances and gives none.
+    let tenant = world.acme.clone();
+    let (_, auditor) = world
+        .person(&tenant, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let refused = world
+        .send(
+            Method::POST,
+            "/t/acme/api/v1/admin/posture/acceptances",
+            Some(&format!("Bearer {auditor}")),
+            Some(serde_json::json!({
+                "check": "fewer_than_two_break_glass_accounts",
+                "object_id": acme,
+                "reason": "why",
+                "days": 7,
+            })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let read = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/posture/acceptances",
+            Some(&format!("Bearer {auditor}")),
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["items"], serde_json::json!([]));
+
+    // Globex accepts nothing of Acme's, and withdraws nothing of Acme's.
+    let accepted = accept(serde_json::json!({
+        "check": "fewer_than_two_break_glass_accounts",
+        "object_id": acme,
+        "reason": "why",
+        "days": 7,
+    }))
+    .await;
+    assert_eq!(accepted.status, StatusCode::CREATED);
+    let globex = world.globex.clone();
+    let (_, theirs) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let as_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
+        let world = &world;
+        let theirs = theirs.clone();
+        let path = format!("/t/globex/api/v1/admin{path}");
+        async move {
+            world
+                .send(method, &path, Some(&format!("Bearer {theirs}")), body)
+                .await
+        }
+    };
+    let foreign = as_globex(
+        Method::POST,
+        "/posture/acceptances",
+        Some(serde_json::json!({
+            "check": "fewer_than_two_break_glass_accounts",
+            "object_id": acme,
+            "reason": "why",
+            "days": 7,
+        })),
+    )
+    .await;
+    assert_eq!(foreign.code(), "tenant.posture_finding_not_found");
+    let foreign = as_globex(
+        Method::DELETE,
+        &format!(
+            "/posture/acceptances/{}",
+            accepted.body["id"].as_str().expect("id")
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(foreign.code(), "tenant.posture_acceptance_not_found");
+    let listed = as_globex(Method::GET, "/posture/acceptances", None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+    assert_eq!(
+        as_globex(Method::GET, "/posture", None).await.body["findings"]["accepted"],
+        0
+    );
+    assert_eq!(world.posture().await["findings"]["accepted"], 1);
+}
+
+#[tokio::test]
+async fn the_live_signals_count_the_last_24_hours_and_the_changes_are_administrative() {
+    use hodor_authorization::api::DecisionLogStore as _;
+    use hodor_kernel::Actor;
+
+    let world = world().await;
+    let acme = world.acme.clone();
+    let globex = world.globex.clone();
+    // Two days of events: those of the first day are past the window.
+    world
+        .audit_event(
+            &acme,
+            "authentication.failed",
+            Actor::Anonymous,
+            serde_json::json!({}),
+        )
+        .await;
+    world
+        .clock
+        .advance(Duration::days(1) + Duration::minutes(30));
+    for (action, details) in [
+        ("authentication.failed", serde_json::json!({})),
+        ("authentication.failed", serde_json::json!({})),
+        ("authentication.locked_out", serde_json::json!({})),
+        (
+            "oauth.refresh_token_family_revoked",
+            serde_json::json!({ "reason": "refresh_token_reused" }),
+        ),
+        (
+            "oauth.refresh_token_family_revoked",
+            serde_json::json!({ "reason": "revoked_by_client" }),
+        ),
+    ] {
+        world
+            .audit_event(&acme, action, Actor::Anonymous, details.clone())
+            .await;
+        world
+            .audit_event(&globex, action, Actor::Anonymous, details)
+            .await;
+    }
+    world.clock.advance(Duration::hours(3));
+    world
+        .audit_event(
+            &acme,
+            "authentication.succeeded",
+            Actor::User(world.administrator),
+            serde_json::json!({}),
+        )
+        .await;
+    world
+        .audit_event(
+            &acme,
+            "session.raised",
+            Actor::User(world.administrator),
+            serde_json::json!({}),
+        )
+        .await;
+    let mut denied = hodor_authorization::testing::sample_decision_record(
+        0,
+        hodor_authorization::api::Effect::Deny,
+        "ana",
+    );
+    denied.decided_at = hodor_kernel::Clock::now(world.clock.as_ref());
+    let mut allowed = denied.clone();
+    allowed.decision_id = hodor_authorization::api::DecisionId::generate();
+    allowed.effect = hodor_authorization::api::Effect::Allow;
+    let mut uow = world.units_of_work.begin(&acme).await.expect("begin");
+    world
+        .decisions
+        .append(uow.as_mut(), &[denied, allowed])
+        .await
+        .expect("recorded");
+    uow.commit().await.expect("commit");
+
+    let signals = world
+        .as_admin_now(Method::GET, "/posture/signals", None)
+        .await;
+    assert_eq!(signals.status, StatusCode::OK, "{}", signals.body);
+    assert_eq!(signals.body["from"], "1970-01-01T03:00:00Z");
+    assert_eq!(signals.body["until"], "1970-01-02T03:30:00Z");
+    let of = |name: &str| {
+        signals.body["signals"]
+            .as_array()
+            .expect("signals")
+            .iter()
+            .find(|signal| signal["signal"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    let names: Vec<&str> = signals.body["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .map(|signal| signal["signal"].as_str().expect("name"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "sign_ins_succeeded",
+            "sign_ins_failed",
+            "lockouts",
+            "step_ups",
+            "refresh_token_reuse",
+            "authorization_denials",
+        ]
+    );
+    let failed = of("sign_ins_failed");
+    assert_eq!(failed["total"], 2, "the first day's failure is past");
+    let hours = failed["hours"].as_array().expect("hours");
+    assert_eq!(hours.len(), 25);
+    assert_eq!(hours[21], 2, "at 00:30 of the second day");
+    for (name, total, hour) in [
+        ("sign_ins_succeeded", 1, 24),
+        ("lockouts", 1, 21),
+        ("step_ups", 1, 24),
+        ("refresh_token_reuse", 1, 21),
+        ("authorization_denials", 1, 24),
+    ] {
+        let signal = of(name);
+        assert_eq!(signal["total"], total, "{name}");
+        assert_eq!(signal["hours"][hour], total, "{name}");
+    }
+
+    // The changes: the administrator's, not the sign-ins, nor the system's.
+    let (person, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let suspended = world
+        .as_admin_now(
+            Method::POST,
+            &format!("/users/{person}:suspend"),
+            Some(serde_json::json!({ "reason": "left" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK, "{}", suspended.body);
+    world.record_audit().await;
+    let changes = world
+        .as_admin_now(Method::GET, "/posture/changes", None)
+        .await;
+    assert_eq!(changes.status, StatusCode::OK, "{}", changes.body);
+    let actions: Vec<&str> = changes.body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|record| record["action"].as_str().expect("action"))
+        .collect();
+    assert_eq!(actions, ["identity.user_suspended"], "{}", changes.body);
+    assert!(changes.body["items"][0]["sequence"].is_number());
+
+    // Globex counts its own.
+    let (_, theirs) = world
+        .person(
+            &globex,
+            "admin@globex.example.com",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let read = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture/signals",
+            Some(&format!("Bearer {theirs}")),
+            None,
+        )
+        .await;
+    let totals: Vec<u64> = read.body["signals"]
+        .as_array()
+        .expect("signals")
+        .iter()
+        .map(|signal| signal["total"].as_u64().expect("total"))
+        .collect();
+    assert_eq!(totals, [0, 2, 1, 0, 1, 0]);
+    let read = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/posture/changes",
+            Some(&format!("Bearer {theirs}")),
+            None,
+        )
+        .await;
+    assert_eq!(read.body["items"], serde_json::json!([]));
+}
+
+// A person's data, exported on their request: Issue-177, Decision 0122.
+
+impl World {
+    /// Records an event of `tenant` with an address, as a request would.
+    async fn audit_event_from(
+        &self,
+        tenant: &TenantContext,
+        action: &str,
+        actor: hodor_kernel::Actor,
+        address: &str,
+        details: serde_json::Value,
+    ) {
+        self.record_audit().await;
+        let event = hodor_kernel::EventEnvelope {
+            metadata: hodor_kernel::EventMetadata {
+                event_id: hodor_kernel::EventId::generate(),
+                tenant_id: tenant.tenant_id(),
+                occurred_at: hodor_kernel::Clock::now(self.clock.as_ref()),
+                actor,
+                correlation_id: hodor_kernel::CorrelationId::generate(),
+                address: Some(address.parse().expect("an address")),
+            },
+            event_type: action.to_owned(),
+            payload: details,
+        };
+        let mut uow = self.units_of_work.begin(tenant).await.expect("begin");
+        self.audit
+            .handle(uow.as_mut(), &event)
+            .await
+            .expect("recorded");
+        uow.commit().await.expect("commit");
+    }
+}
+
+#[tokio::test]
+async fn an_administrator_exports_a_persons_data_and_nothing_of_anyone_else() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let (bia, _) = world.person(&acme, "bia@example.com", &[]).await;
+    world.give_application(ana).await;
+    world.give_key(ana).await;
+    world.start_session(ana).await;
+    world.start_session(bia).await;
+    let suspended = world
+        .as_administrator(
+            Method::POST,
+            &format!("/users/{ana}:suspend"),
+            Some(serde_json::json!({ "reason": "a check of the account" })),
+        )
+        .await;
+    assert_eq!(suspended.status, StatusCode::OK);
+    use hodor_kernel::Actor;
+    world
+        .audit_event_from(
+            &acme,
+            "identity.profile_changed",
+            Actor::User(ana),
+            "198.51.100.1",
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+    world
+        .audit_event_from(
+            &acme,
+            "identity.profile_changed",
+            Actor::User(world.administrator),
+            "198.51.100.2",
+            serde_json::json!({ "user_id": ana.to_string() }),
+        )
+        .await;
+    world
+        .audit_event_from(
+            &acme,
+            "test.both_named",
+            Actor::System,
+            "198.51.100.3",
+            serde_json::json!({ "user_id": ana.to_string(), "other": [{ "who": bia.to_string() }] }),
+        )
+        .await;
+    world
+        .audit_event_from(
+            &acme,
+            "identity.profile_changed",
+            Actor::User(bia),
+            "198.51.100.4",
+            serde_json::json!({ "user_id": bia.to_string() }),
+        )
+        .await;
+    world.record_audit().await;
+
+    let export = world
+        .as_administrator(Method::GET, &format!("/users/{ana}/export"), None)
+        .await;
+
+    assert_eq!(export.status, StatusCode::OK, "{}", export.body);
+    assert_eq!(
+        export.headers[header::CONTENT_DISPOSITION],
+        format!("attachment; filename=\"hodor-acme-{ana}.json\"").as_str()
+    );
+    assert_eq!(export.headers[header::CACHE_CONTROL], "no-store");
+    let body = &export.body;
+    assert_eq!(body["export"], "hodor.personal_data.v1");
+    assert_eq!(body["tenant"], "acme");
+    assert_eq!(body["person"]["id"], ana.to_string());
+    assert_eq!(body["person"]["status"], "suspended");
+    assert_eq!(body["person"]["identifiers"][0]["value"], "ana@example.com");
+    assert_eq!(body["factors"]["authenticator_application"], true);
+    assert_eq!(body["factors"]["keys"].as_array().map(Vec::len), Some(1));
+    let sessions = body["sessions"].as_array().expect("sessions");
+    assert_eq!(sessions.len(), 1, "ana's only: {sessions:?}");
+    assert_eq!(sessions[0]["address"], "203.0.113.9");
+    assert_eq!(
+        sessions[0]["end_reason"], "user_suspended",
+        "the suspension ended it, and the export keeps it"
+    );
+
+    let records = body["audit_records"]["records"]
+        .as_array()
+        .expect("records");
+    let by_address = |address: &str| {
+        records
+            .iter()
+            .filter(|record| record["address"] == address)
+            .count()
+    };
+    assert_eq!(by_address("198.51.100.1"), 1, "her own request's address");
+    assert_eq!(by_address("198.51.100.2"), 0, "never an administrator's");
+    assert_eq!(by_address("198.51.100.3"), 0, "never Hodor's");
+    assert!(
+        records
+            .iter()
+            .any(|record| record["action"] == "identity.user_suspended"
+                && record["actor"] == "another_user"),
+        "{records:?}"
+    );
+    let both = records
+        .iter()
+        .find(|record| record["action"] == "test.both_named")
+        .expect("the record naming both");
+    assert_eq!(both["details"], serde_json::Value::Null);
+    assert_eq!(both["names_another_user"], true);
+    assert_eq!(body["audit_records"]["more"], false);
+
+    // Nothing of anyone else, and no secret, anywhere in the file.
+    let text = export.body.to_string();
+    for other in [
+        bia.to_string(),
+        world.administrator.to_string(),
+        "bia@example.com".to_owned(),
+        "198.51.100.4".to_owned(),
+        world.administrator_token.clone(),
+    ] {
+        assert!(!text.contains(&other), "the export holds {other}");
+    }
+    // `password` is a method of the session; nothing of the password is.
+    for secret in ["secret", "token_hash", "subject", "code_hash", "hash"] {
+        assert!(!text.contains(secret), "the export names {secret}");
+    }
+
+    // Recorded, with the administrator as the actor.
+    world.record_audit().await;
+    let recorded = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=identity.personal_data_exported",
+            None,
+        )
+        .await;
+    let items = recorded.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["actor"]["id"], world.administrator.to_string());
+}
+
+#[tokio::test]
+async fn only_an_administrator_of_the_persons_tenant_exports_their_data() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let globex = world.globex.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let (stranger, globex_administrator) = world
+        .person(
+            &globex,
+            "admin@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let path = format!("/t/acme/api/v1/admin/users/{ana}/export");
+
+    let refused = world
+        .send(Method::GET, &path, Some(&format!("Bearer {auditor}")), None)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    let elsewhere = world
+        .send(
+            Method::GET,
+            &path,
+            Some(&format!("Bearer {globex_administrator}")),
+            None,
+        )
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::UNAUTHORIZED);
+
+    // Acme's administrator names a person of Globex: there is none in
+    // Acme, and Globex's interface does not take Acme's token.
+    let missing = world
+        .as_administrator(Method::GET, &format!("/users/{stranger}/export"), None)
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "identity.user_not_found");
+    let across = world
+        .send(
+            Method::GET,
+            &format!("/t/globex/api/v1/admin/users/{stranger}/export"),
+            Some(&format!("Bearer {}", world.administrator_token)),
+            None,
+        )
+        .await;
+    assert_eq!(across.status, StatusCode::UNAUTHORIZED);
+    world.record_audit().await;
+    let recorded = world
+        .as_administrator(
+            Method::GET,
+            "/audit-records?filter[action]=identity.personal_data_exported",
+            None,
+        )
+        .await;
+    assert_eq!(
+        recorded.body["items"].as_array().map(Vec::len),
+        Some(0),
+        "a refused export records nothing"
+    );
+}
+
+#[tokio::test]
+async fn the_read_of_a_user_says_when_a_deletion_they_asked_for_is_due() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let read = world
+        .as_administrator(Method::GET, &format!("/users/{ana}"), None)
+        .await;
+    assert_eq!(read.body["deletion_due_at"], serde_json::Value::Null);
+
+    world
+        .identity
+        .request_deletion(&acme, ana, Duration::days(14), Caller::system())
+        .await
+        .expect("asked");
+    let read = world
+        .as_administrator(Method::GET, &format!("/users/{ana}"), None)
+        .await;
+    assert!(read.body["deletion_due_at"].is_string(), "{}", read.body);
+}
+
+#[tokio::test]
+async fn an_administrator_names_the_security_contacts_and_turns_alerts_off_in_their_tenant_only() {
+    let world = world().await;
+    let read = world.as_administrator(Method::GET, "/alerts", None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body["security_contacts"], serde_json::json!([]));
+    assert_eq!(read.body["updated_at"], serde_json::Value::Null);
+    let alerts = read.body["alerts"].as_array().expect("alerts");
+    assert_eq!(alerts.len(), 5);
+    assert_eq!(
+        alerts[3],
+        serde_json::json!({
+            "alert": "break_glass_account_used",
+            "severity": "high",
+            "event_type": "identity.break_glass_account_used",
+            "on": true,
+        })
+    );
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+
+    let replaced = world
+        .as_administrator_with(
+            Method::PUT,
+            "/alerts",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({
+                "security_contacts": ["security@acme.example"],
+                "turned_off": ["policy_published"],
+            })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(
+        replaced.body["security_contacts"],
+        serde_json::json!(["security@acme.example"])
+    );
+    assert_eq!(replaced.body["alerts"][2]["on"], false);
+    assert_eq!(replaced.body["updated_at"], "1970-01-01T00:00:00Z");
+    let stale = world
+        .as_administrator_with(
+            Method::PUT,
+            "/alerts",
+            &[("if-match", &tag)],
+            Some(serde_json::json!({ "security_contacts": [], "turned_off": [] })),
+        )
+        .await;
+    assert_eq!(
+        stale.status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        stale.body
+    );
+
+    for (body, code) in [
+        (
+            serde_json::json!({ "security_contacts": ["not an address"], "turned_off": [] }),
+            "webhooks.security_contacts_invalid",
+        ),
+        (
+            serde_json::json!({ "security_contacts": [], "turned_off": ["everything"] }),
+            "webhooks.alert_unknown",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/alerts", Some(body))
+            .await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, code)
+        );
+    }
+
+    // Globex's administrator sees Globex's choices, untouched.
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let theirs = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/alerts",
+            Some(&format!("Bearer {globex_token}")),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    assert_eq!(theirs.body["security_contacts"], serde_json::json!([]));
+    assert!(
+        theirs.body["alerts"]
+            .as_array()
+            .expect("alerts")
+            .iter()
+            .all(|alert| alert["on"] == true)
+    );
+}
+
+#[tokio::test]
+async fn an_administrator_makes_retries_rotates_and_removes_audit_streams_kept_by_their_tenant() {
+    let world = world().await;
+    let made = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({
+                "format": "syslog",
+                "address": "siem.acme.example:6514",
+                "description": "Our security event management system",
+            })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.body["secret"], serde_json::Value::Null);
+    assert_eq!(
+        made.headers
+            .get(header::CACHE_CONTROL)
+            .map(|value| value.as_bytes()),
+        Some(b"no-store".as_slice())
+    );
+    let syslog = made.body["audit_stream"]["id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned();
+    assert_eq!(made.body["audit_stream"]["status"], "delivering");
+    assert_eq!(
+        made.body["audit_stream"]["certificate_authority"],
+        serde_json::Value::Null
+    );
+    assert_eq!(made.body["audit_stream"]["secrets"], serde_json::json!([]));
+
+    let json_lines = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({
+                "format": "json_lines",
+                "address": "https://siem.acme.example/hodor",
+            })),
+        )
+        .await;
+    assert_eq!(
+        json_lines.status,
+        StatusCode::CREATED,
+        "{}",
+        json_lines.body
+    );
+    let secret = json_lines.body["secret"]
+        .as_str()
+        .expect("shown once")
+        .to_owned();
+    assert!(secret.starts_with("whsec_"));
+    let json_lines = json_lines.body["audit_stream"]["id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned();
+
+    let listed = world
+        .as_administrator(Method::GET, "/audit-streams", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        listed.body["items"][0]["id"],
+        syslog.as_str(),
+        "oldest first"
+    );
+    assert!(!listed.body.to_string().contains(&secret));
+
+    let read = world
+        .as_administrator(Method::GET, &format!("/audit-streams/{syslog}"), None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+    world.clock.advance(Duration::minutes(5));
+    let retried = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("/audit-streams/{syslog}:retry"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(retried.status, StatusCode::OK, "{}", retried.body);
+    assert_eq!(retried.body["next_attempt_at"], "1970-01-01T00:05:00Z");
+    let stale = world
+        .as_administrator_with(
+            Method::DELETE,
+            &format!("/audit-streams/{syslog}"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(
+        stale.status,
+        StatusCode::PRECONDITION_FAILED,
+        "{}",
+        stale.body
+    );
+
+    let rotated = world
+        .as_administrator(
+            Method::POST,
+            &format!("/audit-streams/{json_lines}:rotate-secret"),
+            Some(serde_json::json!({ "overlap_hours": 1 })),
+        )
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+    assert_ne!(rotated.body["secret"].as_str(), Some(secret.as_str()));
+    assert_eq!(
+        rotated.body["audit_stream"]["secrets"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    let without = world
+        .as_administrator(
+            Method::POST,
+            &format!("/audit-streams/{syslog}:rotate-secret"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (without.status, without.code()),
+        (StatusCode::CONFLICT, "webhooks.audit_stream_without_secret")
+    );
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            &format!("/audit-streams/{syslog}:pause"),
+            None,
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+
+    for (body, code) in [
+        (
+            serde_json::json!({ "format": "cef", "address": "siem.acme.example:6514" }),
+            "webhooks.audit_stream_format_unknown",
+        ),
+        (
+            serde_json::json!({ "format": "syslog", "address": "localhost:6514" }),
+            "webhooks.audit_stream_address_forbidden",
+        ),
+        (
+            serde_json::json!({ "format": "json_lines", "address": "http://siem.acme.example/" }),
+            "webhooks.audit_stream_address_invalid",
+        ),
+        (
+            serde_json::json!({
+                "format": "json_lines",
+                "address": "https://siem.acme.example/",
+                "certificate_authority": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+            }),
+            "webhooks.audit_stream_certificate_authority_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/audit-streams", Some(body))
+            .await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, code),
+            "{}",
+            refused.body
+        );
+    }
+
+    // Globex's administrator finds none of Acme's streams.
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    let globex = format!("Bearer {globex_token}");
+    let theirs = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/audit-streams",
+            Some(&globex),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.body["items"], serde_json::json!([]));
+    for (method, path) in [
+        (
+            Method::GET,
+            format!("/t/globex/api/v1/admin/audit-streams/{syslog}"),
+        ),
+        (
+            Method::DELETE,
+            format!("/t/globex/api/v1/admin/audit-streams/{syslog}"),
+        ),
+        (
+            Method::POST,
+            format!("/t/globex/api/v1/admin/audit-streams/{syslog}:retry"),
+        ),
+        (
+            Method::POST,
+            format!("/t/globex/api/v1/admin/audit-streams/{json_lines}:rotate-secret"),
+        ),
+    ] {
+        let reply = world.send(method, &path, Some(&globex), None).await;
+        assert_eq!(
+            (reply.status, reply.code()),
+            (StatusCode::NOT_FOUND, "webhooks.audit_stream_not_found"),
+            "{path}"
+        );
+    }
+
+    let removed = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/audit-streams/{json_lines}"),
+            None,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    assert_eq!(world.streams.streams_of(world.acme.tenant_id()).len(), 1);
+    world.record_audit().await;
+    let records = world
+        .as_administrator(Method::GET, "/audit-records", None)
+        .await;
+    let actions = records.body.to_string();
+    for action in [
+        "webhooks.audit_stream_created",
+        "webhooks.audit_stream_retry_requested",
+        "webhooks.audit_stream_secret_rotated",
+        "webhooks.audit_stream_removed",
+    ] {
+        assert!(actions.contains(action), "{action}");
+    }
+    assert!(!actions.contains("whsec_"));
+}
+
+#[tokio::test]
+async fn without_keys_only_streams_of_syslog_are_made() {
+    let world = world_with_keys(false).await;
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({ "format": "json_lines", "address": "https://siem.acme.example/" })),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (StatusCode::SERVICE_UNAVAILABLE, "webhooks.not_configured")
+    );
+    let made = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({ "format": "syslog", "address": "siem.acme.example:6514" })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+}
+
+#[tokio::test]
+async fn a_failing_audit_stream_is_a_finding_of_the_posture_until_it_delivers() {
+    let world = world().await;
+    let made = world
+        .as_administrator(
+            Method::POST,
+            "/audit-streams",
+            Some(serde_json::json!({ "format": "syslog", "address": "siem.acme.example:6514" })),
+        )
+        .await;
+    let stream = made.body["audit_stream"]["id"]
+        .as_str()
+        .expect("an identifier")
+        .to_owned();
+    world.streams.append(
+        world.acme.tenant_id(),
+        Timestamp::UNIX_EPOCH,
+        "session.started",
+    );
+    world
+        .syslog
+        .fail("siem.acme.example:6514", Some("http.unreachable"));
+    let sender = hodor_webhooks::api::AuditStreamSender::new(
+        hodor_webhooks::api::StreamSenderPorts {
+            units_of_work: Arc::new(world.units_of_work.clone()),
+            streams: Arc::new(world.streams.clone()),
+            due: Arc::new(world.streams.clone()),
+            records: Arc::new(world.streams.clone()),
+            secrets: Arc::new(FakeSecretBox),
+            http: Arc::new(world.endpoints.clone()),
+            syslog: Arc::new(world.syslog.clone()),
+            hmac: Arc::new(hodor_webhooks::testing::FakeHmac),
+            clock: world.clock.clone(),
+        },
+        hodor_webhooks::api::StreamSettings::default(),
+    );
+    let attempt = || async {
+        for lease in sender.lease_due(8).await.expect("lease") {
+            sender.send(lease).await.expect("send");
+        }
+    };
+    let findings = || async {
+        let reply = world
+            .as_admin_now(Method::GET, "/posture/findings", None)
+            .await;
+        of_check(&reply.body, "audit_stream_failing")
+    };
+    for attempt_number in 1..=7 {
+        attempt().await;
+        world
+            .clock
+            .advance(hodor_webhooks::api::RetryPolicy::DEFAULT.wait_after(attempt_number));
+    }
+    assert_eq!(findings().await, serde_json::json!([]), "still trying");
+    attempt().await;
+    let found = findings().await;
+    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
+    assert_eq!(found[0]["severity"], "high");
+    assert_eq!(
+        found[0]["object"],
+        serde_json::json!({ "type": "audit_stream", "id": stream, "name": "syslog" })
+    );
+    assert_eq!(found[0]["detail"]["attempts"], 8);
+    assert_eq!(found[0]["detail"]["place"], 0);
+
+    world.syslog.fail("siem.acme.example:6514", None);
+    let retried = world
+        .as_admin_now(
+            Method::POST,
+            &format!("/audit-streams/{stream}:retry"),
+            None,
+        )
+        .await;
+    assert_eq!(retried.status, StatusCode::OK);
+    attempt().await;
+    assert_eq!(findings().await, serde_json::json!([]), "delivering again");
+}
+
+/// Claims `name` in Acme and answers its body.
+async fn claim_domain(world: &World, name: &str) -> serde_json::Value {
+    let claimed = world
+        .as_administrator(
+            Method::POST,
+            "/domains",
+            Some(serde_json::json!({ "name": name })),
+        )
+        .await;
+    assert_eq!(claimed.status, StatusCode::CREATED, "{}", claimed.body);
+    claimed.body
+}
+
+/// Publishes the record of a claimed domain's body, alone at its name.
+fn publish(world: &World, domain: &serde_json::Value) {
+    world.dns.answer(
+        domain["record"]["name"].as_str().expect("name"),
+        hodor_tenant::api::TxtAnswer::Records(vec![
+            domain["record"]["value"]
+                .as_str()
+                .expect("value")
+                .to_owned(),
+        ]),
+    );
+}
+
+#[tokio::test]
+async fn an_administrator_claims_verifies_and_releases_a_domain() {
+    let world = world().await;
+    let claimed = claim_domain(&world, "Example.COM.").await;
+    let id = claimed["id"].as_str().expect("id").to_owned();
+    assert_eq!(claimed["name"], "example.com");
+    assert_eq!(claimed["status"], "unverified");
+    assert_eq!(claimed["record"]["type"], "TXT");
+    assert_eq!(claimed["record"]["name"], "_hodor-challenge.example.com");
+    let value = claimed["record"]["value"].as_str().expect("value");
+    assert!(value.starts_with("hodor-domain-verification="));
+    assert_eq!(value.len(), "hodor-domain-verification=".len() + 43);
+    assert_eq!(claimed["claimed_by"]["kind"], "user");
+    for absent in [
+        "verified_at",
+        "last_check",
+        "failing_since",
+        "lookup_failing_since",
+        "lost_at",
+        "next_check_at",
+    ] {
+        assert_eq!(claimed[absent], serde_json::Value::Null, "{absent}");
+    }
+
+    // Not published yet: the check says so, and the domain stays.
+    let read = world
+        .as_administrator(Method::GET, &format!("/domains/{id}"), None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+    let missing = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("/domains/{id}:verify"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::OK, "{}", missing.body);
+    assert_eq!(missing.body["status"], "unverified");
+    assert_eq!(missing.body["last_check"]["outcome"], "record_missing");
+    // The tag read before the check no longer matches.
+    let stale = world
+        .as_administrator_with(
+            Method::POST,
+            &format!("/domains/{id}:verify"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    publish(&world, &claimed);
+    let verified = world
+        .as_administrator(Method::POST, &format!("/domains/{id}:verify"), None)
+        .await;
+    assert_eq!(verified.status, StatusCode::OK, "{}", verified.body);
+    assert_eq!(verified.body["status"], "verified");
+    assert_eq!(verified.body["last_check"]["outcome"], "found");
+    assert_eq!(verified.body["verified_at"], "1970-01-01T00:00:00Z");
+    assert_eq!(verified.body["next_check_at"], "1970-01-02T00:00:00Z");
+    assert_eq!(verified.body["record"], claimed["record"]);
+
+    let listed = world.as_administrator(Method::GET, "/domains", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["items"], serde_json::json!([verified.body]));
+
+    let released = world
+        .as_administrator(Method::DELETE, &format!("/domains/{id}"), None)
+        .await;
+    assert_eq!(released.status, StatusCode::NO_CONTENT, "{}", released.body);
+    let gone = world
+        .as_administrator(Method::GET, &format!("/domains/{id}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "tenant.domain_not_found");
+
+    let types: Vec<String> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type.starts_with("tenant.domain"))
+        .map(|event| {
+            assert!(!event.payload.to_string().contains(value));
+            event.event_type
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "tenant.domain_claimed",
+            "tenant.domain_verified",
+            "tenant.domain_released"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_domain_claim_that_breaks_a_rule_is_refused_with_its_code() {
+    let world = world().await;
+    let claimed = claim_domain(&world, "example.com").await;
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "name": "ana@example.com" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.domain_name_invalid",
+        ),
+        (
+            serde_json::json!({ "name": "printer.local" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "tenant.domain_name_invalid",
+        ),
+        (
+            serde_json::json!({ "name": "EXAMPLE.com" }),
+            StatusCode::CONFLICT,
+            "tenant.domain_already_claimed",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/domains", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, status, "{body}");
+        assert_eq!(refused.code(), code, "{body}");
+    }
+    let unknown_field = world
+        .as_administrator(
+            Method::POST,
+            "/domains",
+            Some(serde_json::json!({ "name": "b.example.com", "token": "mine" })),
+        )
+        .await;
+    assert_eq!(unknown_field.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let id = claimed["id"].as_str().expect("id");
+    for (method, path) in [
+        (
+            Method::GET,
+            "/domains/0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f".to_owned(),
+        ),
+        (Method::GET, "/domains/not-an-identifier".to_owned()),
+        (
+            Method::POST,
+            "/domains/0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f:verify".to_owned(),
+        ),
+        (
+            Method::DELETE,
+            "/domains/0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f".to_owned(),
+        ),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, None).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(reply.code(), "tenant.domain_not_found", "{method} {path}");
+    }
+    let no_action = world
+        .as_administrator(Method::POST, &format!("/domains/{id}:check"), None)
+        .await;
+    assert_eq!(no_action.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_name_another_tenant_holds_is_refused_without_naming_it() {
+    let world = world().await;
+    let globex = world.globex.clone();
+    let (_, token) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    let globex_claim = world
+        .send(
+            Method::POST,
+            "/t/globex/api/v1/admin/domains",
+            Some(&format!("Bearer {token}")),
+            Some(serde_json::json!({ "name": "example.com" })),
+        )
+        .await;
+    assert_eq!(
+        globex_claim.status,
+        StatusCode::CREATED,
+        "{}",
+        globex_claim.body
+    );
+    publish(&world, &globex_claim.body);
+    let globex_id = globex_claim.body["id"].as_str().expect("id");
+    let proved = world
+        .send(
+            Method::POST,
+            &format!("/t/globex/api/v1/admin/domains/{globex_id}:verify"),
+            Some(&format!("Bearer {token}")),
+            None,
+        )
+        .await;
+    assert_eq!(proved.body["status"], "verified", "{}", proved.body);
+
+    let taken = world
+        .as_administrator(
+            Method::POST,
+            "/domains",
+            Some(serde_json::json!({ "name": "example.com" })),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(taken.code(), "tenant.domain_taken");
+    assert!(!taken.body.to_string().contains("globex"));
+
+    // Acme cannot read, verify or release Globex's domain by its
+    // identifier, nor list it.
+    for (method, path) in [
+        (Method::GET, format!("/domains/{globex_id}")),
+        (Method::POST, format!("/domains/{globex_id}:verify")),
+        (Method::DELETE, format!("/domains/{globex_id}")),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, None).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let listed = world.as_administrator(Method::GET, "/domains", None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn an_auditor_reads_domains_and_changes_none() {
+    let world = world().await;
+    let claimed = claim_domain(&world, "example.com").await;
+    let id = claimed["id"].as_str().expect("id");
+    let acme = world.acme.clone();
+    let (_, token) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {token}");
+    let base = "/t/acme/api/v1/admin";
+    for path in ["/domains".to_owned(), format!("/domains/{id}")] {
+        let reply = world
+            .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+    }
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/domains".to_owned(),
+            Some(serde_json::json!({ "name": "other.example.com" })),
+        ),
+        (Method::POST, format!("/domains/{id}:verify"), None),
+        (Method::DELETE, format!("/domains/{id}"), None),
+    ] {
+        let reply = world
+            .send(
+                method.clone(),
+                &format!("{base}{path}"),
+                Some(&bearer),
+                body,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+}
+
+#[tokio::test]
+async fn the_posture_finds_a_failing_domain_one_whose_lookups_fail_and_a_lost_one() {
+    let world = world().await;
+    let failing = claim_domain(&world, "failing.example.com").await;
+    let lost = claim_domain(&world, "lost.example.com").await;
+    let unanswered = claim_domain(&world, "unanswered.example.com").await;
+    claim_domain(&world, "unproved.example.com").await;
+    let acme = world.acme.tenant_id();
+    let id_of = |body: &serde_json::Value| {
+        hodor_tenant::api::TenantDomainId::from_uuid(
+            body["id"].as_str().expect("id").parse().expect("uuid"),
+        )
+    };
+    let start = Timestamp::UNIX_EPOCH;
+    use hodor_tenant::api::CheckOutcome;
+    world.domains.change(acme, id_of(&failing), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::RecordMismatch, start + Duration::days(1));
+    });
+    world.domains.change(acme, id_of(&lost), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::RecordMissing, start + Duration::days(1));
+        domain.record_check(CheckOutcome::RecordMissing, start + Duration::days(4));
+    });
+    world.domains.change(acme, id_of(&unanswered), |domain| {
+        domain.record_check(CheckOutcome::Found, start);
+        domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(1));
+        domain.record_check(CheckOutcome::LookupFailed, start + Duration::days(5));
+    });
+    let reply = world
+        .as_administrator(Method::GET, "/posture/findings", None)
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let found = of_check(&reply.body, "domain_verification_failing");
+    let found = found.as_array().expect("findings");
+    assert_eq!(found.len(), 3, "{found:?}");
+    let failing_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "failing.example.com")
+        .expect("the failing domain");
+    assert_eq!(failing_finding["severity"], "medium");
+    assert_eq!(failing_finding["object"]["type"], "domain");
+    assert_eq!(failing_finding["object"]["id"], failing["id"]);
+    assert_eq!(failing_finding["detail"]["status"], "failing");
+    assert_eq!(failing_finding["detail"]["outcome"], "record_mismatch");
+    assert_eq!(
+        failing_finding["detail"]["lost_at"],
+        serde_json::Value::Null
+    );
+    assert_eq!(failing_finding["since"], "1970-01-02T00:00:00Z");
+    let lost_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "lost.example.com")
+        .expect("the lost domain");
+    assert_eq!(lost_finding["detail"]["status"], "unverified");
+    assert_eq!(lost_finding["detail"]["lost_at"], "1970-01-05T00:00:00Z");
+    // Its lookups fail: still verified, and the finding says why.
+    let unanswered_finding = found
+        .iter()
+        .find(|finding| finding["object"]["name"] == "unanswered.example.com")
+        .expect("the domain whose lookups fail");
+    assert_eq!(unanswered_finding["detail"]["status"], "verified");
+    assert_eq!(unanswered_finding["detail"]["outcome"], "lookup_failed");
+    assert_eq!(unanswered_finding["since"], "1970-01-02T00:00:00Z");
+    let read = world
+        .as_administrator(
+            Method::GET,
+            &format!("/domains/{}", unanswered["id"].as_str().expect("id")),
+            None,
+        )
+        .await;
+    assert_eq!(read.body["status"], "verified");
+    assert_eq!(read.body["lookup_failing_since"], "1970-01-02T00:00:00Z");
+}
+
+#[tokio::test]
+async fn an_administrator_adds_apple_whose_key_is_never_written_out() {
+    use hodor_adapters_crypto::testing::SigningKey;
+    let world = world().await;
+    let key = SigningKey::p256();
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "apple",
+                "kind": "apple",
+                "display_name": "Apple",
+                "client_id": "com.example.signin",
+                "client_secret": key.p8(),
+                "apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(created.body["issuer"], "https://appleid.apple.com");
+    assert_eq!(created.body["scopes"], serde_json::json!(["name", "email"]));
+    assert_eq!(
+        created.body["apple"],
+        serde_json::json!({ "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" })
+    );
+    assert_eq!(created.body["microsoft"], serde_json::Value::Null);
+    assert_eq!(
+        created.body["callback_address"],
+        "https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post",
+        "Apple posts its answer to the form post address"
+    );
+    let written = created.body.to_string();
+    let body: String = key
+        .p8()
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
+    assert!(!written.contains(&body) && !written.contains("PRIVATE KEY"));
+    let id = created.body["id"].as_str().expect("id").to_owned();
+
+    // The team changes; the key identifier only with the key.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/identity-providers/{id}"),
+            Some(serde_json::json!({ "apple": { "team_id": "Z9Y8X7W6V5" } })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    assert_eq!(changed.body["apple"]["team_id"], "Z9Y8X7W6V5");
+    assert_eq!(changed.body["apple"]["key_id"], "KEY1234567");
+    let refused = world
+        .as_administrator(
+            Method::PATCH,
+            &format!("/identity-providers/{id}"),
+            Some(serde_json::json!({ "apple": { "key_id": "NEWKEY7890" } })),
+        )
+        .await;
+    assert_eq!(refused.code(), "request.body_invalid", "{:?}", refused.body);
+
+    let secret = format!("/identity-providers/{id}/client-secret");
+    let without_identifier = world
+        .as_administrator(
+            Method::PUT,
+            &secret,
+            Some(serde_json::json!({ "client_secret": SigningKey::p256().p8() })),
+        )
+        .await;
+    assert_eq!(without_identifier.code(), "federation.apple_invalid");
+    let not_a_key = world
+        .as_administrator(
+            Method::PUT,
+            &secret,
+            Some(serde_json::json!({ "client_secret": "not a key", "key_id": "NEWKEY7890" })),
+        )
+        .await;
+    assert_eq!(not_a_key.code(), "federation.client_secret_invalid");
+    let replaced = world
+        .as_administrator(
+            Method::PUT,
+            &secret,
+            Some(serde_json::json!({ "client_secret": SigningKey::p256().p8(), "key_id": "NEWKEY7890" })),
+        )
+        .await;
+    assert_eq!(
+        replaced.status,
+        StatusCode::NO_CONTENT,
+        "{:?}",
+        replaced.body
+    );
+    let read = world
+        .as_administrator(Method::GET, &format!("/identity-providers/{id}"), None)
+        .await;
+    assert_eq!(read.body["apple"]["key_id"], "NEWKEY7890");
+
+    // A key identifier is Apple's only.
+    let other = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider("example")),
+        )
+        .await;
+    let other_id = other.body["id"].as_str().expect("id");
+    let refused = world
+        .as_administrator(
+            Method::PUT,
+            &format!("/identity-providers/{other_id}/client-secret"),
+            Some(serde_json::json!({ "client_secret": "another", "key_id": "NEWKEY7890" })),
+        )
+        .await;
+    assert_eq!(refused.code(), "federation.apple_invalid");
+    // And Apple's settings are Apple's only.
+    let mut misplaced = new_provider("misplaced");
+    misplaced["apple"] = serde_json::json!({ "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" });
+    let refused = world
+        .as_administrator(Method::POST, "/identity-providers", Some(misplaced))
+        .await;
+    assert_eq!(refused.code(), "federation.apple_invalid");
+}
+
+#[tokio::test]
+async fn an_administrator_adds_microsoft_with_the_organizations_it_lets_in() {
+    let world = world().await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "microsoft",
+                "kind": "microsoft",
+                "display_name": "Microsoft",
+                "client_id": "6731de76-14a6-49ae-97bc-6eba6914391e",
+                "client_secret": "the-secret-at-microsoft",
+                "microsoft": { "allowed_tenants": [
+                    "72f988bf-86f1-41af-91ab-2d7cd011db47",
+                    "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4",
+                ] },
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    assert_eq!(
+        created.body["issuer"],
+        "https://login.microsoftonline.com/organizations/v2.0"
+    );
+    assert_eq!(
+        created.body["microsoft"],
+        serde_json::json!({
+            "allowed_tenants": [
+                "3c2d1e0f-5a4b-4c51-8d0e-2b7a0193f1e4",
+                "72f988bf-86f1-41af-91ab-2d7cd011db47",
+            ],
+            "any_tenant": false,
+        })
+    );
+    assert_eq!(
+        created.body["callback_address"],
+        "https://auth.example/t/acme/account/providers/microsoft/callback"
+    );
+    let path = format!(
+        "/identity-providers/{}",
+        created.body["id"].as_str().expect("id")
+    );
+    // Replaced whole.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "microsoft": { "any_tenant": true } })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.body);
+    assert_eq!(
+        changed.body["microsoft"],
+        serde_json::json!({ "allowed_tenants": [], "any_tenant": true })
+    );
+    for refused in [
+        serde_json::json!({ "microsoft": {} }),
+        serde_json::json!({ "microsoft": { "allowed_tenants": ["contoso.onmicrosoft.com"] } }),
+        serde_json::json!({ "microsoft": { "allowed_tenants": ["72f988bf-86f1-41af-91ab-2d7cd011db47"], "any_tenant": true } }),
+        serde_json::json!({ "trusts_email": true }),
+        serde_json::json!({ "issuer": "https://login.microsoftonline.com/consumers/v2.0" }),
+    ] {
+        let reply = world
+            .as_administrator(Method::PATCH, &path, Some(refused.clone()))
+            .await;
+        assert_eq!(reply.code(), "federation.microsoft_invalid", "{refused}");
+    }
+}
+
+// Routing rules. See `docs/api/admin-api.md`, "Routing rules".
+
+async fn add_provider(world: &World, alias: &str) {
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider(alias)),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+}
+
+async fn add_rule(world: &World, body: serde_json::Value) -> serde_json::Value {
+    let added = world
+        .as_administrator(Method::POST, "/routing-rules", Some(body))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    added.body
+}
+
+#[tokio::test]
+async fn an_administrator_adds_reads_replaces_and_removes_a_routing_rule() {
+    let world = world().await;
+    add_provider(&world, "corporate").await;
+    add_provider(&world, "partners").await;
+    let added = add_rule(
+        &world,
+        serde_json::json!({
+            "name": "Example's people",
+            "domains": ["Example.COM."],
+            "networks": ["203.0.113.0/24", "2001:db8::1"],
+            "providers": ["partners", "corporate"],
+        }),
+    )
+    .await;
+    let id = added["id"].as_str().expect("id").to_owned();
+    assert_eq!(added["priority"], 100);
+    assert_eq!(added["application_id"], serde_json::Value::Null);
+    assert_eq!(added["domains"], serde_json::json!(["example.com"]));
+    assert_eq!(
+        added["networks"],
+        serde_json::json!(["203.0.113.0/24", "2001:db8::1/128"])
+    );
+    assert_eq!(
+        added["providers"],
+        serde_json::json!(["partners", "corporate"])
+    );
+    assert_eq!(added["own_ways"], false);
+    assert_eq!(added["created_at"], "1970-01-01T00:00:00Z");
+    assert_eq!(added["updated_at"], added["created_at"]);
+
+    let read = world
+        .as_administrator(Method::GET, &format!("/routing-rules/{id}"), None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body, added);
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+
+    // A replacement replaces the whole rule, what is left out included.
+    let application = "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f";
+    let replaced = world
+        .as_administrator_with(
+            Method::PUT,
+            &format!("/routing-rules/{id}"),
+            &[("if-match", &tag)],
+            Some(serde_json::json!({
+                "name": "The payroll's people",
+                "priority": 5,
+                "application_id": application,
+                "own_ways": true,
+            })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(replaced.body["priority"], 5);
+    assert_eq!(replaced.body["application_id"], application);
+    assert_eq!(replaced.body["domains"], serde_json::json!([]));
+    assert_eq!(replaced.body["providers"], serde_json::json!([]));
+    assert_eq!(replaced.body["own_ways"], true);
+    // The tag read before the replacement no longer matches.
+    let stale = world
+        .as_administrator_with(
+            Method::DELETE,
+            &format!("/routing-rules/{id}"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    let second = add_rule(
+        &world,
+        serde_json::json!({ "name": "Everyone else", "priority": 900, "own_ways": true }),
+    )
+    .await;
+    let listed = world
+        .as_administrator(Method::GET, "/routing-rules", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(
+        listed.body["items"],
+        serde_json::json!([replaced.body, second])
+    );
+
+    let removed = world
+        .as_administrator(Method::DELETE, &format!("/routing-rules/{id}"), None)
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let gone = world
+        .as_administrator(Method::GET, &format!("/routing-rules/{id}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "federation.routing_rule_not_found");
+
+    let types: Vec<String> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type.starts_with("federation.routing_rule"))
+        .map(|event| {
+            assert!(!event.payload.to_string().contains("example.com"));
+            event.event_type
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "federation.routing_rule_created",
+            "federation.routing_rule_changed",
+            "federation.routing_rule_created",
+            "federation.routing_rule_removed"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_routing_rule_that_breaks_a_rule_is_refused_with_its_code() {
+    let world = world().await;
+    add_provider(&world, "corporate").await;
+    for (body, part) in [
+        (serde_json::json!({ "name": "" }), "name"),
+        (
+            serde_json::json!({ "name": "x".repeat(65), "own_ways": true }),
+            "name",
+        ),
+        (
+            serde_json::json!({ "name": "Nothing offered" }),
+            "providers",
+        ),
+        (
+            serde_json::json!({ "name": "Low", "priority": 0, "own_ways": true }),
+            "priority",
+        ),
+        (
+            serde_json::json!({ "name": "High", "priority": 1001, "own_ways": true }),
+            "priority",
+        ),
+        (
+            serde_json::json!({ "name": "Bad domain", "domains": ["printer.local"], "own_ways": true }),
+            "domains",
+        ),
+        (
+            serde_json::json!({ "name": "Bad network", "networks": ["10.0.0.1/8"], "own_ways": true }),
+            "networks",
+        ),
+        (
+            serde_json::json!({ "name": "Twice", "providers": ["corporate", "corporate"] }),
+            "providers",
+        ),
+        (
+            serde_json::json!({ "name": "Unknown", "providers": ["corporate", "elsewhere"] }),
+            "`elsewhere`",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/routing-rules", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(refused.code(), "federation.routing_rule_invalid", "{body}");
+        let detail = refused.body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(part), "{body}: {detail}");
+    }
+    for body in [
+        serde_json::json!({ "own_ways": true }),
+        serde_json::json!({ "name": "Extra", "own_ways": true, "version": 3 }),
+        serde_json::json!({ "name": "Bad application", "application_id": "not-one", "own_ways": true }),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/routing-rules", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(refused.code(), "request.body_invalid", "{body}");
+    }
+
+    for number in 0..50 {
+        add_rule(
+            &world,
+            serde_json::json!({ "name": format!("Rule {number}"), "own_ways": true }),
+        )
+        .await;
+    }
+    let too_many = world
+        .as_administrator(
+            Method::POST,
+            "/routing-rules",
+            Some(serde_json::json!({ "name": "The fifty-first", "own_ways": true })),
+        )
+        .await;
+    assert_eq!(too_many.status, StatusCode::CONFLICT);
+    assert_eq!(too_many.code(), "federation.too_many_routing_rules");
+
+    let unknown = "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f";
+    for (method, path, body) in [
+        (Method::GET, format!("/routing-rules/{unknown}"), None),
+        (
+            Method::GET,
+            "/routing-rules/not-an-identifier".to_owned(),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/routing-rules/{unknown}"),
+            Some(serde_json::json!({ "name": "Gone", "own_ways": true })),
+        ),
+        (Method::DELETE, format!("/routing-rules/{unknown}"), None),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(
+            reply.code(),
+            "federation.routing_rule_not_found",
+            "{method} {path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_auditor_reads_routing_rules_and_changes_none() {
+    let world = world().await;
+    let added = add_rule(
+        &world,
+        serde_json::json!({ "name": "Everyone", "own_ways": true }),
+    )
+    .await;
+    let id = added["id"].as_str().expect("id");
+    let acme = world.acme.clone();
+    let (_, token) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {token}");
+    let base = "/t/acme/api/v1/admin";
+    for path in ["/routing-rules".to_owned(), format!("/routing-rules/{id}")] {
+        let reply = world
+            .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+    }
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/routing-rules".to_owned(),
+            Some(serde_json::json!({ "name": "Mine", "own_ways": true })),
+        ),
+        (
+            Method::PUT,
+            format!("/routing-rules/{id}"),
+            Some(serde_json::json!({ "name": "Mine", "own_ways": true })),
+        ),
+        (Method::DELETE, format!("/routing-rules/{id}"), None),
+    ] {
+        let reply = world
+            .send(
+                method.clone(),
+                &format!("{base}{path}"),
+                Some(&bearer),
+                body,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    let unchanged = world
+        .as_administrator(Method::GET, "/routing-rules", None)
+        .await;
+    assert_eq!(unchanged.body["items"], serde_json::json!([added]));
 }

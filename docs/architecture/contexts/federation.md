@@ -11,6 +11,10 @@ It is built in steps ([Milestone 2](../../product/epics.md#milestone-2-signing-i
 | Identity provider | Something outside Hodor that knows people and can vouch for them: an OpenID Connect provider such as a social login, a directory or a SAML identity provider |
 | External identity | One person as one identity provider knows them: the provider and the provider's own, unchanging identifier for the person, its **subject** |
 | Link | The record that an external identity belongs to a user of the tenant |
+| Routing rule | A tenant's rule that chooses, for some sign-ins, which providers the sign-in page offers and whether Hodor's own ways are allowed. See [routing](#routing-and-home-realm-discovery) |
+| Route | What the rules decide for one sign-in: the providers to offer, and whether Hodor's own ways are allowed |
+| Hodor's own ways | Every way in that Hodor itself proves: a password, a passkey, and a code or a link by email. Not a provider |
+| Home realm discovery | Finding a person's own provider from the domain of the address they type |
 
 ## Identity providers
 
@@ -20,12 +24,12 @@ A tenant has its own identity providers. Nothing about a provider is shared betw
 |---|---|
 | Identifier | Generated; never changes |
 | Alias | The name of the provider in addresses, such as `google`. 2 to 32 lowercase letters, digits and hyphens, starting with a letter or digit. Unique in the tenant. **Never changes**: it is part of the address registered at the provider, where answers are sent back |
-| Kind | `openid_connect`, `github`, `ldap` or `saml`. Never changes |
+| Kind | `openid_connect`, `github`, `apple`, `microsoft`, `ldap` or `saml`. Never changes |
 | Display name | What a person reads on the sign-in page, such as "Google". 1 to 64 characters |
-| Issuer | The address that identifies the provider, such as `https://accounts.google.com`. HTTPS, no query and no fragment, at most 512 characters. Plain HTTP is accepted only for a host and port on the installation's list of [development hosts](../../security/outbound-http.md#the-exception-for-development), which is empty anywhere real. Compared exactly, character by character, with what the provider says about itself |
+| Issuer | The address that identifies the provider, such as `https://accounts.google.com`. HTTPS, no query and no fragment, at most 512 characters. Plain HTTP is accepted only for a host and port on the installation's list of [development hosts](../../security/outbound-http.md#the-exception-for-development), which is empty anywhere real. Compared exactly, character by character, with what the provider says about itself. For `github`, `apple` and `microsoft` it may be left out, and is then GitHub's, Apple's or Microsoft's `organizations` |
 | Client identifier | Who Hodor is to the provider. 1 to 255 characters |
-| Client secret | What Hodor proves that with. [Kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.client_secret`. Written, never read back: no operation, interface or event returns it |
-| Scopes | What Hodor asks the provider for. At most 16. For `openid_connect`: always includes `openid`; `openid email profile` unless said otherwise. For `github`: `read:user user:email` unless said otherwise |
+| Client secret | What Hodor proves that with. [Kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.client_secret`. Written, never read back: no operation, interface or event returns it. For Apple it is Apple's private key, which is [handed to the key provider](#apples-private-key) instead and kept nowhere as it was given |
+| Scopes | What Hodor asks the provider for. At most 16. For `openid_connect` and `microsoft`: always includes `openid`; `openid email profile` unless said otherwise. For `github`: `read:user user:email` unless said otherwise. For `apple`: only `name` and `email`, each at most once, possibly neither; `name email` unless said otherwise |
 | Creates users | Whether a person nobody knows yet is created on their first sign-in through this provider. Yes unless said otherwise |
 | Trusts email | Whether every email address this provider gives is taken as vouched for, even when the provider does not say so. No unless said otherwise. See [below](#when-a-provider-does-not-say-whether-it-vouches) |
 | Custom attributes | Which claim or attribute of the provider gives which of the tenant's [custom attributes](identity.md#custom-attributes) to a person it creates. None unless said. See [custom attributes from a provider](#custom-attributes-from-a-provider) |
@@ -44,8 +48,8 @@ Every provider gets its own address for answers, built from its alias. An answer
 | Operation | What it does |
 |---|---|
 | Create | Adds a provider, enabled. The secret is sealed before anything is stored |
-| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created and the custom attributes. Not the alias, not the kind |
-| Change the secret | Replaces the client secret |
+| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created, the custom attributes, and the settings of its kind. Not the alias, not the kind, and not Apple's key identifier, which changes with its key |
+| Change the secret | Replaces the client secret. For Apple, replaces its key and the key's identifier together |
 | Disable, enable | Changes the status |
 | Get, find by alias, list | Read providers, without their secrets |
 | Find | A page of [the list](../../api/admin-conventions.md#lists) `PROVIDERS`, read with a `ListQuery`: its filters, its search and its order, without their secrets |
@@ -60,6 +64,7 @@ A link says that one external identity belongs to one user.
 
 | Part | Rules |
 |---|---|
+| Identifier | Generated when the link is made; never changes. What the account pages name a link by, so that the subject never leaves the server |
 | Provider | The identity provider, by its identifier |
 | Subject | The provider's own identifier for the person. 1 to 255 characters, compared exactly: no trimming, no change of case |
 | User | The user of this tenant it belongs to |
@@ -76,10 +81,35 @@ A link says that one external identity belongs to one user.
 | Find the user | Answers whose a provider's subject is, if anyone's |
 | Link | Records that an external identity belongs to a user. Refused if it already belongs to anyone (`federation.identity_already_linked`), the same user included |
 | Mark as used | Records that the link just signed its user in |
-| List | The external identities of a user |
+| List | The external identities of a user, oldest first |
 | Unlink | Removes a link |
+| Unlink one's own | For the person: removes their link by its identifier, unless it is their last way in, as [the next section](#linking-from-the-account-page) says. A link of someone else, or none, is `federation.link_not_found` |
 
 The federation context does not check that the user exists: users belong to the identity context, and whoever asks for a link has just read or created the user in the same unit of work.
+
+### Linking from the account page
+
+A person who is signed in links an identity of a provider to their account, on [the linked identities page](../hosted-pages.md#a-persons-linked-identities) of the account pages, after proving both: the account, by a recent sign-in, and the external identity, at the provider (Issue-176, [Decision 0119](../../decisions/0119-the-account-pages-completed.md)). Linking at a sign-in, when an identity arrives whose address an account of the tenant has, is [Issue-183](../../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one).
+
+![Linking an identity from the account page, between the person's browser, Hodor and the identity provider: the browser, signed in within five minutes, asks to link a provider; Hodor keeps a pending authorization for the session and the person, with a state that starts with link-, and answers the address at the provider; the browser goes there and the person signs in; the provider sends the browser back to Hodor's callback page with a code and the state; the page sees a link by the state and finishes it with the session's token; Hodor takes the pending authorization, once, checks the provider's answer as for a sign-in, finds the identity by its provider and subject, and links it to the person of the session; Hodor answers linked, or why not](../../images/diagrams/federation-linking.svg)
+
+1. The browser asks to link a provider, `POST /interaction/links/{alias}`, with the session cookie and its CSRF token. The session must have proved who the person is at most five minutes before, as a change of factors asks ([proving oneself again](authentication.md#proving-oneself-again)).
+2. Hodor keeps a [pending authorization](#the-pending-authorization) for the link: as for a sign-in, but belonging to the session instead of a sign-in in progress, and naming the person of the session. Its state starts with `link-`. A link begun again in the same session replaces it. Hodor answers the address at the provider.
+3. The browser goes to the provider, where the person signs in.
+4. The provider sends the browser back to `/account/providers/{alias}/callback`, the provider's one callback page, with the code and the state; a SAML identity provider posts its response to the assertion consumer, and Apple its answer to the form post address, which keep the answer on the pending authorization its state names and send the browser to the same page with the state and a receipt.
+5. The page sees by the state that this answer is a link's, and presents it to `POST /interaction/links/{alias}/callback`, with the session cookie and its CSRF token.
+6. Hodor takes the pending authorization of the session away before anything is checked, and checks the provider's answer [as it checks a sign-in's](#finishing): unexpired, the state, the provider, and the provider's own checks of the code, the ID token and its nonce, or the receipt and the kept answer of a SAML response or of Apple. It must also name the person of the session.
+7. The external identity is found by its provider and subject, and by nothing else. One that belongs to anyone, this person included, is refused with `federation.identity_already_linked`. Otherwise it is linked to the person, in one unit of work with its event; the person's profile is not changed.
+8. Hodor answers that the identity was linked, or why not: any other refusal is `federation.link_refused`, in the same words, and its reason is recorded in `federation.link_refused`.
+
+| Rule | Why |
+|---|---|
+| Only the providers a person leaves for: OpenID Connect, GitHub, Apple, Microsoft and SAML. A directory is `federation.provider_not_found` | Nobody types a directory's password on the account page |
+| The pending authorization belongs to one session and its person; the finish needs that session's cookie and token | A link begun in one browser is never finished in another, nor for another person (Threat-Federation-13) |
+| The external identity is never found by an email address or a name | Threat-Federation-01 and 11: linking never happens on an address alone |
+| An identity linked to anyone is refused, not moved | Moving one would take a way in from another account; merging accounts is Issue-207 |
+
+**The last way in.** A person unlinks one of their links on the same page, also within five minutes of a sign-in. Unlinking is refused with `federation.last_way_in` when the person would be left with no way in: no password, no passkey and no other link. A security key, an authenticator application and recovery codes are second factors, which sign nobody in alone; a code or a link by email is not counted, since whether a tenant offers one can change. The person sets a password, through recovery, or links another identity first (Threat-Federation-14).
 
 ## Asking an OpenID Connect provider who somebody is
 
@@ -93,7 +123,7 @@ Hodor reads the provider's own description of itself at `{issuer}/.well-known/op
 
 | Rule | Why |
 |---|---|
-| The `issuer` in the description must be the configured issuer, character for character | A description served from the right address that names another issuer is a provider claiming to be someone else (Threat-Federation-04) |
+| The `issuer` in the description must be the configured issuer, character for character; for a `microsoft` provider, its template, as [the issuer of each organization](#the-issuer-of-each-organization) says | A description served from the right address that names another issuer is a provider claiming to be someone else (Threat-Federation-04) |
 | It must name where to send people, where to exchange a code, and where its keys are, each an HTTPS address, or a plain HTTP one at a development host | Nothing is guessed, and nothing is fetched in the clear outside a development stack |
 | The description and the keys are kept in memory for an hour | A sign-in must not depend on two extra requests every time |
 | When a token names a key Hodor does not have, the keys are fetched again, at most once a minute for one provider | Providers change keys; a flood of tokens naming keys that do not exist must not become a flood of requests |
@@ -124,7 +154,7 @@ The client secret is sent in the `Authorization` header (`client_secret_basic`) 
 | Algorithm | The header names anything but `RS256`, `PS256` or `ES256`. In particular `none` and the `HS` family, which would let anyone who knows a public value sign |
 | Key | The header names a key the provider does not publish, or the key is not of the kind the algorithm needs, or is marked for something other than signatures. A token that names no key is accepted only if the provider publishes exactly one key that fits |
 | Signature | It does not verify under that key. RSA keys shorter than 2048 bits are refused |
-| Issuer | `iss` is not the configured issuer, character for character |
+| Issuer | `iss` is not the configured issuer, character for character; for a `microsoft` provider, not the issuer of the token's own organization, which must be allowed |
 | Audience | `aud` does not contain this client. With several audiences, or whenever `azp` is present, `azp` must be this client |
 | Time | `exp` has passed, `iat` is in the future, or `nbf` has not come, allowing one minute for clocks that disagree. `exp` and `iat` must be there |
 | Nonce | `nonce` is not the one made for this request |
@@ -168,6 +198,129 @@ GitHub is not an OpenID Connect provider: it issues no ID token. A provider of t
 The issuer is `https://github.com` unless another is given, for an installation of GitHub Enterprise Server. The interface is at `https://api.github.com` for the first and at `{issuer}/api/v3` for any other.
 
 There is no nonce and no ID token to check: what stands in their place is that the answer comes from GitHub's interface over TLS, asked with a token GitHub issued for this code a moment ago. The state, the pending authorization and every rule about who the person is are the same as for OpenID Connect.
+
+## Signing in with Apple
+
+A provider of the kind `apple` is Sign in with Apple ([Decision 0124](../../decisions/0124-apple-and-microsoft-accounts-of-any-organization.md)). Apple is an OpenID Connect provider with four differences: its client secret is a token Hodor signs, its answer is posted by a form, it says the person's name once, and it may give an address of its private relay instead of the person's.
+
+An Apple provider uses the parts of a provider this way, and adds its own:
+
+| Part | For Apple |
+|---|---|
+| Issuer | `https://appleid.apple.com` unless another is given, which only a development stack does |
+| Client identifier | The Services ID registered at Apple, such as `com.example.signin` |
+| Client secret | Apple's private key, the `.p8` file Apple gives once: a PKCS#8 document on P-256, in PEM. [Handed to the key provider](#apples-private-key) |
+| Scopes | `name` and `email`, `name email` unless said otherwise. No other scope is accepted |
+| Team identifier | `apple.team_id`: the identifier of the team at Apple that registered the Services ID and the key. 10 uppercase letters and digits |
+| Key identifier | `apple.key_id`: the identifier Apple gave the key. 10 uppercase letters and digits. Changed only with the key, by changing the secret |
+
+Hodor reads Apple's description at `{issuer}/.well-known/openid-configuration`, with every rule of [what Hodor learns about the provider](#what-hodor-learns-about-the-provider).
+
+### Apple's private key
+
+The `.p8` file is handed to [the key provider](keys.md#importing-a-key) when the provider is added, and again whenever the secret is changed, before anything is stored. Hodor keeps what the key provider answers: an identifier, the key provider's name, the material only that provider can use, and the public key. The document as it was given is stored nowhere, and no operation, interface, event or log returns or holds it.
+
+- With the local provider the key is sealed under the root keys, as the tenant's signing keys are, and opened only for one signature at a time.
+- With OpenBao the key is imported into OpenBao, not exportable; from then on OpenBao makes every signature and Hodor never holds the key again.
+
+A document that is not a PKCS#8 private key on P-256 is refused with `federation.client_secret_invalid`. Changing the secret of an Apple provider takes the new key's identifier with it, so that the key and its identifier are always replaced together.
+
+### The client secret
+
+Apple's client secret is a JWT that Hodor makes for each exchange of a code and signs with the key, through the key provider:
+
+| Part | Value |
+|---|---|
+| Header | `alg` `ES256`, `kid` the key identifier |
+| `iss` | The team identifier |
+| `sub` | The client identifier |
+| `aud` | The issuer, `https://appleid.apple.com` |
+| `iat`, `exp` | Now, and five minutes from now |
+
+It is sent only to Apple's token endpoint, in the body (`client_secret_post`), and forgotten. It is never kept, never logged and never answered.
+
+### Sending the person to Apple
+
+As for any OpenID Connect provider, with the state and the nonce, and with `response_mode=form_post`, always: Apple sends the name and the address only that way. No PKCE challenge is sent, because Apple's documentation names none; the code is redeemed only with a client secret that only the key provider can sign, the state is claimed once, and the nonce ties the token to this request.
+
+The address to come back to is the provider's **form post address**, `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post`, which is what is registered at Apple as the return address and what the administration interface shows as the provider's callback address.
+
+### When Apple's answer arrives
+
+Apple makes the person's browser post its answer to the form post address, from Apple's site, as a SAML identity provider posts a response, and the cookie that ties a sign-in to its browser is not sent. It is finished the same way: checked as it arrives, its answer kept, and finished by the browser that carried it.
+
+![Signing in with Apple, between the browser, Hodor, the key provider and Apple: the browser chooses Apple and Hodor answers with the address at Apple; the person signs in there; Apple makes the browser post the code, the state and the name to Hodor's form post address; Hodor claims the pending authorization by the state, has the key provider sign a client secret, exchanges the code at Apple and checks the ID token; Hodor keeps the answer and sends the browser to the callback page with the state and a receipt; the page finishes with the state and the receipt, and Hodor signs the person in](../../images/diagrams/federation-apple-sign-in.svg)
+
+1. The browser chooses the Apple provider, and Hodor keeps a [pending authorization](#the-pending-authorization) for the sign-in and answers with the address at Apple.
+2. The person signs in at Apple, and approves sharing their name and address.
+3. Apple makes the browser post `code`, `state` and, at the first authorization only, `user` to the form post address. A person who cancels is posted `error` and `state` instead.
+4. The route makes a new random **receipt** of 256 bits, and claims the pending authorization of this provider whose state hashes to the posted `state`, if it has not expired and nothing claimed it before, in one step, as [for a SAML response](#when-the-response-arrives).
+5. The key provider signs a [client secret](#the-client-secret).
+6. Hodor exchanges the code at Apple's token endpoint with that secret, and checks the ID token Apple answers as [every ID token](#when-the-person-comes-back) is checked, against the nonce of that pending authorization.
+7. Only the **answer** is kept on the pending authorization: who the person is, by subject, address, whether Apple vouches for it, and the name, or the reason the answer was refused. Whatever it found, the route answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, or, when Apple posted `error`, to the same page with `error={a plain word}&state={state}`. An unknown state and a known one look the same.
+8. The page finishes from Hodor's own origin, with the cookie and its token, presenting the state and the receipt.
+9. Hodor takes the pending authorization once and, if the receipt is the one kept, uses the answer to sign the person in or to record why not.
+
+The two rules of a SAML response hold for the same reasons: the answer must answer the request of this browser's sign-in, and the browser that finishes must be the one that carried it (Threat-Federation-03, Threat-Federation-15). The route accepts a form of at most the interaction interface's usual body size, and a `state` that is a plain token of at most 80 characters; anything else is not claimed and nothing is kept for it.
+
+### What Hodor takes from Apple
+
+| From | Becomes |
+|---|---|
+| The ID token's `sub` | The subject of the external identity |
+| The ID token's `email`, and `email_verified` | The address, vouched for when `email_verified` is the JSON value `true` or the text `"true"`: Apple writes it either way |
+| The posted `user`'s `name.firstName` and `name.lastName` | The display name, `given_name` and `family_name` of a person created at this sign-in |
+
+Nothing else of the posted `user` is read. It is not signed: anyone holding the browser can write it, so it is only ever a suggestion for the name of a person created by this sign-in, which they could type on the account page anyway. Its `email` is never used: the address is the one in the signed token. The `user` field is read only as JSON of at most 1024 bytes, and each part of the name only when it is text of at most 100 characters.
+
+**Apple says the name once.** Apple posts `user` at the first authorization of the person for this Services ID, and never again. It is kept with the answer until the sign-in finishes, and becomes the person's name only when that sign-in creates them. If the first sign-in creates nobody, because the address belongs to someone or the provider creates no users, or if the identity is linked from the account page, the name is not used and Apple will not send it again: the person types it on the account page.
+
+### The private relay
+
+A person may choose to hide their address from the tenant. Apple then gives an address of its **private relay**, such as `abc123@privaterelay.appleid.com`, with `is_private_email` true, which forwards to the person's own address.
+
+- **It is the person's address.** Apple vouches for it, and a person is created with it as with any address. It is not marked.
+- **It reaches the person only from senders the developer registered** with Apple's private email relay service. The tenant's administrator registers the installation's sender address, or its domain, at Apple, or the messages Hodor sends, such as a code by email, never arrive. [Add Sign in with Apple](../../guide/identity-providers/add-sign-in-with-apple.md) says how.
+- **It is one per person and per team at Apple**, and differs from the person's own address. A person who registered with their own address and then signs in with Apple hiding it is a new person to the tenant; they link Apple from the account page instead.
+- **It is never an organization's address.** `privaterelay.appleid.com` is Apple's, and a relay address is never matched against a domain the tenant verified: no [routing rule](#which-rule-decides) matches it (Issue-182).
+
+## Microsoft accounts of any organization
+
+A provider of the kind `microsoft` signs in people of several organizations through the Microsoft identity platform, with one application registered at Microsoft that accepts accounts of any organization ([Decision 0124](../../decisions/0124-apple-and-microsoft-accounts-of-any-organization.md)). A provider for one organization stays an `openid_connect` provider with that organization's own issuer, as [the recipes](#recipes) say.
+
+At Microsoft every organization is a **tenant** with its own identifier, a UUID; this section calls it a Microsoft tenant, to tell it from a tenant of Hodor. Its issuer is `https://login.microsoftonline.com/{its identifier}/v2.0`, so a provider that accepts several organizations is accepting several issuers. Hodor accepts each one only because it is the issuer of the organization the token names, and that organization is one the provider lets in (Threat-Federation-06).
+
+A Microsoft provider uses the parts of a provider this way, and adds its own:
+
+| Part | For Microsoft |
+|---|---|
+| Issuer | `https://login.microsoftonline.com/organizations/v2.0`, work and school accounts of any organization, unless said otherwise; or `https://login.microsoftonline.com/common/v2.0`, which adds personal Microsoft accounts. The issuer must end in `/organizations/v2.0` or `/common/v2.0` |
+| Client identifier, client secret | The application identifier and a client secret of the registration at Microsoft |
+| Allowed tenants | `microsoft.allowed_tenants`: the Microsoft tenants whose people may sign in, by their identifiers, lowercase, 1 to 100 |
+| Any tenant | `microsoft.any_tenant`: `true` to let in people of any organization. Exactly one of the two is given: a list, or `any_tenant`, never both and never neither |
+| Trusts email | May be set only for a provider that lists its Microsoft tenants |
+
+A provider of `organizations` never lists, and never accepts, the Microsoft tenant of personal accounts, `9188040d-6c67-4c5b-b112-36a304b66dad`.
+
+### The issuer of each organization
+
+| Check | Refused when |
+|---|---|
+| The description | Its `issuer` is not the configured issuer with `organizations` or `common` replaced by `{tenantid}`, character for character, such as `https://login.microsoftonline.com/{tenantid}/v2.0` |
+| The organization | The ID token's `tid` is missing, is not a UUID in lowercase, is not one of the allowed tenants when they are listed, or is the tenant of personal accounts for a provider of `organizations` |
+| The issuer | The ID token's `iss` is not that template with `{tenantid}` replaced by the token's own `tid`, character for character |
+
+Every other check is [as for any ID token](#when-the-person-comes-back): the signature under a key of the provider's key set, the audience, the time and the nonce. An issuer is never accepted for looking like Microsoft's, nor because some allowed organization has it: only the issuer of the token's own organization, which must be allowed.
+
+### What Hodor takes from Microsoft
+
+| From the token | Becomes |
+|---|---|
+| `tid` and `sub` | The subject of the external identity, `{tid}/{sub}`. OpenID Connect makes `sub` unique for its issuer, and each organization is an issuer of its own |
+| `email`, and whether it is vouched for | The address. It is vouched for when `email_verified` is exactly `true`, or `xms_edov` is exactly `true`: the optional claim by which Microsoft says that the organization owns the domain of the address, which the registration at Microsoft must ask for. Or when the provider [trusts email](#when-a-provider-does-not-say-whether-it-vouches), which it may only when it lists its Microsoft tenants |
+| `name`, `locale`, the standard claims, the custom attributes | As for any ID token |
+
+An organization at Microsoft can give its people any address, including one of a domain it does not own. With any organization let in, anyone can make an organization: an address is believed only when Microsoft says that its domain is the organization's.
 
 ## Signing in through a directory
 
@@ -357,7 +510,9 @@ What to enter for the providers people ask for first. None of these is checked a
 | Provider | Kind | Issuer | Notes |
 |---|---|---|---|
 | Google | `openid_connect` | `https://accounts.google.com` | Says whether it vouches for an address |
-| Microsoft Entra ID, one organization | `openid_connect` | `https://login.microsoftonline.com/{tenant identifier}/v2.0` | Use the organization's own tenant identifier, never `common` or `organizations`: with those any Microsoft account of any organization would be let in (Threat-Federation-06), and Hodor refuses them because the provider's description names another issuer. Does not say whether it vouches; set **trusts email** if the organization hands out the addresses |
+| Microsoft Entra ID, one organization | `openid_connect` | `https://login.microsoftonline.com/{tenant identifier}/v2.0` | Use the organization's own tenant identifier, never `common` or `organizations`, which an `openid_connect` provider refuses because the description names another issuer. Does not say whether it vouches; set **trusts email** if the organization hands out the addresses |
+| Microsoft, accounts of several organizations | `microsoft` | leave empty, or `https://login.microsoftonline.com/common/v2.0` to add personal accounts | List the organizations in `microsoft.allowed_tenants`, or set `microsoft.any_tenant`. Add the optional claim `xms_edov` to the ID token at Microsoft, or no address is vouched for. [Add Microsoft accounts](../../guide/identity-providers/add-microsoft-accounts.md) |
+| Apple | `apple` | leave empty | The client identifier is the Services ID, the secret the `.p8` key, with `apple.team_id` and `apple.key_id`. [Add Sign in with Apple](../../guide/identity-providers/add-sign-in-with-apple.md) |
 | GitHub | `github` | leave empty | |
 | Keycloak, one realm | `openid_connect` | `https://{host}/realms/{realm}` | |
 | OpenLDAP | `ldap` | `ldaps://{host}` | Filter `(uid={identifier})`, subject attribute `entryUUID` |
@@ -368,7 +523,7 @@ What to enter for the providers people ask for first. None of these is checked a
 | Keycloak, SAML | `saml` | `https://{host}/realms/{realm}` | Turn on signed assertions; add mappers for `email` and `name` |
 | Shibboleth | `saml` | The identity provider's entity identifier | Email attribute `urn:oid:0.9.2342.19200300.100.1.3`, name attribute `urn:oid:2.16.840.1.113730.3.1.241` |
 
-In each, the address to register at the provider is the provider's callback address, which the administration interface and the command-line tool show. For a SAML provider it is Hodor's metadata address instead, which carries the assertion consumer address.
+In each, the address to register at the provider is the provider's callback address, which the administration interface and the command-line tool show; for Apple it is the form post address, which they show in its place. For a SAML provider it is Hodor's metadata address instead, which carries the assertion consumer address.
 
 ## Signing in through a provider
 
@@ -384,7 +539,7 @@ When a person chooses a provider, Hodor keeps one **pending authorization** for 
 
 | Part | Rules |
 |---|---|
-| The sign-in it belongs to | A pending authorization belongs to one sign-in in progress, which belongs to one browser. Choosing a provider again replaces the pending authorization |
+| The sign-in it belongs to | A pending authorization belongs to one sign-in in progress, which belongs to one browser. Choosing a provider again replaces the pending authorization. One [for a link](#linking-from-the-account-page) belongs instead to one session and names its person |
 | The provider | The answer is only ever checked against the provider the pending authorization was made for |
 | The state | Only its SHA-256 hash is kept |
 | The nonce and the PKCE verifier | The verifier is [kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.code_verifier` |
@@ -422,13 +577,122 @@ The link is looked up by the provider and the token's subject, and by nothing el
 | It is not linked, and the provider gives no email address or does not vouch for it | Refused. A user needs a login identifier, and an address nobody vouches for is not one |
 | It is not linked, and a user of the tenant already has the email address | **Refused. The external identity is never let into an existing account because of an email address** (Threat-Federation-01). The existing account stays exactly as it was |
 
-The last row is the rule that matters most. An email address at a provider proves control of a mailbox at best, at some time, according to that provider. Letting it into an account that already exists would make every provider a tenant adds a way into every account of the tenant. Connecting an external identity to an existing account needs proof of both, which comes with the account console.
+The last row is the rule that matters most. An email address at a provider proves control of a mailbox at best, at some time, according to that provider. Letting it into an account that already exists would make every provider a tenant adds a way into every account of the tenant. Connecting an external identity to an existing account needs proof of both: the person, signed in, links it [from the account page](#linking-from-the-account-page).
 
 It has a cost that is accepted for now: a person who registered with a password and later tries a social login with the same address is refused, and is told only that it did not work.
 
 ### What is recorded
 
 A sign-in through a provider is recorded in the session with the method `external`, and counts as one factor: Hodor does not know how the provider convinced itself. The audit log holds `authentication.succeeded` with that method, and for a first sign-in `identity.user_created` and `federation.identity_linked`.
+
+## Routing and home realm discovery
+
+A tenant's **routing rules** send each person to the right way in: the people of an organization to the organization's own provider, by the domain of their address; the people of one application to the providers that application offers; the people of a network to the provider that serves it. Finding a person's provider from their address is **home realm discovery** (Requirement-Federation-07, Issue-182, [Decision 0125](../../decisions/0125-routing-and-home-realm-discovery.md)). A domain routes only once the tenant has proved it controls it, as a [verified domain](tenant.md#verified-domains).
+
+![Home realm discovery, between the sign-in page, Hodor and the organization's provider: the page asks for the route before an address and is answered; the page asks for the route of the address the person typed; Hodor tries the rules of the sign-in's application, then the tenant's, with the domains this tenant holds verified; it answers one provider and no password; the page chooses that provider and is answered its address; the browser goes to the organization's provider, where the person signs in](../../images/diagrams/home-realm-discovery.svg)
+
+1. When the sign-in page opens, it asks for the route before any address, `GET /interaction/sign-in/route`.
+2. Hodor answers what the page offers first: the providers, whether Hodor's own ways are allowed, and whether the tenant routes by the domain of an address.
+3. The person types their address, and the page asks for its route, `POST /interaction/sign-in/route`, before it submits the identifier.
+4. Hodor tries the rules of the sign-in's application, then the tenant's, and reads whether this tenant holds `example.com` verified.
+5. A rule sends `example.com` to one provider and allows no password.
+6. The page chooses that provider, as a person who pressed its button would, and is answered the address at the provider.
+7. The browser goes to the organization's provider, where the person signs in. From there the sign-in is [any sign-in through a provider](#signing-in-through-a-provider).
+
+### A routing rule
+
+| Part | Rules |
+|---|---|
+| Identifier | Generated; never changes |
+| Name | What administrators read, such as "Example's people". 1 to 64 characters |
+| Priority | 1 to 1000; 100 unless given. Lower is tried first |
+| Application | The application of the tenant whose sign-ins it applies to, by its identifier; none for a rule of the tenant, which applies to every sign-in. An identifier the tenant has no application of matches no sign-in |
+| Domains | At most 20 domain names, each once, written as [the names of verified domains](tenant.md#names-of-domains) are: lowercased, without a final dot, an internationalized name in its `xn--` form. A domain covers its name alone, not its subdomains. None unless given |
+| Networks | At most 20 ranges of IP addresses, IPv4 or IPv6, each once, written as CIDR, such as `203.0.113.0/24` or `2001:db8::/32`; an address alone is a range of one. The bits after the prefix must be zero. None unless given |
+| Providers | At most 10 of the tenant's providers, by alias, each once, in the order the page offers them. A directory may be one: the page then shows its form. None unless given |
+| Hodor's own ways | Whether a person this rule routes may sign in with a password, a passkey, or a code or a link by email. No unless given |
+
+- **A rule offers something**: at least one provider, or Hodor's own ways.
+- **A tenant has at most 50 rules.**
+- A change replaces the whole rule, and is refused if someone else changed it meanwhile (`federation.routing_rule_modified_concurrently`). Removing a rule removes it; nothing else names it.
+
+### Which rule decides
+
+A rule **matches** a sign-in when each of its criteria holds. A criterion it leaves empty holds for every sign-in.
+
+| Criterion | Holds when |
+|---|---|
+| Application | The sign-in is made for that application |
+| Domains | An address was given, the domain after its last `@`, lowercased and without a final dot, is one of the rule's, and this tenant holds that domain verified: `verified` or `failing` ([the states of a domain](tenant.md#the-states-of-a-domain)). A domain that is unverified, claimed by this tenant and not proved, or held by another tenant, matches nothing. Never for an address of Apple's private relay, under `privaterelay.appleid.com`, which is Apple's and not an organization's ([the private relay](#the-private-relay)) |
+| Networks | The [client address](../../api/api-spec.md#the-client-address) the sign-in comes from is in one of the ranges |
+
+**The first rule that matches decides.** The rules of the sign-in's application are tried first, then the tenant's; within each, by priority, lowest first, then oldest first. A rule of one application is never tried for a sign-in of another.
+
+**The application of a sign-in** is read on the server, never from the page: it is the application of the client whose [pending authorization request](oauth.md#signing-in-and-coming-back) the browser holds when the sign-in starts, kept with the sign-in. A sign-in started with no such request, on the account page, has none, and only the tenant's rules are tried for it.
+
+**Before an address is given**, a rule with domains cannot match. A rule without domains can, which is how a rule of an application, or of a network, chooses what the page offers from the start.
+
+### The route
+
+What the first rule that matches decides is the **route** of the sign-in:
+
+| | Providers offered | Hodor's own ways |
+|---|---|---|
+| No rule matches | Every enabled provider of the tenant, as the [list of providers](../../api/interaction-api.md#signing-in-through-an-identity-provider) answers | Allowed |
+| A rule matches | The rule's providers that are enabled, in its order. A disabled one is left out | As the rule says |
+
+A rule whose providers are all disabled, and which does not allow Hodor's own ways, offers nothing: the page says that the organization's provider cannot be reached, and nobody it routes signs in until an administrator enables one or changes the rule. It never falls back to a password.
+
+### How the sign-in page follows the route
+
+The page asks for the route when it opens and again with the address the person types, before it submits the identifier; [the hosted pages](../hosted-pages.md#being-sent-to-ones-organizations-provider) say what it shows. One provider and no Hodor's own ways sends the person to the provider at once. Several providers, or one with Hodor's own ways, shows those providers, and a way on to the password when the rule allows it. A route that allows Hodor's own ways and offers no provider goes on to the password as before.
+
+An application may name the person or their organization in its request: `login_hint`, an address, and `domain_hint`, a domain, which the [authorization endpoint](oauth.md#what-a-request-may-ask-of-the-sign-in) keeps and passes to the page. The page asks for the route of the hint when it opens and follows it at once only to one provider without Hodor's own ways; otherwise it shows the form with the address filled in. A hint chooses nothing the person could not choose by typing it, since the server decides the route of what the hint says exactly as of what is typed.
+
+### How the server holds the route
+
+The page is never what keeps a rule. Every way in that reads an address, or finds a person, asks the route itself, with the sign-in's application and the address the request comes from:
+
+| Way in | What the route decides | When Hodor's own ways are not allowed |
+|---|---|---|
+| The [identifier step](authentication.md#the-built-in-flow) | The route of what was typed: its domain when it is an address, none otherwise | Refused with `403` and `authentication.method_not_offered`; the sign-in does not move |
+| The password, the passkey | The route of the person's own email address, found by the step, whatever was typed: a username or a passkey does not go around a rule of the person's domain | Rejected exactly as a wrong password or a wrong answer is, after the same work, and counted as one |
+| Asking for a code or a link by email | The route of the address given | Refused with `403` and `authentication.method_not_offered`; nothing is sent |
+| [Registration and password recovery](authentication.md#registration-and-password-recovery), asked for | The route of the address given, with no application | Refused with `403` and `authentication.method_not_offered`; nothing is sent |
+| [Signed in at the end](authentication.md#signed-in-at-the-end) of a registration or a recovery | The route of the person's address, with no application | The person is not signed in; the sign-in answers `failed` |
+
+**Choosing a provider is not limited by a rule.** Every enabled provider of the tenant can still be chosen, by its button when the page shows it or by its address; the person proves who they are at the provider. A rule chooses what the page offers, and whether Hodor's own ways are allowed.
+
+**A session already open is not asked again.** A rule holds for the sign-ins it matches. A person who already has a session, made for another application or on the account page, signs in to an application with it as every session is used, whatever the application's rules say. A tenant that must keep the people of a domain from Hodor's own ways altogether writes the rule for the tenant, which every sign-in tries (Threat-Federation-18).
+
+### What discovery tells
+
+Discovery answers anyone who opens a tenant's sign-in page, so it is written to tell nothing that page did not already show (Threat-Federation-17):
+
+- **Nothing about accounts.** A route depends only on the domain of the address, the application, the network and the tenant's rules. Two addresses of one domain have the same route whether anyone has them or not. When Hodor's own ways are allowed, the identifier step answers every identifier the same, as it always has; when they are not, it is refused for every address of the domain alike. A person a rule routes who types the right password is rejected as a wrong password is.
+- **Nothing about other tenants.** A tenant reads only the domains it holds itself, from `platform.verified_domain` under its own identifier. An address of a domain another tenant holds is answered as an address of any domain no rule routes: the default route. No answer names a rule, a domain or a tenant.
+- **Counted.** Every request to the route is a request of the interaction interface, the limited endpoint `interaction` of [limits on requests](tenant.md#limits-on-requests), per address and per tenant.
+
+### Operations on routing rules
+
+| Operation | What it does |
+|---|---|
+| Create | Adds a rule. Refused when it breaks a rule of its parts (`federation.routing_rule_invalid`), names a provider the tenant does not have (`federation.routing_rule_invalid`, naming the alias), or would be the fifty-first (`federation.too_many_routing_rules`) |
+| Replace | Replaces every part of a rule but its identifier |
+| Remove | Removes a rule |
+| Get, list | Read the rules, the list ordered by priority, then oldest first |
+| Route | The route of one sign-in, from its application, the address it comes from and the address or domain given, if any |
+
+### Command-line tool
+
+| Command | What it does | Prints |
+|---|---|---|
+| `hodor-cli routing list --tenant <slug>` | Lists the tenant's rules, by priority, then oldest first | One line per rule: `<id> <priority> <name>`, then `application <id or ->`, `domains <names separated by commas or ->`, `networks <ranges or ->`, `providers <aliases or ->` and `own-ways <on\|off>` |
+| `hodor-cli routing add --tenant <slug> --name <name> [--priority <1 to 1000>] [--application <id>] [--domain <name>]… [--network <range>]… [--provider <alias>]… [--own-ways <on\|off>]` | Adds a rule; `--domain`, `--network` and `--provider` may each be given several times | The rule's line |
+| `hodor-cli routing change --tenant <slug> --rule <id> --name <name> [the same options]` | Replaces a rule: what is not given is empty, or off | The rule's line |
+| `hodor-cli routing remove --tenant <slug> --rule <id>` | Removes a rule | `<id> removed` |
+
+The commands act as Hodor itself and record the same events as the administration interface.
 
 ## Events
 
@@ -438,9 +702,11 @@ A sign-in through a provider is recorded in the session with the method `externa
 | `federation.provider_changed` | Its settings were changed | Its identifier and alias |
 | `federation.provider_secret_changed` | Its secret was replaced | Its identifier and alias |
 | `federation.provider_disabled`, `federation.provider_enabled` | Its status changed | Its identifier and alias |
-| `federation.identity_linked` | A link was made | The provider, the user. Not the subject |
-| `federation.identity_unlinked` | A link was removed | The provider, the user |
+| `federation.identity_linked` | A link was made | The provider, the user, and `through`: `sign_in` when a provider created the person, `account_page` when the person linked it. Not the subject |
+| `federation.identity_unlinked` | A link was removed | The provider, the user, and `through`: `account_page` |
+| `federation.link_refused` | Linking from the account page was refused | The provider, the user, and the reason as a fixed name such as `state_mismatch`, `another_person` or `already_linked` |
 | `federation.sign_in_refused` | A sign-in through a provider was refused | The provider, the reason as a fixed name such as `state_mismatch` or `email_belongs_to_a_user`, and what the check of the provider's answer said when that is the reason |
+| `federation.routing_rule_created`, `federation.routing_rule_changed`, `federation.routing_rule_removed` | A [routing rule](#a-routing-rule) was added, replaced or removed | Its identifier and name |
 
 No event carries a secret. No event carries a subject either: it identifies a person at another organization, and events are kept for a long time and read by many.
 
@@ -454,13 +720,21 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.provider_not_found` | Not found | No provider has this identifier or alias in this tenant |
 | `federation.provider_modified_concurrently` | Conflict | Someone else changed the provider first |
 | `federation.identity_already_linked` | Conflict | The external identity already belongs to a user |
-| `federation.link_not_found` | Not found | There is no such link |
+| `federation.link_not_found` | Not found | There is no such link, or not one of this person |
+| `federation.link_refused` | Invalid | Linking from the account page was refused: the pending authorization was missing, expired or another's, or the provider's answer did not pass a check. The reason is recorded, never answered |
+| `federation.last_way_in` | Conflict | Unlinking would leave the person no way in |
 | `federation.provider_unavailable` | Unavailable | The provider did not answer, or answered something that cannot be used: no description, a description for another issuer, no keys |
 | `federation.directory_invalid` | Invalid | A directory's base, filter or attribute name breaks its rule |
 | `federation.saml_invalid` | Invalid | A SAML provider's single sign-on address, certificate or attribute name breaks its rule; the certificate's reason, such as `key_too_short`, is in the detail |
 | `federation.custom_attributes_invalid` | Invalid | A provider's [custom attributes](#custom-attributes-from-a-provider) break their rules |
+| `federation.apple_invalid` | Invalid | An Apple provider's team identifier or key identifier breaks its rule, a key identifier is given without a key, or Apple's settings are given for another kind |
+| `federation.microsoft_invalid` | Invalid | A Microsoft provider's issuer does not end in `/organizations/v2.0` or `/common/v2.0`, its allowed tenants break their rule, it both lists them and lets in any, or neither, or it trusts email while letting in any organization; or Microsoft's settings are given for another kind |
 | `federation.directory_not_allowed` | Forbidden | The directory's host and port are not on the installation's list |
 | `federation.identity_not_verified` | Unauthenticated | The provider's answer does not establish who the person is: the code was refused, or the ID token failed a check |
+| `federation.routing_rule_invalid` | Invalid | A [routing rule](#a-routing-rule) breaks a rule of its parts, or names a provider the tenant does not have; the detail names which |
+| `federation.too_many_routing_rules` | Conflict | The tenant already has 50 routing rules |
+| `federation.routing_rule_not_found` | Not found | No routing rule has this identifier in this tenant |
+| `federation.routing_rule_modified_concurrently` | Conflict | Someone else changed the routing rule first |
 
 ## Ports
 
@@ -471,9 +745,14 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `PendingAuthorizationStore` | Stores the pending authorization of a sign-in in progress |
 | `SecretBox`, from the kernel | Seals and opens client secrets and PKCE verifiers |
 | `HttpClient`, from the kernel | Every request to a provider |
+| `HeldKeys` | Hands Apple's private key to the key provider, and has the key provider sign with it. Filled by the composition roots with the keys context's `ImportedKeys`; the federation context does not depend on the keys context |
 | `SignatureVerifier`, from the kernel | Checks the signature of an ID token. Hodor implements no cryptography of its own |
 | `DirectoryClient` | Searches a directory and binds to it. Implemented by `hodor-adapters-ldap` |
 | `LockoutPolicy` | The tenant's rules for counting attempts, which belong to the tenant context |
+| `RoutingRuleStore` | Stores routing rules |
+| `VerifiedDomains` | Whether this tenant holds a domain verified, which belongs to the tenant context: read from `platform.verified_domain` under the tenant's own identifier |
+
+The federation context answers the authentication context's port `SignInRouting`, through which every way in that reads an address [asks the route](#how-the-server-holds-the-route).
 
 The checks of a SAML response are not behind a port: they are computation on text, with no input or output, in the crate `hodor-saml`, the only crate allowed to depend on an XML library.
 
@@ -489,7 +768,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `alias` | `text` | Unique with `tenant_id` |
-| `kind` | `text` | `openid_connect`, `github`, `ldap` or `saml` |
+| `kind` | `text` | `openid_connect`, `github`, `apple`, `microsoft`, `ldap` or `saml` |
 | `display_name`, `issuer`, `client_id` | `text` | The client identifier is empty for `saml` |
 | `client_secret` | `bytea` | The sealed secret |
 | `scopes` | `text[]` | |
@@ -501,12 +780,16 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `saml_single_sign_on_address`, `saml_certificate`, `saml_email_attribute`, `saml_name_attribute` | `text` | All present for `saml`, all absent otherwise. The certificate in PEM |
 | `claim_attributes` | `jsonb` | The [claim attributes](#claim-attributes) of a directory or a SAML provider, an object of at most 17 members; an empty object for every other kind. Added by migration 0099 |
 | `custom_attributes` | `jsonb` | The [custom attributes](#custom-attributes-from-a-provider) of a provider of any kind, an object of at most 50 members of text, `{}` when none. Added by migration 0159 |
+| `apple_team_id`, `apple_key_id` | `text` | Both present for `apple`, both absent otherwise. Added by migration 0180 |
+| `apple_key_version`, `apple_key_provider`, `apple_key_material`, `apple_key_public` | `uuid`, `text`, `bytea`, `jsonb` | [Apple's private key](#apples-private-key) as the key provider answered it: the identifier it was imported for, the provider's name, the material only that provider can use, and the public key as a JSON Web Key. All present for `apple`, all absent otherwise; the client secret of an Apple provider is an empty one sealed. Added by migration 0180 |
+| `microsoft_allowed_tenants`, `microsoft_any_tenant` | `text[]`, `boolean` | Both present for `microsoft`, both absent otherwise: 1 to 100 lowercase UUIDs and `false`, or none and `true`. Added by migration 0180 |
 
 ### `federation.external_identity`
 
 | Column | Type | Notes |
 |---|---|---|
 | `tenant_id`, `provider_id`, `subject` | `uuid`, `uuid`, `text` | Primary key. The provider is a foreign key within the tenant |
+| `id` | `uuid` | The link's identifier, unique in the tenant. Added by migration 0170, which gave each link made before one |
 | `user_id` | `uuid` | A user of the identity context; deliberately not a foreign key, since contexts do not reference each other's tables |
 | `linked_at`, `last_used_at` | `timestamptz` | |
 
@@ -514,23 +797,44 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 
 | Column | Type | Notes |
 |---|---|---|
-| `tenant_id`, `transaction_id` | `uuid` | Primary key: one pending authorization per sign-in in progress. The sign-in belongs to the authentication context; deliberately not a foreign key |
+| `tenant_id`, `transaction_id` | `uuid` | Primary key: one pending authorization per sign-in in progress, or, for a link, per session. The sign-in belongs to the authentication context and the session to the session context; deliberately not a foreign key |
+| `link_user_id` | `uuid` | The person a link is for; absent for a sign-in. Added by migration 0170 |
 | `provider_id` | `uuid` | Foreign key within the tenant |
 | `state_hash` | `bytea` | SHA-256 of the state |
-| `nonce`, `redirect_uri` | `text` | For SAML the nonce holds the identifier of the request |
-| `code_verifier` | `bytea` | The sealed PKCE verifier. For SAML, which has none, an empty secret sealed |
+| `nonce`, `redirect_uri` | `text` | For SAML the nonce holds the identifier of the request. For Apple the address is the form post address |
+| `code_verifier` | `bytea` | The sealed PKCE verifier. For SAML and Apple, which have none, an empty secret sealed |
 | `expires_at` | `timestamptz` | |
-| `saml_subject`, `saml_email`, `saml_name` | `text` | The answer of a SAML response that passed every check: who the person is. Set once |
-| `saml_claims` | `jsonb` | The standard claims the response gave through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`: an object of members of text. Set with the subject, absent otherwise. Added by migration 0099 |
-| `saml_refusal` | `text` | Or the reason the response was refused, such as `signature`. Set once, in place of the four above |
-| `saml_receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response. Set when that response claims the pending authorization; the answer follows once it is checked |
+| `answer_subject`, `answer_email`, `answer_name` | `text` | The answer of a SAML response, or of an answer Apple posted, that passed every check: who the person is. Set once. Named `saml_` until migration 0179 |
+| `answer_email_verified` | `boolean` | Whether the provider vouched for that address: never for SAML, Apple's word for Apple. Set with the subject, absent otherwise. Added by migration 0179 |
+| `answer_claims` | `jsonb` | The standard claims the answer gave: for SAML through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`; for Apple the posted `given_name` and `family_name`. An object of members of text. Set with the subject, absent otherwise. Added by migration 0099 |
+| `answer_refusal` | `text` | Or the reason the answer was refused, such as `signature`. Set once, in place of the five above |
+| `receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response or the answer. Set when it claims the pending authorization; the answer follows once it is checked |
+
+### `federation.routing_rule`
+
+Added by migration 0181.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `name` | `text` | 1 to 64 characters |
+| `priority` | `integer` | 1 to 1000 |
+| `application_id` | `uuid` | The application of a rule of an application, absent for a rule of the tenant. An application of the OAuth context; deliberately not a foreign key |
+| `domains` | `text[]` | At most 20, lowercased |
+| `networks` | `text[]` | At most 20 ranges, as written by Hodor: `203.0.113.0/24` |
+| `provider_ids` | `uuid[]` | At most 10, in the order offered. Providers are never deleted, so every identifier stays one of the tenant's |
+| `own_ways` | `boolean` | Whether Hodor's own ways are allowed |
+| `created_at`, `updated_at` | `timestamptz` | |
+| `version` | `integer` | For optimistic locking |
+
+A check holds that a rule offers a provider or Hodor's own ways.
 
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
-| Apple. Its client secret is a token Hodor must sign with a private key, and its answer arrives as a form posted by another site. Both wait for keys that Hodor holds and signs with | With the key domain, Phase 2 |
-| Microsoft accounts of any organization (`common`, `organizations`), which need the issuer checked against a list of allowed tenants | When asked for |
+| Apple's notifications to the server, when a person stops using Sign in with Apple, deletes their Apple account or changes their relay address's forwarding | When it is asked for |
+| Trying Apple and Microsoft themselves, with registrations of the owner's | Issue-246 |
 | Directories on the pages and in the administration interface | Issue-45 |
 | A directory's own certificate authority. The connection trusts what the operating system trusts | When a directory with a private authority is to be used |
 | Reusing connections to a directory between sign-ins | When the volume calls for it |
@@ -541,7 +845,9 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | What happens to the sessions of a provider's users when it is disabled (Threat-Federation-10). Today disabling stops new sign-ins only | With the consoles |
 | Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
-| Linking and unlinking by the person themself, routing by email domain | The account console |
-| Letting a person who already has an account connect an external identity to it, with proof of both | The account console |
+| Routing conditions on the flow itself, such as the assurance an application asks for, beside the network | Flow editing, Milestone 26 |
+| Limiting the providers a person may choose to those a rule offers | When it is asked for |
+| Linking through a directory from the account page | When it is asked for |
+| Linking at a sign-in whose address an account of the tenant has, after the person proves that account | Issue-183 |
 | Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |
-| Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking, in the account console |
+| Protection against a local account made in advance with someone else's address (Threat-Federation-02). Such an account keeps the person's external identity out; it is not taken over | With linking at a sign-in, Issue-183 |

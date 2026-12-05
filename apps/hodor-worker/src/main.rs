@@ -22,7 +22,8 @@ use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
     AwsLcHmacSha256, AwsLcVerifier, LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest,
 };
-use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient};
+use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
+use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
 use hodor_adapters_postgres::{
@@ -32,6 +33,9 @@ use hodor_adapters_postgres::{
     PgEndpointStore, PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgMessageQueue,
     PgPendingMessages, PgPolicyVersionStore, PgPool, PgPublicationStore, PgSealingStateStore,
     PgSimulationStore, PgUploadedDecisionStore, PolicyCheckJob, connect_pool, ping_pool,
+};
+use hodor_adapters_postgres::{
+    DueAccountDeletions, PgDueRefreshes, PgPersonalDataEraser, PgTrustDomainStore,
 };
 use hodor_adapters_postgres::{
     KeyReportSigner, PgApplicationStore, PgClientStore, PgDueLogoutDeliveries,
@@ -45,11 +49,14 @@ use hodor_adapters_postgres::{
     PgOrganizationRepository, PgRefreshTokenStore, PgResourceServerStore, PgSessionStore,
     PgUserRepository,
 };
-use hodor_adapters_postgres::{PgDueRefreshes, PgTrustDomainStore};
+use hodor_adapters_postgres::{
+    PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
+};
+use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
-use hodor_identity::api::IdentityService;
+use hodor_identity::api::{IdentityService, PersonAccess};
 use hodor_kernel::{
     Clock as _, DomainError, HttpClient, Secret, SystemClock, TenantContext, Timestamp,
 };
@@ -68,9 +75,12 @@ use hodor_oauth::api::{
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{Health, ReadinessCheck, ops_router, serve};
 use hodor_session::api::SessionService;
-use hodor_tenant::api::{PurgePorts, TenantPurgeService, TenantService};
+use hodor_tenant::api::{
+    DomainChecker, DomainPorts, DomainService, PurgePorts, TenantPurgeService, TenantService,
+};
 use hodor_webhooks::api::{
-    DeliverySettings, RetryPolicy, SenderPorts, WebhookFanOut, WebhookSender,
+    AlertRaiser, AuditStreamSender, DeliverySettings, RetryPolicy, SenderPorts, StreamSenderPorts,
+    StreamSettings, WebhookFanOut, WebhookSender,
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
@@ -253,9 +263,35 @@ struct Config {
     #[arg(long, env = "HODOR_WEBHOOK_CONCURRENCY", default_value_t = 32)]
     webhook_concurrency: u32,
 
-    /// Pause between passes when no delivery is due.
+    /// Pause between passes when no delivery is due; audit streams wait
+    /// the same between their passes.
     #[arg(long, env = "HODOR_WEBHOOK_POLL_INTERVAL_MS", default_value_t = 1000)]
     webhook_poll_interval_ms: u64,
+
+    /// Failed attempts in a row before an audit stream is failing, 1 to 20.
+    #[arg(long, env = "HODOR_AUDIT_STREAM_MAX_ATTEMPTS", default_value_t = 8)]
+    audit_stream_max_attempts: u32,
+
+    /// The wait after a stream's first failed attempt; each next wait is
+    /// twice as long, up to an hour.
+    #[arg(
+        long,
+        env = "HODOR_AUDIT_STREAM_FIRST_RETRY_MS",
+        default_value_t = 30_000
+    )]
+    audit_stream_first_retry_ms: u64,
+
+    /// The longest one attempt of a stream may take, 1 to 30 seconds.
+    #[arg(
+        long,
+        env = "HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS",
+        default_value_t = 10
+    )]
+    audit_stream_time_limit_seconds: u64,
+
+    /// Records a stream sends at a time, 1 to 1000.
+    #[arg(long, env = "HODOR_AUDIT_STREAM_BATCH_SIZE", default_value_t = 100)]
+    audit_stream_batch_size: u32,
 
     /// The address people reach this installation at, without a path, as
     /// the server has it: the issuer of a logout token starts with it.
@@ -304,6 +340,20 @@ struct Config {
         default_value_t = 5000
     )]
     trust_bundle_poll_interval_ms: u64,
+
+    /// Pause between passes when no verified domain is due to be checked.
+    #[arg(
+        long,
+        env = "HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS",
+        default_value_t = 60_000
+    )]
+    domain_check_poll_interval_ms: u64,
+
+    /// The DNS servers that check the records of verified domains again,
+    /// as IP addresses with an optional port separated by commas. Empty:
+    /// the servers of the host's own configuration.
+    #[arg(long, env = "HODOR_DNS_RESOLVERS", default_value = "")]
+    dns_resolvers: String,
 
     /// Hosts with their ports that webhooks, logout tokens and bundle
     /// endpoints may reach
@@ -383,6 +433,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked before anything is connected, so that a mistake in the mail
     // or rotation settings is reported at once.
     let delivery_settings = webhook_settings(&config)?;
+    let stream_settings = audit_stream_settings(&config)?;
     let logout_settings = backchannel_logout_settings(&config)?;
     let development_hosts: Vec<String> = config
         .outbound_development_hosts
@@ -489,6 +540,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         platform.clone(),
         database.clone(),
     ));
+    // The deletions persons asked for, carried out once due.
+    let account_deletions =
+        CleanupJob::AccountDeletions(AccountDeletions::new(&platform, &database));
     // Bundles are public: they are fetched whether or not this worker has
     // keys.
     let bundle_refresher = Arc::new(bundle_refresher(
@@ -496,6 +550,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         &database,
         &platform,
     )?);
+    // Verified domains are checked again whether or not this worker has
+    // keys: their records are public.
+    let domain_checker = Arc::new(domain_checker(&config.dns_resolvers, &database, &platform)?);
     let webhook_sender = match &root_keys {
         Some(root) => Some(Arc::new(webhook_sender(
             development_hosts.clone(),
@@ -505,6 +562,22 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             delivery_settings,
         )?)),
         None => None,
+    };
+    // Streams of JSON lines are signed with secrets the root keys open.
+    let stream_sender = match &root_keys {
+        Some(root) => Some(Arc::new(audit_stream_sender(
+            development_hosts.clone(),
+            &database,
+            &platform,
+            root,
+            stream_settings,
+        )?)),
+        None => {
+            tracing::warn!(
+                "HODOR_SECRET_KEYS is not set: no audit stream is sent, and the streams wait"
+            );
+            None
+        }
     };
     // Notifications open what their requests sealed, and push tokens
     // signed with the tenant's key, naming its issuer.
@@ -599,6 +672,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         Arc::new(PgDeliveryStore),
         Arc::new(SystemClock),
     );
+    // Nor does raising alerts: an event that raises one records it and
+    // enqueues its emails in the dispatcher's transaction.
+    let alerts = AlertRaiser::new(
+        Arc::new(PgAlertSettingsStore),
+        Arc::new(PgAlertMailbox),
+        Arc::new(SystemClock),
+    );
     // Nor does the fan-out of back-channel logout.
     let logout_fan_out = BackChannelLogoutFanOut::new(
         Arc::new(PgSessionClients),
@@ -622,6 +702,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             Arc::new(fan_out),
             Arc::new(logout_fan_out),
             Arc::new(notification_fan_out),
+            Arc::new(alerts),
         ],
     );
 
@@ -664,10 +745,24 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             stopped.clone(),
         ),
         sending_loop(
+            stream_sender,
+            &AUDIT_STREAMS,
+            AUDIT_STREAM_CONCURRENCY,
+            Duration::from_millis(config.webhook_poll_interval_ms),
+            stopped.clone(),
+        ),
+        sending_loop(
             Some(bundle_refresher),
             &TRUST_BUNDLES,
             BundleRefresher::CONCURRENCY as usize,
             Duration::from_millis(config.trust_bundle_poll_interval_ms),
+            stopped.clone(),
+        ),
+        sending_loop(
+            Some(domain_checker),
+            &DOMAIN_CHECKS,
+            DomainChecker::CONCURRENCY as usize,
+            Duration::from_millis(config.domain_check_poll_interval_ms),
             stopped.clone(),
         ),
         sending_loop(
@@ -698,6 +793,12 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         ),
         cleanup_loop(
             std::slice::from_ref(&decision_log_maintenance),
+            config.cleanup_batch_size,
+            Duration::from_millis(config.cleanup_interval_ms),
+            stopped.clone(),
+        ),
+        cleanup_loop(
+            std::slice::from_ref(&account_deletions),
             config.cleanup_batch_size,
             Duration::from_millis(config.cleanup_interval_ms),
             stopped.clone(),
@@ -751,6 +852,8 @@ enum CleanupJob {
     /// Audit records past their tenant's retention, from the start of each
     /// chain.
     AuditRecords(AuditRetention),
+    /// Persons whose deletion, which they asked for, is due.
+    AccountDeletions(AccountDeletions),
 }
 
 impl CleanupJob {
@@ -762,6 +865,7 @@ impl CleanupJob {
             Self::DecisionLog(_) => "decision_log",
             Self::Expired(job) => job.kind().name(),
             Self::AuditRecords(_) => "audit_records",
+            Self::AccountDeletions(_) => "account_deletions",
         }
     }
 
@@ -770,6 +874,7 @@ impl CleanupJob {
             Self::PendingAuthorizations(job) => job.run(now, batch).await,
             Self::AccessTokens(job) => job.run(now, batch).await,
             Self::Expired(job) => job.run(now, batch).await,
+            Self::AccountDeletions(job) => job.run(now, batch).await,
             Self::AuditRecords(job) => {
                 let report = job.run(now, batch).await?;
                 if report.refused > 0 {
@@ -799,6 +904,98 @@ impl CleanupJob {
                 })
             }
         }
+    }
+}
+
+/// Carries out the deletions persons asked for once they are due: each is
+/// removed as an administrator removes a person, with Hodor itself as the
+/// actor, and erased from every context. See
+/// `docs/architecture/contexts/identity.md`, "Deletion asked by the
+/// person".
+#[derive(Clone)]
+struct AccountDeletions {
+    due: DueAccountDeletions,
+    identity: IdentityService,
+}
+
+impl AccountDeletions {
+    fn new(platform: &PgPool, database: &Database) -> Self {
+        let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
+        let clock = Arc::new(SystemClock);
+        let access = WorkerPersonAccess {
+            sessions: SessionService::new(
+                units(),
+                Arc::new(PgSessionStore),
+                Arc::new(Sha256Digest),
+                Arc::new(OsRandom),
+                clock.clone(),
+            ),
+            grants: AuthorizationCodeService::new(AuthorizationCodePorts {
+                units_of_work: units(),
+                applications: Arc::new(PgApplicationStore),
+                clients: Arc::new(PgClientStore),
+                resource_servers: Arc::new(PgResourceServerStore),
+                requests: Arc::new(PgAuthorizationRequestStore),
+                grants: Arc::new(PgGrantStore),
+                memberships: Arc::new(ServerMemberships::over(database, clock.clone())),
+                codes: Arc::new(PgAuthorizationCodeStore),
+                verifier: Arc::new(AwsLcVerifier),
+                digest: Arc::new(Sha256Digest),
+                random: Arc::new(OsRandom),
+                clock: clock.clone(),
+            }),
+        };
+        Self {
+            due: DueAccountDeletions::new(platform.clone()),
+            identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock)
+                .with_groups(Arc::new(PgGroupRepository))
+                .with_organizations(Arc::new(PgOrganizationRepository))
+                .with_person_access(Arc::new(access))
+                .with_eraser(Arc::new(PgPersonalDataEraser)),
+        }
+    }
+
+    /// Removes, in each tenant that has some, up to `batch` persons whose
+    /// deletion was due at `now`. A deletion cancelled since it was found
+    /// is left alone.
+    async fn run(&self, now: Timestamp, batch: u32) -> Result<CleanupReport, DomainError> {
+        let mut report = CleanupReport::default();
+        for (tenant, persons) in self.due.due(now, batch).await? {
+            report.tenants += 1;
+            for person in persons {
+                if self.identity.carry_out_deletion(&tenant, person).await? {
+                    report.removed += 1;
+                }
+            }
+        }
+        Ok(report)
+    }
+}
+
+/// Ends a person's sessions and grants when the worker removes them, as
+/// the server's revoker does for an administrator's removal.
+#[derive(Clone)]
+struct WorkerPersonAccess {
+    sessions: SessionService,
+    grants: AuthorizationCodeService,
+}
+
+#[async_trait::async_trait]
+impl PersonAccess for WorkerPersonAccess {
+    async fn revoke_access(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        person: hodor_kernel::UserId,
+        reason: &'static str,
+        caller: hodor_kernel::Caller,
+    ) -> Result<(), DomainError> {
+        self.sessions
+            .revoke_all_for_user_in(uow, person, None, reason, caller)
+            .await?;
+        self.grants
+            .revoke_grants_of_in(uow, person, reason, caller)
+            .await?;
+        Ok(())
     }
 }
 
@@ -895,12 +1092,11 @@ fn cleanup_retentions(setting: &str) -> Result<HashMap<ExpiredKind, u32>, String
                 "HODOR_CLEANUP_RETENTION_DAYS: the retention of `{kind}` is fixed at 0"
             ));
         }
-        if kind == "audit_records" {
-            return Err(
-                "HODOR_CLEANUP_RETENTION_DAYS: the retention of `audit_records` is each tenant's, \
+        if matches!(kind, "audit_records" | "account_deletions") {
+            return Err(format!(
+                "HODOR_CLEANUP_RETENTION_DAYS: the retention of `{kind}` is each tenant's, \
                  set with its retention policy"
-                    .to_owned(),
-            );
+            ));
         }
         let kind: ExpiredKind = kind
             .parse()
@@ -1228,6 +1424,72 @@ fn webhook_sender(
     ))
 }
 
+/// Reads the settings of the audit streams. A value out of its bounds
+/// stops the worker from starting.
+fn audit_stream_settings(config: &Config) -> Result<StreamSettings, Box<dyn Error>> {
+    let first_wait = i64::try_from(config.audit_stream_first_retry_ms)
+        .map(time::Duration::milliseconds)
+        .map_err(|_| "HODOR_AUDIT_STREAM_FIRST_RETRY_MS is too large")?;
+    let retry = RetryPolicy::new(config.audit_stream_max_attempts, first_wait).map_err(|_| {
+        "HODOR_AUDIT_STREAM_MAX_ATTEMPTS is 1 to 20, and HODOR_AUDIT_STREAM_FIRST_RETRY_MS more than 0 and at most an hour"
+    })?;
+    if !(1..=30).contains(&config.audit_stream_time_limit_seconds) {
+        return Err("HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS is 1 to 30".into());
+    }
+    if !(1..=StreamSettings::MAX_BATCH_SIZE).contains(&config.audit_stream_batch_size) {
+        return Err("HODOR_AUDIT_STREAM_BATCH_SIZE is 1 to 1000".into());
+    }
+    Ok(StreamSettings {
+        retry,
+        time_limit: Duration::from_secs(config.audit_stream_time_limit_seconds),
+        batch_size: config.audit_stream_batch_size,
+    })
+}
+
+/// Audit streams sent at once by one worker. Each stream sends one batch
+/// at a time, so that its records stay in order.
+const AUDIT_STREAM_CONCURRENCY: usize = 8;
+
+/// What sends audit streams: syslog over TLS and JSON lines through the
+/// guarded outbound client, each with the time limit of an attempt, and
+/// the secret box that opens the streams' secrets.
+fn audit_stream_sender(
+    development_hosts: Vec<String>,
+    database: &Database,
+    platform: &PgPool,
+    root: &Arc<SecretKeys>,
+    settings: StreamSettings,
+) -> Result<AuditStreamSender, Box<dyn Error>> {
+    let policy = OutboundPolicy {
+        timeout: settings.time_limit,
+        connect_timeout: settings.time_limit.min(Duration::from_secs(5)),
+        max_response_bytes: 64 * 1024,
+        development_hosts,
+    };
+    let secrets = TenantSecretBox::new(
+        Arc::new(database.clone()),
+        Arc::new(PgKeyStore),
+        Arc::new(LocalKeyProvider::new(root.clone())),
+        Arc::new(PgSealingStateStore),
+        Some(root.clone()),
+        Arc::new(SystemClock),
+    );
+    Ok(AuditStreamSender::new(
+        StreamSenderPorts {
+            units_of_work: Arc::new(database.clone()),
+            streams: Arc::new(PgAuditStreamStore),
+            due: Arc::new(PgDueAuditStreams::new(platform.clone())),
+            records: Arc::new(PgStreamRecords),
+            secrets: Arc::new(secrets),
+            http: Arc::new(GuardedHttpClient::new(policy.clone())?),
+            syslog: Arc::new(TlsSyslogSender::new(policy)),
+            hmac: Arc::new(AwsLcHmacSha256),
+            clock: Arc::new(SystemClock),
+        },
+        settings,
+    ))
+}
+
 /// What fetches the bundles of trust domains from their endpoints: the
 /// guarded outbound client, with the time limit of a fetch and the size of
 /// a bundle.
@@ -1257,6 +1519,29 @@ fn bundle_refresher(
     ))
 }
 
+/// What checks verified domains again: the use cases of domains over the
+/// resolvers the operator names (Decision 0123).
+fn domain_checker(
+    resolvers: &str,
+    database: &Database,
+    platform: &PgPool,
+) -> Result<DomainChecker, Box<dyn Error>> {
+    let servers = parse_resolvers(resolvers)?;
+    let resolver = DnsResolver::new(&servers, Transport::UdpThenTcp)?;
+    let service = DomainService::new(DomainPorts {
+        units_of_work: Arc::new(database.clone()),
+        store: Arc::new(PgDomainStore),
+        holders: Arc::new(PgDomainHolders::new(database.clone())),
+        resolver: Arc::new(resolver),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    Ok(DomainChecker::new(
+        service,
+        Arc::new(PgDueDomainChecks::new(platform.clone())),
+    ))
+}
+
 /// What sends deliveries leased from the database: webhooks and logout
 /// tokens, each by its own context's use case; and what fetches trust
 /// bundles, leased the same way.
@@ -1275,6 +1560,19 @@ trait LeasedSends: Send + Sync + 'static {
 #[async_trait::async_trait]
 impl LeasedSends for WebhookSender {
     type Lease = hodor_webhooks::api::Lease;
+
+    async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
+        Self::lease_due(self, limit).await
+    }
+
+    async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
+        self.send(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+#[async_trait::async_trait]
+impl LeasedSends for AuditStreamSender {
+    type Lease = hodor_webhooks::api::StreamLease;
 
     async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
         Self::lease_due(self, limit).await
@@ -1312,6 +1610,23 @@ impl LeasedSends for BackchannelNotificationSender {
 }
 
 #[async_trait::async_trait]
+impl LeasedSends for DomainChecker {
+    type Lease = hodor_tenant::api::DomainCheckLease;
+
+    async fn lease_due(&self, limit: u32) -> Result<Vec<Self::Lease>, DomainError> {
+        Self::lease_due(self, limit).await
+    }
+
+    async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
+        let checked = self.check(lease).await;
+        for failed in self.take_failed_lookups() {
+            tell_failed_lookups(&failed);
+        }
+        checked
+    }
+}
+
+#[async_trait::async_trait]
 impl LeasedSends for BundleRefresher {
     type Lease = hodor_keys::api::RefreshLease;
 
@@ -1321,6 +1636,24 @@ impl LeasedSends for BundleRefresher {
 
     async fn send_one(&self, lease: Self::Lease) -> Result<&'static str, DomainError> {
         self.refresh(lease).await.map(|outcome| outcome.as_str())
+    }
+}
+
+/// Logs the lookups of one pass of the domain check loop that failed:
+/// once, as the resolver's failure, when more than one tenant's failed;
+/// otherwise each record's name. No domain loses its verification for a
+/// failed lookup (Decision 0123).
+fn tell_failed_lookups(failed: &hodor_tenant::api::LookupFailures) {
+    if failed.is_the_resolvers() {
+        tracing::warn!(
+            domains = failed.domains,
+            tenants = failed.tenants,
+            "the DNS resolver failed: the lookups of several tenants' verified domains failed in one pass; no domain loses its verification for it"
+        );
+        return;
+    }
+    for name in &failed.record_names {
+        tracing::warn!(record = %name, "the lookup of a verified domain's record failed; the domain keeps its state");
     }
 }
 
@@ -1340,10 +1673,22 @@ const WEBHOOKS: LoopNames = LoopNames {
     what: "webhook",
 };
 
+const AUDIT_STREAMS: LoopNames = LoopNames {
+    attempts: "hodor.audit_streams.attempts",
+    passes: "hodor.audit_streams.passes",
+    what: "audit stream",
+};
+
 const TRUST_BUNDLES: LoopNames = LoopNames {
     attempts: "hodor.keys.trust_bundle.fetches",
     passes: "hodor.keys.trust_bundle.passes",
     what: "trust bundle",
+};
+
+const DOMAIN_CHECKS: LoopNames = LoopNames {
+    attempts: "hodor.tenant.domain_check.checks",
+    passes: "hodor.tenant.domain_check.passes",
+    what: "domain check",
 };
 
 const LOGOUT_TOKENS: LoopNames = LoopNames {
@@ -1919,6 +2264,7 @@ mod cleanup_retention_tests {
             "pending_authorizations=1",
             "access_tokens=0",
             "audit_records=365",
+            "account_deletions=14",
         ] {
             assert!(
                 cleanup_retentions(setting).is_err(),

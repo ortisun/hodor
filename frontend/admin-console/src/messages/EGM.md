@@ -14,7 +14,11 @@ read it from a `Messages` object.
   preferred language tag the console has (`main.tsx` passes
   `navigator.languages`).
 - `index.ts:describe(failure, text)` - the text to show for a `Failure` from
-  `../client.ts`.
+  `../client.ts`. For a refusal whose `detail` names the reason in what was
+  sent (the codes of `NAMES_ITS_REASON`: a certificate authority's or an
+  intermediate's request, a SAML certificate, a setting of the tenant, a
+  claim or a custom attribute), `text.serverReason` follows what the console
+  says of the code with the server's reason.
 - `index.ts:moment(written, text)` - a time written by the server, formatted
   for the language of `text`.
 - `index.ts:named(names, name)` - `names[name]`, or `name` itself when the key
@@ -23,7 +27,35 @@ read it from a `Messages` object.
   `text.days` when it divides into days, then `text.hours`, else
   `text.minutes` rounded.
 - `en.ts:en` - the English copy, `locale: "en"`; `en.ts:Messages` is
-  `typeof en` and is re-exported by `index.ts`.
+  `typeof en` and is re-exported by `index.ts`. It spreads the copy of each
+  area of screens kept in a file of its own: `en-clients.ts:enClients` (the
+  sections of a client, claim mappers, the new secret's lifetime),
+  `en-oauth.ts:enOAuth` (the tenant's OAuth settings and client
+  registration), `en-authorization.ts:enAuthorization` (roles and
+  permissions, resource servers, bindings, access control lists, giving a
+  role), `en-policies.ts:enPolicies` (policies, the record of decisions,
+  the audit log's filters) and `en-posture.ts:enPosture` (the security
+  posture, with its lookup tables `severities`, `postureChecks` and
+  `postureFixes` by check, `postureObjects` by object type and
+  `postureSignals` by signal, and `recordNotFound` of the audit record its
+  changes open; its "Read again" is the policies' `readAgain`); and each
+  file's refusals, `enClientsInvalid`, `enOAuthInvalid`,
+  `enAuthorizationInvalid`, `enPoliciesInvalid`, `enPostureInvalid` and
+  `enRoutingInvalid`, into `valueInvalid`. Issue-175 adds `en-directory.ts:enDirectory` (a person's
+  page, the schema of custom attributes, break-glass accounts),
+  `en-security.ts:enSecurity` (signing keys, the certificate authority and
+  its intermediates, authorities for client certificates),
+  `en-tenant.ts:enTenant` (the tenant's settings, support grants, the audit
+  log's chain and export) and `en-providers.ts:enProviders` (identity
+  providers of every kind, choosing members, owners and principals by name,
+  rotating API keys and an endpoint's secret) and `en-alerts.ts:enAlerts`
+  (security alerts and audit streams), with their `…Invalid` tables. Issue-182
+  adds `en-routing.ts:enRouting` (routing rules and domains, with
+  `routingSends(parts)`, the sentence of whom a rule sends where from its
+  `RoutingSentenceParts`, `routingOwnWaysOff` and `routingOwnWaysOn`, and
+  the lookup tables `domainStatuses`, `checkOutcomes` and
+  `domainStateLeads`); and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
+  `chooseGroupHint`, `chooseNothingFound`) and `serverReason`.
 - `en.ts:en` groups - plain keys (`locale`, `product`, `console`, `loading`,
   `scope`, `navigation`, `tenant`), then comment-marked groups for who may be
   here, the frame, navigation, failures, users, one user, the ladder, audit,
@@ -31,7 +63,7 @@ read it from a `Messages` object.
   organizations alike, groups, organizations, the page of a user, a secret
   shown once, service accounts and agents, API keys, webhooks and trust
   domains; lookup tables `roles`, `status`, `kinds`, `providerStatus`,
-  `providerKinds`, `clientTypes`, `clientTypeHints`, `methods`,
+  `clientTypes`, `clientTypeHints`, `methods`,
   `methodHints`, `grants`, `memberKinds`, `unitKinds`, `messageLanguages`,
   `trustDomainSources`, `trustDomainSourceHints`, `bundleFailures`,
   `valueInvalid` and the list
@@ -41,7 +73,15 @@ read it from a `Messages` object.
   a standard claim or of a part of the address (`address.locality` and the
   others), the claim's own name when unknown.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese copy, `locale: "pt-BR"`, declared
-  as `Messages`.
+  as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
+  `pt-BR-authorization.ts`, `pt-BR-policies.ts`, `pt-BR-posture.ts`,
+  `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts`,
+  `pt-BR-providers.ts`, `pt-BR-alerts.ts` and `pt-BR-routing.ts` as `en.ts` spreads its
+  area files; each is typed `typeof` its English one.
+- A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
+  them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other
+  areas by their names (docs/architecture/admin-console.md, "How a screen is
+  built").
 
 ## Invariants
 
@@ -58,7 +98,9 @@ read it from a `Messages` object.
   `ptBR`, and an earlier tag always wins over a later one. With no match it
   returns `en`.
 - `index.ts:describe` returns `text.unreachable` whenever `failure.status` is
-  `0`. Otherwise it maps known problem codes (for example `admin.forbidden`,
+  `0`. Otherwise it maps known problem codes (for example
+  `request.precondition_failed` to `changedSinceOpened`,
+  `request.change_in_progress` to `changeInProgress`, `admin.forbidden`,
   `identity.identifier_taken`, `identity.email_invalid`,
   `identity.user_not_found`, `identity.invalid_transition`,
   `federation.provider_not_found`, `federation.alias_taken`,
@@ -68,8 +110,11 @@ read it from a `Messages` object.
   codes of groups and organizations, of workloads and webhooks, and
   `keys.trust_domain_not_found`, `keys.trust_domain_name_taken`,
   `keys.too_many_trust_domains`, `keys.trust_domain_changed`,
-  `oauth.client_spiffe_id_taken` and `oauth.client_linkerd_identity_taken`)
-  to their text, then tries
+  `oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`,
+  `tenant.posture_finding_not_found`, `tenant.posture_acceptance_not_found`
+  and `tenant.posture_acceptances_too_many`) to their text, and
+  `federation.routing_rule_invalid` with a `detail` to
+  `routingRuleRefused(detail)`, then tries
   `text.valueInvalid[code]`, and falls back to `somethingWrong` followed by
   `requestIdentifier(requestId)` when the failure carries a request identifier.
   No HTTP status other than `0` is looked at.

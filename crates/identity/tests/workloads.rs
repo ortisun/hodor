@@ -557,3 +557,126 @@ async fn deleting_erases_it_takes_it_out_of_its_groups_and_revokes_its_access() 
         .expect_err("gone");
     assert_eq!(again.code(), "identity.workload_not_found");
 }
+
+/// Writes down, in one list, what the access port and the eraser were
+/// asked, to read the order they were asked in.
+#[derive(Clone, Default)]
+struct Steps(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl Steps {
+    fn push(&self, step: &'static str) {
+        self.0.lock().expect("steps").push(step);
+    }
+
+    fn taken(&self) -> Vec<&'static str> {
+        self.0.lock().expect("steps").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl hodor_identity::api::WorkloadAccess for Steps {
+    async fn revoke_access(
+        &self,
+        _uow: &mut dyn hodor_kernel::UnitOfWork,
+        _workload: UserId,
+        _reason: &'static str,
+        _caller: Caller,
+    ) -> Result<(), hodor_kernel::DomainError> {
+        self.push("revoke_access");
+        Ok(())
+    }
+
+    async fn revoke_credentials(
+        &self,
+        _uow: &mut dyn hodor_kernel::UnitOfWork,
+        _workload: UserId,
+        _caller: Caller,
+    ) -> Result<(), hodor_kernel::DomainError> {
+        self.push("revoke_credentials");
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl hodor_identity::api::PersonalDataEraser for Steps {
+    async fn erase(
+        &self,
+        _uow: &mut dyn hodor_kernel::UnitOfWork,
+        _person: UserId,
+        _identifiers: &[(IdentifierKind, String)],
+    ) -> Result<(), hodor_kernel::DomainError> {
+        self.push("erase");
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_workloads_access_ends_before_it_is_erased() {
+    let units_of_work = InMemoryUnitOfWorkFactory::default();
+    let users = InMemoryUsers::default();
+    let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
+    let steps = Steps::default();
+    let identity = IdentityService::new(
+        Arc::new(units_of_work.clone()),
+        Arc::new(users.clone()),
+        clock.clone(),
+    )
+    .with_eraser(Arc::new(steps.clone()));
+    let workloads = WorkloadService::new(
+        Arc::new(units_of_work.clone()),
+        identity.clone(),
+        Arc::new(InMemoryWorkloads::over(users)),
+        Arc::new(steps.clone()),
+        clock,
+    );
+    let tenant = TenantContext::assume(TenantId::generate());
+    let owner = identity
+        .create(
+            &tenant,
+            CreateUser {
+                kind: UserKind::Human,
+                identifiers: vec![(IdentifierKind::Email, "ana@example.com".to_owned())],
+                profile: Profile::default(),
+                confirmed: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("an owner")
+        .id();
+    for kind in [UserKind::ServiceAccount, UserKind::Agent] {
+        let workload = workloads
+            .create(
+                &tenant,
+                CreateWorkload {
+                    kind,
+                    name: format!("{kind:?}"),
+                    owners: vec![owner],
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("a workload");
+        let before = steps.taken().len();
+        workloads
+            .delete(&tenant, kind, workload.id(), Caller::system())
+            .await
+            .expect("deleted");
+        assert_eq!(
+            steps.taken()[before..],
+            ["revoke_access", "revoke_credentials", "erase"],
+            "{kind:?}"
+        );
+    }
+    // The revocations are recorded before the deletion too.
+    let types = units_of_work.committed_event_types();
+    let deleted = types
+        .iter()
+        .rposition(|action| action == "identity.user_deleted")
+        .expect("deleted");
+    let deactivated = types
+        .iter()
+        .rposition(|action| action == "identity.user_deactivated")
+        .expect("deactivated");
+    assert!(deactivated < deleted);
+}

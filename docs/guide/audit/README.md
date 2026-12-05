@@ -16,6 +16,7 @@ The audit log is the record of everything that happens in a tenant: who signed i
 - [Search the audit log](search-the-audit-log.md)
 - [Export and verify the audit log](export-and-verify-the-audit-log.md)
 - [Keep records for a time](keep-records-for-a-time.md)
+- [Stream the audit log](stream-the-audit-log.md)
 - [Troubleshooting](troubleshooting.md)
 
 This guide has no page of concepts, getting started, security, quotas or monitoring of its own yet: the terms are defined in [how it works](how-it-works.md), the limits and the threats in [the audit context](../../architecture/contexts/audit.md) and [the threat model](../../security/threat-model.md#general-stride), and the worker's metrics in [the hashes kept outside](../../operations/deployment.md#the-hashes-of-the-audit-log-kept-outside).
@@ -36,6 +37,9 @@ This guide has no page of concepts, getting started, security, quotas or monitor
 
 **Kept for the tenant's time**
 :   The tenant chooses how long its records and its ended sessions are kept; the log still verifies after its oldest records are removed. [Keep records for a time](keep-records-for-a-time.md)
+
+**Streamed to a security event management system**
+:   Every record, as it is written and in order, as syslog over TLS or JSON lines over HTTPS; a receiver that fails gets everything it missed when it recovers. [Stream the audit log](stream-the-audit-log.md)
 
 **Hashes kept outside the database**
 :   The worker writes the latest hash of every chain to a file or a service the operator names, so a log cut short or rewritten whole is found. [Hashes kept outside](../../architecture/contexts/audit.md#hashes-kept-outside)

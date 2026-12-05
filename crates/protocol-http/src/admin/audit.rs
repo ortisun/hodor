@@ -136,13 +136,14 @@ async fn export(
 ) -> Response {
     super::respond(
         async {
-            authorize(&state, &tenant, &headers, "GET", "/audit-records/export").await?;
+            let caller =
+                authorize(&state, &tenant, &headers, "GET", "/audit-records/export").await?;
             let (from, to) = run_asked(query.as_deref())?;
             let found = state.tenants.get(&tenant).await.map_err(failed)?;
             let slug = found.snapshot().slug.as_str().to_owned();
             let export = state
                 .audit
-                .export(&tenant, &slug, from, to)
+                .export(&tenant, &slug, from, to, caller)
                 .await
                 .map_err(failed)?;
             let first = export.start.after.sequence + 1;

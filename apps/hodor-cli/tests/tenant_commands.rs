@@ -840,6 +840,62 @@ async fn the_password_and_session_policies_are_set_one_value_at_a_time() {
 }
 
 #[tokio::test]
+async fn administrators_sessions_are_set_and_printed() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+
+    let shown = cli(&database, &["administrator-sessions", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme administrator-sessions idle-minutes 15 phishing-resistant off"
+    );
+    let set = cli(
+        &database,
+        &[
+            "administrator-sessions",
+            "--slug",
+            "acme",
+            "--idle-minutes",
+            "10",
+            "--phishing-resistant",
+            "on",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme administrator-sessions idle-minutes 10 phishing-resistant on"
+    );
+    let (stored,): (Option<serde_json::Value>,) =
+        sqlx::query_as("SELECT settings -> 'administrator_sessions' FROM tenant.tenant")
+            .fetch_one(database.owner())
+            .await
+            .expect("the setting");
+    assert_eq!(
+        stored,
+        Some(serde_json::json!({
+            "idle_timeout_seconds": 600,
+            "phishing_resistant_required": true
+        }))
+    );
+    for refused in ["4", "16"] {
+        let out = cli(
+            &database,
+            &[
+                "administrator-sessions",
+                "--slug",
+                "acme",
+                "--idle-minutes",
+                refused,
+            ],
+        );
+        assert!(!out.status.success(), "{refused} minutes were accepted");
+    }
+}
+
+#[tokio::test]
 async fn registration_is_opened_closed_and_printed() {
     let database = TestDatabase::start().await;
     let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
@@ -869,4 +925,252 @@ async fn registration_is_opened_closed_and_printed() {
         &["registration", "--slug", "acme", "--policy", "sometimes"],
     );
     assert!(!refused.status.success());
+}
+
+#[tokio::test]
+async fn an_operator_lists_a_tenants_support_grants_and_ends_one_at_once() {
+    use hodor_adapters_postgres::{PgSupportGrantStore, PgTenantDirectory};
+    use hodor_kernel::{Actor, Caller, CorrelationId, SystemClock, TenantContext, UserId};
+    use hodor_tenant::api::{SupportGrantService, SupportRequest, TenantDirectory as _};
+    use std::sync::Arc;
+
+    let database = TestDatabase::start().await;
+    cli(&database, &["create-system"]);
+    for slug in ["acme", "globex"] {
+        cli(&database, &["create", "--slug", slug, "--name", slug]);
+    }
+    let directory = PgTenantDirectory::new(database.app().clone());
+    let system = directory
+        .find_by_slug("system")
+        .await
+        .expect("directory")
+        .expect("system");
+    let grants = SupportGrantService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgSupportGrantStore),
+        Arc::new(directory),
+        Arc::new(SystemClock),
+    );
+    let support = UserId::generate();
+    let grant = grants
+        .ask(
+            &TenantContext::assume(system.tenant_id),
+            "acme",
+            SupportRequest {
+                requested_by: support,
+                requester: "support@hodor.example".to_owned(),
+                reason: "Ticket 4512".to_owned(),
+                scope: vec!["users:read".to_owned(), "audit:read".to_owned()],
+                minutes: 60,
+            },
+            Caller {
+                actor: Actor::User(support),
+                correlation_id: CorrelationId::generate(),
+            },
+        )
+        .await
+        .expect("asked");
+
+    let listed = stdout(&cli(&database, &["support-grants", "--slug", "acme"]));
+    let prefix = format!(
+        "{} requested support@hodor.example audit:read,users:read expires ",
+        grant.id()
+    );
+    assert!(listed.starts_with(&prefix), "{listed}");
+    assert_eq!(listed.lines().count(), 1);
+    assert_eq!(
+        stdout(&cli(&database, &["support-grants", "--slug", "globex"])),
+        "",
+        "a grant of acme is nothing of globex"
+    );
+
+    let id = grant.id().to_string();
+    let refused = cli(
+        &database,
+        &["end-support-grant", "--slug", "globex", "--grant", &id],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("tenant.support_grant_not_found"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(
+        stdout(&cli(
+            &database,
+            &["end-support-grant", "--slug", "acme", "--grant", &id]
+        )),
+        format!("{id} ended")
+    );
+    let listed = stdout(&cli(&database, &["support-grants", "--slug", "acme"]));
+    assert_eq!(
+        listed,
+        format!("{id} ended support@hodor.example audit:read,users:read expires -")
+    );
+    let again = cli(
+        &database,
+        &["end-support-grant", "--slug", "acme", "--grant", &id],
+    );
+    assert!(
+        stderr(&again).contains("tenant.support_grant_invalid_transition"),
+        "{}",
+        stderr(&again)
+    );
+    let malformed = cli(
+        &database,
+        &["end-support-grant", "--slug", "acme", "--grant", "nope"],
+    );
+    assert!(stderr(&malformed).contains("tenant.support_grant_not_found"));
+}
+
+/// A DNS server in a container serving `zone` as `example.com`, and the
+/// address of its UDP port, as `HODOR_DNS_RESOLVERS` names it.
+async fn dns_server(
+    zone: String,
+) -> (
+    testcontainers::ContainerAsync<testcontainers::GenericImage>,
+    String,
+) {
+    use testcontainers::ImageExt as _;
+    use testcontainers::core::IntoContainerPort as _;
+    let started = hodor_test_containers::start(
+        "the DNS server",
+        || {
+            testcontainers::GenericImage::new("coredns/coredns", "1.12.4")
+                .with_copy_to(
+                    "/Corefile",
+                    b"example.com:53 {\n    file /zones/example.com\n}\n".to_vec(),
+                )
+                .with_copy_to("/zones/example.com", zone.clone().into_bytes())
+                .with_cmd(["-conf", "/Corefile"])
+        },
+        &[53.udp()],
+    )
+    .await;
+    let address = format!("{}:{}", hodor_test_containers::HOST, started.port(53.udp()));
+    (started.into_container(), address)
+}
+
+fn cli_with_resolvers(database: &TestDatabase, resolvers: &str, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+        .arg("tenant")
+        .args(arguments)
+        .env("HODOR_DATABASE_URL", database.app_url())
+        .env("HODOR_DNS_RESOLVERS", resolvers)
+        .output()
+        .expect("the command-line tool should run")
+}
+
+#[tokio::test]
+async fn an_operator_claims_verifies_lists_and_releases_a_tenants_domains() {
+    let database = TestDatabase::start().await;
+    cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+
+    let claimed = cli(
+        &database,
+        &["claim-domain", "--slug", "acme", "--domain", "Example.com"],
+    );
+    assert!(claimed.status.success(), "{}", stderr(&claimed));
+    let output = stdout(&claimed);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 2, "{output}");
+    assert!(lines[0].ends_with(" example.com unverified"), "{output}");
+    let record = lines[1]
+        .strip_prefix("_hodor-challenge.example.com TXT ")
+        .expect("the record to publish");
+    assert!(record.starts_with("hodor-domain-verification="), "{output}");
+    cli(
+        &database,
+        &[
+            "claim-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "missing.example.com",
+        ],
+    );
+
+    let zone = format!(
+        "$ORIGIN example.com.\n\
+         @ 3600 IN SOA ns.example.com. hostmaster.example.com. 1 7200 3600 1209600 60\n\
+         @ 3600 IN NS ns.example.com.\n\
+         ns 3600 IN A 192.0.2.53\n\
+         _hodor-challenge 3600 IN TXT \"{record}\"\n"
+    );
+    let (_server, resolvers) = dns_server(zone).await;
+    let verify = |domain: &str| {
+        cli_with_resolvers(
+            &database,
+            &resolvers,
+            &["verify-domain", "--slug", "acme", "--domain", domain],
+        )
+    };
+    // The server may take a moment to load its zone.
+    let mut verified = verify("example.com");
+    for _ in 0..50 {
+        if verified.status.success() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        verified = verify("example.com");
+    }
+    assert!(verified.status.success(), "{}", stderr(&verified));
+    assert_eq!(stdout(&verified), "example.com verified found");
+
+    let missing = verify("missing.example.com");
+    assert!(!missing.status.success());
+    assert_eq!(
+        stdout(&missing),
+        "missing.example.com unverified record_missing"
+    );
+
+    let listed = stdout(&cli(&database, &["domains", "--slug", "acme"]));
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 2, "{listed}");
+    assert!(
+        lines[0].contains(" example.com verified found "),
+        "{listed}"
+    );
+    assert!(
+        lines[1].ends_with(" missing.example.com unverified record_missing -"),
+        "{listed}"
+    );
+
+    let released = cli(
+        &database,
+        &[
+            "release-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "example.com",
+        ],
+    );
+    assert_eq!(stdout(&released), "example.com released");
+    let again = cli(
+        &database,
+        &[
+            "release-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "example.com",
+        ],
+    );
+    assert!(!again.status.success());
+    assert!(
+        stderr(&again).contains("tenant.domain_not_found"),
+        "{}",
+        stderr(&again)
+    );
+    let invalid = cli(
+        &database,
+        &["claim-domain", "--slug", "acme", "--domain", "intranet"],
+    );
+    assert!(!invalid.status.success());
+    assert!(
+        stderr(&invalid).contains("tenant.domain_name_invalid"),
+        "{}",
+        stderr(&invalid)
+    );
 }

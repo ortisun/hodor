@@ -136,28 +136,62 @@ nav:
           - guide/applications/getting-started.md
           - guide/applications/register-a-client.md
           - guide/applications/rotate-a-client-secret.md
+          - guide/applications/configure-a-client.md
+          - guide/applications/add-claims-to-tokens.md
+          - guide/applications/let-clients-register-themselves.md
+          - guide/applications/set-the-oauth-settings.md
+          - guide/applications/trust-authorities-for-client-certificates.md
           - guide/applications/security.md
           - guide/applications/quotas.md
           - guide/applications/troubleshooting.md
+      - Authorization:
+          - guide/authorization/README.md
+          - guide/authorization/define-roles-and-permissions.md
+          - guide/authorization/give-a-role.md
+          - guide/authorization/grant-access-to-one-resource.md
+          - guide/authorization/draft-and-test-a-policy.md
+          - guide/authorization/read-the-record-of-decisions.md
       - Tenants:
           - guide/tenants/README.md
+          - guide/tenants/verify-a-domain.md
+          - guide/tenants/route-people-to-their-provider.md
           - guide/tenants/delete-a-tenant.md
       - People:
           - guide/people/README.md
           - guide/people/manage-a-person.md
+          - guide/people/withdraw-a-consent.md
           - guide/people/change-an-email-address.md
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
           - guide/people/give-people-custom-attributes.md
+          - guide/people/answer-a-request-about-a-persons-data.md
+          - guide/people/manage-your-own-account.md
           - guide/people/security.md
           - guide/people/troubleshooting.md
+      - Identity providers:
+          - guide/identity-providers/README.md
+          - guide/identity-providers/add-sign-in-with-apple.md
+          - guide/identity-providers/add-microsoft-accounts.md
       - The audit log:
           - guide/audit/README.md
           - guide/audit/how-it-works.md
           - guide/audit/search-the-audit-log.md
           - guide/audit/export-and-verify-the-audit-log.md
           - guide/audit/keep-records-for-a-time.md
+          - guide/audit/stream-the-audit-log.md
           - guide/audit/troubleshooting.md
+      - Administration:
+          - guide/administration/README.md
+          - guide/administration/protect-the-console.md
+          - guide/administration/keep-break-glass-accounts.md
+          - guide/administration/grant-support-access.md
+          - guide/administration/read-the-security-posture.md
+          - guide/administration/receive-security-alerts.md
+          - guide/administration/troubleshooting.md
+      - Keys and certificates:
+          - guide/keys/README.md
+          - guide/keys/rotate-and-revoke-signing-keys.md
+          - guide/keys/run-a-certificate-authority.md
   - Get started:
       - Quick-start: operations/quick-start.md
       - Local setup: development/local-setup.md
@@ -337,6 +371,17 @@ nav:
       - decisions/0112-the-audit-log-searched-kept-and-exported.md
       - decisions/0113-custom-attributes.md
       - decisions/0114-the-protected-resource-of-the-fapi-client-credentials-plans.md
+      - decisions/0115-administrators-sessions.md
+      - decisions/0116-the-security-posture-completed.md
+      - decisions/0117-break-glass-accounts-and-support-grants.md
+      - decisions/0118-the-console-catalog-of-operations.md
+      - decisions/0119-the-account-pages-completed.md
+      - decisions/0120-the-consoles-security-directory-and-tenant-screens.md
+      - decisions/0121-alerts-and-audit-streams.md
+      - decisions/0122-a-persons-data-exported-and-erased.md
+      - decisions/0123-verified-domains.md
+      - decisions/0124-apple-and-microsoft-accounts-of-any-organization.md
+      - decisions/0125-routing-and-home-realm-discovery.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

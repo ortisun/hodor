@@ -9,7 +9,7 @@ How to build Hodor, run its checks and start it on your machine. To only run Hod
 | Rust, the version pinned in `rust-toolchain.toml` | `rustup` installs it automatically on the first `cargo` command |
 | Docker | Integration tests start PostgreSQL and VictoriaMetrics in containers; the development stack runs on Compose |
 | `cargo-deny`, `cargo-machete` | License, advisory and unused-dependency checks |
-| Node.js 24 or newer, with `npm` | Only to work on [the hosted pages](../architecture/hosted-pages.md) or to run the browser tests. Building and testing the Rust workspace does not need it, and neither does the development stack, which builds the pages inside the image |
+| Node.js 24 or newer, with `npm` | Only to work on [the hosted pages](../architecture/hosted-pages.md) or [the admin console](../architecture/admin-console.md), or to run the browser tests. Building and testing the Rust workspace does not need it, and neither does the development stack, which builds the pages inside the image |
 
 ```bash
 cargo install cargo-deny cargo-machete
@@ -63,6 +63,24 @@ npm run browser-tests
 
 Every run asks for about ten links, and a tenant limits how many may be asked for from one address: fifty in fifteen minutes by default, with waits that grow. After several runs in a row the tests stop before they start and say so. Wait, or create another tenant with open registration and name it in `HODOR_TENANT`.
 
+### The console's browser tests
+
+The admin console has browser tests of its own, which drive Chromium against the console the stack's image serves ([the browser tests](../architecture/admin-console.md#the-browser-tests)). They need the development stack and nothing else: each test makes a tenant of its own, `console-` and eight characters, and its first administrator with `hodor-cli`, and those tenants are not removed. From `frontend/admin-console`:
+
+```bash
+npm ci
+```
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm run browser-tests
+```
+
+`HODOR_URL` and `HODOR_MAIL_URL` point the tests at a stack on other ports, and `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` at a stack started under another Compose project, since the tests run `hodor-cli` in the server's container with `docker compose exec server` and, to stand in for minutes passing, change a sign-in's time in its database with `docker compose exec postgres`. A test that fails keeps its trace; `npx playwright show-report` opens the report.
+
 ## Running the development stack
 
 The Compose file in `deploy/docker` builds the image and starts everything Hodor needs:
@@ -78,11 +96,12 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 | `system-tenant` | Runs `hodor-cli tenant create-system` once and exits. It creates the system tenant unless it exists | — |
 | `server` | `hodor-server`, with the hosted pages. It trusts every private address as a [proxy](../api/api-spec.md#the-client-address), as the Docker installation does, so a forwarded header from this machine or another container is believed. Never do that where the port is reachable from elsewhere | <http://localhost:8080>, health on <http://localhost:9090/readyz> |
 | `edge` | A web server in front of the server, as a load balancer would be: it keeps the `X-Forwarded-For` it receives from this machine and adds the address it saw. [The demonstration of Milestone 6](../operations/quick-start.md#the-demonstration-of-milestone-6) goes through it. At its second address it is the server's address for mutual TLS, `HODOR_MTLS_PUBLIC_URL`: it asks for a client certificate without checking it and writes it into `Client-Cert`, which the server reads with `HODOR_CLIENT_IDENTITY_HEADER=client-cert`, and its own certificate is of Caddy's own authority. [The demonstration of Milestone 17](../operations/quick-start.md#the-demonstration-of-milestone-17) presents a certificate there. Since this machine is a trusted proxy too, a request to the server's own port can name any certificate: the stack is for one machine | <http://localhost:8081>, <https://localhost:8444> |
-| `worker` | `hodor-worker`, writing the audit log and delivering email and webhooks. It waits one second after a webhook's first failed attempt and sets a delivery aside after three, so that [the demonstration of Milestone 8](../operations/quick-start.md#the-demonstration-of-milestone-8) sees it in seconds | internal only |
+| `worker` | `hodor-worker`, writing the audit log and delivering email, webhooks and audit streams. It waits one second after a webhook's first failed attempt and sets a delivery aside after three, so that [the demonstration of Milestone 8](../operations/quick-start.md#the-demonstration-of-milestone-8) sees it in seconds; in the same way an audit stream is `failing` after three failed attempts, one and then two seconds apart, for [the demonstration of Milestone 22](../operations/quick-start.md#the-demonstration-of-milestone-22) | internal only |
 | `mail` | A mail server for development. It accepts every message and delivers none: what Hodor sends can be read in its web page | <http://localhost:8025> |
 | `provider` | [The development identity provider](#the-development-identity-provider), which lets anyone sign in as anyone | <http://localhost:9400> |
 | `saml-provider` | [The development SAML identity provider](#the-development-saml-identity-provider), which lets anyone sign in as anyone too | <http://localhost:9500> |
 | `webhook-receiver` | [The development receiver of webhooks](#the-development-receiver-of-webhooks), which keeps what it is sent | <http://localhost:9600> |
+| `syslog-receiver` | [The development syslog receiver](#the-development-syslog-receiver), which takes syslog over TLS from audit streams and shows what it got | <http://localhost:9700> |
 | `directory` | [The development directory](#the-development-directory), OpenLDAP with one person in it | internal only |
 | `victoriametrics` | Metrics backend; the server and the worker push to it over OTLP | <http://localhost:8428/vmui> |
 | `victoriatraces` | Traces backend; the server and the worker push to it over OTLP | <http://localhost:10428/select/vmui> |
@@ -90,7 +109,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 If one of those ports is taken on your machine, choose others:
 
 ```bash
-HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 docker compose -f deploy/docker/compose.yaml up --build --wait
+HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 docker compose -f deploy/docker/compose.yaml up --build --wait
 ```
 
 Set the same variables for every later `docker compose` command on that stack. The commands on this page pass `--no-deps` to `run`, so that running the command-line tool never restarts a service of the stack.
@@ -141,6 +160,7 @@ Every setting is a command-line flag with an environment variable of the same me
 | `HODOR_KEY_OVERLAP_HOURS` | `24` | How long a replaced signing key stays published when an administrator rotates by hand. See [the rotation policy](../architecture/contexts/keys.md#the-rotation-policy) |
 | `HODOR_REFRESH_RETRY_SECONDS` | `10` | How long a refresh token used once is answered again, with the same next token, for a client that lost its answer: 0 to 60, 0 turns it off. See [a retry of the same request](../architecture/contexts/oauth.md#a-retry-of-the-same-request) |
 | `HODOR_REQUEST_LIMITS` | empty: every ceiling at its default | Ceilings of [limits on requests](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings) that replace the defaults, as `endpoint.bound=count` pairs separated by commas, each a count of requests a minute from 1 to 1,000,000, such as `token.address=1200,interaction.address=5000`. A ceiling it does not name keeps its default. The server refuses to start with an endpoint or a bound it does not know, a bound the endpoint does not have, or a pair given twice. A tenant's own bounds apply only below them |
+| `HODOR_DNS_RESOLVERS` | empty | The DNS servers that look up the records of [verified domains](../architecture/contexts/tenant.md#the-resolver), as IP addresses with an optional port separated by commas, such as `10.0.0.2,10.0.0.3:5353`. Empty: the servers of the host's own configuration, `/etc/resolv.conf`. A value that does not read stops the process from starting |
 | `HODOR_DIRECTORY_HOSTS` | empty | The LDAP directories identity providers may name, as `host:port` separated by commas, such as `ldap.example.com:636`. Empty: no directory can be added or used. See [which directories may be used](../architecture/contexts/federation.md#which-directories-may-be-used) |
 | `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` | empty | Hosts with ports, separated by commas, that [outbound requests](../security/outbound-http.md#the-exception-for-development) may reach at a private address and over plain HTTP. Never set it anywhere real |
 | `HODOR_OPEN_POLICY_AGENT_ADDRESS` | unset | The shared [Open Policy Agent](../architecture/contexts/authorization.md#which-instance-answers) instance, an origin such as `http://localhost:8181`, for policy written by the operator. Unset, and with no tenant's own instance: the engine `open_policy_agent` answers every request as indeterminate |
@@ -178,11 +198,11 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_CLEANUP_BATCH_SIZE` | `500` | Most rows a cleanup job removes in one tenant per pass |
 | `HODOR_AUDIT_ANCHOR_URL` | empty | Where the latest hash of each tenant's audit chain is written: a `file://` path or an `https://` address. See [the hashes of the audit log kept outside](../operations/deployment.md#the-hashes-of-the-audit-log-kept-outside) |
 | `HODOR_AUDIT_ANCHOR_INTERVAL_SECONDS` | `3600` | How often those hashes are written, 60 to 86400 |
-| `HODOR_SECRET_KEYS` | unset | The same keys as the server's. Unset: [keys do not rotate](../architecture/contexts/keys.md#two-workers-one-rotation), no tenant gets a signing key, no webhook, logout token or [backchannel notification](../architecture/contexts/oauth.md#ping-and-push) is sent, and no deleted tenant is [purged](../architecture/contexts/tenant.md#deletion-and-the-purge), since its report could not be signed |
+| `HODOR_SECRET_KEYS` | unset | The same keys as the server's. Unset: [keys do not rotate](../architecture/contexts/keys.md#two-workers-one-rotation), no tenant gets a signing key, no webhook, [audit stream](../architecture/contexts/webhooks.md#audit-streams), logout token or [backchannel notification](../architecture/contexts/oauth.md#ping-and-push) is sent, and no deleted tenant is [purged](../architecture/contexts/tenant.md#deletion-and-the-purge), since its report could not be signed |
 | `HODOR_PUBLIC_URL` | unset | The same address as the server's, without a path. It names the issuer of [logout tokens](../architecture/contexts/oauth.md#back-channel-logout) and of pushed tokens. Unset: no logout token and no backchannel notification is sent |
 | `HODOR_KEY_ROTATION_DAYS`, `HODOR_KEY_PUBLICATION_HOURS`, `HODOR_KEY_OVERLAP_HOURS` | `90`, `24`, `24` | [The rotation policy](../architecture/contexts/keys.md#the-rotation-policy): how long a signing key signs, how long its successor is published before it signs, how long it stays published after |
 | `HODOR_KEY_ROTATION_INTERVAL_MS` | `600000` | Pause between passes of the rotation job |
-| `HODOR_TENANT_PURGE_INTERVAL_MS` | `60000` | Pause between passes of [the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), which removes the data of tenants past their deletion date |
+| `HODOR_TENANT_PURGE_INTERVAL_MS` | `60000` | Pause between passes of [the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), which removes the data of tenants past their deletion date. The development stack sets `5000`, so that [the demonstration of Milestone 21](../operations/quick-start.md#the-demonstration-of-milestone-21) reads a report within seconds |
 | `HODOR_OPEN_POLICY_AGENT_BINARY` | unset; the image sets `/usr/local/bin/opa` | The `opa` 1.10.1 binary that [checks, tests and simulates policy versions](../architecture/contexts/authorization.md#what-the-worker-runs). The worker does not start with one of another version. Unset: no version is checked, so none can be published |
 | `HODOR_OPEN_POLICY_AGENT_BINARY_SHA256` | unset | The SHA-256 the binary must have, as 64 hexadecimal digits. Unset: only its version is checked |
 | `HODOR_POLICY_CHECK_TIME_LIMIT_SECONDS` | `30` | The longest one run of the binary may take; a version whose run takes longer is rejected |
@@ -193,13 +213,19 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_WEBHOOK_TIME_LIMIT_SECONDS` | `10` | The longest one attempt may take, 1 to 30 |
 | `HODOR_WEBHOOK_IN_FLIGHT_PER_ENDPOINT` | `4` | Deliveries leased at once to one endpoint, across every worker, 1 to 32 |
 | `HODOR_WEBHOOK_CONCURRENCY` | `32` | Deliveries this worker sends at once, 1 to 256 |
-| `HODOR_WEBHOOK_POLL_INTERVAL_MS` | `1000` | Pause between passes when no delivery is due |
+| `HODOR_WEBHOOK_POLL_INTERVAL_MS` | `1000` | Pause between passes when no delivery is due, and when no [audit stream](../architecture/contexts/webhooks.md#audit-streams) is |
+| `HODOR_AUDIT_STREAM_MAX_ATTEMPTS` | `8` | Failed attempts in a row before an audit stream is [failing](../architecture/contexts/webhooks.md#order-retries-and-the-streams-place), 1 to 20 |
+| `HODOR_AUDIT_STREAM_FIRST_RETRY_MS` | `30000` | The wait after a stream's first failed attempt; each next wait is twice as long, up to one hour |
+| `HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS` | `10` | The longest one attempt of a stream may take, 1 to 30 |
+| `HODOR_AUDIT_STREAM_BATCH_SIZE` | `100` | Records a stream sends at a time, 1 to 1000 |
+| `HODOR_DNS_RESOLVERS` | empty | As for the server: the DNS servers that check [verified domains](../architecture/contexts/tenant.md#checking-again) again |
+| `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS` | `60000` | Pause between passes when no verified domain is due to be checked again |
 | `HODOR_TRUST_BUNDLE_POLL_INTERVAL_MS` | `5000` | Pause between passes when no [trust bundle](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current) is due to be fetched |
 | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | `8` | [Attempts](../architecture/contexts/oauth.md#deliveries-and-retries) before a logout delivery, or a [backchannel notification](../architecture/contexts/oauth.md#notifications-and-retries), is set aside, 1 to 20. The four `HODOR_BACKCHANNEL_LOGOUT_*` settings apply to both |
 | `HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS` | `30000` | The wait after a logout delivery's first failed attempt; each next wait is twice as long, up to one hour |
 | `HODOR_BACKCHANNEL_LOGOUT_TIME_LIMIT_SECONDS` | `10` | The longest one attempt may take, 1 to 30 |
 | `HODOR_BACKCHANNEL_LOGOUT_POLL_INTERVAL_MS` | `1000` | Pause between passes when no logout delivery is due |
-| `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` | empty | As for the server: hosts with their ports that webhooks, logout tokens, backchannel notifications and bundle endpoints may reach over plain HTTP without the address check. Never set anywhere real |
+| `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` | empty | As for the server: hosts with their ports that webhooks, audit streams, logout tokens, backchannel notifications and bundle endpoints may reach without the address check, and over plain HTTP but for a syslog stream, which is always TLS. Never set anywhere real |
 | `HODOR_LOG_FORMAT`, `HODOR_LOG_FILTER`, `HODOR_OTLP_TRACES_ENDPOINT`, `HODOR_OTLP_METRICS_ENDPOINT` | as for the server | Telemetry |
 
 ### `hodor-cli`
@@ -208,9 +234,10 @@ The worker connects to the database twice, with different roles: as a member of 
 |---|---|---|
 | `migrate` | `HODOR_DATABASE_OWNER_URL` (required) | Applies pending migrations as the role that owns the schema |
 | `tenant create`, `tenant create-system`, `tenant list`, `tenant suspend`, `tenant reactivate`, `tenant delete`, `tenant cancel-deletion`, `tenant purge-report` | `HODOR_DATABASE_URL` (required) | Manage tenants as a member of `hodor_app`. See [the tenant context](../architecture/contexts/tenant.md#command-line-tool) |
+| `tenant domains`, `tenant claim-domain`, `tenant verify-domain`, `tenant release-domain` | `HODOR_DATABASE_URL` (required); `HODOR_DNS_RESOLVERS` for `verify-domain` | Manage a tenant's [verified domains](../architecture/contexts/tenant.md#verified-domains) |
 | `admin bootstrap --tenant <slug> --email <address>` | `HODOR_DATABASE_URL` (required) | Makes a user an administrator of a tenant, creating the user if needed, and prints an access token for [the administration interface](../api/admin-api.md#the-first-administrator) |
 | `audit verify --tenant <slug> [--anchors <file>]`, `audit verify --file <export> [--anchors <file>]`, `audit export --tenant <slug> [--from <sequence>] [--to <sequence>]` | `HODOR_DATABASE_URL` (required, except for `verify --file`) | Checks a tenant's chain of audit records from its anchor, or an export without the database, against the hashes kept outside when `--anchors` names their file, and exits non-zero if a record was changed, removed or inserted; writes a run of the chain as NDJSON to standard output. See [the audit context](../architecture/contexts/audit.md#verifying) |
-| `provider add`, `provider list`, `provider disable`, `provider enable` | `HODOR_DATABASE_URL` and `HODOR_SECRET_KEYS` (required); `HODOR_DIRECTORY_HOSTS` for a directory | Manage a tenant's [identity providers](../architecture/contexts/federation.md#identity-providers). `provider add` reads the client secret from `HODOR_PROVIDER_CLIENT_SECRET`, never from an argument, so that it does not show in the list of processes or in the history of a shell. A SAML provider (`--kind saml`) has no secret; it takes `--sign-on-address`, `--certificate` with the certificate's PEM, which is not secret, and optionally `--email-attribute` and `--name-attribute`. A directory or a SAML provider takes `--claim-attribute claim=attribute` once per [standard claim](../architecture/contexts/federation.md#claim-attributes) it gives, such as `--claim-attribute given_name=givenName`. A provider of any kind takes `--custom-attribute name=claim` once per [custom attribute](../architecture/contexts/federation.md#custom-attributes-from-a-provider) it gives, such as `--custom-attribute department=departmentNumber`. `provider list` shows the metadata address of a SAML provider, to give the identity provider |
+| `provider add`, `provider list`, `provider disable`, `provider enable` | `HODOR_DATABASE_URL` and `HODOR_SECRET_KEYS` (required); `HODOR_DIRECTORY_HOSTS` for a directory | Manage a tenant's [identity providers](../architecture/contexts/federation.md#identity-providers). `provider add` reads the client secret from `HODOR_PROVIDER_CLIENT_SECRET`, never from an argument, so that it does not show in the list of processes or in the history of a shell. A SAML provider (`--kind saml`) has no secret; it takes `--sign-on-address`, `--certificate` with the certificate's PEM, which is not secret, and optionally `--email-attribute` and `--name-attribute`. A directory or a SAML provider takes `--claim-attribute claim=attribute` once per [standard claim](../architecture/contexts/federation.md#claim-attributes) it gives, such as `--claim-attribute given_name=givenName`. An Apple provider (`--kind apple`) takes `--team-id` and `--key-id`, and reads Apple's private key, the `.p8` file's text, from `HODOR_PROVIDER_CLIENT_SECRET`, which hands it to the key provider ([add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md)). A Microsoft provider of several organizations (`--kind microsoft`) takes `--allowed-tenant` once per Microsoft tenant it lets in, or `--any-tenant` ([add Microsoft accounts](../guide/identity-providers/add-microsoft-accounts.md)). A provider of any kind takes `--custom-attribute name=claim` once per [custom attribute](../architecture/contexts/federation.md#custom-attributes-from-a-provider) it gives, such as `--custom-attribute department=departmentNumber`. `provider list` shows the metadata address of a SAML provider, to give the identity provider |
 | `user claims --tenant <slug> --user <id or login>` | `HODOR_DATABASE_URL` (required) | Gives, changes and prints a person's [standard claims](../architecture/contexts/identity.md#standard-claims) |
 | `user attributes --tenant <slug> --user <id or login>` | `HODOR_DATABASE_URL` (required) | Sets with `--set <name>=<value>`, clears with `--unset <name>`, and prints a person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) |
 | `attribute define`, `attribute list`, `attribute remove` | `HODOR_DATABASE_URL` (required) | Manage the tenant's [schema of custom attributes](../architecture/contexts/identity.md#the-schema). See [the command-line tool](../architecture/contexts/identity.md#command-line-tool) |
@@ -293,6 +320,18 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 ```
 
 The command prints the endpoint's secret once. The service `server` already holds the stack's `HODOR_SECRET_KEYS` and development exception, which the command needs.
+
+### The development syslog receiver
+
+The stack has a syslog receiver, `deploy/dev-syslog-receiver/receiver.mjs`, one file for Node.js with no dependencies, for the [audit streams](../architecture/contexts/webhooks.md#audit-streams) of the format `syslog`. It listens for TLS on port 6514, reachable from inside the stack only, as `syslog-receiver:6514`, with a certificate for that name signed by a certificate authority of its own, both written in `deploy/dev-syslog-receiver` with their keys: anyone can sign with them, so they belong nowhere real. It reads the messages framed by octet counting, as RFC 5425 says, and keeps the last 5000 in memory, which a restart forgets. `GET /received` on its other port shows them as JSON, the oldest first, each with the `tenant_id` and `sequence` of its structured data, the record its message carries, read as JSON, and the message as it came; `?tenant_id=<tenant>` keeps those of one tenant. It checks nothing else. Hodor reaches it as `syslog-receiver:6514`, which the Compose file names in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` of the server and the worker; a script on this machine reads what it got at `localhost:9700`, or the port in `HODOR_SYSLOG_RECEIVER_PORT`. [The demonstration of Milestone 22](../operations/quick-start.md#the-demonstration-of-milestone-22) streams a tenant's audit log to it, stops it, and starts it again.
+
+Stream a tenant's audit log to it, trusting its certificate authority alone:
+
+```bash
+docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor -v "$PWD/deploy/dev-syslog-receiver:/receiver:ro" server webhook add-stream --tenant acme --format syslog --address syslog-receiver:6514 --certificate-authority /receiver/certificate-authority.pem
+```
+
+Then read what it got at <http://localhost:9700/received>.
 
 ### The first administrator
 

@@ -24,32 +24,35 @@ export const PASSWORD = `browser-tests-${randomUUID()}`;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 /**
- * Runs `hodor-cli` in the development stack, as an operator does, and
- * answers what it printed. `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, when
- * set, name a stack started another way.
+ * Runs `docker compose` on the development stack and answers what it
+ * printed. `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, when set, name a
+ * stack started another way.
  */
+export function compose(...arguments_: string[]): string {
+  return execFileSync("docker", ["compose", ...arguments_], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    env: { ...process.env, COMPOSE_FILE: process.env["COMPOSE_FILE"] ?? "deploy/docker/compose.yaml" },
+  }).trim();
+}
+
+/**
+ * Runs `hodor-cli` in the development stack, as an operator does, with
+ * these settings of its environment besides the database's, and answers
+ * what it printed.
+ */
+export function operatorWith(environment: Record<string, string>, ...arguments_: string[]): string {
+  const settings = Object.entries({
+    HODOR_DATABASE_URL: "postgres://hodor_server:dev-server@postgres:5432/hodor",
+    ...environment,
+  }).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
+  return compose("run", "--rm", "--no-deps", "--entrypoint", "/usr/local/bin/hodor-cli", ...settings, "server", ...arguments_);
+}
+
+/** Runs `hodor-cli` in the development stack, as an operator does, and answers what it printed. */
 export function operator(...arguments_: string[]): string {
-  return execFileSync(
-    "docker",
-    [
-      "compose",
-      "run",
-      "--rm",
-      "--no-deps",
-      "--entrypoint",
-      "/usr/local/bin/hodor-cli",
-      "-e",
-      "HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor",
-      "server",
-      ...arguments_,
-    ],
-    {
-      cwd: ROOT,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-      env: { ...process.env, COMPOSE_FILE: process.env["COMPOSE_FILE"] ?? "deploy/docker/compose.yaml" },
-    },
-  ).trim();
+  return operatorWith({}, ...arguments_);
 }
 
 /** Base32 of RFC 4648, as a secret is printed or shown, ignoring the spaces between groups. */
@@ -205,8 +208,12 @@ export async function messageTo(address: string, count = 1): Promise<Message> {
   return { subject, text, link: link.pathname + link.hash };
 }
 
-/** Registers a person through the pages, up to the sign-in page that says the account is ready. */
-export async function register(page: Page, address: string, password = PASSWORD, tenant = TENANT): Promise<void> {
+/**
+ * Registers a person through the pages, up to where finishing leads: the
+ * account page, signed in, or the sign-in page when the sign-in still asks
+ * for something, such as a second factor to set up.
+ */
+export async function registerSignedIn(page: Page, address: string, password = PASSWORD, tenant = TENANT): Promise<void> {
   await page.goto(at("register", tenant));
   await page.getByLabel(en.emailLabel, { exact: true }).fill(address);
   await page.getByRole("button", { name: en.sendLink }).click();
@@ -216,7 +223,19 @@ export async function register(page: Page, address: string, password = PASSWORD,
   await page.goto(message.link);
   await page.getByLabel(en.newPasswordLabel, { exact: true }).fill(password);
   await page.getByRole("button", { name: en.createAccount }).click();
-  await expect(page.getByText(en.noticeRegistered)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${at("", tenant)}(/sign-in)?$`));
+}
+
+/**
+ * Registers a person through the pages, then leaves them at the sign-in
+ * page, signed out: the browser forgets the session that finishing
+ * started, for the tests that sign in themselves.
+ */
+export async function register(page: Page, address: string, password = PASSWORD, tenant = TENANT): Promise<void> {
+  await registerSignedIn(page, address, password, tenant);
+  await page.context().clearCookies();
+  await page.goto(at("sign-in", tenant));
+  await expect(page.getByLabel(en.identifierLabel, { exact: true })).toBeVisible();
 }
 
 /** Signs in through the pages, up to the answer to the password. */

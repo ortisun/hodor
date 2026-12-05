@@ -21,7 +21,8 @@ The modules `application` and `domain` are private (`mod application;`,
   `EmailSignInPorts`, `EnrollmentAuthenticator`, `FactorService`, `StepChallenge`, `AttemptGuard`, the port
   traits `AttemptStore`,
   `TransactionStore`, `VerificationTokenStore`, `EmailSignInStore`, and `AuthenticationService`,
-  `SignIn`, `StartedSignIn`.
+  `SignIn`, `SignInOrigin`, `StartedSignIn`, `ProvenSignIn`, the port
+  `SignInRouting` with `RoutingQuestion`, and `method_not_offered()`.
 - Domain: `AttemptCounter`, `AttemptSubject`, `LockoutRules`, `Authenticator`,
   `AuthenticatorTraits`, `ExternalInput`, `Factor`, `StepInput`, `StepOutcome`,
   `FlowEngine`, `Progress`, `Submitted`, `BegunEnrollment`, `Enrolled`,
@@ -47,6 +48,12 @@ is, with the crate feature `testing`.
 - `InMemoryEmailSignIns` (implements `EmailSignInStore`, atomic under one
   lock; `count()`), `EmailSignInPortsUnderTest`,
   `run_email_sign_in_contract(ports)`.
+- `StubRouting` (implements `SignInRouting`): refuses Hodor's own ways to
+  the domains given to `refuse_domain` and the applications given to
+  `refuse_application`, and keeps every question as an `AskedRoute`
+  (`asked()`).
+- `run_transaction_contract` also checks that the application of a
+  sign-in is stored with it.
 - `TestSecondFactor` (implements `Authenticator`): a stand-in second factor
   of kind `test-second-factor`, a possession factor whose method is
   `test-second-factor`. `enroll(user)` gives a person the means for it; it is

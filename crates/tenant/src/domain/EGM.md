@@ -98,12 +98,26 @@ The vocabulary of limits on requests (Decision 0105).
   reach, whether the person is told by email, and the most the tenant's
   authentication device service may vouch for, none letting no service
   approve (Decision 0100). The three later members are `#[serde(default)]`.
+- `RetentionPolicy { audit_records_days: Option<u32>, sessions_days:
+  Option<u32>, account_deletion_grace_days: u32 }`, the tenant's
+  `retention`: audit records kept 30 to 3650 days or forever
+  (`SHORTEST_AUDIT_RECORDS_DAYS`, `LONGEST_DAYS`), ended sessions 0 to 3650
+  days or as the installation keeps them, and the days between a person
+  asking for their account's deletion and the deletion, 0 to 30
+  (`LONGEST_ACCOUNT_DELETION_GRACE_DAYS`), 14 by default; else
+  `tenant.settings_invalid`. Settings stored before the grace existed read
+  it as 14.
 - `ProvisioningPolicy { deprovisioning: Deprovisioning }`, where
   `Deprovisioning` is `Deactivate` (the default) or `Delete`, stored as
   `deactivate` and `delete`: what SCIM deprovisioning does.
 - `PasswordPolicy { min_length, max_length, history_depth, reject_breached, breached_unreachable }`; `BreachedUnreachable` is `Allow` (the default, also for settings stored before it) or `Refuse`, written `allow` and `refuse`.
 - `SessionPolicy { idle_timeout_seconds, absolute_timeout_seconds }` with
   `idle_timeout()` and `absolute_timeout()` as `time::Duration`.
+- `AdministratorSessionPolicy { idle_timeout_seconds, phishing_resistant_required }`,
+  the settings' `administrator_sessions` (`#[serde(default)]`), with
+  `idle_timeout()`: how long the console's administrator session lasts
+  without a request of the console, and whether administrators must sign in
+  with a security key or a passkey (Decision 0115).
 - `LockoutPolicy { max_failures, window_seconds, first_lockout_seconds, longest_lockout_seconds }`.
 - `RegistrationPolicy { Closed (default), Open }`, serialized in snake case.
 - `AuthenticationPolicy { second_factor, assurance_levels, email_sign_in }`. `email_sign_in` is `EmailSignInPolicy { code: bool, link: bool }`, both `false` by default and when absent from stored settings (`#[serde(default)]`). `assurance_levels`
@@ -117,6 +131,126 @@ The vocabulary of limits on requests (Decision 0105).
 - The second factor policy is
   `SecondFactorPolicy { NotRequired (default), Required }`, serialized in snake
   case. Read by the authentication context when a sign-in advances and completes.
+
+### `support.rs`
+
+A support grant: one platform administrator's read of a tenant, asked from
+the system tenant and answered by the tenant (Decision 0117), kept in the
+tenant it reaches.
+
+- `SupportGrantId` (`define_id!`). Bounds: a reason of 1 to
+  `LONGEST_SUPPORT_REASON` = 1000 characters, 1 to
+  `MAX_SUPPORT_PERMISSIONS` = 20 permissions, `SHORTEST_SUPPORT_MINUTES` =
+  15 to `LONGEST_SUPPORT_MINUTES` = 480, `SUPPORT_ANSWER_WINDOW` = 24 hours,
+  and a requester's name of at most `LONGEST_REQUESTER` = 320.
+- `SupportGrantStatus` (stored: `requested`, `active`, `denied`, `ended`)
+  and `SupportGrantState` (read at a time: the same and `expired`, for a
+  request unanswered or a grant past its end). `EndedBy`: `Tenant` or
+  `Platform`.
+- `SupportGrant`:
+  - `request(SupportRequest { requested_by: RequestedBy { id, name },
+    reason, scope, minutes }, now)`: the reason trimmed; the scope sorted,
+    each permission once, each a lowercase name ending in `:read`
+    (`Invalid` `tenant.support_grant_reason_invalid`,
+    `tenant.support_grant_scope_invalid`,
+    `tenant.support_grant_minutes_invalid`). It expires unanswered after
+    `SUPPORT_ANSWER_WINDOW`. Which permissions a grant may hold is the
+    authorization context's rule (`Permission::is_grantable_to_support`),
+    checked by the interface.
+  - `state_at(now)`; `approve(by, now)` sets the end to `now` plus the
+    minutes; `deny(by, now)`; `end(by, side, now)` from requested or active.
+    Any other change is `Conflict` `tenant.support_grant_invalid_transition`.
+  - `admit(person, permission, now) -> Result<(), Refusal>`: `NotInForce`
+    unless the grant is active now and `person` asked for it,
+    `OutsideScope` unless the permission is in its scope.
+- `SupportGrantEvent`, untagged: `Requested` (`tenant.support_grant_requested`,
+  with the requester's identifier and name, the reason, the scope and the
+  minutes), `Approved { expires_at }` (`tenant.support_grant_approved`),
+  `Denied` (`tenant.support_grant_denied`), `Ended { by }`
+  (`tenant.support_grant_ended`), `Used { grant_id, operation, path }`
+  (`tenant.support_grant_used`).
+
+### `domains.rs`
+
+Verified domains (Decision 0123): a domain a tenant claims, proves with a
+DNS `TXT` record holding a token it is given, and keeps proving.
+
+- `TenantDomainId` (`define_id!`). `DomainName::parse(given)`: trimmed,
+  one final dot removed, lowercased, ASCII, at most `LONGEST_DOMAIN_NAME` =
+  253 characters, two labels or more of 1 to 63 of `a-z`, `0-9` and `-`,
+  none starting or ending with `-`, the last not all digits nor
+  `localhost`, `local`, `invalid` or `arpa`; otherwise `Invalid`
+  `tenant.domain_name_invalid`. `from_stored`, `as_str`, `record_name()`
+  (`_hodor-challenge.` and the name).
+- `VerificationToken::generate(random)`: `TOKEN_BYTES` = 32 random bytes
+  in base64url without padding, `TOKEN_LENGTH` = 43 characters; its
+  `Debug` hides it. `from_stored` checks the length and the alphabet.
+- `DomainStatus` (`unverified`, `verified`, `failing`; `is_held()` for the
+  last two), `CheckOutcome` (`found`, `record_missing`,
+  `record_mismatch`, `lookup_failed`), `TxtAnswer` (`Records`,
+  `NoRecords`, `Failed`), each read back by name.
+- `TenantDomain`: `claim(name, token, actor, now)` (unverified, with the
+  event `Claimed`), `from_snapshot`, `snapshot`, `record_value()`
+  (`hodor-domain-verification=` and the token), `outcome_of(answer)` (found
+  only when one record equals the value exactly), `record_check(outcome,
+  now)`: unverified and found becomes verified, checked again after
+  `CHECK_INTERVAL` = 24 hours; verified and not found becomes failing,
+  checked every `RETRY_INTERVAL` = hour; failing and found recovers;
+  failing and not found for `GRACE` = 72 hours from the first failure
+  becomes unverified with `lost_at`. Only `record_missing` and
+  `record_mismatch` count; `lookup_failed` keeps the state, sets
+  `lookup_failing_since` on a held domain, checks again in an hour and
+  never loses the domain, and any answer of DNS clears it.
+  `is_due(now)`, `lease(now, until)` (`Conflict` `tenant.domain_changed`
+  when not due), `needs_attention()` (failing, verified with its
+  lookups failing, or lost and not verified again) and `released()`.
+- `TenantDomainEvent`, untagged, none carrying the token: `Claimed`
+  (`tenant.domain_claimed`), `Verified`, `CheckFailed { outcome }`,
+  `CheckRecovered { failing_since }`, `VerificationLost { outcome,
+  failing_since }`, `Released { status }`.
+- Errors: `domain_not_found` (`NotFound`), `domain_taken`,
+  `domain_already_claimed`, `too_many_domains` (more than `MOST_DOMAINS` =
+  50) and `domain_changed` (`Conflict`).
+
+### `posture.rs`
+
+The rules of the security posture (Decision 0116): its checks, its score,
+the score of each day, and the acceptance of a finding as a known risk.
+
+- `PostureSeverity` (`High`, `Medium`, `Low`, ordered so; `as_str()`,
+  `points()`: 20, 10 and 5).
+- `PostureCheck`, the sixteen checks in the order of the interface's
+  table (the fifteenth, `audit_stream_failing`, high, from Decision 0121; the
+  sixteenth, `domain_verification_failing`, medium, from Decision 0123),
+  `ALL`, `name()`, `severity()` and `from_name(name)`. A check's name and
+  severity never change once released.
+- `posture_score(failing)`: 100 less the points of each failing check,
+  counted once, never below 0.
+- `PostureSummary::of(findings)` from `(check, accepted)` pairs: the score,
+  the findings not accepted by severity, the accepted ones, and a
+  `CheckCount { check, findings, accepted }` for every check;
+  `failing()`; `day(at) -> PostureDay { day, score, high, medium, low,
+  accepted, failing, computed_at }`, its day the UTC date of `at`.
+- `PostureDay::worsened_since(previous)`: `PostureEvent::PostureWorsened`
+  (`tenant.posture_worsened`, with the day, the score, the previous day and
+  score, and `newly_failing`, the checks failing now that did not then),
+  or nothing when there was no day before or no check started failing
+  (Decision 0121).
+- `PostureAcceptanceId` (`define_id!`). Bounds: a reason of 1 to
+  `LONGEST_ACCEPTANCE_REASON` = 500 characters once trimmed, an object
+  identifier of 1 to `LONGEST_FINDING_OBJECT` = 200, `FEWEST_ACCEPTANCE_DAYS`
+  = 1 to `MOST_ACCEPTANCE_DAYS` = 90, `MOST_ACCEPTANCES` = 500, an ended
+  acceptance kept `ENDED_ACCEPTANCE_KEPT` = 90 days, `TREND_DAYS` = 30.
+- `PostureAcceptance`: `accept(AcceptFinding, by, now)` (`Invalid`
+  `tenant.posture_acceptance_invalid` for an unknown check or a bound
+  broken), `from_snapshot`, `snapshot`, `id`, `check`, `object_id`,
+  `names(check, object_id)`, `in_force_at(now)` (before its end),
+  `forgotten_at(now)` (90 days after its end) and `withdrawn()`.
+  `posture_acceptance_not_found()`.
+- `PostureEvent`, untagged: `FindingAccepted { acceptance_id, check,
+  object_id, reason, expires_at }` (`tenant.posture_finding_accepted`) and
+  `AcceptanceWithdrawn { acceptance_id, check, object_id }`
+  (`tenant.posture_acceptance_withdrawn`).
 
 ### `event.rs`
 
@@ -172,6 +306,8 @@ The vocabulary of limits on requests (Decision 0105).
 | Reject breached passwords | `true` | any |
 | Session idle timeout | 30 minutes | 1 minute to the absolute timeout |
 | Session absolute timeout | 12 hours | at most 30 days |
+| Administrator session idle limit | 15 minutes | 5 to 15 minutes |
+| Administrators need a security key or a passkey | `false` | any |
 | Lockout failures | 5 | 3 to 20 |
 | Lockout window | 15 minutes | 1 minute to 24 hours |
 | First lockout | 1 minute | 10 seconds to the longest lockout |

@@ -183,6 +183,9 @@ pub struct UserSnapshot {
     pub attributes: AttributeValues,
     /// The names the user can be found by, oldest first.
     pub identifiers: Vec<LoginIdentifier>,
+    /// When a deletion the person asked for is carried out; `None` when
+    /// none is due.
+    pub deletion_due_at: Option<Timestamp>,
     /// When the user was created.
     pub created_at: Timestamp,
     /// When the user was last changed.
@@ -243,6 +246,7 @@ impl User {
                 claims: StandardClaims::default(),
                 attributes: AttributeValues::new(),
                 identifiers: Vec::new(),
+                deletion_due_at: None,
                 created_at: now,
                 updated_at: now,
                 version: 0,
@@ -410,6 +414,7 @@ impl User {
     pub fn mark_deleted(&mut self, now: Timestamp) -> Result<UserEvent, DomainError> {
         self.require(&[UserStatus::Deactivated], "deleted")?;
         self.transition(UserStatus::Deleted, now);
+        self.state.deletion_due_at = None;
         self.state.identifiers.clear();
         self.state.profile = Profile::default();
         self.state.claims = StandardClaims::default();
@@ -417,6 +422,54 @@ impl User {
         Ok(UserEvent::Deleted {
             user_id: self.state.id,
         })
+    }
+
+    /// When a deletion the person asked for is carried out, if one is due.
+    #[must_use]
+    pub const fn deletion_due_at(&self) -> Option<Timestamp> {
+        self.state.deletion_due_at
+    }
+
+    /// Marks the deletion the person asked for as due at `due_at`. See
+    /// `docs/architecture/contexts/identity.md`, "Deletion asked by the
+    /// person".
+    ///
+    /// # Errors
+    ///
+    /// Returns a `Conflict` error with `identity.invalid_transition` unless
+    /// the user is an active person with no deletion due already.
+    pub fn request_deletion(
+        &mut self,
+        due_at: Timestamp,
+        now: Timestamp,
+    ) -> Result<UserEvent, DomainError> {
+        self.require(&[UserStatus::Active], "asked to be deleted")?;
+        if self.state.kind != UserKind::Human || self.state.deletion_due_at.is_some() {
+            return Err(self.wrong_status("asked to be deleted again"));
+        }
+        self.state.deletion_due_at = Some(due_at);
+        self.state.updated_at = now;
+        Ok(UserEvent::DeletionRequested {
+            user_id: self.state.id,
+            due_at,
+        })
+    }
+
+    /// Cancels a deletion that is due. Returns no event, and changes
+    /// nothing, when none is.
+    pub fn cancel_deletion(&mut self, now: Timestamp) -> Option<UserEvent> {
+        self.state.deletion_due_at.take()?;
+        self.state.updated_at = now;
+        Some(UserEvent::DeletionCancelled {
+            user_id: self.state.id,
+        })
+    }
+
+    /// Whether a deletion the person asked for is due at `now`.
+    #[must_use]
+    pub fn deletion_is_due(&self, now: Timestamp) -> bool {
+        self.state.deletion_due_at.is_some_and(|due| due <= now)
+            && self.state.status != UserStatus::Deleted
     }
 
     /// Adds a login identifier. The first of its kind becomes primary.

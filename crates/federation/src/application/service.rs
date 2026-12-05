@@ -1,21 +1,27 @@
 //! The use cases of the federation context.
 
-use crate::application::ports::{LinkStore, ProviderStore};
+use crate::application::ports::{HeldKeys, LinkStore, ProviderStore};
 use crate::domain::event::FederationEvent;
-use crate::domain::link::{ExternalIdentity, Subject};
+use crate::domain::link::{ExternalIdentity, LinkId, Subject};
+
 use crate::domain::provider::{
     Alias, IdentityProvider, MAX_PROVIDERS, ProviderId, ProviderKind, ProviderSettings,
     ProviderStatus, directory_host,
 };
 use hodor_kernel::{
     Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, Secret, SecretBox,
-    TenantContext, UnitOfWork, UnitOfWorkFactory, UserId,
+    TenantContext, UnitOfWork, UnitOfWorkFactory, UserId, to_the_microsecond,
 };
 use std::sync::Arc;
 
 /// The purpose client secrets are sealed for.
 /// The purpose a provider's client secret is sealed for.
 pub const CLIENT_SECRET: &str = "federation.client_secret";
+
+/// How a link made when a provider created the person is recorded.
+pub const LINKED_AT_SIGN_IN: &str = "sign_in";
+/// How a link the person made or removed on the account page is recorded.
+pub const THROUGH_ACCOUNT_PAGE: &str = "account_page";
 const MAX_SECRET_BYTES: usize = 4096;
 
 /// What is needed to add a provider.
@@ -54,6 +60,9 @@ pub struct FederationService {
     /// The directories this installation may connect to, as `host:port`.
     /// Empty unless set: then no directory can be used.
     directory_hosts: Arc<[String]>,
+    /// The keys the key provider holds for providers, such as Apple's;
+    /// `None` when not wired, and then no Apple provider can be added.
+    held_keys: Option<Arc<dyn HeldKeys>>,
 }
 
 impl std::fmt::Debug for FederationService {
@@ -94,7 +103,57 @@ impl FederationService {
             clock,
             development_hosts: Arc::from(Vec::new()),
             directory_hosts: Arc::from(Vec::new()),
+            held_keys: None,
         }
+    }
+
+    /// The same use cases, handing Apple's keys to the key provider
+    /// through `held_keys`.
+    #[must_use]
+    pub fn with_held_keys(mut self, held_keys: Arc<dyn HeldKeys>) -> Self {
+        self.held_keys = Some(held_keys);
+        self
+    }
+
+    /// The keys the key provider holds for providers, if wired.
+    pub(crate) fn held_keys(&self) -> Result<&dyn HeldKeys, DomainError> {
+        self.held_keys.as_deref().ok_or_else(|| {
+            DomainError::internal(
+                "federation.held_keys_not_configured",
+                "this installation cannot hand a provider's key to the key provider",
+            )
+        })
+    }
+
+    /// Hands Apple's private key to the key provider. A document that is
+    /// not a private key on P-256 is an unusable secret.
+    async fn hold(
+        &self,
+        tenant: &TenantContext,
+        private_key: &Secret<String>,
+    ) -> Result<crate::domain::provider::HeldKey, DomainError> {
+        let bytes = private_key.expose().len();
+        if bytes == 0 || bytes > MAX_SECRET_BYTES {
+            return Err(DomainError::invalid(
+                "federation.client_secret_invalid",
+                "a client secret is 1 to 4096 bytes",
+            ));
+        }
+        self.held_keys()?
+            .hold(tenant, private_key)
+            .await
+            .map_err(|error| {
+                if error.code() == "keys.import_invalid"
+                    || error.code() == "federation.client_secret_invalid"
+                {
+                    DomainError::invalid(
+                        "federation.client_secret_invalid",
+                        "Apple's key is the `.p8` file: a private key on P-256 in PEM",
+                    )
+                } else {
+                    error
+                }
+            })
     }
 
     /// The same use cases, accepting directories at these hosts, each
@@ -171,6 +230,7 @@ impl FederationService {
             .settings
             .checked_for(command.kind, &self.development_hosts)?;
         self.check_directory(command.kind, &settings.issuer)?;
+        let mut held = None;
         let sealed = if command.kind == ProviderKind::Saml {
             // A SAML identity provider is not proved anything with a
             // secret; an empty one is sealed in its place.
@@ -180,17 +240,36 @@ impl FederationService {
             self.secrets
                 .seal(tenant, CLIENT_SECRET, &Secret::new(Vec::new()))
                 .await?
+        } else if command.kind == ProviderKind::Apple {
+            // Apple's key goes to the key provider before anything is
+            // stored, and the document is kept nowhere; an empty secret
+            // is sealed in its place.
+            held = Some(self.hold(tenant, &command.client_secret).await?);
+            self.secrets
+                .seal(tenant, CLIENT_SECRET, &Secret::new(Vec::new()))
+                .await?
         } else {
             self.seal(tenant, &command.client_secret).await?
         };
-        let provider = IdentityProvider::create(
+        let now = to_the_microsecond(self.clock.now());
+        let mut provider = IdentityProvider::create(
             alias,
             command.kind,
             settings,
             sealed,
             &self.development_hosts,
-            self.clock.now(),
+            now,
         )?;
+        if let Some(key) = held {
+            let key_id = provider
+                .snapshot()
+                .settings
+                .apple
+                .as_ref()
+                .map(|apple| apple.key_id.clone())
+                .unwrap_or_default();
+            provider.hold_key(key, &key_id, now)?;
+        }
 
         let mut uow = self.units_of_work.begin(tenant).await?;
         if self.providers.list(uow.as_mut()).await?.len() >= MAX_PROVIDERS {
@@ -247,7 +326,7 @@ impl FederationService {
         command: ChangeProvider,
         caller: Caller,
     ) -> Result<IdentityProvider, DomainError> {
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         let development_hosts = self.development_hosts.clone();
         let service = self.clone();
         self.change_with(tenant, command.id, caller, move |provider| {
@@ -275,13 +354,64 @@ impl FederationService {
         client_secret: &Secret<String>,
         caller: Caller,
     ) -> Result<(), DomainError> {
-        let sealed = self.seal(tenant, client_secret).await?;
-        let now = self.clock.now();
-        self.change_with(tenant, id, caller, |provider| {
-            if provider.snapshot().kind == ProviderKind::Saml {
-                return Err(no_secret_for_saml());
+        self.change_provider_secret_with_key(tenant, id, client_secret, None, caller)
+            .await
+    }
+
+    /// Replaces a provider's client secret; for Apple, its key and the
+    /// key's identifier at Apple, `key_id`, together. The key is handed to
+    /// the key provider before anything is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound`, `Invalid` for an unusable secret,
+    /// `federation.apple_invalid` for a key identifier given to another
+    /// kind or missing for Apple, or `Conflict` if someone else changed
+    /// the provider first.
+    pub async fn change_provider_secret_with_key(
+        &self,
+        tenant: &TenantContext,
+        id: ProviderId,
+        client_secret: &Secret<String>,
+        key_id: Option<&str>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let kind = self.provider(tenant, id).await?.snapshot().kind;
+        let apple_invalid =
+            |message: &'static str| DomainError::invalid("federation.apple_invalid", message);
+        let now = to_the_microsecond(self.clock.now());
+        let (sealed, held) = match (kind, key_id) {
+            (ProviderKind::Apple, Some(key_id)) => {
+                let key = self.hold(tenant, client_secret).await?;
+                (None, Some((key, key_id.to_owned())))
             }
-            provider.change_secret(sealed, now);
+            (ProviderKind::Apple, None) => {
+                return Err(apple_invalid(
+                    "Apple's key is replaced together with its identifier, `key_id`",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(apple_invalid(
+                    "only Sign in with Apple has a key identifier",
+                ));
+            }
+            (ProviderKind::Saml, None) => return Err(no_secret_for_saml()),
+            (_, None) => (Some(self.seal(tenant, client_secret).await?), None),
+        };
+        self.change_with(tenant, id, caller, |provider| {
+            // The kind never changes; read again in case of a race.
+            if provider.snapshot().kind != kind {
+                return Err(DomainError::conflict(
+                    "federation.provider_modified_concurrently",
+                    "the identity provider was changed meanwhile",
+                ));
+            }
+            if let Some((key, key_id)) = held {
+                provider.hold_key(key, &key_id, now)?;
+            }
+            if let Some(sealed) = sealed {
+                provider.change_secret(sealed, now);
+            }
             Ok(Some(FederationEvent::ProviderSecretChanged {
                 provider_id: provider.id(),
                 alias: provider.alias().as_str().to_owned(),
@@ -305,7 +435,7 @@ impl FederationService {
         status: ProviderStatus,
         caller: Caller,
     ) -> Result<IdentityProvider, DomainError> {
-        let now = self.clock.now();
+        let now = to_the_microsecond(self.clock.now());
         self.change_with(tenant, id, caller, |provider| {
             let (provider_id, alias) = (provider.id(), provider.alias().as_str().to_owned());
             let event = match status {
@@ -440,8 +570,36 @@ impl FederationService {
         user_id: UserId,
         caller: Caller,
     ) -> Result<(), DomainError> {
+        self.link_through(
+            uow,
+            provider_id,
+            subject,
+            user_id,
+            LINKED_AT_SIGN_IN,
+            caller,
+        )
+        .await
+    }
+
+    /// As [`Self::link`], recording how the link was made: `through` is
+    /// [`LINKED_AT_SIGN_IN`] or [`THROUGH_ACCOUNT_PAGE`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.identity_already_linked` if it already belongs
+    /// to anyone, and `NotFound` if the tenant has no such provider.
+    pub async fn link_through(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        subject: Subject,
+        user_id: UserId,
+        through: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
         let now = self.clock.now();
         let link = ExternalIdentity {
+            id: LinkId::generate(),
             provider_id,
             subject,
             user_id,
@@ -460,6 +618,7 @@ impl FederationService {
             &FederationEvent::IdentityLinked {
                 provider_id,
                 user_id,
+                through,
             },
         )
     }
@@ -524,6 +683,61 @@ impl FederationService {
             &FederationEvent::IdentityUnlinked {
                 provider_id,
                 user_id,
+                through: None,
+            },
+        )?;
+        uow.commit().await
+    }
+
+    /// Removes one of the person's own links, by its identifier, as the
+    /// account page asks. `signs_in_otherwise` says whether the person has
+    /// a password or a passkey. See `docs/architecture/contexts/
+    /// federation.md`, "Linking from the account page".
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.link_not_found` for a link that is not theirs,
+    /// or none, alike, and `federation.last_way_in` when neither a
+    /// password, a passkey nor another link would be left.
+    pub async fn unlink_own(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        link_id: LinkId,
+        signs_in_otherwise: bool,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let link = self
+            .links
+            .get(uow.as_mut(), link_id)
+            .await?
+            .filter(|link| link.user_id == user_id)
+            .ok_or_else(link_not_found)?;
+        let others = self
+            .links
+            .list_for_user(uow.as_mut(), user_id)
+            .await?
+            .into_iter()
+            .filter(|other| other.id != link_id)
+            .count();
+        if !signs_in_otherwise && others == 0 {
+            return Err(DomainError::conflict(
+                "federation.last_way_in",
+                "this is the last way you have to sign in; set a password or link another identity first",
+            ));
+        }
+        self.links
+            .remove(uow.as_mut(), link.provider_id, &link.subject)
+            .await?
+            .ok_or_else(link_not_found)?;
+        self.record(
+            uow.as_mut(),
+            caller,
+            &FederationEvent::IdentityUnlinked {
+                provider_id: link.provider_id,
+                user_id,
+                through: Some(THROUGH_ACCOUNT_PAGE),
             },
         )?;
         uow.commit().await

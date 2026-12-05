@@ -5,8 +5,8 @@
 The package `hodor-worker` (`Cargo.toml`, description "Background jobs:
 outbox dispatch, cleanup and scheduled tasks.") builds the `hodor-worker`
 binary. Its source runs the outbox dispatch loop, the mail delivery loop,
-the webhook delivery loop, the logout token loop, the backchannel
-notification loop, the trust bundle loop, the cleanup loops, the key rotation loop and the policy check loop.
+the webhook delivery loop, the audit stream loop, the logout token loop,
+the backchannel notification loop, the trust bundle loop, the cleanup loops, the key rotation loop and the policy check loop.
 
 ## Subdirectories & Boundaries
 
