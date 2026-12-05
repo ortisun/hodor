@@ -63,6 +63,10 @@ Routers, as assembled in `run`:
   With the same `KeyService` it decrypts encrypted request objects, given
   `with_encryption` with `AwsLcEncryption`; without keys such an object
   does not decrypt (Issue-152, Decision 0096).
+  The same `AuthorizationCodeService` is given to the `InteractionState`
+  as `authorizations` once the endpoint is built, so that a sign-in and its
+  route know the application of the request the browser holds; its
+  `routing` is the `RoutingService` of `routing_service` (Decision 0125).
 - Front-channel logout, only when `keys` built a `KeyService` and
   `HODOR_SECRET_KEYS` is set, as for the token and end-session endpoints:
   a `FrontChannel` over the `FrontChannelLogoutService` of
@@ -275,7 +279,14 @@ alternatives `passkey`, `email_code` and `email_link`, the last two
 `EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
 where the tenant turned them on; the `AuthenticationService` is wired
 `with_break_glass`, so a sign-in or a step-up of a break-glass account is
-recorded before it completes), `break_glass` (`BreakGlassService` over
+recorded before it completes; the password, passkey, email code and email
+link ways in, accounts (registration and recovery) and the
+`AuthenticationService` (the identifier step) are each given `with_routing` the same
+`RoutingService`, as `SignInRouting`, so a person the tenant's routing rules
+send to a provider is refused every way of Hodor's own), `routing_service`
+(`RoutingService` over `PgRoutingRuleStore`, `PgProviderStore` and
+`PgVerifiedDomains`, given to `interaction` and to `administration` as
+`AdminState.routing`), `break_glass` (`BreakGlassService` over
 `PgBreakGlassAccountStore`) and `support_grants` (`SupportGrantService` over
 `PgSupportGrantStore` and `PgTenantDirectory`), both given to
 `administration`, `domains` (`DomainService` over `PgDomainStore`,

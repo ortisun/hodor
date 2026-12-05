@@ -8,4 +8,5 @@ pub(crate) mod factors;
 pub(crate) mod guard;
 pub(crate) mod invitations;
 pub(crate) mod ports;
+pub(crate) mod routing;
 pub(crate) mod service;

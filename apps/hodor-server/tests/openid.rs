@@ -548,7 +548,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
     assert_eq!(signed_in["status"], "completed");
 
     // max_age=0: the session is too old, so the person signs in again, and
-    // the sign-in page is told the hint and the languages.
+    // the sign-in page is told the hints and the languages.
     let (status, location, _) = browser
         .navigate(
             Method::GET,
@@ -560,6 +560,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
                     &[
                         ("max_age", "0"),
                         ("login_hint", "ana@example.com"),
+                        ("domain_hint", "example.com"),
                         ("ui_locales", "pt-BR en"),
                     ]
                 )
@@ -576,6 +577,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
     let told = query_of(&location);
     assert_eq!(told["continue"], "authorization");
     assert_eq!(told["login_hint"], "ana@example.com");
+    assert_eq!(told["domain_hint"], "example.com");
     assert_eq!(told["ui_locales"], "pt-BR en");
 
     // The whole journey, with a nonce.

@@ -11,6 +11,10 @@ It is built in steps ([Milestone 2](../../product/epics.md#milestone-2-signing-i
 | Identity provider | Something outside Hodor that knows people and can vouch for them: an OpenID Connect provider such as a social login, a directory or a SAML identity provider |
 | External identity | One person as one identity provider knows them: the provider and the provider's own, unchanging identifier for the person, its **subject** |
 | Link | The record that an external identity belongs to a user of the tenant |
+| Routing rule | A tenant's rule that chooses, for some sign-ins, which providers the sign-in page offers and whether Hodor's own ways are allowed. See [routing](#routing-and-home-realm-discovery) |
+| Route | What the rules decide for one sign-in: the providers to offer, and whether Hodor's own ways are allowed |
+| Hodor's own ways | Every way in that Hodor itself proves: a password, a passkey, and a code or a link by email. Not a provider |
+| Home realm discovery | Finding a person's own provider from the domain of the address they type |
 
 ## Identity providers
 
@@ -278,7 +282,7 @@ A person may choose to hide their address from the tenant. Apple then gives an a
 - **It is the person's address.** Apple vouches for it, and a person is created with it as with any address. It is not marked.
 - **It reaches the person only from senders the developer registered** with Apple's private email relay service. The tenant's administrator registers the installation's sender address, or its domain, at Apple, or the messages Hodor sends, such as a code by email, never arrive. [Add Sign in with Apple](../../guide/identity-providers/add-sign-in-with-apple.md) says how.
 - **It is one per person and per team at Apple**, and differs from the person's own address. A person who registered with their own address and then signs in with Apple hiding it is a new person to the tenant; they link Apple from the account page instead.
-- **It is never an organization's address.** `privaterelay.appleid.com` is Apple's, and a relay address is never matched against a domain the tenant verified (Issue-182).
+- **It is never an organization's address.** `privaterelay.appleid.com` is Apple's, and a relay address is never matched against a domain the tenant verified: no [routing rule](#which-rule-decides) matches it (Issue-182).
 
 ## Microsoft accounts of any organization
 
@@ -581,6 +585,115 @@ It has a cost that is accepted for now: a person who registered with a password 
 
 A sign-in through a provider is recorded in the session with the method `external`, and counts as one factor: Hodor does not know how the provider convinced itself. The audit log holds `authentication.succeeded` with that method, and for a first sign-in `identity.user_created` and `federation.identity_linked`.
 
+## Routing and home realm discovery
+
+A tenant's **routing rules** send each person to the right way in: the people of an organization to the organization's own provider, by the domain of their address; the people of one application to the providers that application offers; the people of a network to the provider that serves it. Finding a person's provider from their address is **home realm discovery** (Requirement-Federation-07, Issue-182, [Decision 0125](../../decisions/0125-routing-and-home-realm-discovery.md)). A domain routes only once the tenant has proved it controls it, as a [verified domain](tenant.md#verified-domains).
+
+![Home realm discovery, between the sign-in page, Hodor and the organization's provider: the page asks for the route before an address and is answered; the page asks for the route of the address the person typed; Hodor tries the rules of the sign-in's application, then the tenant's, with the domains this tenant holds verified; it answers one provider and no password; the page chooses that provider and is answered its address; the browser goes to the organization's provider, where the person signs in](../../images/diagrams/home-realm-discovery.svg)
+
+1. When the sign-in page opens, it asks for the route before any address, `GET /interaction/sign-in/route`.
+2. Hodor answers what the page offers first: the providers, whether Hodor's own ways are allowed, and whether the tenant routes by the domain of an address.
+3. The person types their address, and the page asks for its route, `POST /interaction/sign-in/route`, before it submits the identifier.
+4. Hodor tries the rules of the sign-in's application, then the tenant's, and reads whether this tenant holds `example.com` verified.
+5. A rule sends `example.com` to one provider and allows no password.
+6. The page chooses that provider, as a person who pressed its button would, and is answered the address at the provider.
+7. The browser goes to the organization's provider, where the person signs in. From there the sign-in is [any sign-in through a provider](#signing-in-through-a-provider).
+
+### A routing rule
+
+| Part | Rules |
+|---|---|
+| Identifier | Generated; never changes |
+| Name | What administrators read, such as "Example's people". 1 to 64 characters |
+| Priority | 1 to 1000; 100 unless given. Lower is tried first |
+| Application | The application of the tenant whose sign-ins it applies to, by its identifier; none for a rule of the tenant, which applies to every sign-in. An identifier the tenant has no application of matches no sign-in |
+| Domains | At most 20 domain names, each once, written as [the names of verified domains](tenant.md#names-of-domains) are: lowercased, without a final dot, an internationalized name in its `xn--` form. A domain covers its name alone, not its subdomains. None unless given |
+| Networks | At most 20 ranges of IP addresses, IPv4 or IPv6, each once, written as CIDR, such as `203.0.113.0/24` or `2001:db8::/32`; an address alone is a range of one. The bits after the prefix must be zero. None unless given |
+| Providers | At most 10 of the tenant's providers, by alias, each once, in the order the page offers them. A directory may be one: the page then shows its form. None unless given |
+| Hodor's own ways | Whether a person this rule routes may sign in with a password, a passkey, or a code or a link by email. No unless given |
+
+- **A rule offers something**: at least one provider, or Hodor's own ways.
+- **A tenant has at most 50 rules.**
+- A change replaces the whole rule, and is refused if someone else changed it meanwhile (`federation.routing_rule_modified_concurrently`). Removing a rule removes it; nothing else names it.
+
+### Which rule decides
+
+A rule **matches** a sign-in when each of its criteria holds. A criterion it leaves empty holds for every sign-in.
+
+| Criterion | Holds when |
+|---|---|
+| Application | The sign-in is made for that application |
+| Domains | An address was given, the domain after its last `@`, lowercased and without a final dot, is one of the rule's, and this tenant holds that domain verified: `verified` or `failing` ([the states of a domain](tenant.md#the-states-of-a-domain)). A domain that is unverified, claimed by this tenant and not proved, or held by another tenant, matches nothing. Never for an address of Apple's private relay, under `privaterelay.appleid.com`, which is Apple's and not an organization's ([the private relay](#the-private-relay)) |
+| Networks | The [client address](../../api/api-spec.md#the-client-address) the sign-in comes from is in one of the ranges |
+
+**The first rule that matches decides.** The rules of the sign-in's application are tried first, then the tenant's; within each, by priority, lowest first, then oldest first. A rule of one application is never tried for a sign-in of another.
+
+**The application of a sign-in** is read on the server, never from the page: it is the application of the client whose [pending authorization request](oauth.md#signing-in-and-coming-back) the browser holds when the sign-in starts, kept with the sign-in. A sign-in started with no such request, on the account page, has none, and only the tenant's rules are tried for it.
+
+**Before an address is given**, a rule with domains cannot match. A rule without domains can, which is how a rule of an application, or of a network, chooses what the page offers from the start.
+
+### The route
+
+What the first rule that matches decides is the **route** of the sign-in:
+
+| | Providers offered | Hodor's own ways |
+|---|---|---|
+| No rule matches | Every enabled provider of the tenant, as the [list of providers](../../api/interaction-api.md#signing-in-through-an-identity-provider) answers | Allowed |
+| A rule matches | The rule's providers that are enabled, in its order. A disabled one is left out | As the rule says |
+
+A rule whose providers are all disabled, and which does not allow Hodor's own ways, offers nothing: the page says that the organization's provider cannot be reached, and nobody it routes signs in until an administrator enables one or changes the rule. It never falls back to a password.
+
+### How the sign-in page follows the route
+
+The page asks for the route when it opens and again with the address the person types, before it submits the identifier; [the hosted pages](../hosted-pages.md#being-sent-to-ones-organizations-provider) say what it shows. One provider and no Hodor's own ways sends the person to the provider at once. Several providers, or one with Hodor's own ways, shows those providers, and a way on to the password when the rule allows it. A route that allows Hodor's own ways and offers no provider goes on to the password as before.
+
+An application may name the person or their organization in its request: `login_hint`, an address, and `domain_hint`, a domain, which the [authorization endpoint](oauth.md#what-a-request-may-ask-of-the-sign-in) keeps and passes to the page. The page asks for the route of the hint when it opens and follows it at once only to one provider without Hodor's own ways; otherwise it shows the form with the address filled in. A hint chooses nothing the person could not choose by typing it, since the server decides the route of what the hint says exactly as of what is typed.
+
+### How the server holds the route
+
+The page is never what keeps a rule. Every way in that reads an address, or finds a person, asks the route itself, with the sign-in's application and the address the request comes from:
+
+| Way in | What the route decides | When Hodor's own ways are not allowed |
+|---|---|---|
+| The [identifier step](authentication.md#the-built-in-flow) | The route of what was typed: its domain when it is an address, none otherwise | Refused with `403` and `authentication.method_not_offered`; the sign-in does not move |
+| The password, the passkey | The route of the person's own email address, found by the step, whatever was typed: a username or a passkey does not go around a rule of the person's domain | Rejected exactly as a wrong password or a wrong answer is, after the same work, and counted as one |
+| Asking for a code or a link by email | The route of the address given | Refused with `403` and `authentication.method_not_offered`; nothing is sent |
+| [Registration and password recovery](authentication.md#registration-and-password-recovery), asked for | The route of the address given, with no application | Refused with `403` and `authentication.method_not_offered`; nothing is sent |
+| [Signed in at the end](authentication.md#signed-in-at-the-end) of a registration or a recovery | The route of the person's address, with no application | The person is not signed in; the sign-in answers `failed` |
+
+**Choosing a provider is not limited by a rule.** Every enabled provider of the tenant can still be chosen, by its button when the page shows it or by its address; the person proves who they are at the provider. A rule chooses what the page offers, and whether Hodor's own ways are allowed.
+
+**A session already open is not asked again.** A rule holds for the sign-ins it matches. A person who already has a session, made for another application or on the account page, signs in to an application with it as every session is used, whatever the application's rules say. A tenant that must keep the people of a domain from Hodor's own ways altogether writes the rule for the tenant, which every sign-in tries (Threat-Federation-18).
+
+### What discovery tells
+
+Discovery answers anyone who opens a tenant's sign-in page, so it is written to tell nothing that page did not already show (Threat-Federation-17):
+
+- **Nothing about accounts.** A route depends only on the domain of the address, the application, the network and the tenant's rules. Two addresses of one domain have the same route whether anyone has them or not. When Hodor's own ways are allowed, the identifier step answers every identifier the same, as it always has; when they are not, it is refused for every address of the domain alike. A person a rule routes who types the right password is rejected as a wrong password is.
+- **Nothing about other tenants.** A tenant reads only the domains it holds itself, from `platform.verified_domain` under its own identifier. An address of a domain another tenant holds is answered as an address of any domain no rule routes: the default route. No answer names a rule, a domain or a tenant.
+- **Counted.** Every request to the route is a request of the interaction interface, the limited endpoint `interaction` of [limits on requests](tenant.md#limits-on-requests), per address and per tenant.
+
+### Operations on routing rules
+
+| Operation | What it does |
+|---|---|
+| Create | Adds a rule. Refused when it breaks a rule of its parts (`federation.routing_rule_invalid`), names a provider the tenant does not have (`federation.routing_rule_invalid`, naming the alias), or would be the fifty-first (`federation.too_many_routing_rules`) |
+| Replace | Replaces every part of a rule but its identifier |
+| Remove | Removes a rule |
+| Get, list | Read the rules, the list ordered by priority, then oldest first |
+| Route | The route of one sign-in, from its application, the address it comes from and the address or domain given, if any |
+
+### Command-line tool
+
+| Command | What it does | Prints |
+|---|---|---|
+| `hodor-cli routing list --tenant <slug>` | Lists the tenant's rules, by priority, then oldest first | One line per rule: `<id> <priority> <name>`, then `application <id or ->`, `domains <names separated by commas or ->`, `networks <ranges or ->`, `providers <aliases or ->` and `own-ways <on\|off>` |
+| `hodor-cli routing add --tenant <slug> --name <name> [--priority <1 to 1000>] [--application <id>] [--domain <name>]… [--network <range>]… [--provider <alias>]… [--own-ways <on\|off>]` | Adds a rule; `--domain`, `--network` and `--provider` may each be given several times | The rule's line |
+| `hodor-cli routing change --tenant <slug> --rule <id> --name <name> [the same options]` | Replaces a rule: what is not given is empty, or off | The rule's line |
+| `hodor-cli routing remove --tenant <slug> --rule <id>` | Removes a rule | `<id> removed` |
+
+The commands act as Hodor itself and record the same events as the administration interface.
+
 ## Events
 
 | Event | When | Carries |
@@ -593,6 +706,7 @@ A sign-in through a provider is recorded in the session with the method `externa
 | `federation.identity_unlinked` | A link was removed | The provider, the user, and `through`: `account_page` |
 | `federation.link_refused` | Linking from the account page was refused | The provider, the user, and the reason as a fixed name such as `state_mismatch`, `another_person` or `already_linked` |
 | `federation.sign_in_refused` | A sign-in through a provider was refused | The provider, the reason as a fixed name such as `state_mismatch` or `email_belongs_to_a_user`, and what the check of the provider's answer said when that is the reason |
+| `federation.routing_rule_created`, `federation.routing_rule_changed`, `federation.routing_rule_removed` | A [routing rule](#a-routing-rule) was added, replaced or removed | Its identifier and name |
 
 No event carries a secret. No event carries a subject either: it identifies a person at another organization, and events are kept for a long time and read by many.
 
@@ -617,6 +731,10 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.microsoft_invalid` | Invalid | A Microsoft provider's issuer does not end in `/organizations/v2.0` or `/common/v2.0`, its allowed tenants break their rule, it both lists them and lets in any, or neither, or it trusts email while letting in any organization; or Microsoft's settings are given for another kind |
 | `federation.directory_not_allowed` | Forbidden | The directory's host and port are not on the installation's list |
 | `federation.identity_not_verified` | Unauthenticated | The provider's answer does not establish who the person is: the code was refused, or the ID token failed a check |
+| `federation.routing_rule_invalid` | Invalid | A [routing rule](#a-routing-rule) breaks a rule of its parts, or names a provider the tenant does not have; the detail names which |
+| `federation.too_many_routing_rules` | Conflict | The tenant already has 50 routing rules |
+| `federation.routing_rule_not_found` | Not found | No routing rule has this identifier in this tenant |
+| `federation.routing_rule_modified_concurrently` | Conflict | Someone else changed the routing rule first |
 
 ## Ports
 
@@ -631,6 +749,10 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `SignatureVerifier`, from the kernel | Checks the signature of an ID token. Hodor implements no cryptography of its own |
 | `DirectoryClient` | Searches a directory and binds to it. Implemented by `hodor-adapters-ldap` |
 | `LockoutPolicy` | The tenant's rules for counting attempts, which belong to the tenant context |
+| `RoutingRuleStore` | Stores routing rules |
+| `VerifiedDomains` | Whether this tenant holds a domain verified, which belongs to the tenant context: read from `platform.verified_domain` under the tenant's own identifier |
+
+The federation context answers the authentication context's port `SignInRouting`, through which every way in that reads an address [asks the route](#how-the-server-holds-the-route).
 
 The checks of a SAML response are not behind a port: they are computation on text, with no input or output, in the crate `hodor-saml`, the only crate allowed to depend on an XML library.
 
@@ -688,6 +810,25 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `answer_refusal` | `text` | Or the reason the answer was refused, such as `signature`. Set once, in place of the five above |
 | `receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response or the answer. Set when it claims the pending authorization; the answer follows once it is checked |
 
+### `federation.routing_rule`
+
+Added by migration 0181.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `name` | `text` | 1 to 64 characters |
+| `priority` | `integer` | 1 to 1000 |
+| `application_id` | `uuid` | The application of a rule of an application, absent for a rule of the tenant. An application of the OAuth context; deliberately not a foreign key |
+| `domains` | `text[]` | At most 20, lowercased |
+| `networks` | `text[]` | At most 20 ranges, as written by Hodor: `203.0.113.0/24` |
+| `provider_ids` | `uuid[]` | At most 10, in the order offered. Providers are never deleted, so every identifier stays one of the tenant's |
+| `own_ways` | `boolean` | Whether Hodor's own ways are allowed |
+| `created_at`, `updated_at` | `timestamptz` | |
+| `version` | `integer` | For optimistic locking |
+
+A check holds that a rule offers a provider or Hodor's own ways.
+
 ## Not built yet
 
 | Item | Planned in |
@@ -704,7 +845,8 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | What happens to the sessions of a provider's users when it is disabled (Threat-Federation-10). Today disabling stops new sign-ins only | With the consoles |
 | Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
-| Routing by email domain, over the tenant's [verified domains](tenant.md#verified-domains) | Issue-182 |
+| Routing conditions on the flow itself, such as the assurance an application asks for, beside the network | Flow editing, Milestone 26 |
+| Limiting the providers a person may choose to those a rule offers | When it is asked for |
 | Linking through a directory from the account page | When it is asked for |
 | Linking at a sign-in whose address an account of the tenant has, after the person proves that account | Issue-183 |
 | Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |

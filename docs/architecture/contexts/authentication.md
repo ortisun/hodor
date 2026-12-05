@@ -286,6 +286,10 @@ A person whose password is [temporary](credential.md#temporary-passwords), given
 
 The pages are described in [the hosted pages](../hosted-pages.md#choosing-a-new-password-at-a-sign-in).
 
+### Routing
+
+A tenant's [routing rules](federation.md#routing-and-home-realm-discovery) may say that some people sign in only through their organization's provider: Hodor's own ways, a password, a passkey, a code or a link by email, are not allowed for them. This context asks the route through its port `SignInRouting`, which the federation context answers, at every way in that reads an address or finds a person, as [how the server holds the route](federation.md#how-the-server-holds-the-route) lists: the identifier step, the password and the passkey, a code or a link by email, registration and recovery asked for, and the sign-in at their end. The flow is not changed: a refused identifier leaves the sign-in where it was, and a refused password or passkey is a rejection like any other. Without the port, as in an installation that offers no provider, nothing is routed.
+
 ### What makes a flow valid
 
 A flow is checked before it can be used. It is valid when:
@@ -323,6 +327,7 @@ Each execution of a flow is a **transaction**: the server-side record of how far
 | Rejections | How many times a step was rejected in this transaction |
 | Expires at | Ten minutes after the start |
 | Client | The address and browser description, passed on to the session |
+| Application | The application of the client whose pending authorization request the browser held when the sign-in started, or none. Read by the [routing rules](federation.md#which-rule-decides) |
 
 ![The states of a sign-in in progress: start makes it In progress; a satisfied step with more steps remaining, or a rejected step with attempts remaining, keeps it In progress; the last step satisfied makes it Completed; too many rejections make it Failed; ten minutes passed make it Expired; Completed, Failed and Expired end it](../../images/diagrams/authentication-sign-in-states.svg)
 
@@ -344,6 +349,7 @@ A sign-in form is the most probed surface of the system. The rules below hold fo
 - **A rejected password looks the same in every case**: wrong password, no such user, a user without a password, or a user who is suspended, pending or closed. The answer is one generic rejection, and the same amount of hashing work is done ([credential context](credential.md#checking-a-password-without-revealing-anything)).
 - **A user who may not sign in is never told why at this stage.** The password is still checked, and the answer is the generic rejection even when the password is right.
 - **Being limited is not a secret.** "Too many attempts, try again later" may be shown, because the limit applies to an identifier whether or not it belongs to anyone.
+- **Routing tells nothing about accounts.** When the tenant's [routing rules](federation.md#routing-and-home-realm-discovery) refuse Hodor's own ways for a domain, the identifier step is refused for every address of the domain alike, and a person of the domain who reached the password by typing a username is rejected as a wrong password is ([what discovery tells](federation.md#what-discovery-tells)).
 
 ## Protection against guessing
 
@@ -697,7 +703,7 @@ Every change, by the person or by an administrator, is recorded through the even
 
 | Use case | What it does |
 |---|---|
-| Start sign-in | Creates a transaction for the tenant's flow and returns its identifier, its secret and the first step |
+| Start sign-in | Creates a transaction for the tenant's flow, with the application it is made for when there is one, and returns its identifier, its secret and the first step |
 | Start step-up | For a session and the assurance an application asked for: creates a [step-up](#step-up) transaction, or answers that the assurance cannot be reached, or that the session already reaches it |
 | Assurance of methods | Says which assurance a list of methods amounts to, for the OAuth context |
 | Submit step | Runs the current step's authenticator with what was submitted. Returns the next step, a rejection, or completion with a session token |
@@ -734,6 +740,7 @@ Every change, by the person or by an administrator, is recorded through the even
 | `VerificationTokenStore` | Store tokens; replace the earlier ones of an address or user; find a good one; use one up exactly once |
 | `EmailSignInStore` | Keep what was sent for a sign-in by email, in place of what was sent for it before; load it; use it up exactly once |
 | `Authenticator` | Perform one step, say whether the person has the means for it, and make a challenge when the step needs one. The built-in ones live in this context; other contexts and plugins add theirs |
+| `SignInRouting` | Whether Hodor's own ways are allowed for an address, or for none, in a sign-in of an application from an address. Answered by the federation context's [routing rules](federation.md#routing-and-home-realm-discovery) |
 
 This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on.
 
@@ -761,6 +768,7 @@ This context calls the `identity`, `credential`, `session`, `tenant` and `notifi
 | `status` | `text` | `in_progress`, `completed`, `failed`, `cancelled` |
 | `started_at`, `expires_at` | `timestamptz` | |
 | `client_address`, `client_description` | `text` | |
+| `application_id` | `uuid` | The application of the sign-in, for the [routing rules](federation.md#which-rule-decides); null when there is none. An application of the OAuth context; not a database foreign key. Added by migration 0182 |
 | `binding` | `bytea` | SHA-256 of the secret held by the browser |
 | `version` | `integer` | A stale update is rejected, which is what makes completion happen once |
 

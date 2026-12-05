@@ -35,18 +35,20 @@ component. `App.tsx` decides what a person sees from who they are
   alone and first, so that `/` sends whoever holds `audit:read` to it),
   Directory (users, groups,
   organizations, service accounts, agents, custom attributes), Access
-  (identity providers, applications, OAuth settings, client registration,
-  client certificate authorities), Authorization (roles and permissions,
-  policies, decisions), Security (signing keys, certificate authority, trust
-  domains, break-glass accounts, support grants), Audit (audit records,
-  webhooks, security alerts, audit streams) and Settings (tenant settings), each entry shown only with its
+  (identity providers, routing rules, applications, OAuth settings, client
+  registration, client certificate authorities), Authorization (roles and
+  permissions, policies, decisions), Security (signing keys, certificate
+  authority, trust domains, break-glass accounts, support grants), Audit
+  (audit records, webhooks, security alerts, audit streams) and Settings
+  (tenant settings, domains), each entry shown only with its
   permission (`users:read`, `groups:read`, `organizations:read`,
-  `workloads:read`, `identity-providers:read`, `applications:read`,
-  `roles:read`, `policies:read`, `decisions:read`, `keys:read`,
-  `certificate-authority:read`, which `/me` lists only when the installation
-  turns the authority on, `support-grants:read`, `audit:read`,
-  `webhooks:read`; tenant settings with any one of the permissions its
-  cards read). An entry is selected when the shown screen's
+  `workloads:read`, `identity-providers:read` for providers and routing
+  rules, `applications:read`, `roles:read`, `policies:read`,
+  `decisions:read`, `keys:read`, `certificate-authority:read`, which `/me`
+  lists only when the installation turns the authority on,
+  `support-grants:read`, `audit:read`, `webhooks:read`, `domains:read`;
+  tenant settings with any one of the permissions its cards read). An
+  entry is selected when the shown screen's
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
@@ -67,7 +69,8 @@ component. `App.tsx` decides what a person sees from who they are
   (`custom-attributes`), `breakGlassAccounts` (`break-glass-accounts`),
   `clientCertificateAuthorities` (`client-certificate-authorities`), `keys`,
   `certificateAuthority` (`certificate-authority`), `supportGrants`
-  (`support-grants`) and `settings`. `Screen` is derived
+  (`support-grants`), `settings`, `routingRules` (`routing-rules`),
+  `routingRule`, `domains` and `domain`. `Screen` is derived
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
@@ -106,7 +109,10 @@ component. `App.tsx` decides what a person sees from who they are
   (2), all `workloads:write`; `registerEndpoint`, `changeSubscriptions`,
   `redeliver` (1), `rotateEndpointSecret`, `removeEndpoint` (2), all
   `webhooks:write`; `addTrustDomain`, `replaceTrustDomain` (1),
-  `removeTrustDomain` (2), all `keys:write`; `removeFactor` (2,
+  `removeTrustDomain` (2), all `keys:write`; `addRoutingRule`,
+  `replaceRoutingRule` (1), `removeRoutingRule` (2), all
+  `identity-providers:write`; `claimDomain`, `verifyDomain` (0),
+  `releaseDomain` (3), all `domains:write`; `removeFactor` (2,
   `credentials:write`), which names the three removals of a person's
   factors; `withdrawAcceptance` (1, `DELETE
   /posture/acceptances/{acceptance_id}`), `acceptFinding` (2, `POST
@@ -138,8 +144,7 @@ component. `App.tsx` decides what a person sees from who they are
   `ADMIN_CONDITIONAL_CHANGES` writes it. `operations.ts:NOT_IN_THE_CONSOLE` -
   every other operation of the document with its reason: why it is not a
   tenant console's, the answers of an authentication device service or a
-  platform administrator's operations on another tenant, or the later issue
-  that brings it, Issue-182 for the verified domains.
+  platform administrator's operations on another tenant.
   `operations.ts:operationOf(method, path)` - the operation of the catalog a
   request is, the most specific template first, with the values of its
   parameters, or `null`; `fill(template, values)` writes a template with
@@ -258,11 +263,16 @@ component. `App.tsx` decides what a person sees from who they are
   | `listAuditStreams()`, `getAuditStream(id)`, `makeAuditStream(settings)`, `retryAuditStream(id)`, `rotateAuditStreamSecret(id, overlapHours)`, `removeAuditStream(id)` | `GET /audit-streams` (`items`, no pages), `GET /audit-streams/{id}`; `POST /audit-streams` with `format`, `address`, a description when given and, for syslog, a certificate authority when given, answering the stream and its secret, `null` for syslog; `POST /audit-streams/{id}:retry`; `POST /audit-streams/{id}:rotate-secret` with `{ overlap_hours }`; `DELETE /audit-streams/{id}`. A stream's place is kept as text |
   | `getAuditChain()` | `GET /audit-chain`, the sequences as text |
   | `exportAuditLog(from, to)` | `GET /audit-records/export[?from=&to=]`, answering the text the server wrote, the file name of its `Content-Disposition`, the count of records and the `next` of its last line as text |
+  | `listRoutingRules()`, `getRoutingRule(id)` | `GET /routing-rules` (every rule, by priority, no pages), `GET /routing-rules/{id}` |
+  | `addRoutingRule(settings)`, `replaceRoutingRule(id, settings)`, `removeRoutingRule(id)` | `POST /routing-rules` and `PUT /routing-rules/{id}` with every part, `{ name, priority, application_id, domains, networks, providers, own_ways }`; `DELETE /routing-rules/{id}` |
+  | `listDomains()`, `getDomain(id)` | `GET /domains` (every domain, by name, no pages), `GET /domains/{id}` |
+  | `claimDomain(name)`, `verifyDomain(id)`, `releaseDomain(id)` | `POST /domains` with `{ name }`, `POST /domains/{id}:verify` with no body, answering the domain as the check left it; `DELETE /domains/{id}` |
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
   `needsStepUp` for `401` with `console.step_up_required` or
   `console.reauthentication_required`, `stale` for `412`), `Permission`
-  (with `users:export`), `Identifier`, `User` (with `deletionDueAt`),
+  (with `users:export`, `domains:read` and `domains:write`), `Identifier`,
+  `User` (with `deletionDueAt`),
   `Me` (with `consoleSession`), `ConsoleSession` (`active` with `startedAt`,
   `until` and `idleSeconds`; `reauthenticationRequired` with
   `phishingResistant`; `enrollmentRequired`), `StepUpAnswer`,
@@ -277,7 +287,10 @@ component. `App.tsx` decides what a person sees from who they are
   `WorkloadSettings`, `ApiKey` (never the key), `ApiKeySettings`, `MadeApiKey`,
   `WebhookEndpoint` (never a secret), `EndpointSettings`, `SignedEndpoint`,
   `DeliveryStatus`, `WebhookDelivery` (never its body), `TrustDomainSource`,
-  `TrustDomain`, `ClientChange`, `TlsSubject` and `TLS_SUBJECT_MEMBERS`,
+  `TrustDomain`, `RoutingRule`, `RoutingRuleSettings` (a rule without its
+  identifier and times), `DomainStatus`, `CheckOutcome`, `Domain` (with its
+  `record`, `lastCheck`, `failingSince`, `lookupFailingSince`, `lostAt` and
+  `nextCheckAt`), `ClientChange`, `TlsSubject` and `TLS_SUBJECT_MEMBERS`,
   `ExchangeRule`, `BrowserAccessTokens`, `ClaimMapper`, `ClaimSource`,
   `ClaimMapperSettings`, `PushedRequestsSettings`, `DpopSettings`,
   `SessionManagementSettings`, `BackchannelSettings`, `ClientRegistration`,
@@ -457,7 +470,9 @@ component. `App.tsx` decides what a person sees from who they are
   document's `If-Match` parameters; every `POST` takes an `Idempotency-Key`),
   `clients.test.tsx`, `oauth.test.tsx`, `authorization.test.tsx`,
   `policies.test.tsx`, `directory.test.tsx`, `security.test.tsx`,
-  `tenant.test.tsx`, `providers.test.tsx`, `webauthn.test.ts`,
+  `tenant.test.tsx`, `providers.test.tsx`, `routing.test.tsx` (the screens
+  of routing rules and domains against answers written as the server writes
+  them), `webauthn.test.ts`,
   `messages/messages.test.ts`, `parts/ChooseByName.test.tsx`,
   `screens/PostureScreen.test.tsx`; every operation's place is one of the
   three but the export, the one `GET` an action names),

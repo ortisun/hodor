@@ -84,6 +84,7 @@ mod people;
 mod posture;
 mod request_limits;
 mod retention;
+mod routing;
 mod support_grants;
 mod tenants;
 mod trust_domains;
@@ -214,6 +215,23 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     (
         "POST",
         "/identity-providers/{provider_id}:enable",
+        Permission::IdentityProvidersWrite,
+    ),
+    ("GET", "/routing-rules", Permission::IdentityProvidersRead),
+    ("POST", "/routing-rules", Permission::IdentityProvidersWrite),
+    (
+        "GET",
+        "/routing-rules/{rule_id}",
+        Permission::IdentityProvidersRead,
+    ),
+    (
+        "PUT",
+        "/routing-rules/{rule_id}",
+        Permission::IdentityProvidersWrite,
+    ),
+    (
+        "DELETE",
+        "/routing-rules/{rule_id}",
         Permission::IdentityProvidersWrite,
     ),
     ("GET", "/keys/{key_set}", Permission::KeysRead),
@@ -1002,6 +1020,18 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     (
+        "PUT",
+        "/routing-rules/{rule_id}",
+        "/routing-rules/{rule_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/routing-rules/{rule_id}",
+        "/routing-rules/{rule_id}",
+        IfMatch::Taken,
+    ),
+    (
         "POST",
         "/keys/{key_set}:rotate",
         "/keys/{key_set}",
@@ -1464,6 +1494,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/users", "a creation"),
     ("POST", "/identity-providers", "a creation"),
+    ("POST", "/routing-rules", "a creation"),
     ("POST", "/trust-domains", "a creation"),
     ("POST", "/certificate-authority", "a creation"),
     ("POST", "/certificate-authority/intermediates", "a creation"),
@@ -1631,6 +1662,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("POST", "/support-grants/{grant_id}:approve"),
     ("DELETE", "/domains/{domain_id}"),
     ("POST", "/identity-providers/{provider_id}:disable"),
+    ("DELETE", "/routing-rules/{rule_id}"),
     ("POST", "/applications/{application_id}:disable"),
     ("POST", "/clients/{client_id}:disable"),
     ("POST", "/clients/{client_id}/secrets"),
@@ -1796,6 +1828,9 @@ pub struct AdminState {
     pub support_grants: hodor_tenant::api::SupportGrantService,
     /// The domains the tenant claims and proves.
     pub domains: hodor_tenant::api::DomainService,
+    /// The routing rules, which choose the providers a sign-in is offered
+    /// and whether Hodor's own ways are allowed.
+    pub routing: hodor_federation::api::RoutingService,
     /// The acceptances of the findings of the security posture and the
     /// score of each day.
     pub posture: hodor_tenant::api::PostureService,
@@ -1966,6 +2001,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(break_glass::routes())
         .merge(support_grants::routes())
         .merge(domains::routes())
+        .merge(routing::routes())
 }
 
 /// One assurance level, as the interface writes it.

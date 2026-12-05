@@ -418,6 +418,7 @@ fn request_for(client_id: ClientId) -> AuthorizationRequest {
         prompt: vec!["login".to_owned()],
         max_age: Some(300),
         login_hint: Some("ana@example.com".to_owned()),
+        domain_hint: Some("example.com".to_owned()),
         ui_locales: Some("pt-BR en".to_owned()),
         acr_values: Some("urn:hodor:mfa".to_owned()),
         first_party: true,

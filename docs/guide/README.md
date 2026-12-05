@@ -76,7 +76,7 @@ Each capability has a guide of its own, shaped the same way: what it is, how it 
 | Guide | What it covers | Status |
 |---|---|---|
 | [Applications](applications/README.md) | Applications that sign people in with OAuth 2.0 and OpenID Connect, and services that get tokens for themselves | Available |
-| [Tenants](tenants/README.md) | Creating a tenant, its address and its settings, its domains, and deleting it | In part: verifying a domain, deleting a tenant |
+| [Tenants](tenants/README.md) | Creating a tenant, its address and its settings, its domains, routing people to their organization's provider, and deleting it | In part: verifying a domain, routing people by their domain, deleting a tenant |
 | [People and their accounts](people/README.md) | Managing a person, changing an email address, temporary passwords and the tenant's policies for people, and [custom attributes](people/give-people-custom-attributes.md); registering and signing in to come | Available in part |
 | [The audit log](audit/README.md) | Searching the audit log, keeping it for the tenant's time, exporting it and verifying it without the database | Available |
 | OpenID Connect | ID tokens, UserInfo, discovery, logout and the claims of a person | Coming |

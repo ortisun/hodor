@@ -349,6 +349,13 @@ async fn world_with_keys(with_keys: bool) -> World {
     let identity = identity.with_person_access(Arc::new(EndSessions(sessions.clone())));
 
     let providers = InMemoryFederation::default();
+    let routing = hodor_federation::api::RoutingService::new(hodor_federation::api::RoutingPorts {
+        units_of_work: units(),
+        rules: Arc::new(hodor_federation::testing::InMemoryRoutingRules::default()),
+        providers: Arc::new(providers.clone()),
+        verified: Arc::new(hodor_federation::testing::InMemoryVerifiedDomains::default()),
+        clock: clock.clone(),
+    });
     let federation = FederationService::new(
         units(),
         Arc::new(providers.clone()),
@@ -640,6 +647,7 @@ async fn world_with_keys(with_keys: bool) -> World {
             dns.clone(),
             clock.clone(),
         ),
+        routing,
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
@@ -1020,7 +1028,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 244);
+    assert_eq!(served.len(), 249);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -5112,6 +5120,7 @@ async fn agreed(world: &World, user: UserId, client: &str) {
         prompt: Vec::new(),
         max_age: None,
         login_hint: None,
+        domain_hint: None,
         ui_locales: None,
         acr_values: None,
         first_party: false,
@@ -14453,4 +14462,296 @@ async fn an_administrator_adds_microsoft_with_the_organizations_it_lets_in() {
             .await;
         assert_eq!(reply.code(), "federation.microsoft_invalid", "{refused}");
     }
+}
+
+// Routing rules. See `docs/api/admin-api.md`, "Routing rules".
+
+async fn add_provider(world: &World, alias: &str) {
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider(alias)),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+}
+
+async fn add_rule(world: &World, body: serde_json::Value) -> serde_json::Value {
+    let added = world
+        .as_administrator(Method::POST, "/routing-rules", Some(body))
+        .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    added.body
+}
+
+#[tokio::test]
+async fn an_administrator_adds_reads_replaces_and_removes_a_routing_rule() {
+    let world = world().await;
+    add_provider(&world, "corporate").await;
+    add_provider(&world, "partners").await;
+    let added = add_rule(
+        &world,
+        serde_json::json!({
+            "name": "Example's people",
+            "domains": ["Example.COM."],
+            "networks": ["203.0.113.0/24", "2001:db8::1"],
+            "providers": ["partners", "corporate"],
+        }),
+    )
+    .await;
+    let id = added["id"].as_str().expect("id").to_owned();
+    assert_eq!(added["priority"], 100);
+    assert_eq!(added["application_id"], serde_json::Value::Null);
+    assert_eq!(added["domains"], serde_json::json!(["example.com"]));
+    assert_eq!(
+        added["networks"],
+        serde_json::json!(["203.0.113.0/24", "2001:db8::1/128"])
+    );
+    assert_eq!(
+        added["providers"],
+        serde_json::json!(["partners", "corporate"])
+    );
+    assert_eq!(added["own_ways"], false);
+    assert_eq!(added["created_at"], "1970-01-01T00:00:00Z");
+    assert_eq!(added["updated_at"], added["created_at"]);
+
+    let read = world
+        .as_administrator(Method::GET, &format!("/routing-rules/{id}"), None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body, added);
+    let tag = read
+        .headers
+        .get(header::ETAG)
+        .and_then(|value| value.to_str().ok())
+        .expect("a tag")
+        .to_owned();
+
+    // A replacement replaces the whole rule, what is left out included.
+    let application = "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f";
+    let replaced = world
+        .as_administrator_with(
+            Method::PUT,
+            &format!("/routing-rules/{id}"),
+            &[("if-match", &tag)],
+            Some(serde_json::json!({
+                "name": "The payroll's people",
+                "priority": 5,
+                "application_id": application,
+                "own_ways": true,
+            })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(replaced.body["priority"], 5);
+    assert_eq!(replaced.body["application_id"], application);
+    assert_eq!(replaced.body["domains"], serde_json::json!([]));
+    assert_eq!(replaced.body["providers"], serde_json::json!([]));
+    assert_eq!(replaced.body["own_ways"], true);
+    // The tag read before the replacement no longer matches.
+    let stale = world
+        .as_administrator_with(
+            Method::DELETE,
+            &format!("/routing-rules/{id}"),
+            &[("if-match", &tag)],
+            None,
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    let second = add_rule(
+        &world,
+        serde_json::json!({ "name": "Everyone else", "priority": 900, "own_ways": true }),
+    )
+    .await;
+    let listed = world
+        .as_administrator(Method::GET, "/routing-rules", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(
+        listed.body["items"],
+        serde_json::json!([replaced.body, second])
+    );
+
+    let removed = world
+        .as_administrator(Method::DELETE, &format!("/routing-rules/{id}"), None)
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let gone = world
+        .as_administrator(Method::GET, &format!("/routing-rules/{id}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "federation.routing_rule_not_found");
+
+    let types: Vec<String> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type.starts_with("federation.routing_rule"))
+        .map(|event| {
+            assert!(!event.payload.to_string().contains("example.com"));
+            event.event_type
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "federation.routing_rule_created",
+            "federation.routing_rule_changed",
+            "federation.routing_rule_created",
+            "federation.routing_rule_removed"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_routing_rule_that_breaks_a_rule_is_refused_with_its_code() {
+    let world = world().await;
+    add_provider(&world, "corporate").await;
+    for (body, part) in [
+        (serde_json::json!({ "name": "" }), "name"),
+        (
+            serde_json::json!({ "name": "x".repeat(65), "own_ways": true }),
+            "name",
+        ),
+        (
+            serde_json::json!({ "name": "Nothing offered" }),
+            "providers",
+        ),
+        (
+            serde_json::json!({ "name": "Low", "priority": 0, "own_ways": true }),
+            "priority",
+        ),
+        (
+            serde_json::json!({ "name": "High", "priority": 1001, "own_ways": true }),
+            "priority",
+        ),
+        (
+            serde_json::json!({ "name": "Bad domain", "domains": ["printer.local"], "own_ways": true }),
+            "domains",
+        ),
+        (
+            serde_json::json!({ "name": "Bad network", "networks": ["10.0.0.1/8"], "own_ways": true }),
+            "networks",
+        ),
+        (
+            serde_json::json!({ "name": "Twice", "providers": ["corporate", "corporate"] }),
+            "providers",
+        ),
+        (
+            serde_json::json!({ "name": "Unknown", "providers": ["corporate", "elsewhere"] }),
+            "`elsewhere`",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/routing-rules", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(refused.code(), "federation.routing_rule_invalid", "{body}");
+        let detail = refused.body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(part), "{body}: {detail}");
+    }
+    for body in [
+        serde_json::json!({ "own_ways": true }),
+        serde_json::json!({ "name": "Extra", "own_ways": true, "version": 3 }),
+        serde_json::json!({ "name": "Bad application", "application_id": "not-one", "own_ways": true }),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/routing-rules", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(refused.code(), "request.body_invalid", "{body}");
+    }
+
+    for number in 0..50 {
+        add_rule(
+            &world,
+            serde_json::json!({ "name": format!("Rule {number}"), "own_ways": true }),
+        )
+        .await;
+    }
+    let too_many = world
+        .as_administrator(
+            Method::POST,
+            "/routing-rules",
+            Some(serde_json::json!({ "name": "The fifty-first", "own_ways": true })),
+        )
+        .await;
+    assert_eq!(too_many.status, StatusCode::CONFLICT);
+    assert_eq!(too_many.code(), "federation.too_many_routing_rules");
+
+    let unknown = "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f";
+    for (method, path, body) in [
+        (Method::GET, format!("/routing-rules/{unknown}"), None),
+        (
+            Method::GET,
+            "/routing-rules/not-an-identifier".to_owned(),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/routing-rules/{unknown}"),
+            Some(serde_json::json!({ "name": "Gone", "own_ways": true })),
+        ),
+        (Method::DELETE, format!("/routing-rules/{unknown}"), None),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(
+            reply.code(),
+            "federation.routing_rule_not_found",
+            "{method} {path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_auditor_reads_routing_rules_and_changes_none() {
+    let world = world().await;
+    let added = add_rule(
+        &world,
+        serde_json::json!({ "name": "Everyone", "own_ways": true }),
+    )
+    .await;
+    let id = added["id"].as_str().expect("id");
+    let acme = world.acme.clone();
+    let (_, token) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {token}");
+    let base = "/t/acme/api/v1/admin";
+    for path in ["/routing-rules".to_owned(), format!("/routing-rules/{id}")] {
+        let reply = world
+            .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+    }
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/routing-rules".to_owned(),
+            Some(serde_json::json!({ "name": "Mine", "own_ways": true })),
+        ),
+        (
+            Method::PUT,
+            format!("/routing-rules/{id}"),
+            Some(serde_json::json!({ "name": "Mine", "own_ways": true })),
+        ),
+        (Method::DELETE, format!("/routing-rules/{id}"), None),
+    ] {
+        let reply = world
+            .send(
+                method.clone(),
+                &format!("{base}{path}"),
+                Some(&bearer),
+                body,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
+    let unchanged = world
+        .as_administrator(Method::GET, "/routing-rules", None)
+        .await;
+    assert_eq!(unchanged.body["items"], serde_json::json!([added]));
 }

@@ -17,6 +17,8 @@ All ports are `async_trait` traits that are `Send + Sync`. Each store method tak
 | `PendingAuthorizationStore` | `put`, `take`, `keep_response -> bool`, `remove_expired(now, limit) -> u64` | `PgPendingAuthorizationStore` in `crates/adapters-postgres/src/federation.rs`; `InMemoryFederation` |
 | `DirectoryClient` | `verify(query, password) -> DirectoryAnswer` | `LdapDirectoryClient` in `crates/adapters-ldap/src/lib.rs` |
 | `LockoutPolicy` | `rules(tenant) -> LockoutRules` | `TenantLockout` in `apps/hodor-server/src/main.rs` |
+| `RoutingRuleStore` | `insert`, `update` (version checked), `remove -> bool`, `get`, `list` (by priority, then oldest) | `PgRoutingRuleStore` in `crates/adapters-postgres/src/routing.rs`; `InMemoryRoutingRules` in `crates/federation/src/testing/routing.rs` |
+| `VerifiedDomains` | `holds(name) -> bool`: whether the tenant of the unit of work holds the name verified | `PgVerifiedDomains` in `crates/adapters-postgres/src/routing.rs`; `InMemoryVerifiedDomains` |
 
 The value types that go with them:
 
@@ -81,6 +83,14 @@ These are more public methods of `ExternalSignIn`:
 - `LinkAnswer` has the fields `state`, `code: Option<Secret<String>>` (OpenID Connect and GitHub) and `receipt: Option<Secret<String>>` (SAML).
 - `ListedLink` has the fields `link: ExternalIdentity`, `alias` and `display_name`.
 
+### Routing (`routing.rs`)
+
+- `RoutingPorts` bundles `units_of_work`, `rules: Arc<dyn RoutingRuleStore>`, `providers: Arc<dyn ProviderStore>`, `verified: Arc<dyn VerifiedDomains>` and `clock`.
+- `RoutingService::new(ports)`, with:
+  - `create(tenant, &RoutingRuleInput, caller)`, `replace(tenant, id, &RoutingRuleInput, caller)`, `remove(tenant, id, caller)`, `get(tenant, id)` and `list(tenant)`, each answering `NamedRoutingRule`: the rule with its providers named by alias. Input names providers by alias; a rule stores their identifiers.
+  - `route(tenant, RouteQuestion) -> Route`: `RouteQuestion` has `application: Option<Uuid>`, `client_address: Option<IpAddr>` and `given: Given` (`Nothing`, `Address(typed)` or `Domain(given)`); `Route` has `routed`, `providers: Vec<OfferedProvider>`, `own_ways` and `by_address`.
+  - `impl SignInRouting`: `own_ways_allowed(tenant, RoutingQuestion)` answers whether the rule that decides, if any, allows Hodor's own ways. A client address that does not parse is taken as unknown.
+
 ### Provider clients
 
 - `OpenIdClient` (`openid.rs`):
@@ -128,6 +138,14 @@ These are more public methods of `ExternalSignIn`:
   - `LinkRefused` (`federation.link_refused`): `ExternalSignIn::record_link_refusal`, in a unit of work of its own.
   - `mark_used` records no event.
 
+### Routing rules (`routing.rs`)
+
+- Create, replace and remove each record their event in the unit of work of the write: `RoutingRuleCreated`, `RoutingRuleChanged` and `RoutingRuleRemoved`.
+- Input is checked before anything is read (`RoutingRuleInput::check`); an alias the tenant does not have is `federation.routing_rule_invalid` naming it (`unknown_provider`). A fifty-first rule is `federation.too_many_routing_rules`.
+- Without a rule that decides, the route is every enabled provider, ordered by alias, with Hodor's own ways and `routed` false. With one, it is the rule's providers that are enabled, in the rule's order, and the rule's `own_ways`.
+- The tenant's verified domains are read only when a rule tried for the sign-in names the domain given, through `VerifiedDomains` under the tenant of the unit of work.
+- Nothing in a route depends on whether an account has the address.
+
 ### Port contracts (`ports.rs` doc comments)
 
 Adapters must keep these rules:
@@ -144,6 +162,10 @@ Adapters must keep these rules:
   - `take` is atomic: when several callers take at the same moment, only one gets it.
   - `keep_response` keeps a response only for an unexpired pending authorization that has no response yet, so the first response wins.
   - `remove_expired` removes up to `limit` of the tenant's pending authorizations that had expired at `now`, and returns how many; nobody can finish one of them any more.
+- `RoutingRuleStore`:
+  - `update` succeeds only if the stored version is the version that was read, then increments it; otherwise, another tenant's rule included, `federation.routing_rule_modified_concurrently`.
+  - `list` answers the tenant's rules by priority, then oldest first, then by identifier.
+- `VerifiedDomains::holds` answers `true` only for a name the tenant of the unit of work holds, `verified` or `failing`; another tenant's name is answered as one nobody holds.
 - `DirectoryClient::verify` must refuse an empty password, and returns `federation.provider_unavailable` when the directory cannot be reached or refuses Hodor's bind.
 
 ### Signing in (`sign_in.rs`)
@@ -243,7 +265,7 @@ Adapters must keep these rules:
 ## Side Effects
 
 - Network: `OpenIdClient` and `GitHubClient` send HTTP requests only through the `hodor_kernel::HttpClient` port. `DirectoryClient::verify` reaches LDAP through its adapter. `SamlClient` makes no network calls.
-- Storage: writes go through `ProviderStore`, `LinkStore` and `PendingAuthorizationStore`, inside `hodor_kernel::UnitOfWork`s begun from `UnitOfWorkFactory`. The new user created on first sign-in, with their standard claims, is written through `hodor_identity::api::IdentityService::create_with_claims_in`, in the same unit of work as the link.
+- Storage: writes go through `ProviderStore`, `LinkStore`, `PendingAuthorizationStore` and `RoutingRuleStore`, inside `hodor_kernel::UnitOfWork`s begun from `UnitOfWorkFactory`. The new user created on first sign-in, with their standard claims, is written through `hodor_identity::api::IdentityService::create_with_claims_in`, in the same unit of work as the link.
 - Events: `FederationEvent`s are recorded on the unit of work with `record_event`. They become durable when the unit of work commits. A refused link is recorded in a unit of work of its own, so the refusal is kept even though nothing else is written.
 - Secrets: the `hodor_kernel::SecretBox` port seals and opens client secrets (purpose `federation.client_secret`) and code verifiers (purpose `federation.code_verifier`).
 - In-memory cache: `OpenIdClient` keeps each issuer's description and keys in an `Arc<Mutex<HashMap<String, Kept>>>`. Each server instance has its own cache.

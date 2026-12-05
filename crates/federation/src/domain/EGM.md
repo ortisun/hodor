@@ -42,6 +42,15 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 - `pending_authorization.rs`
   - `PendingAuthorization` has the public fields `transaction_id`, `link_user_id: Option<UserId>`, `provider_id`, `state_hash: [u8; 32]`, `nonce`, `code_verifier: SealedSecret`, `redirect_uri`, `expires_at`, `saml_answer: Option<SamlAnswer>` and `saml_receipt_hash: Option<[u8; 32]>`.
   - `SamlAnswer` is what a SAML response said once it was checked on arrival: `Verified { subject, email, name, claims }`, where `claims` is a `BTreeMap<String, String>` of the standard claims the provider's claim attributes gave, by the claim's name, as given; or `Refused { reason }`. `refusal_named(name)` reads a stored reason back as its fixed name.
+- `routing.rs`
+  - `RoutingRuleId`, declared with `hodor_kernel::define_id!`.
+  - Limits: `MOST_ROUTING_RULES` = 50 a tenant, `MOST_RULE_DOMAINS` = 20, `MOST_RULE_NETWORKS` = 20, `MOST_RULE_PROVIDERS` = 10, `LONGEST_RULE_NAME` = 64, `PRIORITIES` = 1 to 1000, `DEFAULT_PRIORITY` = 100.
+  - `RoutedDomain`: a domain written as a verified domain is (`parse` lowercases, removes a final dot and checks the rule of names of the tenant context, replicated here; `from_stored` reads only what `parse` wrote). `domain_of_address(typed)` is the domain after the last `@`, or `None`; `domain_given(given)` reads a domain alone.
+  - `NetworkRange`: a CIDR range, an address alone being a range of one, with the bits after the prefix zero; `contains(address)` reads an IPv4 address mapped into IPv6 as IPv4.
+  - `RoutingRuleInput` (what an interface gives, providers by alias), `check() -> CheckedRuleInput`, and `RoutingRuleParts::of(checked, provider_ids)`.
+  - `RoutingRule`, the aggregate: `create(parts, now) -> (rule, event)`, `replace(parts, now) -> event`, `removed() -> event`, `from_snapshot`, `snapshot`, `id`, `parts`, `names_domain`, `matches(&SignInFacts, domain_held)` and `listing_order`. `RoutingRuleSnapshot` holds `id`, `parts`, `created_at`, `updated_at` and `version`.
+  - `SignInFacts` has `application`, `domain` and `client`. `tried_for`, `deciding_rule`, `domain_is_named` and `routes_by_address` order and match the rules.
+  - Errors: `routing_rule_invalid(detail)`, `unknown_provider(alias)`, `routing_rule_not_found()`, `too_many_routing_rules()`, `routing_rule_modified_concurrently()`.
 - `event.rs`
   - `FederationEvent` is serialized untagged and implements `hodor_kernel::DomainEvent`. Each variant has its own event type:
 
@@ -56,10 +65,15 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 | `IdentityUnlinked` | `provider_id`, `user_id`, `through: Option<&'static str>` (`account_page`; skipped when `None`, as the operator's use case leaves it) | `federation.identity_unlinked` |
 | `LinkRefused` | `provider_id: Option<ProviderId>`, `user_id`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.link_refused` |
 | `SignInRefused` | `provider_id: Option<ProviderId>`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.sign_in_refused` |
+| `RoutingRuleCreated` | `rule_id`, `name` | `federation.routing_rule_created` |
+| `RoutingRuleChanged` | `rule_id`, `name` | `federation.routing_rule_changed` |
+| `RoutingRuleRemoved` | `rule_id`, `name` | `federation.routing_rule_removed` |
 
 ## Invariants
 
 - No event carries a secret or a subject (`event.rs` module doc comment). None of the variant fields above is a secret or a `Subject`.
+- A routing rule offers a provider or Hodor's own ways; each part keeps its limit, a provider is named once, and a refusal is `federation.routing_rule_invalid` whose detail starts with the part (`name:`, `priority:`, `domains:`, `networks:`, `providers:`). Its times are kept to the microsecond (`to_the_microsecond`).
+- The rules of the sign-in's application are tried before the tenant's, each by priority, then oldest; the first that matches decides. A rule matches when each criterion it has holds: its application, a domain the tenant holds verified, a network the client is in. A rule with domains never matches without an address.
 - `Alias::parse` accepts 2 to 32 bytes of lowercase letters, digits and hyphens, starting with a letter or digit. Anything else is `federation.alias_invalid`.
 - `Subject::parse` accepts 1 to 255 characters with no control characters, and changes nothing: no trimming and no change of case. Anything else is `federation.subject_invalid`. A subject must not be logged (`Subject::expose` doc comment), and its `Debug` output is redacted.
 - `ProviderSettings::checked_for` checks the settings as a whole, and it stops at the first broken rule with an `Invalid` error:
@@ -88,7 +102,7 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 
 ## Side Effects
 
-- None. The module does no input or output, and it never reads the clock: every time comes in as a `now: Timestamp` parameter. The only exception is `IdentityProvider::create`, which generates a fresh `ProviderId` through `ProviderId::generate()`.
+- None. The module does no input or output, and it never reads the clock: every time comes in as a `now: Timestamp` parameter. The only exceptions are `IdentityProvider::create` and `RoutingRule::create`, which generate a fresh identifier.
 
 ## Verification
 

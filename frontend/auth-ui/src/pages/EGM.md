@@ -31,10 +31,32 @@ address.
   `account`, `pending` to `sign-in`, anything else, `404`, `409` and `422`
   show `text.signInLinkRefused`; other failures are described.
 - `SignInPage.tsx:SignInPage({ ...PageProps, notice, signInAgain?,
-  loginHint? })` - the identifier field starts with `loginHint`. On mount calls
-  `client.providers()` and `findOut`: `client.session()` (someone signed in
+  loginHint?, domainHint? })` - the identifier field starts with `loginHint`.
+  On mount calls `client.route()` (on a failure, `client.providers()` with
+  Hodor's own ways) and `findOut`: `client.session()` (someone signed in
   means `go("account")`), then `client.currentSignIn()`, else
-  `client.startSignIn()`. It renders the form for the step the server names:
+  `client.startSignIn()`. Routing (docs/architecture/hosted-pages.md,
+  "Being sent to one's organization's provider"):
+  - `following(route)` - `submit` (Hodor's own ways and no provider: the
+    identifier goes on to the next step), `one` (one provider and no own
+    ways: taken there at once, `text.takingYouTo(provider)` announced; a
+    directory shows its form with the address filled in), `choice` (the
+    providers under `text.organizationSignsYouInWith`, with
+    `text.continueWithPassword` when own ways are allowed and "use another
+    address") or `nothing` (`text.organizationSignInUnavailable`).
+  - `hintedRoute` - once the sign-in is pending, `login_hint` is asked as an
+    address when the route says `by_address` and the hint holds `@`,
+    otherwise `domain_hint` as a domain; only a route to one provider
+    without own ways is followed at once, anything else shows the form.
+  - When the route says `by_address`, the address typed is asked with
+    `client.routeOf({ address })` before the identifier is sent, and
+    followed. When the server refuses the identifier step, a code or a link
+    by email with `authentication.method_not_offered`, the route is asked
+    again and followed, or `text.organizationOwnProvider` is shown.
+  - Without own ways, the field is `text.emailLabel` with
+    `autocomplete="email"`, and no passkey or email button is offered;
+    with no own ways and no provider, no field is shown.
+  It renders the form for the step the server names:
   - `identifier` - `client.submitIdentifier`, with
     `autocomplete="username webauthn"`; in a browser with WebAuthn, an
     `Action` `text.signInWithPasskey` that asks `client.passkeyOptions()`, then
@@ -115,7 +137,10 @@ address.
   text.locale)`, then shows `checkMailboxTitle` with "ask again" and a link
   back to sign-in. With `forApplication` (an application's `prompt=create`,
   Issue-125) a registration page also shows `registerForApplication`, and
-  both its links to sign in carry `?continue=authorization`.
+  both its links to sign in carry `?continue=authorization`. When the server
+  answers `authentication.method_not_offered` (the address is sent to its
+  organization's provider), it shows `text.organizationOwnProvider` and a
+  link `text.goToSignIn` to the sign-in page.
 - `FinishPage.tsx:FinishPage({ ...PageProps, purpose, token })` - with no
   token, or after `authentication.verification_token_invalid`, shows
   `linkInvalidTitle` and a link to ask for a new one. Otherwise it shows a
@@ -409,4 +434,6 @@ address.
 
 - Run from `frontend/auth-ui`: `npm test` (Vitest with jsdom; includes
   `pages.test.tsx`, which drives the pages against the scripted client of
-  `../testing.ts`), `npm run typecheck`, `npm run lint`.
+  `../testing.ts`, and `routing.test.tsx`, the sign-in page following the
+  route, the hints and the refusals `authentication.method_not_offered` in
+  both languages), `npm run typecheck`, `npm run lint`.

@@ -13,7 +13,8 @@ its audience; `bind` knows the engine names `native` and `open_policy_agent`
 through a registry of names only, since the tool never evaluates), and
 `webhooks.rs` for `hodor-cli webhook`, `client_certificate_authorities.rs` for
 `hodor-cli client-certificate-authority`, `trust_domains.rs` for
-`hodor-cli trust-domain`, `mesh.rs` for `hodor-cli mesh linkerd-policy`, and
+`hodor-cli trust-domain`, `routing.rs` for `hodor-cli routing
+list|add|change|remove`, `mesh.rs` for `hodor-cli mesh linkerd-policy`, and
 `users.rs` for `hodor-cli user list`, `user claims` and `user attributes`,
 `held_keys.rs` for the port `HeldKeys` that holds Apple's private key,
 `attributes.rs` for `hodor-cli attribute define|list|remove`, and `lists.rs` for
@@ -70,6 +71,9 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli provider add` | `--tenant`, `--alias`, `--name`, `--kind` (`openid-connect`, `github`, `ldap`, `saml`, `apple`, `microsoft`; default `openid-connect`), `--issuer`, `--client-id`, `--scope` (repeatable), `--no-create-users`, `--base`, `--filter`, `--subject-attribute` (default `entryUUID`), `--email-attribute`, `--name-attribute`, `--sign-on-address`, `--certificate`, `--trust-email`, `--claim-attribute <claim>=<attribute>` (repeatable, such as `given_name=givenName` or `address.locality=l`; the `claim_attributes` of the directory or SAML settings), `--custom-attribute <name>=<claim>` (repeatable, any kind; the provider's `custom_attributes`, `federation.custom_attributes_invalid` without `=`), `--team-id` and `--key-id` (Apple's settings), `--allowed-tenant` (repeatable) or `--any-tenant` (Microsoft's settings); client secret from `HODOR_PROVIDER_CLIENT_SECRET`, Apple's private key in PEM for `apple` | `FederationService::create_provider` with `HeldKeys` filled by `held_keys.rs:CliHeldKeys` over the keys context's `ImportedKeys` on the installation's key providers (`ProviderCommand::Add`, `run_provider`); prints the provider's line and the address to register at the provider, Apple's form post address for `apple` |
 | `hodor-cli provider list` | `--tenant`, the list options of `lists.rs` | `FederationService::find_providers`, every page (`ProviderCommand::List`) |
 | `hodor-cli provider disable` / `enable` | `--tenant`, `--alias` | `FederationService::provider_by_alias`, then `FederationService::set_provider_status` with `ProviderStatus::Disabled` or `ProviderStatus::Enabled` |
+| `hodor-cli routing list` | `--tenant` | `RoutingService::list` (`hodor_federation`, Decision 0125), by priority, then oldest first; for each rule the line `<id> <priority> <name>`, then `application <id or ->`, `domains`, `networks` and `providers` (by alias), each comma separated or `-`, and `own-ways on|off` (`routing.rs:line`) |
+| `hodor-cli routing add` / `change` | `--tenant`, `change` also `--rule <id>`; `--name`, `--priority` (1 to 1000, 100 unless given), `--application <id>`, `--domain`, `--network` (CIDR) and `--provider <alias>` (each repeatable, providers in order), `--own-ways on|off` (off unless given) | `RoutingService::create` or `RoutingService::replace` as the system; `change` replaces the whole rule, so what is not given is empty, off or 100; prints the rule as `list` does. A value the administration interface refuses is refused here with the same code (`RoutingCommand`, `RuleArguments`) |
+| `hodor-cli routing remove` | `--tenant`, `--rule <id>` | `RoutingService::remove` as the system; prints `<id> removed` |
 | `hodor-cli user list` | `--tenant`, the list options of `lists.rs` | `IdentityService::find`, every page, users of every kind; one line `<id> <kind> <status> <email or -> <display name>` each, the email address the first one the user has, normalized (`users.rs:listed`) |
 | `hodor-cli group list` / `organization list` | `--tenant`, the list options of `lists.rs` | `GroupService::find` and `OrganizationService::find`, every page; one line `<id> <name>` each (`memberships.rs`) |
 | The list options (`lists.rs`) | `--filter <field>=<value>`, repeatable; `--search <text>`; `--sort <field>` or `--sort=-<field>` | `ListOptions::query(shape)` writes them as the parameters of the administration interface, with `limit` 200, and reads them with `ListQuery::read`, so a list refuses here what the interface refuses, with `request.query_invalid`; a filter without `=` is refused the same way. `every(query, read)` reads page after page with `ListQuery::continued` |
@@ -158,7 +162,7 @@ Commands, as typed, from the clap enums in `main.rs`:
 
 Global flags of the command groups (`Command` in `main.rs`):
 
-- `tenant`, `admin`, `audit`, `provider`, `user`, `application`, `client`,
+- `tenant`, `admin`, `audit`, `provider`, `routing`, `user`, `application`, `client`,
   `resource-server` and `mesh` take `--database-url` /
   `HODOR_DATABASE_URL`, the application role, connected with
   `Database::connect(&Secret, 2)`.

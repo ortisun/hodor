@@ -53,6 +53,10 @@ const ADDRESSES = {
   certificateAuthority: "certificate-authority",
   supportGrants: "support-grants",
   settings: "settings",
+  routingRules: "routing-rules",
+  routingRule: "routing-rules/{id}",
+  domains: "domains",
+  domain: "domains/{id}",
 } as const;
 
 type Addresses = typeof ADDRESSES;

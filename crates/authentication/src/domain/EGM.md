@@ -36,6 +36,8 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 
 ### Engine (`engine.rs`)
 
+- `method_not_offered()`: `Forbidden` `authentication.method_not_offered`,
+  a way of signing in the tenant or the route does not offer.
 - `FlowEngine` (`engine.rs:FlowEngine`): `new()`, `with(authenticator)`
   (a later registration of the same kind replaces the earlier one),
   `validate(flow)`,
@@ -140,6 +142,8 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
   `proven` methods satisfied outside it, at the end of a registration or a
   recovery: the person is identified and the candidate; it starts a new
   session and raises none),
+  `for_application(Option<Uuid>)` (the application a sign-in is made for,
+  set when it starts), `application()`,
   `from_snapshot`, `snapshot`, `id`, `candidate`, `is_bound_to`, `state_at`,
   `all_steps_satisfied`, `require_in_progress`, `complete(flow, now) -> UserId`,
   `cancel()`, `begun_enrollment()`; `record_enrollment(begun)` keeps what the
@@ -151,7 +155,7 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 - `TransactionSnapshot` (`transaction.rs:TransactionSnapshot`): the stored
   state, including `current_step`, `candidate`, `identifier_key`,
   `satisfied_methods`, `challenge`, `enrollment`, `rejections`, `status`,
-  `expires_at`, `client`, `binding` and `version`.
+  `expires_at`, `client`, `application`, `binding` and `version`.
   `record_authenticated` (an alternative identified the person) sets
   `identifier_key` to `person_attempt_key(user)`: the prefix
   `attempts of user` and the user's 16 bytes, so that a second factor after

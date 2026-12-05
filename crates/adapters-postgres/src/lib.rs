@@ -54,6 +54,7 @@ mod posture;
 mod provisioning;
 mod request_limit;
 mod resealing;
+mod routing;
 mod session;
 mod support_grant;
 mod tenant;
@@ -134,6 +135,7 @@ pub use provisioning::{
 };
 pub use request_limit::PgRequestLimiter;
 pub use resealing::{ResealReport, SEALED_COLUMNS, SealedColumn, reseal_tenant};
+pub use routing::{PgRoutingRuleStore, PgVerifiedDomains};
 pub use session::{PgAdministratorSessionStore, PgSessionStore};
 pub use sqlx::migrate::MigrateError;
 pub use sqlx::{Error, PgPool};

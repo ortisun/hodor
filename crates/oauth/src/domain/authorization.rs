@@ -48,7 +48,8 @@ pub const PENDING_LIFETIME: Duration = Duration::minutes(10);
 pub const MAX_RESOURCES: usize = 10;
 /// The longest `state` or `nonce` accepted.
 pub(crate) const MAX_OPAQUE_LENGTH: usize = 1024;
-/// The longest `login_hint`, `ui_locales` or `acr_values` accepted.
+/// The longest `login_hint`, `domain_hint`, `ui_locales` or `acr_values`
+/// accepted.
 const MAX_HINT_LENGTH: usize = 255;
 /// The largest `max_age` accepted: a year, in seconds.
 const MAX_AGE_SECONDS: u32 = 31_536_000;
@@ -217,6 +218,11 @@ pub struct AuthorizationRequest {
     pub max_age: Option<u32>,
     /// Kept for Issue-59.
     pub login_hint: Option<String>,
+    /// The domain of the person's organization, which the sign-in page asks
+    /// the route of. A request kept before routing existed reads as without
+    /// one.
+    #[serde(default)]
+    pub domain_hint: Option<String>,
     /// Kept for Issue-59.
     pub ui_locales: Option<String>,
     /// The levels asked for, separated by spaces, as given.
@@ -862,12 +868,13 @@ fn check_parameters(
     let hint = |name: &str| -> Result<Option<String>, AuthorizationRefusal> {
         match parameters.once(name) {
             Some(value) if value.len() > MAX_HINT_LENGTH || !is_printable(value) => Err(invalid(
-                "login_hint, ui_locales, claims_locales and acr_values hold at most 255 characters",
+                "login_hint, domain_hint, ui_locales, claims_locales and acr_values hold at most 255 characters",
             )),
             value => Ok(value.map(str::to_owned)),
         }
     };
     let login_hint = hint("login_hint")?;
+    let domain_hint = hint("domain_hint")?;
     let ui_locales = hint("ui_locales")?;
     let claims_locales = hint("claims_locales")?;
     let mut acr_values = hint("acr_values")?;
@@ -945,6 +952,7 @@ fn check_parameters(
         prompt,
         max_age,
         login_hint,
+        domain_hint,
         ui_locales,
         acr_values,
         // A client that registered itself is never first party, whatever
