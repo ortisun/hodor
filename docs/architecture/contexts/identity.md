@@ -113,7 +113,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a [pending link](federation.md#linking-at-a-sign-in) waiting for the person to prove their account; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
 | [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
 | [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
-| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person |
+| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person; device requests the person answered |
 | [Notification](notification.md) | Messages to the person's addresses, waiting, sent, failed or expired |
 | This context | Invitations to the person's addresses, and the mark of a [break-glass account](../admin-console.md#break-glass-accounts); then the person's identifiers, profile, claims, attributes and memberships, as marking Deleted says |
 | [Provisioning](provisioning.md) | What SCIM set of the person: the external identifier, the enterprise attributes and the types of their addresses |

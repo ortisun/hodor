@@ -723,6 +723,30 @@ The worker of the stack looks for deletions that are due every minute, `HODOR_CL
 
 It ends with `The demonstration of Milestone 23 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 22. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
 
+## The demonstration of the device authorization grant
+
+[The device authorization grant](../architecture/contexts/oauth.md#the-device-authorization-grant), Issue-195 of [Milestone 27](../product/epics.md#milestone-27-devices-assertions-and-detailed-requests), lets a device without a keyboard sign a person in through a code typed on their phone. Its demonstration plays a television's client, Ana on her phone, and Bruno in another tenant:
+
+```bash
+python3 deploy/demo/device_authorization.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, Ana and Bruno | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana in the first, Bruno in the second |
+| Discovery names the endpoint and the grant | The first tenant's discovery names `device_authorization_endpoint` and `urn:ietf:params:oauth:grant-type:device_code` |
+| A television's client asks for a code, and polls | A public client with the grant and `refresh_token` asks for `openid offline_access`: a device code, a user code of two groups of four letters, the device page and an interval of 5 seconds. Its first poll is `authorization_pending`, the one right after it `slow_down`. A client without the grant is refused `unauthorized_client` |
+| Another client's poll with the code | A second client of the tenant polls with the television's device code: `invalid_grant`, and the request is untouched |
+| Ana types the code on her phone | Signed in, she types the code in small letters without the hyphen: the page is told the application's name and its scopes, `offline_access` among them. Bruno, signed in to his own tenant, types the same code there: `oauth.user_code_unknown` |
+| She allows, and the code is used | Her answer approves the request; the same code typed again is `oauth.user_code_unknown` |
+| The television gets its tokens, once | After the interval, grown by the `slow_down`, the next poll answers an access token, a refresh token and an ID token whose subject is Ana; the poll after it is `invalid_grant` |
+| A request denied | A second request, denied on the phone: the next poll is `access_denied` |
+| Guessing is limited per address | With the second tenant's own bound on `device_verification` per address set to 5, five codes guessed in a minute are `oauth.user_code_unknown` and the sixth is answered `429` with `Retry-After` |
+
+A request that expires is answered `expired_token`; it lives ten minutes, too long for the demonstration, so the server's tests show it.
+
+It ends with `The demonstration of the device authorization grant passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 23. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
+
 ## Stop
 
 Stop the stack and delete its data:

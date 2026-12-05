@@ -61,6 +61,6 @@ Every endpoint an application calls is limited per address, per client and per t
 
 ## Related
 
-- [Threat model: OAuth 2.x](../../security/threat-model.md#oauth-2x), Threat-OAuth-01 to Threat-OAuth-16
+- [Threat model: OAuth 2.x](../../security/threat-model.md#oauth-2x), Threat-OAuth-01 to Threat-OAuth-19
 - [Threat model: OpenID Connect](../../security/threat-model.md#openid-connect)
 - [Concepts](concepts.md)

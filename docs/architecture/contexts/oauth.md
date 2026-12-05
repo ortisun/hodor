@@ -89,7 +89,8 @@ Every change to a client is checked against all of these at once; a change that 
 - **A public client has no secret and cannot be given one.** Its authentication method is `none`, it has no keys and no key set address, and so no [encrypted answers](#encrypted-answers), and it always uses PKCE.
 - **A confidential client proves who it is.** Its method is `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `self_signed_tls_client_auth`, `spiffe_x509` or `linkerd_identity`, never `none`.
 - **`client_credentials` is for confidential clients only**, since that grant is the client acting as itself.
-- **`refresh_token` comes with `authorization_code` or the backchannel authentication grant.** A refresh token is only ever issued with tokens from a code or from an approved [backchannel authentication request](#client-initiated-backchannel-authentication), both of which name a person.
+- **`refresh_token` comes with `authorization_code`, the backchannel authentication grant or the device authorization grant.** A refresh token is only ever issued with tokens from a code, from an approved [backchannel authentication request](#client-initiated-backchannel-authentication) or from an approved [device request](#the-device-authorization-grant), each of which names a person.
+- **The device authorization grant, `urn:ietf:params:oauth:grant-type:device_code`, is for public and confidential clients without a principal** ([which clients may poll](#which-clients-may-poll)). A client that registers itself never has it ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)).
 - **The backchannel authentication grant, `urn:openid:params:grant-type:ciba`, is for confidential clients without a principal only.** Such a client has a backchannel token delivery mode, `poll`, `ping` or `push`, a notification endpoint with `ping` or `push` and only then, and may have a backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`; a client without the grant has none of them. A client whose access tokens are bound to its certificate or to DPoP may not have `push`. Refused with `oauth.client_backchannel_authentication_invalid` ([which clients](#which-clients)), and a notification endpoint that may not be called as [the notification endpoint](#the-notification-endpoint) says.
 - **A client with `authorization_code` has at least one redirect address, and one without it has none.**
 - **A client with `authorization_code` has at least one response type, and one without it has none.** The grant is what lets a client send people to the authorization endpoint, whatever it is answered with there ([response types of a client](#response-types-of-a-client)).
@@ -101,7 +102,7 @@ Every change to a client is checked against all of these at once; a change that 
 - **Only a client with `authorization_code` may be pairwise**, since only it signs people in; a client of client credentials alone, and so one with a principal, is public. **A pairwise client has a sector**: a sector identifier address, or redirect addresses that all name one host. **Only a pairwise client has a sector identifier address.**
 - **Only a client with `authorization_code` has a default max age, default assurance levels, or requires the time of the sign-in**, since only it signs people in.
 - **A client has at least one grant.**
-- **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other, so never the backchannel authentication grant. It is the workload's credential.
+- **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other, so never the backchannel authentication grant or the device authorization grant. It is the workload's credential.
 - **The token exchange grant needs a principal, which must be an agent, and at least one exchange rule; exchange rules need the grant.** Only an agent acts on a person's behalf ([Decision 0031](../../decisions/0031-workloads-are-users.md)). Each rule is a pair of audiences, the one a subject token must hold and the one the new token is for, each at most 255 printable characters, each pair once.
 - **A client using `spiffe_jwt` has a principal and a SPIFFE identifier** ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)), **and so does one using `spiffe_x509`; one using `linkerd_identity` has a principal and a Linkerd identity; one using `tls_client_auth` either a principal and exactly one of the two, or a [subject value](#the-certificate-of-a-client-of-mutual-tls) and neither** ([Decision 0056](../../decisions/0056-forwarded-client-identity.md), [Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)). A client of any other method has none of them; a subject value on one is refused with `oauth.client_certificate_subject_invalid`. Its principal must be a service account. Refused with `oauth.client_spiffe_id_invalid`, or `oauth.client_linkerd_identity_invalid` for a Linkerd identity that does not read or does not fit the method.
 - **A client using `linkerd_identity` does not ask for certificate-bound access tokens**: Linkerd forwards no certificate to bind them to ([Decision 0057](../../decisions/0057-certificate-bound-access-tokens.md)). Any other client may, a public one included. Refused with `oauth.client_certificate_bound_access_tokens_invalid`.
@@ -582,7 +583,7 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme [--filter <field>=<value> ...] [--search <text>] [--sort <field>\|-<field>]` | One line per application [the options read](../../api/admin-conventions.md#the-fields-of-each-list): identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. `--grant urn:ietf:params:oauth:grant-type:device_code` gives it the [device authorization grant](#which-clients-may-poll). Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application … [--filter …] [--search …] [--sort …]` | One line per client the options read: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
@@ -1216,6 +1217,8 @@ Issue-56 builds the token endpoint, the four ways a client proves who it is ther
 - `grant_type` is required:
   - missing: `invalid_request`;
   - `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`: answered as the sections below say;
+  - `urn:openid:params:grant-type:ciba`: [polling for a backchannel authentication request](#polling-the-token-endpoint);
+  - `urn:ietf:params:oauth:grant-type:device_code`: [polling for a device request](#polling-for-a-device-request);
   - anything else: `unsupported_grant_type`.
 - A client that is not allowed the grant it asks for is answered `unauthorized_client`.
 
@@ -1441,7 +1444,7 @@ Issue-144. A client may bind its tokens to a key it holds by sending a proof of 
 
 Issue-146. A browser that is asked for a client certificate may show a person a choice they cannot make sense of, so the web server in front of Hodor should ask for one only where clients of mutual TLS call. RFC 8705, section 5, lets a server name such addresses in `mtls_endpoint_aliases` ([Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)).
 
-- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection and UserInfo endpoints, and the backchannel authentication endpoint when the tenant's discovery names it ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), under `{HODOR_MTLS_PUBLIC_URL}/t/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`.
+- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection, UserInfo and device authorization endpoints, and the backchannel authentication endpoint when the tenant's discovery names it ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), under `{HODOR_MTLS_PUBLIC_URL}/t/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`.
 - **Hodor does not tell the two addresses apart.** Both reach the same server, which reads a certificate only from the header a trusted proxy writes. The web server asks for a certificate at the second address and forwards it, and at the first asks for none and removes the header a client could send: [the web server in front](../../operations/install-with-docker.md#clients-of-mutual-tls) says how.
 - **A request without a certificate** is answered as at any address: a client of mutual TLS is `invalid_client`, and a client that asked for [certificate-bound access tokens](#certificate-bound-access-tokens) is refused with `invalid_request`.
 - **A client assertion** may name the token endpoint at the second address, or the endpoint it was sent to there, in its `aud` ([checking a client assertion](#checking-a-client-assertion)).
@@ -2073,7 +2076,7 @@ It names only what is built:
 | `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `jwks_uri`, `revocation_endpoint`, `introspection_endpoint`, `end_session_endpoint`, `pushed_authorization_request_endpoint` | The eight addresses under `{issuer}/oauth2`; the seventh is [logout](#logout-initiated-by-the-relying-party), the last the [pushed request endpoint](#pushed-authorization-requests) |
 | `response_types_supported` | `code`, `id_token`, `code id_token`, `none`, `token`, `id_token token`, `code token`, `code id_token token`: the [response types](#response-types-and-modes) a client may register, the last four only a [marked client](#the-mark-for-access-tokens-through-the-browser) |
 | `response_modes_supported` | `query`, `fragment`, `form_post`, `query.jwt`, `fragment.jwt`, `form_post.jwt`, `jwt`: the [response modes](#response-modes) the authorization endpoint answers in |
-| `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`, and `urn:openid:params:grant-type:ciba` while the tenant offers [backchannel authentication](#whether-a-tenant-offers-it); and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
+| `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials`, `urn:ietf:params:oauth:grant-type:token-exchange` and `urn:ietf:params:oauth:grant-type:device_code`, and `urn:openid:params:grant-type:ciba` while the tenant offers [backchannel authentication](#whether-a-tenant-offers-it); and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
 | `code_challenge_methods_supported` | `S256` |
 | `dpop_signing_alg_values_supported` | `ES256`, `PS256` and `RS256`: the algorithms of a [DPoP](#dpop) proof Hodor checks (RFC 9449, section 5.1) |
 | `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `none`; and, when the operator names [the header of a forwarded identity](../../api/api-spec.md#the-callers-identity-from-a-proxy), `tls_client_auth`, `self_signed_tls_client_auth` and `spiffe_x509` for `client-cert` and `x-forwarded-client-cert`, or `linkerd_identity` for `l5d-client-id` |
@@ -2111,8 +2114,9 @@ It names only what is built:
 | `backchannel_token_delivery_modes_supported` | `poll`, `ping` and `push` |
 | `backchannel_authentication_request_signing_alg_values_supported` | `ES256`, `RS256`, `PS256`: the algorithms of a [signed request](#signed-requests) |
 | `backchannel_user_code_parameter_supported` | `false`: Hodor offers no user code |
+| `device_authorization_endpoint` | `{issuer}/oauth2/device-authorization`: the [device authorization endpoint](#the-device-authorization-endpoint) (RFC 8628, section 4), named in every tenant, since the grant is a client's |
 | `tls_client_certificate_bound_access_tokens` | `true` when the operator names a header that forwards certificates, `client-cert` or `x-forwarded-client-cert`: [certificate-bound access tokens](#certificate-bound-access-tokens) are offered (RFC 8705, section 3.3). Left out otherwise |
-| `mtls_endpoint_aliases` | When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address: `token_endpoint`, `pushed_authorization_request_endpoint`, `revocation_endpoint`, `introspection_endpoint`, `userinfo_endpoint` and, when it is named, `backchannel_authentication_endpoint` at that address (RFC 8705, section 5). Left out otherwise |
+| `mtls_endpoint_aliases` | When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address: `token_endpoint`, `pushed_authorization_request_endpoint`, `revocation_endpoint`, `introspection_endpoint`, `userinfo_endpoint`, `device_authorization_endpoint` and, when it is named, `backchannel_authentication_endpoint` at that address (RFC 8705, section 5). Left out otherwise |
 
 **`spiffe_jwt` follows draft-ietf-oauth-spiffe-client-auth-03**, the version of the Internet-Draft Hodor implements ([checking a JWT-SVID](#checking-a-jwt-svid)). The draft is not yet a standard and may change; a change of the version Hodor follows is a change to Hodor, written in the changelog ([Decision 0029](../../decisions/0029-hodor-in-a-service-mesh.md#consequences)). `spiffe_x509` follows the same version, section 3.3 ([an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy)); the draft's `spiffe_wit` is not offered.
 
@@ -3747,6 +3751,177 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 
 **The cleanup** removes a request a day after it expired, whatever its state, as `backchannel_authentication_requests` ([the cleanup](../../operations/deployment.md#cleanup)), and its notification with it: until then a late poll is answered `expired_token`, and after it `invalid_grant`.
 
+## The device authorization grant
+
+Issue-195. A device without a keyboard, a television or a command-line tool, signs a person in through a code the person types on their phone or computer ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628), "the specification" in this section). The device asks Hodor for two codes: a long **device code**, which it keeps and polls the token endpoint with, and a short **user code**, which it shows the person with an address. The person opens the address, signs in, types the user code, reads which application asks and for what, and allows it; the device's next poll gets the tokens. Why it is built this way is [Decision 0128](../../decisions/0128-the-device-authorization-grant.md).
+
+![How a device signs a person in with a code: the television's client asks Hodor's device authorization endpoint for a device code and a user code, shows the person the user code and an address, and polls the token endpoint; the person opens the address in their phone's browser, signs in on the hosted pages, types the code, reads the application and its scopes, and allows it; the next poll gets the tokens](../../images/diagrams/oauth-device-authorization.svg)
+
+1. The device's client posts to the device authorization endpoint, with its `client_id` and the scopes it wants.
+2. Hodor answers a device code, a user code, the address of the device page and how long to wait between polls.
+3. The device shows the person the user code, `WDJB-MJHT`, and the address, often as a picture of a code their phone can read.
+4. The device polls the token endpoint with the device code, and is answered `authorization_pending` while the person has not answered, or `slow_down` when it polls too fast.
+5. The person opens the address on their phone.
+6. They sign in, if the browser is not signed in already, and type the user code.
+7. The page looks the code up, and Hodor answers the application's name and the scopes it asks for.
+8. The page asks the person to go on only if the code is the one their own device shows; the person presses "Allow", or "Deny".
+9. The page sends the answer, and the request is approved with the browser's session.
+10. The device polls again once the interval has passed.
+11. Hodor answers the tokens, once.
+
+### Which clients may poll
+
+A client asks for the grant **`urn:ietf:params:oauth:grant-type:device_code`** among its `grant_types` (section 3.4):
+
+- **A public client may have it**, and names itself with `client_id` alone, as a device that cannot keep a secret does (section 3.1); **a confidential client may have it too**, and proves who it is as at the token endpoint, at both endpoints.
+- **Not a client with a principal**, which names no person, nor **a client held to a [security profile](#security-profiles)**: the FAPI profiles list their grants, and this is not one of them. Refused with `oauth.client_grants_invalid` and `oauth.client_security_profile_unkept`.
+- **`refresh_token` may come with it**, so that the device keeps access.
+- **Not at the [registration endpoint](#the-registration-endpoint)**: the policy of registration cannot allow it, and a registration that asks for it is refused as for any grant the policy does not allow.
+
+No setting of the tenant turns it on or off: discovery names the endpoint and the grant in every tenant, and a client without the grant is answered `unauthorized_client`.
+
+### The device authorization endpoint
+
+The endpoint is at `/t/{slug}/oauth2/device-authorization` and answers `POST` with a form only, as the token endpoint does: any other method is answered `405`, a body that is not a form is `invalid_request`, and a parameter given more than once, but `resource`, is `invalid_request`.
+
+**The client proves who it is** exactly as at [the token endpoint](#how-a-client-proves-who-it-is), `invalid_client` with `401` otherwise; a public client sends `client_id`. An assertion's `aud` may also be the address of this endpoint. A client held to a security profile it no longer keeps is `unauthorized_client`, as everywhere.
+
+| Parameter | Rule |
+|---|---|
+| `scope` | Required. Only scopes the client is allowed; each scope that is not one of OpenID Connect's must be defined by a resource server of the request, as at the authorization endpoint. Otherwise `invalid_scope`. `openid` is not required: with it the device is given an ID token |
+| `resource` | Optional, up to 10: the resource servers the tokens are for, as at the [authorization endpoint](#checking-the-request). An unknown one is `invalid_target` |
+
+**The checks**, in order; the first that fails decides the answer: the body and its parameters; the client proves who it is; the client has the grant, otherwise `unauthorized_client`; `scope`, then `resource`. Then the request is stored, with its user code, and answered.
+
+**The answer**, status `200`, with `Cache-Control: no-store` and `Pragma: no-cache`:
+
+```json
+{
+  "device_code": "GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS",
+  "user_code": "WDJB-MJHT",
+  "verification_uri": "https://id.example.com/t/acme/account/device",
+  "verification_uri_complete": "https://id.example.com/t/acme/account/device?user_code=WDJB-MJHT",
+  "expires_in": 600,
+  "interval": 5
+}
+```
+
+- **`device_code`** is 32 random bytes from the operating system, written as base64url without padding, 43 characters. Hodor keeps only its SHA-256; the code itself is stored nowhere, logged nowhere and carried by no event.
+- **`user_code`** is described [below](#the-user-code).
+- **`verification_uri`** is [the device page](#the-device-page) of the tenant; **`verification_uri_complete`** is the same page with the user code, which fills the field in and approves nothing.
+- **`expires_in`** is 600: both codes live ten minutes.
+- **`interval`** is 5: the device waits at least that long between two polls.
+
+**Errors** are JSON with `error` and `error_description`, status `400`, as at the token endpoint (section 3.2): `invalid_client` with `401` and `WWW-Authenticate`, and a failure of storage with `500` and `server_error`. The endpoint is the limited endpoint `device_authorization` of [limits on requests](tenant.md#limits-on-requests), counted per address, client and tenant before the client is authenticated.
+
+### The user code
+
+| Property | Rule |
+|---|---|
+| Letters | Eight, of the twenty consonants `BCDFGHJKLMNPQRSTVWXZ`: no vowel, so no word is spelled, and none that looks like a digit or another letter (section 6.1). About 2.6 × 10¹⁰ codes |
+| Drawn | From the operating system's random bytes, each letter alike likely |
+| Shown | In capitals, as two groups of four with a hyphen: `WDJB-MJHT` |
+| Read | In any case, without hyphens or spaces. Anything that is then not eight letters of the alphabet is no code, looked up nowhere |
+| Kept | As the SHA-256 of its eight capitals, unique in the tenant; a code drawn that the tenant already holds is drawn again, up to three times |
+| Lives | As long as its request, 600 seconds, and only while the request is pending: once the person approves or denies, it names nothing |
+
+### The device page
+
+The page where the person types the code is a page of [the hosted pages](../hosted-pages.md#the-device-page), `/t/{slug}/account/device`. It works through two routes of [the interaction interface](../../api/interaction-api.md#a-devices-code), each only for a browser with a session, each counted as the limited endpoint `device_verification`, 20 requests a minute per address and 6,000 per tenant:
+
+| Route | What it does |
+|---|---|
+| `POST /interaction/device`, `{"user_code": "…"}` | Looks the code up: the name the person knows the application by, its scopes worded as the consent page words them, whether it asks for `offline_access`, and when the request expires |
+| `POST /interaction/device/answer`, `{"user_code": "…", "decision": "allow"}` or `"deny"` | Approves or denies the request, with the CSRF token of the session. Answers `{"status": "approved"}` or `{"status": "denied"}` |
+
+**One answer for every code that is not waiting.** A code that is not eight letters of the alphabet, unknown, expired, already approved, denied or redeemed, or of another tenant is answered `404` with `oauth.user_code_unknown`, alike. A code is looked up only in the tenant of the address, under row-level security.
+
+**Approving** is the session's sign-in, as on the [account page](#on-the-account-page) for backchannel authentication: the session's identifier, the time of its latest method, its methods, and the strongest of the tenant's levels they reach. No level is demanded, since a device request names none. The approval is also the person's consent to the scopes it shows, for that request only: it records no consent that a later request would find. **Denying** is always allowed. Both record their event, and the code is then used: it names nothing for anyone, the person who answered included.
+
+**Phishing.** A person can be sent a code an attacker started, with a message that asks them to type it (section 5.4). The page shows, before any answer, the application's name and what it asks for, and says to go on only if the code is the one the person's own device shows; and a code in the address only fills the field in. Nothing is answered without a press of "Allow" or "Deny" on the page ([Threat-OAuth-13](../../security/threat-model.md#oauth-2x)).
+
+### Polling for a device request
+
+The device polls the token endpoint with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code` and its `client_id` (section 3.4), proving who it is as for any grant; a [DPoP](#dpop) proof or a [certificate](#certificate-bound-access-tokens) binds the tokens it gets as for any grant. The checks follow those of a [backchannel poll](#polling-the-token-endpoint), in order:
+
+1. **The grant.** The client must have it; otherwise `unauthorized_client`. `device_code` missing is `invalid_request`.
+2. **The request** is found by the SHA-256 of `device_code`, only in the tenant of the address, and **its row is locked** until the poll is answered. A value that is not Hodor's shape, an unknown request, one of another tenant and one of another client are all `invalid_grant`, alike; a request of another client is not touched.
+3. **Used before**: a request whose tokens were given is `invalid_grant`.
+4. **Expired**: a request past its life is `expired_token`, whatever its state.
+5. **Too fast**: a poll of a pending request that comes before the last poll plus the request's interval is `slow_down`, and the interval grows by 5 seconds, to 60 at most, for every later poll (section 3.5). A request the person has answered is answered at once, however soon.
+6. **Pending**: `authorization_pending`. The poll is recorded.
+7. **Denied**: `access_denied`, at every poll until the request expires.
+8. **Approved**: the person must still be allowed to sign in, otherwise `access_denied`; then the request is marked as redeemed, and its grant made, in the unit of work that holds the lock, and the tokens are given **once**.
+
+**The tokens** are those of a code ([redeeming a code for tokens](#redeeming-a-code-for-tokens)), for the person who approved, the scopes and audiences of the request, and the approving sign-in: an access token; an ID token when the scopes hold `openid`, with no `nonce`, and the `auth_time`, `acr`, `amr` and `sid` of the session; a refresh token for a client allowed the `refresh_token` grant. The grant records the session, so that [back-channel logout](#back-channel-logout) tells the client when it ends.
+
+### The states of a device request
+
+| State | A poll answers | The code on the device page | May become |
+|---|---|---|---|
+| Pending | `authorization_pending`, or `slow_down` | The application and its scopes | Approved or denied, by a person signed in, before it expires |
+| Approved | The tokens, once, however soon | `oauth.user_code_unknown` | Redeemed, by a poll |
+| Denied | `access_denied`, however soon | `oauth.user_code_unknown` | Nothing |
+| Redeemed | `invalid_grant` | `oauth.user_code_unknown` | Nothing |
+| Any state but redeemed, past its life | `expired_token` | `oauth.user_code_unknown` | Nothing |
+
+The rules are the domain's (`DeviceAuthorization`): it is answered once, by one person, and redeemed once.
+
+### Limits
+
+| What | Bound |
+|---|---|
+| The life of a request and of its codes | 600 seconds |
+| The interval between polls | 5 seconds, growing by 5 at each `slow_down`, to 60 |
+| Requests to the device authorization endpoint, `device_authorization` | 120 a minute per address, 600 per client, 6,000 per tenant: the installation's ceilings, which a tenant may lower |
+| Codes typed, looked up or answered, `device_verification` | 20 a minute per address, 6,000 per tenant |
+| How long a request is kept | Until the cleanup removes it, a day after it expired |
+
+An address that guesses reaches at most 20 codes a minute, among 2.6 × 10¹⁰, each of which lives ten minutes ([Threat-OAuth-17](../../security/threat-model.md#oauth-2x)).
+
+### Events
+
+| Event type | When |
+|---|---|
+| `oauth.device_authorization_requested` | The endpoint accepted a request. It carries the request's identifier, the client and when it expires; never a code |
+| `oauth.device_authorization_approved` | A person approved; carries the request, the client and the person, who is the actor |
+| `oauth.device_authorization_denied` | A person denied; carries the request, the client and the person |
+
+The tokens are recorded as a code's are, with `oauth.access_token_issued` and, with a refresh token, `oauth.refresh_token_family_started`. The events are recorded in the audit log, and offered to no webhook.
+
+### Ports
+
+| Port | Purpose |
+|---|---|
+| `DeviceAuthorizationStore` | Store a request, refused with `oauth.user_code_taken` when its user code is the tenant's already; find one by the hash of its device code, and one pending by the hash of its user code, each with its row locked for the rest of the unit of work; store its new state |
+
+The token service is given it with `with_device_authorization`; without it, the endpoint answers `server_error` and the grant `unsupported_grant_type`. The person's answer is the use case `DeviceAnswers`, through `DeviceAnswerPorts`: the units of work, the `DeviceAuthorizationStore`, the `ClientStore`, `ApplicationStore` and `ResourceServerStore`, for the names of what it shows, the digest that hashes a typed code, and the clock.
+
+### Storage
+
+`oauth.device_authorization` (migration 0186) holds one row per request, a tenant table under row-level security, its client referenced with the tenant so that its rows go when the client goes:
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `device_code_hash` | `bytea` | The SHA-256 of `device_code`, 32 bytes, unique in the tenant |
+| `user_code_hash` | `bytea` | The SHA-256 of the user code's eight capitals, 32 bytes, unique in the tenant |
+| `client_id` | `uuid` | References `oauth.client` |
+| `scopes`, `audiences` | `text[]` | What the tokens will carry |
+| `status` | `text` | `pending`, `approved`, `denied` or `redeemed`, by a check constraint |
+| `interval_seconds` | `integer` | 5 to 60; grows at each `slow_down` |
+| `last_polled_at` | `timestamptz` | When the device last polled, or null |
+| `received_at`, `expires_at` | `timestamptz` | A check constraint keeps the life at 1 to 600 seconds |
+| `user_id`, `answered_at` | `uuid`, `timestamptz` | The person who answered, and when; null and only null while pending, by a check constraint. `user_id` is not a reference: contexts do not reference each other's tables |
+| `session_id`, `signed_in_at`, `methods`, `acr` | `uuid`, `timestamptz`, `text[]`, `text` | The approving sign-in: set for an approved or redeemed request and only then |
+| `grant_id`, `redeemed_at` | `uuid`, `timestamptz` | The grant made when the tokens were given, and when; set for a redeemed request and only then |
+
+Indexes: the two hashes, unique in the tenant; `expires_at`, for the cleanup. **The cleanup** removes a request a day after it expired, whatever its state, as `device_authorizations` ([the cleanup](../../operations/deployment.md#cleanup)): until then a late poll is answered `expired_token`, and after it `invalid_grant`. **Erasing a person** removes the requests they answered ([a person's data](identity.md#a-persons-data)).
+
+### Conformance
+
+The OpenID conformance suite has no plan for the device authorization grant: none of the plans of `release-v5.3.5`, which [the conformance stack](../../operations/conformance.md) runs, names RFC 8628, and no profile of the OpenID Foundation certifies it. Hodor runs none for it. Its own tests and [the demonstration of the grant](../../operations/quick-start.md#the-demonstration-of-the-device-authorization-grant) stand in.
+
 ## Not built yet
 
 | Item | Planned in |
@@ -3824,5 +3999,8 @@ A partial index on `next_attempt_at` of the pending notifications serves the wor
 | A backchannel authentication request whose `id_token_hint` was issued to a pairwise client: the `sub` names nobody Hodor can find, and the request is answered `unknown_user_id` | When a client needs it |
 | A `login_hint_token` naming the person by a telephone number, or in any format of RFC 9493 but `email`: a person has no other identifier Hodor finds them by | With telephone numbers as identifiers |
 | `user_code` in backchannel authentication | Not planned |
+| The device authorization grant at the registration endpoint: a client that registers itself cannot ask for it, and the registration policy cannot allow it | When a client that registers itself needs it ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)) |
+| A tenant's own life of a device request and interval between polls: they are 600 and 5 seconds everywhere | When a tenant needs them |
+| The device page at a shorter address than `/t/{slug}/account/device`, for a person who types it | When a tenant needs it |
 | The backchannel authentication policy and a client's backchannel settings in the admin console: they are set through the administration interface and the command-line tool; the console offers the grant | With the console pages of clients and of the tenant's settings |
 | DPoP, security profiles for FAPI, and encryption | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |
