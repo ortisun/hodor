@@ -52,6 +52,7 @@
 
     "webhook":                { "glyph": "webhook",           "category": "integration" },
     "email":                  { "glyph": "mail",              "category": "integration" },
+    "text-message":           { "glyph": "message-square-text", "category": "integration" },
     "notification":           { "glyph": "bell",              "category": "integration" },
     "event":                  { "glyph": "radio-tower",       "category": "integration" },
     "scim-client":            { "glyph": "refresh-cw",        "category": "integration" },

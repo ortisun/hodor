@@ -102,6 +102,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 | `saml-provider` | [The development SAML identity provider](#the-development-saml-identity-provider), which lets anyone sign in as anyone too | <http://localhost:9500> |
 | `webhook-receiver` | [The development receiver of webhooks](#the-development-receiver-of-webhooks), which keeps what it is sent | <http://localhost:9600> |
 | `syslog-receiver` | [The development syslog receiver](#the-development-syslog-receiver), which takes syslog over TLS from audit streams and shows what it got | <http://localhost:9700> |
+| `text-message-receiver` | [The development receiver of text messages](#the-development-receiver-of-text-messages), which answers as Twilio and as a relay do, sends nothing and shows what it got. Issue-190, not built yet | <http://localhost:9800> |
 | `directory` | [The development directory](#the-development-directory), OpenLDAP with one person in it | internal only |
 | `victoriametrics` | Metrics backend; the server and the worker push to it over OTLP | <http://localhost:8428/vmui> |
 | `victoriatraces` | Traces backend; the server and the worker push to it over OTLP | <http://localhost:10428/select/vmui> |
@@ -109,7 +110,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 If one of those ports is taken on your machine, choose others:
 
 ```bash
-HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 docker compose -f deploy/docker/compose.yaml up --build --wait
+HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 HODOR_TEXT_MESSAGE_RECEIVER_PORT=19800 docker compose -f deploy/docker/compose.yaml up --build --wait
 ```
 
 Set the same variables for every later `docker compose` command on that stack. The commands on this page pass `--no-deps` to `run`, so that running the command-line tool never restarts a service of the stack.
@@ -195,6 +196,12 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_MAIL_FROM` | — (required with `HODOR_SMTP_URL`) | The address messages are sent from, for example `Hodor <no-reply@example.com>` |
 | `HODOR_MAIL_BATCH_SIZE` | `50` | Most messages handled per pass |
 | `HODOR_MAIL_POLL_INTERVAL_MS` | `1000` | Pause between passes when there is no message to deliver |
+| `HODOR_SMS_PROVIDER` | unset | The [gateway of text messages](../architecture/contexts/notification.md#the-gateway): `twilio` or `http`. Unset: no text message is sent, and the codes wait and expire. Issue-190, not built yet, as the settings below |
+| `HODOR_SMS_FROM` | unset | The sender: a number in E.164, or a name of letters and digits where the countries texted allow one. Required for `twilio` unless `HODOR_SMS_TWILIO_MESSAGING_SERVICE` is set |
+| `HODOR_SMS_TWILIO_ACCOUNT`, `HODOR_SMS_TWILIO_KEY`, `HODOR_SMS_TWILIO_SECRET` | — (required with `twilio`) | The Twilio account's identifier, an API key of it and the key's secret |
+| `HODOR_SMS_TWILIO_MESSAGING_SERVICE` | unset | A messaging service of the account, used instead of `HODOR_SMS_FROM` |
+| `HODOR_SMS_TWILIO_URL` | `https://api.twilio.com` | Twilio's address; the development stack points it at its receiver |
+| `HODOR_SMS_HTTP_URL`, `HODOR_SMS_HTTP_TOKEN` | — (required with `http`) | The HTTPS address of the operator's relay, and the bearer token Hodor presents to it |
 | `HODOR_CLEANUP_INTERVAL_MS` | `60000` | Pause between passes of [the cleanup jobs](../operations/deployment.md#cleanup), which remove rows that stopped being useful |
 | `HODOR_CLEANUP_RETENTION_DAYS` | empty | Retentions that differ from the defaults, as `kind=days` pairs separated by commas, such as `sessions=30,messages=90`. See [cleanup](../operations/deployment.md#cleanup) |
 | `HODOR_CLEANUP_BATCH_SIZE` | `500` | Most rows a cleanup job removes in one tenant per pass |
@@ -346,6 +353,22 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 ```
 
 Then read what it got at <http://localhost:9700/received>.
+
+### The development receiver of text messages
+
+> [!NOTE]
+> Specified for Issue-190 and not built yet ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)). The `text-message-receiver` service and the port above come with it; until then the port variable is not read.
+
+The stack will have a receiver of text messages, `deploy/dev-text-message-receiver/receiver.mjs`, one file for Node.js with no dependencies, standing in for [the gateway](../architecture/contexts/notification.md#the-gateway). It answers `POST /2010-04-01/Accounts/{account}/Messages.json` as Twilio does, `201` with a message identifier, and `POST /relay` as an operator's relay does, `202`; it sends nothing. A number that ends in `0000` is answered as a number that cannot receive texts, Twilio's error `21211` or the relay's `422`, so that a refusal can be seen. It keeps the last 500 texts in memory, and `GET /received` shows them as JSON, the oldest first, each with its number, its sender and its body; `?to=<number>` keeps those sent to one number, written in E.164 with `%2B` for the `+`.
+
+The Compose file sets the worker's `HODOR_SMS_PROVIDER=twilio`, `HODOR_SMS_TWILIO_URL=http://text-message-receiver:9800` and development values for the account, the key and the sender, and names `text-message-receiver:9800` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets it be plain HTTP; none of that belongs anywhere real. A script on this machine reads what it got at `localhost:9800`, or the port in `HODOR_TEXT_MESSAGE_RECEIVER_PORT`.
+
+Turn phone numbers on for a tenant, add a number from the security page, then read the code:
+
+```bash
+docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server tenant text-messages --slug acme --phone-numbers on --second-factor on --country 55
+curl -s 'http://localhost:9800/received?to=%2B5511912345678'
+```
 
 ### The first administrator
 

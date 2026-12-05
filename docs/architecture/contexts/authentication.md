@@ -4,7 +4,7 @@ The `authentication` context decides whether someone has proved who they are. It
 
 It owns no users, credentials or sessions. It asks the `identity` context who a login identifier belongs to, asks the `credential` context whether a secret is right, and asks the `session` context to start a session. What it owns is the procedure: which steps, in which order, with which protections.
 
-This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), and choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21). The same mechanism carries every later method.
+This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21), and the HOTP step, codes by text message and a person's phone number (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)), specified and not built yet. The same mechanism carries every later method.
 
 ## Flows
 
@@ -27,10 +27,13 @@ An **authenticator** performs one step. It receives what the person submitted an
 | An external identity provider, a directory | Takes what came back from somewhere else that knows the person, checks it, and answers who the person is | Who is signing in and one factor, in a single step | Milestone 2, in the federation context |
 | `totp` | Checks a code of the candidate's [authenticator application](credential.md#authenticator-applications). The person has the means for it when they have an application in use | One factor: something the person has | Milestone 4 |
 | `webauthn` | Checks the answer of a security key or a platform authenticator to a challenge, with the [credential context](credential.md#checking-a-credential). The person has the means when they registered at least one credential | One factor: something the person has, and one that resists phishing | Milestone 4 |
+| `hotp` | Checks a code of the candidate's [HOTP token](credential.md#hotp-tokens), or two codes in a row that resynchronize it. The person has the means when they have a token in use | One factor: something the person has | Issue-190, not built yet |
+| `text_message` | Sends a code by text message to the candidate's [phone number](#adding-a-phone-number) and checks the code they type. The person has the means when they have a phone number, the tenant [uses text messages as a second factor](tenant.md#text-message-policy), and the sign-in has not used a code by text message already | One factor: something the person has. It never resists phishing ([why](#codes-by-text-message)) | Issue-190, not built yet |
 | `recovery_code` | Checks one of the candidate's [recovery codes](credential.md#recovery-codes). Used only as a [substitute](#substitutes) for a second factor | One factor: something the person has, written down | Milestone 4 |
 | `passkey` | Checks the answer of a [passkey](credential.md#passkeys) to a challenge that names no credential, and answers who the person is from the credential that answered. Used as an alternative | Who is signing in, and two factors in one step: something the person has, unlocked by something they know or are. It resists phishing | Milestone 4 |
 | `email_code` | Sends a code to the email address the person gives, and checks the code they type; answers who the person is from the address. Used as an alternative | Who is signing in and one factor, the mailbox, counted as something the person knows ([why](#signing-in-with-a-code-or-a-link-by-email)) | Milestone 9 |
 | `email_link` | Sends a link to the email address the person gives; the link, opened in the browser that asked for it, signs the person in. Used as an alternative | The same as `email_code` | Milestone 9 |
+| `text_message_code` | Sends a code by text message to the phone number the person gives, and checks the code they type; answers who the person is from the number. Used as an alternative | Who is signing in and one factor, counted as something the person knows, as a code by email is ([why](#codes-by-text-message)) | Issue-190, not built yet |
 | `enrollment` | Puts a new second factor in use for the candidate, who has none: an authenticator application, a security key or a passkey, through the same use cases as [their own pages](#adding-a-factor). Used as the last step of a flow, [under the tenant's policy](#enrolling-a-second-factor-during-a-sign-in) | One factor: something the person has, from now on. It never resists phishing | Milestone 9 |
 | Others | — | — | Later issues |
 
@@ -71,7 +74,7 @@ A sign-in must reach an **assurance**. There are three, each stronger than the o
 |---|---|
 | Single factor | Prove one kind of factor |
 | Multi-factor | Prove two kinds of factor |
-| Phishing-resistant | Prove two kinds of factor, and one of the steps resists phishing: a key held by the person answered a challenge bound to this tenant's address. The `webauthn` step and the `passkey` alternative resist phishing; a password, a code of an application, a recovery code and a code or a link by email do not, since whoever tricked the person into typing them, or into handing them over, can use them too |
+| Phishing-resistant | Prove two kinds of factor, and one of the steps resists phishing: a key held by the person answered a challenge bound to this tenant's address. The `webauthn` step and the `passkey` alternative resist phishing; a password, a code of an application or of an HOTP token, a recovery code, a code or a link by email and a code by text message do not, since whoever tricked the person into typing them, or into handing them over, can use them too |
 
 Two factors of the same kind, such as two passwords, are still one. One step may prove two kinds at once: a passkey is something the person has, and the authenticator verified something they know or are before it answered. Hodor cannot tell a PIN from a fingerprint, and counts the verification as the second kind either way. A passkey alone is therefore phishing-resistant, and so are a password and a security key together.
 
@@ -140,24 +143,29 @@ What a person submits to such a step is a set of named values, like the input of
 | 2 | `password` | Required |
 | 3 | `webauthn` | Conditional: stronger assurance needed, with the substitute `recovery_code` |
 | 4 | `totp` | Conditional: multi-factor not reached, with the substitute `recovery_code` |
-| 5 | `enrollment` | Conditional: assurance not reached |
+| 5 | `hotp` | Conditional: multi-factor not reached, with the substitute `recovery_code`. Issue-190, not built yet |
+| 6 | `text_message` | Conditional: multi-factor not reached, with the substitute `recovery_code`. Issue-190, not built yet |
+| 7 | `enrollment` | Conditional: assurance not reached |
 
 | Alternative | Authenticator |
 |---|---|
 | `passkey` | `passkey` |
 | `email_code`, when the tenant [turned it on](tenant.md#email-sign-in-policy) | `email_code` |
 | `email_link`, when the tenant turned it on | `email_link` |
+| `text_message_code`, when the tenant [turned it on](tenant.md#text-message-policy). Issue-190, not built yet | `text_message_code` |
 | `external`, when the installation has identity providers | The federation context's |
 
 Minimum assurance: single factor.
 
-A person who registered a security key is always asked for it after the password, and a person who put an authenticator application in use for a code, whether or not the tenant requires a second factor: they chose a second factor, and a stolen password alone must not let anyone in. A person with both is asked for the first one only: once the key has answered, the sign-in is multi-factor and phishing-resistant, and the code would add nothing. In a [step-up](#step-up) that asks for a phishing-resistant sign-in, a person who proved a code earlier is asked for their key, and never for the code again. A person without one signs in with the password, unless the tenant requires a second factor, in which case they [set one up](#enrolling-a-second-factor-during-a-sign-in) at the fifth step, and the sign-in completes with it.
+A person who registered a security key is always asked for it after the password, and a person who put an authenticator application in use for a code, whether or not the tenant requires a second factor: they chose a second factor, and a stolen password alone must not let anyone in. A person with both is asked for the first one only: once the key has answered, the sign-in is multi-factor and phishing-resistant, and the code would add nothing. In a [step-up](#step-up) that asks for a phishing-resistant sign-in, a person who proved a code earlier is asked for their key, and never for the code again. A person without one signs in with the password, unless the tenant requires a second factor, in which case they [set one up](#enrolling-a-second-factor-during-a-sign-in) at the last step, and the sign-in completes with it.
+
+A person who has an HOTP token, or a phone number in a tenant that uses text messages as a second factor, and neither a security key nor an authenticator application, is asked for the token's code, or for a code by text message, after the password, in that order: the steps are tried from the strongest, and a person with a key or an application is never asked for a text message. A person cannot choose another of their factors at a step yet (Issue-191).
 
 A person who signs in with a passkey is asked for nothing more: the passkey alone is multi-factor, so the third and fourth steps are passed over, and it satisfies a tenant's policy that requires a second factor. A person who signs in through an identity provider, or with a code or a link by email, has one factor, and is asked for their second factor after it, or, under the policy, sets one up.
 
 The fourth step needs a place to keep secrets. An installation without `HODOR_SECRET_KEYS` runs the flow without it, and nobody there can have an authenticator application.
 
-A person asked for their security key or for the code of their application can give one of their recovery codes instead. Without a security key or an application in use the third and fourth steps are passed over, so recovery codes alone never let anyone in and are never asked for. Recovery codes need no place to keep secrets: they stand in for the security key in an installation without `HODOR_SECRET_KEYS` too.
+A person asked for their security key or for the code of their application can give one of their recovery codes instead. Without a security key, an application, an HOTP token or a phone number used as a second factor the third to sixth steps are passed over, so recovery codes alone never let anyone in and are never asked for. Recovery codes need no place to keep secrets: they stand in for the security key in an installation without `HODOR_SECRET_KEYS` too.
 
 ### The passkey alternative
 
@@ -217,6 +225,89 @@ A six-digit code is easy to work out from its hash. What keeps it is that it is 
 
 The page the link opens is described in [the hosted pages](../hosted-pages.md#signing-in-with-a-code-or-a-link-by-email).
 
+### Codes by text message
+
+> [!NOTE]
+> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
+
+A tenant may send a code by text message to a person's [phone number](identity.md#phone-numbers), in two uses, each turned on by its [text message policy](tenant.md#text-message-policy) and both off for a new tenant:
+
+| Use | What the person does | What it proves |
+|---|---|---|
+| **As a second factor**, the step `text_message` | After the password, or after another first factor, asks for a code to their number and types it | Something the person has. With a first factor, multi-factor |
+| **To sign in**, the alternative `text_message_code` | At the very start of a sign-in, types their number, asks for a code and types it, in place of the identifier and the password | Who the person is and one factor, counted as something the person knows, as a code by email is |
+
+![Sending a code by text message, between the person, their browser, Hodor's server, its message queue and its worker, the text message gateway and the person's phone; the numbered steps are listed under the picture](../../images/diagrams/authentication-text-message-code.svg)
+
+1. The browser asks Hodor's server for a code, within its sign-in: with the number the person typed, for the alternative, or with nothing, for the step, which sends to the person's own number.
+2. The server keeps the hash of a new code and puts the text in the message queue, in one transaction. When the number belongs to nobody who may sign in, it keeps a row that belongs to nobody and queues nothing.
+3. The worker takes the text from the queue.
+4. The worker hands it to the installation's [text message gateway](notification.md#text-messages).
+5. The gateway delivers it to the person's phone.
+6. The person types the code into the browser.
+7. The browser sends the code to the server, within the same sign-in, and the server answers: completed, the next step, or a rejection that leaves the code good for another try.
+
+**What a text message proves, and what it does not.** A code by text message proves that someone received a text sent to the number: the person, or whoever moved the number to a SIM card of their own, had the operator forward it, read the signalling of the network or runs malware on the phone. [NIST Special Publication 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) calls it a "restricted" authenticator for this reason. It also resists phishing no better than a password does: a page that relays what the person types relays the code. Hodor therefore:
+
+- **never counts it as phishing-resistant**: a sign-in whose only factor that the person holds is a text message reaches multi-factor at most, and never a level whose requirement is `phishing_resistant`, which is how a tenant marks a level high ([assurance levels](tenant.md#assurance-levels));
+- **keeps it off until the tenant turns it on**, and lets a tenant use it to sign in without letting it count as a second factor, or the other way round;
+- **asks the stronger factors first**: a person who has a security key, an authenticator application or an HOTP token is asked for it, never for a text message;
+- **counts one phone once**: the `text_message` step is passed over in a sign-in that satisfied, or carries, `text_message_code`. Two codes to the same phone prove one thing, so a person whose only second factor is their phone never reaches multi-factor by text messages alone;
+- **warns the person** when they add a number, on [the security page](../hosted-pages.md#a-persons-own-factors), and offers the stronger factors.
+
+**As the first factor.** The alternative counts as something the person knows, as [Decision 0036](../../decisions/0036-codes-and-links-by-email.md) counts a code by email: after it, a security key, an application or an HOTP token makes the sign-in multi-factor, and a tenant that requires a second factor is satisfied once the person gave theirs. A person whose only second factor is their phone cannot satisfy such a tenant through the alternative, since the step that would send a second code is passed over; the sign-in fails at completion, and they sign in with their password.
+
+#### Asking for a code
+
+| Rule | Why |
+|---|---|
+| The alternative is asked for only while no step of the sign-in has been satisfied, the step only while the sign-in waits for it, and each only when the tenant turned its use on. Asking for a use that is off is refused, `authentication.method_not_offered`, and so is submitting to it | As for every alternative and every challenge |
+| For the alternative, the answer to asking is the same whatever the number: accepted. A row is written in every case; the text is queued only when the number is the verified phone number of a person who may sign in | Asking must not tell whether a number belongs to someone |
+| A number that is not in E.164, or whose country the tenant did not list, is refused, `identity.phone_number_invalid` or `identity.phone_number_country_not_allowed`, and nothing is written or counted | Both depend only on what was typed and on the tenant's policy, not on any account |
+| For the step, the answer names the last two digits of the number the code went to, `number_hint` | The person, who proved a first factor, sees which phone to look at |
+| Asking again replaces what was sent before. Only the newest code is good | As for a code by email |
+| Asking keeps nothing in the sign-in, and is not refused because another request of the same sign-in changed it at the same moment | One request, one text |
+| Routing rules that keep a domain to its provider refuse the alternative as they refuse a code by email, by the person the number finds | A number is one more way in to the same person |
+
+#### Using a code
+
+The rules are those of [a code by email](#signing-in-with-a-code-or-a-link-by-email), with a life of five minutes:
+
+| Rule | Why |
+|---|---|
+| A code lives five minutes, and never longer than the sign-in it was asked for | A text read later is no use; NIST asks for at most ten minutes |
+| Each code presented is counted when it is admitted, before it is looked at, with the tenant's lockout rules: for the alternative against a digest of the number asked about, made as the identifier step makes a digest, so that a lockout reached with codes also stops the password typed with the number; for the step against the person's key, as every second factor; and against the address of the request | Six digits are guessed by repetition |
+| An accepted code clears the count it was counted by | The person proved what was asked |
+| A code is used once. Of any number of requests presenting it at the same moment, one is accepted; a request that finds it just used is answered `authentication.transaction_modified_concurrently` and stores nothing | One text, one sign-in |
+| A rejection looks the same whatever the reason: a wrong code, a code used, expired or replaced, a code sent to nobody, nothing asked for, something that is not six digits | Nothing in the answer helps someone guessing |
+| A rejected code is not spent: the person may type it again. Five rejections end the sign-in | A typo does not cost another text |
+| The method recorded is `text_message` or `text_message_code`; both are `sms` in the `amr` of a token | RFC 8176 names a confirmation by text message `sms` |
+
+#### Limits
+
+Every text costs the operator money and reaches a phone whatever its owner wants, so asking is limited three ways, each counted for every asking, whoever the number belongs to, so that a limit reached tells nothing:
+
+| Counted against | Limit | Kept in |
+|---|---|---|
+| The number asked about, by its digest | The tenant's [lockout policy](tenant.md#lockout-policy), 5 in 15 minutes by default, in counts of its own: asking never locks anyone out of signing in | `authentication.attempt_counter`, `text_message_number` |
+| The address of the request | Ten times that | `authentication.attempt_counter`, `text_message_address` |
+| The tenant, and the address again, a minute | 60 for the tenant and 10 for an address unless the operator or the tenant lowers them: the limited endpoint [`text_message`](tenant.md#limited-endpoints-and-their-ceilings) | `tenant.request_counter` |
+
+A limit reached is answered `429`, `authentication.too_many_attempts`, with `Retry-After`, and nothing is sent.
+
+#### What is kept
+
+What was sent is stored in `authentication.text_message_code`: the purpose, `sign_in`, `second_factor` or `phone_verification`; the sign-in it belongs to, or the person whose number is being verified; a digest of the number; for a verification only, the number itself; the SHA-256 of the code; the person it signs in, or nobody; when it was made, expires and was used. Storing it and putting the text in the [message queue](notification.md) happen in one transaction. As for a code by email, the six digits are easy to work out from the hash, and are good only within their sign-in, for five minutes; the text waiting in the queue holds the code readable until it is sent or expires.
+
+### The HOTP step
+
+> [!NOTE]
+> Specified for Issue-190 and not built yet.
+
+The `hotp` step follows the rules of [the authenticator application step](#the-authenticator-application-step): the code is checked only once the attempt is admitted, against the identifier's and the address's counts; an accepted code clears the identifier's count; a rejection looks the same whatever the reason; five rejections end the sign-in; a recovery code stands in for it.
+
+What it adds is **resynchronization**: the step accepts, instead of one code, two codes in a row, `code` and `next_code`, which the credential context [searches over the next thousand counters](credential.md#resynchronizing). The pages offer it when a code is rejected: "my token's codes are not accepted". Two codes count as one attempt. A token that drifted past the look-ahead window is brought back by the person at the sign-in where they found it, without an administrator.
+
 ### The authenticator application step
 
 | Rule | Why |
@@ -240,8 +331,8 @@ Under a tenant that [requires a second factor](tenant.md#authentication-policy),
 |---|---|
 | The methods satisfied so far do not reach what the sign-in must reach | With the policy off, a password is enough and nobody is asked to enroll; with it on, a password alone is not |
 | The sign-in is not a [step-up](#step-up) | A step-up carries a factor proved earlier, and a browser left signed in must not let someone bind a factor of their own |
-| A factor was proved in this sign-in: the password, an identity provider, or a code or a link by email | Enrolling comes only after the first factor. Being the last step, after every required one, it is never reached before |
-| The person has no second factor: no authenticator application in use, no security key, no passkey | A person who has one is asked for it by the steps before; once it is given the sign-in is multi-factor and the step is passed over |
+| A factor was proved in this sign-in: the password, an identity provider, a code or a link by email, or a code by text message | Enrolling comes only after the first factor. Being the last step, after every required one, it is never reached before |
+| The person has no [second factor](#what-a-second-factor-is): no authenticator application or HOTP token in use, no security key, no passkey, and no phone number while the tenant uses text messages as a second factor | A person who has one is asked for it by the steps before; once it is given the sign-in is multi-factor and the step is passed over |
 | The installation offers something to enroll | A security key and a passkey always; an authenticator application only where the installation can keep secrets |
 
 **Beginning.** The person chooses what to set up, and the page asks for [the step's challenge](#steps-that-need-a-challenge) with the kind among its values: `authenticator_application`, `security_key` or `passkey`. The same use cases as [the security page](#adding-a-factor) begin it: a secret for an application, shown once as a QR code and as text, with the tenant's name as the issuer and the person's primary login identifier as the account; or a pending registration of a security key or a passkey, with the options for the browser. The transaction keeps the kind and the identifier of what it began, in place of anything it began before.
@@ -365,7 +456,7 @@ Failed password attempts are counted, per tenant, against two things: the identi
 - **While locked out, no password is checked.** The attempt is refused with "too many attempts" and the time to wait. Not checking is the point: guesses made during a lockout teach the attacker nothing.
 - **A successful sign-in clears the identifier's count and its lockout history.**
 - **Counting is by a digest of the normalized identifier.** The identifier itself is not stored with the counts.
-- **After an alternative, counting is by the person.** A sign-in through an identity provider or a passkey types no identifier; neither does one by email, whose code or link is counted against the address asked about. When it goes on to a second factor, an authenticator application's code or a recovery code, those attempts are counted against a key made from the person's identifier in Hodor, with the same limits; without one, a second factor after an alternative could never be accepted.
+- **After an alternative, counting is by the person.** A sign-in through an identity provider or a passkey types no identifier; neither does one by email, whose code or link is counted against the address asked about, nor one by text message, whose code is counted against the number asked about. When it goes on to a second factor, a code of an authenticator application, of an HOTP token or by text message, or a recovery code, those attempts are counted against a key made from the person's identifier in Hodor, with the same limits; without one, a second factor after an alternative could never be accepted.
 - **An attempt is counted when it is admitted, before the password is checked**, and the identifier's count is cleared if the attempt succeeds. Counting first is what makes the limit exact: when many attempts arrive at the same moment, only as many as the limit reach the password check. The price is that an attempt cut short by an outage still counts.
 - **The same sign-in submitted many times at once** counts once per submission until one of them succeeds. If more arrive together than the limit allows, the surplus is answered with "too many attempts"; one submission completes the sign-in, exactly one session starts, and the success clears the count, so nothing remains locked.
 - **Addresses keep their count after a success.** Signing in to one's own account does not buy an address more guesses.
@@ -400,6 +491,7 @@ Marking the transaction completed and starting the session are two separate writ
 | `authentication.registration_completed` | A person finished registering; carries the user |
 | `authentication.recovery_requested` | A recovery link was sent; carries the user. Not recorded when the address belongs to nobody |
 | `authentication.email_sign_in_sent` | A code or a link to sign in was sent; carries the user and the method, `email_code` or `email_link`. Not recorded when the address belongs to nobody |
+| `authentication.text_message_sent` | A code by text message was queued; carries the user and the purpose, `sign_in`, `second_factor` or `phone_verification`. Not recorded when the number belongs to nobody. Issue-190 |
 | `authentication.second_factor_enrolled` | A person put a second factor in use during a sign-in; carries the user and the kind, `authenticator_application`, `security_key` or `passkey`. The credential context records its own events of the same change |
 | `authentication.password_reset` | A person chose a new password with a recovery link; carries the user |
 | `authentication.temporary_password_replaced` | A person chose a new password in place of a temporary one, during a sign-in; carries the user |
@@ -408,7 +500,7 @@ Marking the transaction completed and starting the session are two separate writ
 | `authentication.email_change_requested` | A link to change a person's address was sent; carries the user. The actor is the person or the administrator who asked. Not recorded when the person asked for an address another person has |
 | `authentication.email_changed` | A person followed the link, and their address was replaced; carries the user |
 
-No event carries an email address, a token, a code or a link.
+No event carries an email address, a phone number, a token, a code or a link.
 
 ## Step-up
 
@@ -585,6 +677,34 @@ A new address is proved through its mailbox before it is used, as registration p
 
 The new address's count of failed attempts is not touched, and no session ends: the person who followed the link proved they read the new mailbox, and nothing else changed.
 
+### Adding a phone number
+
+> [!NOTE]
+> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
+
+A person adds a phone number on [the security page](../hosted-pages.md#a-persons-own-factors), in a tenant whose [text message policy](tenant.md#text-message-policy) turned phone numbers on. The number becomes a [login identifier](identity.md#phone-numbers) only once the code texted to it is typed back: before that, it finds nobody and receives nothing else.
+
+![The life of a phone number on an account: asking sends a code and the number waits; the code typed back makes it a verified login identifier; five wrong codes or five minutes end the wait; a verified number is removed by the person or an administrator, or moved to another person of the tenant who verifies it](../../images/diagrams/identity-phone-number-states.svg)
+
+**Asking.** The person gives the number, from a [recent sign-in](#proving-oneself-again).
+
+| Rule | Why |
+|---|---|
+| A number not in E.164, or of a country the tenant did not list, is refused, `identity.phone_number_invalid` or `identity.phone_number_country_not_allowed`; the person's own number, `identity.identifier_duplicate` | Each says only what the person typed |
+| Otherwise the answer is the same whether the number is free or another person's, and the code goes to the number either way | Asking must not tell whether a number has an account |
+| Asking is limited as asking for a code to sign in is: [by the number, by the address and by the tenant](#limits) | Nobody fills a stranger's phone, or the tenant's bill |
+| A new asking replaces the code waiting, for the same or another number | One number waits at a time |
+
+**Confirming.** The person types the code within five minutes. Confirming finishes what asking began, and needs no recent sign-in.
+
+1. The code is checked against the one waiting for this person. A wrong code is answered `authentication.phone_verification_code_wrong`; five wrong codes, or five minutes, end the wait, `authentication.phone_verification_not_found`, and the person asks again.
+2. When another person of the tenant holds the number, it is taken from them: the identity context removes it, recording `identity.identifier_removed` with the reason `claimed_by_another`, and `phone_number_removed` is sent to their primary address. The one who typed the code is the one who receives the number's texts now; operators give numbers again.
+3. The identity context gives the person the number, verified and primary of its kind, in place of the one they had, recording `identity.identifier_added` and `identity.identifier_verified`.
+4. `phone_number_added` is sent to the person's primary address, so that a number added by someone holding their session does not go unnoticed (Threat-Identity-06).
+5. When the tenant uses text messages as a second factor and the number is the person's first second factor, recovery codes are made and returned once, as for [any first factor](#adding-a-factor).
+
+**Removing.** The person removes their number from a recent sign-in, or an administrator removes it. Under a tenant that requires a second factor, the person's removal of a number that is their [last second factor](#the-last-second-factor) is refused. Removing a number the person does not have is `identity.phone_number_not_found`.
+
 ### Changing one's own password
 
 The person gives their current password and a new one.
@@ -658,7 +778,7 @@ A signed-in person manages their second factors themselves: an authenticator app
 
 ### What a second factor is
 
-A **second factor** is an authenticator application in use or a WebAuthn credential, a security key or a passkey. Recovery codes are not a factor: they stand in for one, once each.
+A **second factor** is an authenticator application in use, an HOTP token in use, a WebAuthn credential, a security key or a passkey, or a verified phone number while the tenant [uses text messages as a second factor](tenant.md#text-message-policy) (Issue-190). Recovery codes are not a factor: they stand in for one, once each. A phone number stops counting when the tenant turns that use off, and a person under a policy that requires a second factor whose only factor it was is then asked to [set one up](#enrolling-a-second-factor-during-a-sign-in) at their next sign-in.
 
 ### Proving oneself again
 
@@ -675,7 +795,9 @@ Five minutes is enough to make one change after signing in, and short enough tha
 
 - **An authenticator application** is enrolled in two requests, [as the credential context describes](credential.md#enrolling): the secret is shown once, as a QR code and as text, with the tenant's name as the issuer and the person's primary login identifier as the account, and the person confirms with a code. An installation that cannot keep secrets (`HODOR_SECRET_KEYS`) offers no authenticator application.
 - **A security key or a passkey** is registered in two requests, [as the credential context describes](credential.md#registering-a-credential), with a name the person chooses.
-- **The person is told by email.** When an authenticator application is confirmed, or a security key or a passkey registered, here or at [the enrollment step](#enrolling-a-second-factor-during-a-sign-in), the message `second_factor_added` goes to the person's primary address, in their language, put in the queue right after the change, as `password_changed` is after a recovery. It names the tenant and nothing of the factor; whoever did not add it knows someone holds their account (Threat-Identity-06). A person without an address gets none, and an operator's `hodor-cli totp enroll` sends none.
+- **An HOTP token** is enrolled in two requests, [as the credential context describes](credential.md#enrolling-a-token): the secret is shown once with its `otpauth://hotp/` address, and the person confirms with a code. The person resynchronizes it from the same page with two codes in a row. An installation that cannot keep secrets offers none (Issue-190).
+- **A phone number** is [added with a code texted to it](#adding-a-phone-number) (Issue-190).
+- **The person is told by email.** When an authenticator application or an HOTP token is confirmed, or a security key or a passkey registered, here or at [the enrollment step](#enrolling-a-second-factor-during-a-sign-in), the message `second_factor_added` goes to the person's primary address, in their language, put in the queue right after the change, as `password_changed` is after a recovery. It names the tenant and nothing of the factor; whoever did not add it knows someone holds their account (Threat-Identity-06). A person without an address gets none, and an operator's `hodor-cli totp enroll` sends none.
 - **Recovery codes come with the first factor.** When adding a factor leaves the person with a second factor and no unused recovery code, a set is generated and returned with the answer, once. A person who already had codes keeps them.
 - **The same use cases run during a sign-in**, for a person whose tenant requires a second factor and who has none: [enrolling during a sign-in](#enrolling-a-second-factor-during-a-sign-in) needs no recent sign-in, since it comes right after the first factor of the sign-in it belongs to.
 
@@ -692,7 +814,7 @@ Five minutes is enough to make one change after signing in, and short enough tha
 
 ### What an administrator may do
 
-An administrator sees which factors a person has and removes them, for a person who lost their phone or their key ([the administration interface](../../api/admin-api.md#a-users-factors), the console's person screen). An administrator cannot add a factor for someone, see a secret, or generate recovery codes for them.
+An administrator sees which factors a person has and removes them, the HOTP token and the phone number included, for a person who lost their phone or their key ([the administration interface](../../api/admin-api.md#a-users-factors), the console's person screen). An administrator cannot add a factor for someone, see a secret, or generate recovery codes for them.
 
 - **The policy does not hold an administrator back.** An administrator may remove a person's last second factor: that is what helping someone who lost it means. Under a policy that requires one, the person then [sets up a new one](#enrolling-a-second-factor-during-a-sign-in) at their next sign-in, after the first factor; an operator can also enroll an authenticator application for them with `hodor-cli totp enroll`. The recovery codes go with the last factor, as above.
 - **Removing a factor ends no session.** A factor that is gone cannot be used again; whether the sessions made with it should end is a separate decision, which the administrator makes by ending them.
@@ -709,13 +831,15 @@ Every change, by the person or by an administrator, is recorded through the even
 | Assurance of methods | Says which assurance a list of methods amounts to, for the OAuth context |
 | Submit step | Runs the current step's authenticator with what was submitted. Returns the next step, a rejection, or completion with a session token |
 | Describe sign-in | Returns the current step of a transaction, so that a page can be shown again after a reload |
-| Challenge for a step | Asks the current step's authenticator, or an alternative's while no step has been satisfied, for a challenge, with the values the person gave; keeps it in the transaction when it is kept there, and returns the options for the browser. For the email alternatives, sends the code or the link; for the enrollment step, begins the enrollment of the kind asked for and keeps which one in the transaction |
+| Challenge for a step | Asks the current step's authenticator, or an alternative's while no step has been satisfied, for a challenge, with the values the person gave; keeps it in the transaction when it is kept there, and returns the options for the browser. For the email alternatives, sends the code or the link; for the text message alternative and step, queues the code by text message; for the enrollment step, begins the enrollment of the kind asked for and keeps which one in the transaction |
 | Kinds to enroll | What a person may set up at the enrollment step in this installation: an authenticator application where it can keep secrets, a security key and a passkey |
 | Offered alternatives | The alternatives a sign-in of the tenant may take at its start, for the pages to offer |
 | Begin WebAuthn registration | For a signed-in person: asks the credential context for a pending registration, naming the person by their primary login identifier and display name |
 | Finish WebAuthn registration | For a signed-in person: hands what the authenticator answered to the credential context, and generates recovery codes with the first second factor |
 | List factors | A person's authenticator application, security keys and passkeys, how many unused recovery codes they have, and whether their tenant requires a second factor |
 | Begin and confirm authenticator application enrollment | For a signed-in person: enrolls an application in their name, and generates recovery codes with the first second factor |
+| Begin and confirm HOTP enrollment, resynchronize, remove | The same for an HOTP token; resynchronizing with two codes in a row. Issue-190 |
+| Ask to add a phone number, confirm it, remove it | For a signed-in person: [adding a phone number](#adding-a-phone-number); removing also for an administrator. Issue-190 |
 | Rename and remove a WebAuthn credential | For a signed-in person, or an administrator for removing; refuses removing the last second factor under the policy, for the person only |
 | Remove the authenticator application | The same |
 | Generate recovery codes | For a signed-in person with a second factor: a new set in place of the old one |
@@ -740,11 +864,12 @@ Every change, by the person or by an administrator, is recorded through the even
 | `AttemptStore` | Keep the counts and lockouts for identifiers and addresses |
 | `VerificationTokenStore` | Store tokens; replace the earlier ones of an address or user; find a good one; use one up exactly once |
 | `EmailSignInStore` | Keep what was sent for a sign-in by email, in place of what was sent for it before; load it; use it up exactly once |
+| `TextMessageCodeStore` | Keep a code by text message for a sign-in, or for a person verifying a number, in place of the one before; load it; count a wrong code of a verification; use it up exactly once. Issue-190 |
 | `Authenticator` | Perform one step, say whether the person has the means for it, and make a challenge when the step needs one. The built-in ones live in this context; other contexts and plugins add theirs |
 | `SignInRouting` | Whether Hodor's own ways are allowed for an address, or for none, in a sign-in of an application from an address. Answered by the federation context's [routing rules](federation.md#routing-and-home-realm-discovery) |
 | `SignInCompletion` | Told when a sign-in completes, with the person and the methods satisfied, before the session starts. Answered by the federation context, which makes the [link that waited](federation.md#linking-at-a-sign-in) for the sign-in |
 
-This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on.
+This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on, and the text message alternative when the tenant has not turned it on. The text message codes are counted against the limited endpoint `text_message` through the tenant context's `RequestLimits`.
 
 ## Storage
 
@@ -814,13 +939,35 @@ Primary key: `tenant_id`, `subject_kind`, `subject_key`.
 | `created_at`, `expires_at` | `timestamptz` | |
 | `used_at` | `timestamptz` | Null until it is used |
 
-All four are tenant tables under row-level security. The worker removes the rows of `email_sign_in` a day after they expired ([cleanup](../../operations/deployment.md#cleanup)).
+### `authentication.text_message_code`
+
+Added by migration 0199, Issue-190.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `purpose` | `text` | `sign_in`, `second_factor` or `phone_verification` |
+| `transaction_id` | `uuid` | The sign-in, for `sign_in` and `second_factor`; unique within the tenant, so one row per sign-in, replaced when the person asks again. Null for `phone_verification`. Not a database foreign key |
+| `number_key` | `bytea` | SHA-256 of the normalized number, as the identifier step makes a digest; what attempts are counted by |
+| `phone_number` | `text` | The number being verified, for `phone_verification` only; null otherwise |
+| `user_id` | `uuid` | The person it signs in or verifies a number for; null when the number belongs to nobody who may sign in. Unique within the tenant for `phone_verification` |
+| `code_hash` | `bytea` | SHA-256 of the code |
+| `rejections` | `smallint` | Wrong codes of a verification; five end it |
+| `created_at`, `expires_at` | `timestamptz` | Five minutes apart |
+| `used_at` | `timestamptz` | Null until it is used |
+
+`attempt_counter` takes two more kinds of subject, `text_message_number` and `text_message_address`. Erasing a person removes their rows of `text_message_code`.
+
+All five are tenant tables under row-level security. The worker removes the rows of `email_sign_in` a day after they expired, and those of `text_message_code` likewise, the cleanup kind `text_message_codes` ([cleanup](../../operations/deployment.md#cleanup)).
 
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
 | Editing flows and simulating them | Phase 4 |
+| HOTP, codes by text message and phone numbers, as specified above | Issue-190 |
+| An HOTP token or a phone number at the enrollment step during a sign-in. Today they are added on the security page only | Not scheduled |
+| A code by a voice call | Not planned ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
 | Offering a choice between several second factors at one step. Today a person with both a security key and an authenticator application is asked for the key, which comes first, and cannot choose the code instead. A recovery code is a substitute, not a choice of factor | Phase 4, outside the plan of 0.2.0 |

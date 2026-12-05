@@ -168,6 +168,7 @@ nav:
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
           - guide/people/give-people-custom-attributes.md
+          - guide/people/offer-codes-by-text-message-and-hotp-tokens.md
           - guide/people/answer-a-request-about-a-persons-data.md
           - guide/people/manage-your-own-account.md
           - guide/people/security.md
@@ -399,6 +400,7 @@ nav:
       - decisions/0130-providers-lifecycle-and-what-they-say.md
       - decisions/0131-a-tenants-own-host.md
       - decisions/0133-the-jwt-bearer-grant.md
+      - decisions/0134-hotp-text-messages-and-phone-numbers.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

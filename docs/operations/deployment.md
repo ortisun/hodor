@@ -188,6 +188,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `pending_links` | The [pending link](../architecture/contexts/federation.md#linking-at-a-sign-in) of a sign-in, waiting for the person to prove their account, expired, ten minutes after it was kept | 0 | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
+| `text_message_codes` | The [code by text message](../architecture/contexts/authentication.md#codes-by-text-message), to sign in or to verify a phone number, expired, five minutes after it was made. Issue-190, not built yet | 1 day | — |
 | `messages` | It was sent, failed or expired. Its contents were already erased | 30 days | — |
 | `webauthn_registrations` | A security key or passkey registration was never finished and expired | 0 | — |
 | `authorization_requests` | The request kept while the person signs in expired, or a pushed request was never used within its life | 0 | — |

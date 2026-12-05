@@ -4,7 +4,7 @@ The `credential` context owns what a user proves their identity with. It stores 
 
 It does not decide whether a sign-in succeeds. That belongs to the `authentication` context, which also counts failed attempts and locks accounts. The credential context only says whether a secret is right.
 
-This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), the refusal of passwords found in breach lists (Milestone 20, Issue-161), and temporary passwords and the ways a password is given (Milestone 21, Issue-164).
+This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), the refusal of passwords found in breach lists (Milestone 20, Issue-161), temporary passwords and the ways a password is given (Milestone 21, Issue-164), and HOTP tokens (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)), specified and not built yet. A code sent by text message is not a credential: the [authentication context](authentication.md#codes-by-text-message) keeps it, as it keeps a code by email.
 
 ## Passwords
 
@@ -216,6 +216,58 @@ A code is right when it is the code of the current step or of the step just befo
 
 Removing takes away the application in use and any enrollment waiting to be confirmed. Removing a user's last second factor under a tenant policy that requires one is refused by the caller, [the authentication context](authentication.md#the-last-second-factor), not here.
 
+## HOTP tokens
+
+> [!NOTE]
+> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
+
+An **HOTP token** shows a code that changes each time its button is pressed, or each time an application is asked for the next one: an HMAC-based one-time password, HOTP, as [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226) defines it. The code is computed from a secret and a **counter** that the token and Hodor each keep. It is something the person has, a second factor after the password, and what a hardware token that has no clock uses.
+
+### The secret, the counter and the codes
+
+| Property | Rule |
+|---|---|
+| Secret | 20 random bytes from the operating system when Hodor makes it. An imported token's secret is 16 to 64 bytes: RFC 4226 asks for at least 128 bits |
+| Parameters | HMAC-SHA-1 of the counter as eight bytes, most significant first, truncated to six digits as RFC 4226, section 5.3, describes; eight digits for an imported token that shows eight. Enrolled tokens always have six |
+| At rest | The secret is [sealed](../../security/secrets-at-rest.md) for its tenant with the purpose `credential.hotp_secret`. A copy of the database yields no secret |
+| Read back | Never by anyone. The secret is shown once, when enrollment begins, and is opened afterwards only to check a code inside the server |
+| The counter | The next counter Hodor expects, stored with the token. It only moves forward |
+| How many | A user has at most one HOTP token in use, and at most one enrollment waiting to be confirmed |
+
+The computation uses the `HmacSha1` port, as the [authenticator applications](#authenticator-applications) do.
+
+### Enrolling a token
+
+Enrolling takes two calls, as for an authenticator application:
+
+1. **Begin.** A new secret is made and stored as an enrollment waiting to be confirmed, with the counter 0, replacing any earlier one that was never confirmed. The answer, given once, holds the secret in Base32 and an `otpauth://hotp/` address with `counter=0`, naming the tenant as the issuer and the person's primary login identifier as the account, for an application or a programmable token to load.
+2. **Confirm.** The person types the code their token shows. A code within [the look-ahead window](#checking-an-hotp-code) puts the token in use, removes the one in use before, and moves the counter past it. A wrong code leaves everything as it was. An enrollment not confirmed within ten minutes is gone.
+
+**Importing** is the way for a hardware token whose secret its maker gave the operator: `hodor-cli hotp import` reads the secret from a file, with the token's number of digits and its current counter, 0 unless given, and puts the token in use at once, in place of the one in use before. The operator vouches for the token as they do for `hodor-cli totp enroll`, and no message is sent. There is no import through the administration interface or the console: a token's secret never crosses an interface.
+
+### Checking an HOTP code
+
+![The counters of an HOTP token: the counters before the stored one are used and refused; the stored counter and the nine after it are the look-ahead window, where one code is accepted; the counters after it, up to the thousandth from the stored one, are the resynchronization window, where only two codes in a row are accepted; beyond it nothing is accepted; accepting a code stores the counter after it, so the counter never goes back](../../images/diagrams/credential-hotp-counter.svg)
+
+- **The look-ahead window.** A code is right when it is the code of the stored counter or of one of the nine after it: a token whose button was pressed a few times away from Hodor still works. Every code of the window is computed and compared in constant time, so the answer takes the same time wherever the code is.
+- **A code works once, and the counter never goes back.** Accepting the code of counter `c` stores `c + 1`, in one statement that changes the row only if its counter is not already past `c`. Of two requests that present the same code at the same moment, one is accepted. A code of a counter before the stored one is refused even when it is right.
+- **The answer is only "verified" or "rejected"**, as for a password. A user without a token in use, a token waiting to be confirmed, a wrong code, a used code, a code outside the window and something that is not six, or eight, digits are all "rejected". Spaces in what was typed are ignored.
+- **Attempts are limited by the authentication context**, with the same counts and lockouts as passwords, across sign-ins, as RFC 4226, section 7.3, asks. With ten codes accepted, a guess succeeds with a chance of ten in a million, against three for an authenticator application.
+
+### Resynchronizing
+
+A token pressed more than ten times away from Hodor shows codes outside the window. RFC 4226, section 7.4, brings it back with several codes in a row:
+
+1. The person types two codes their token shows one after the other.
+2. Hodor looks for them over the next thousand counters from the stored one, `c` to `c + 999`: the first counter `i` whose code is the first code and whose next counter's code is the second.
+3. When it finds one, the counter becomes `i + 2`, in the same statement as a code's, and the answer is "verified". Otherwise it is "rejected", and nothing changes.
+
+The chance that two guessed codes are found anywhere in the thousand is one in a billion. Resynchronizing counts as one attempt with the lockout, and records `credential.hotp_resynchronized` with how many counters were passed over, so that an auditor sees a token that moved far. It never moves the counter back. The person does it [at the sign-in step](authentication.md#the-hotp-step), where a token that drifted would otherwise keep them out, or on [their security page](authentication.md#adding-a-factor).
+
+### Removing a token
+
+Removing takes away the token in use and any enrollment waiting to be confirmed. Removing a user's last second factor under a tenant policy that requires one is refused by the caller, [the authentication context](authentication.md#the-last-second-factor).
+
 ## Security keys and platform authenticators
 
 A **WebAuthn credential** is a key pair made by an authenticator: a security key, or the one built into a telephone or a computer. The private key never leaves the authenticator; Hodor keeps the public key, and later checks that the authenticator signed a challenge Hodor chose. It proves something the person has. How the checks are written is [Decision 0024](../../decisions/0024-webauthn-checks.md).
@@ -414,6 +466,13 @@ Removing takes away the user's set. The credential context does not remove a set
 | Verify authenticator application code | Answers "verified" or "rejected", and marks an accepted code as used |
 | Has authenticator application | Says whether a user has an application in use; asked by the sign-in once the person has proved a first factor |
 | Remove authenticator application | Takes away the application in use and any enrollment waiting to be confirmed |
+| Begin HOTP enrollment | Makes a secret, stores it as waiting to be confirmed with the counter 0, and returns it once with its `otpauth://hotp/` address |
+| Confirm HOTP enrollment | Puts the waiting token in use when the code typed is within the look-ahead window |
+| Import HOTP token | Puts a token in use from a secret, a number of digits and a counter an operator gives |
+| Verify HOTP code | Answers "verified" or "rejected", and moves the counter past an accepted code |
+| Resynchronize HOTP token | Answers "verified" or "rejected" for two codes in a row searched over the next thousand counters, and moves the counter past them |
+| Has HOTP token | Says whether a user has a token in use |
+| Remove HOTP token | Takes away the token in use and any enrollment waiting to be confirmed |
 | Begin WebAuthn registration | Makes a pending registration for a user and returns the options for the browser |
 | Finish WebAuthn registration | Checks what the authenticator answered and stores the credential |
 | WebAuthn challenge | Makes a challenge for a user's credentials and returns it with the options for the browser |
@@ -446,6 +505,9 @@ Removing takes away the user's set. The credential context does not remove a set
 | `credential.api_key_revoked` | A key was revoked; carries the holder, the key's identifier and the reason, `revoked_by_administrator` or `workload_deleted` |
 | `credential.totp_enrolled` | A user's authenticator application was put in use; carries the user |
 | `credential.totp_removed` | A user's authenticator application was removed; carries the user |
+| `credential.hotp_enrolled` | A user's HOTP token was put in use, by enrollment or import; carries the user and how, `enrolled` or `imported` |
+| `credential.hotp_resynchronized` | A user's HOTP token was resynchronized; carries the user and how many counters were passed over |
+| `credential.hotp_removed` | A user's HOTP token was removed; carries the user |
 | `credential.webauthn_registered` | A WebAuthn credential was registered; carries the user and Hodor's identifier of the credential |
 | `credential.webauthn_counter_not_increased` | An answer came with a counter that did not grow; carries the user and Hodor's identifier of the credential |
 | `credential.webauthn_renamed` | A credential was given a new name; carries the user and Hodor's identifier of the credential, not the name |
@@ -455,7 +517,7 @@ Removing takes away the user's set. The credential context does not remove a set
 | `credential.recovery_codes_removed` | A user's set of recovery codes was removed; carries the user |
 
 
-Events carry the user's identifier and nothing derived from the password, from a token, from a secret of an authenticator application, from a key or from a recovery code. Beginning an enrollment produces no event: nothing is in use until it is confirmed. Replacing a hash because the parameters changed produces no event: nothing the user or an auditor cares about happened.
+Events carry the user's identifier and nothing derived from the password, from a token, from a secret of an authenticator application or of an HOTP token, from a counter, from a key or from a recovery code. Beginning an enrollment produces no event: nothing is in use until it is confirmed. Replacing a hash because the parameters changed produces no event: nothing the user or an auditor cares about happened.
 
 
 ### Ports
@@ -468,8 +530,9 @@ Events carry the user's identifier and nothing derived from the password, from a
 | `BreachedPasswords` | Say whether a password is in a list of breached passwords, or that the list cannot be read. Optional: without one, nothing is looked up, which only tests use; the server always has one, the range service or a list file |
 | `PasswordHasher` | Hash a password, verify a password against a stored hash and say whether the hash should be renewed, and perform a discarded computation of equal cost |
 | `TotpStore` | Store a user's authenticator application and the enrollment waiting to be confirmed; put one in use; mark a step used only if it is later than the last one, in one statement |
-| `HmacSha1` | Compute HMAC-SHA-1, from which the codes are made |
-| `SecretBox` | The kernel's port that seals and opens the secret of an authenticator application |
+| `HotpStore` | Store a user's HOTP token and the enrollment waiting to be confirmed; put one in use; move the counter to a value only if it is not already past it, in one statement |
+| `HmacSha1` | Compute HMAC-SHA-1, from which the codes of both kinds of token are made |
+| `SecretBox` | The kernel's port that seals and opens the secret of an authenticator application or of an HOTP token |
 | `WebAuthnStore` | Keep pending registrations and use one up exactly once; store credentials, list a user's, find one in the tenant by the identifier the authenticator made, store a new counter only over the one that was read; rename and remove one of a user's credentials |
 | `SignatureVerifier` (kernel) | Check a signature made with a WebAuthn credential's key |
 | `RecoveryCodeStore` | Store a user's set of recovery codes in place of the earlier one; mark a code used only if it is unused, in one statement; count the unused codes; remove the set |
@@ -540,6 +603,23 @@ A tenant table under row-level security. The cleanup job removes a key 30 days a
 | `confirmed_at` | `timestamptz` | Null while pending |
 | `last_used_step` | `bigint` | The step of the last accepted code; null until one is accepted |
 
+### `credential.hotp`
+
+Added by migration 0198.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `user_id` | `uuid` | The user the token belongs to |
+| `status` | `text` | `pending` while waiting to be confirmed, `active` once in use. At most one of each per user |
+| `sealed_secret` | `bytea` | The secret, sealed for the tenant and the purpose `credential.hotp_secret` |
+| `digits` | `smallint` | 6 or 8 |
+| `next_counter` | `bigint` | The next counter expected; at least 0. Only ever raised |
+| `origin` | `text` | `enrolled` or `imported` |
+| `created_at` | `timestamptz` | When enrollment began, or the token was imported |
+| `confirmed_at` | `timestamptz` | Null while pending |
+| `last_used_at` | `timestamptz` | Null until a code is accepted |
+
 ### `credential.webauthn_credential`
 
 | Column | Type | Notes |
@@ -586,16 +666,29 @@ A pending registration is deleted when it is used.
 | `code_hash` | `bytea` | SHA-256 of the code, as read from what was typed; unique within its set |
 | `used_at` | `timestamptz` | Null until the code is accepted |
 
-All eight are tenant tables under row-level security. `user_id` refers to a user of the identity context but is not a database foreign key: contexts do not reference each other's tables.
+All nine are tenant tables under row-level security. `user_id` refers to a user of the identity context but is not a database foreign key: contexts do not reference each other's tables.
 
 The design's data model has a general `credential` table with one row per credential of any kind. Each kind still has its own table: what is stored differs too much between kinds, and nothing yet needs to list every credential of a user at once.
+
+## Command-line tool
+
+An operator manages HOTP tokens with `hodor-cli`, against the database, naming the tenant by its slug and the user by its identifier or a login identifier, as for `hodor-cli totp`. Specified for Issue-190, not built yet.
+
+| Command | Does |
+|---|---|
+| `hodor-cli hotp import --tenant <slug> --user <id or login identifier> --secret-file <file> [--digits 6\|8] [--counter <n>]` | Reads the secret from the file, in Base32 or in hexadecimal, and puts the token in use, in place of the one in use before. Prints `hotp <user id> in-use digits <n> counter <n>`, then, when it is the person's first second factor, their new recovery codes, once |
+| `hodor-cli hotp remove --tenant <slug> --user <id or login identifier>` | Removes the token, and prints `hotp <user id> removed` |
+
+The secret is never an argument, which would leave it in the shell's history and in the list of processes. A refusal prints its code and exits with a status that is not zero.
 
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
 | A secret key mixed into every hash, kept outside the database | With the keys context, Phase 2 |
-| HOTP, the counter-based codes of RFC 4226, and codes sent by email or text message | Phase 4, outside the plan of 0.2.0 |
+| HOTP tokens, as specified above | Issue-190 |
+| Importing tokens' secrets from a file of their maker in the Portable Symmetric Key Container format, RFC 6030 | Not scheduled: `hodor-cli hotp import` takes one secret at a time |
+| HOTP tokens with SHA-256, or with a time step of their own | Not planned: RFC 4226 is HMAC-SHA-1, and TOTP is the timed kind |
 | A relying party of each tenant's own, so that a browser offers only that tenant's passkeys | With custom domains for tenants, Phase 3 |
 | Checking attestation, EdDSA keys | When someone needs them ([Decision 0024](../../decisions/0024-webauthn-checks.md)) |
 | A checksum in API keys, so that a scanner can check a key offline | When a scanning service asks for it ([Decision 0033](../../decisions/0033-api-keys.md)) |

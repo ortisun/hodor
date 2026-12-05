@@ -20,7 +20,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}` on the installat
 | `/account/identities` | Sees the identities of other providers linked to their account, links another after proving it at the provider, and unlinks one that is not their last way in | [The link routes](../api/interaction-api.md#linked-identities) |
 | `/account/sign-out` | Is asked whether to sign out, when an application asked Hodor to sign them out | `GET` and `DELETE /interaction/session` |
 | `/account/signed-out` | Waits, at most five seconds, while the applications they signed in to, or the one application they signed out of, are told through hidden frames that they signed out | [`GET /interaction/signed-out`](../api/interaction-api.md#the-frames-of-a-sign-out) |
-| `/account/security` | Manages their second factors and recovery codes, and changes their password | [The factor routes](../api/interaction-api.md#managing-ones-factors), the WebAuthn registration routes and [`PUT /interaction/password`](../api/interaction-api.md#changing-ones-password) |
+| `/account/security` | Manages their second factors and recovery codes, their phone number (Issue-190), and changes their password | [The factor routes](../api/interaction-api.md#managing-ones-factors), the WebAuthn registration routes, [the phone number routes](../api/interaction-api.md#ones-phone-number) and [`PUT /interaction/password`](../api/interaction-api.md#changing-ones-password) |
 | `/account/profile` | Sees and changes their name and their [standard claims](contexts/identity.md#standard-claims): names, nickname, addresses of pages and picture, gender, birth date, time zone, telephone number and postal address; asks to change their email address | [`GET` and `PUT /interaction/profile`](../api/interaction-api.md#the-persons-profile) and [`POST /interaction/email`](../api/interaction-api.md#changing-ones-email-address) |
 | `/account/confirm-email` | Arrives from the link sent to a new address, and makes it the account's address | [`POST /interaction/email/confirm`](../api/interaction-api.md#changing-ones-email-address) |
 | `/account/data` | Downloads everything Hodor keeps about them, and asks for their account's deletion | [`GET /interaction/data`, `GET` and `POST /interaction/deletion`](../api/interaction-api.md#the-persons-data) |
@@ -60,15 +60,18 @@ Every page first reads [the tenant's description](../api/interaction-api.md#the-
 The page is a renderer for the answer of the interaction interface:
 
 - On opening, it asks who is signed in. If nobody is, it asks where the current sign-in stands, and starts one if there is none. A reloaded page therefore continues where it was.
-- It shows the form for the `step` in the answer: `identifier`, `password`, `webauthn`, `totp` or `enrollment`. A step the page does not know is shown as "this page cannot continue this sign-in", never guessed at.
+- It shows the form for the `step` in the answer: `identifier`, `password`, `webauthn`, `totp`, `hotp`, `text_message` or `enrollment`; `hotp` and `text_message` once Issue-190 is built. A step the page does not know is shown as "this page cannot continue this sign-in", never guessed at.
 - The `totp` form asks for the code the person's authenticator application shows, in one field with `autocomplete="one-time-code"` and a numeric keyboard on phones, and offers to start again with another identifier.
 - The `identifier` step also offers a passkey, in a browser that can use one: a button, "sign in with a passkey", and, where the browser supports conditional requests, the passkeys it holds offered in the identifier field itself (`autocomplete="username webauthn"`). Either asks the server for [the passkey challenge](../api/interaction-api.md#signing-in-with-a-passkey); a passkey that answers signs the person in with nothing more. The conditional request is abandoned as soon as the person types an identifier, presses the button or leaves the step. Asking for the challenge changes the sign-in, so an identifier sent at that same moment can be answered `authentication.transaction_modified_concurrently`; the page then sends the identifier once more, since the first was not taken. Only the identifier is sent again: it counts no attempt.
 - The `webauthn` step is one button, "use the security key". Pressing it asks the server for [the challenge](../api/interaction-api.md#the-webauthn-step), then the person's authenticator through the browser, and sends the answer. When the authenticator gives none, because the person cancelled or it timed out, nothing is sent and the page says the key did not answer; a browser that cannot use security keys is told so.
-- The `totp` form and the `webauthn` step also offer "use a recovery code instead". It changes the form, in place, to one field for a recovery code, with no numeric keyboard and no automatic capitals or corrections, submitted to the `recovery_code` substitute; a way back to the code of the application, or to the security key, is offered too. A rejected recovery code shows the generic "that did not work" message on the recovery code form.
+- The `hotp` form asks for the code the person's token shows, as the `totp` form does. Below a rejected code it offers "my token's codes are not accepted", which shows two fields, "a code" and "the next code", for the person to press their token twice and [resynchronize it](../architecture/contexts/authentication.md#the-hotp-step) (Issue-190).
+- The `text_message` step shows "Text a code to my number ending in 78" with the hint the server gives once a code is asked for, and one field for the code with `autocomplete="one-time-code"` and a numeric keyboard on phones. Nothing is sent until the person presses the button, so a reloaded page sends no text; "send another code" is offered after 30 seconds (Issue-190).
+- The `totp` form, the `hotp` form, the `text_message` step and the `webauthn` step also offer "use a recovery code instead". It changes the form, in place, to one field for a recovery code, with no numeric keyboard and no automatic capitals or corrections, submitted to the `recovery_code` substitute; a way back to the code of the application, or to the security key, is offered too. A rejected recovery code shows the generic "that did not work" message on the recovery code form.
 - A `rejected` answer shows the same form again with one message, "that did not work", whatever the reason. The page has no way of knowing the reason and does not try.
 - "Use another address" on the password step abandons the sign-in and starts a new one.
 - When the tenant [routes by domain](#being-sent-to-ones-organizations-provider), the `identifier` step asks for the route of what was typed before it submits it.
-- The `identifier` step also offers a code or a link by email when the tenant [offers them](../api/interaction-api.md#signing-in-with-a-code-or-a-link-by-email), as [the next section](#signing-in-with-a-code-or-a-link-by-email) says.
+- The `identifier` step also offers a code or a link by email when the tenant [offers them](../api/interaction-api.md#signing-in-with-a-code-or-a-link-by-email), as [the next section](#signing-in-with-a-code-or-a-link-by-email) says, and a code by text message when the tenant offers it, as [its own section](#signing-in-with-a-code-by-text-message) says.
+- The `identifier` field takes a phone number too, in a tenant that turned phone numbers on: `+55 11 91234-5678` is sent as typed, and the server reads it as a number because it starts with `+` (Issue-190).
 - The `enrollment` step, for a person whose tenant requires a second factor and who has none, sets one up, as [its own section](#enrolling-a-second-factor-during-a-sign-in) says.
 - The `new_password` step, for a person who signed in with a temporary password, asks for a new one, as [its own section](#choosing-a-new-password-at-a-sign-in) says.
 - A sign-in that expired while the person was typing is started again, and the page says so.
@@ -90,6 +93,13 @@ The page sends the language it is being shown in as `locale`, so the message arr
 - asks where the sign-in of this browser stands. When this browser has no sign-in in progress, it says the link works only in the browser where it was asked for, within ten minutes, and offers to sign in; it sends nothing;
 - otherwise presents the token, and goes on as a sign-in does: to `continue` or the account page when the person is signed in, and to `/account/sign-in` when a second factor is asked for next, which shows it;
 - says "that link did not work", with a way to sign in, when the token is rejected or the sign-in has moved on, in the same words whatever the reason.
+
+### Signing in with a code by text message
+
+> [!NOTE]
+> Specified for Issue-190 and not built yet.
+
+When the tenant offers `text_message_code`, the `identifier` step shows "Text me a code" beside the email buttons, while the sign-in is at its first step. It uses what was typed when it starts with `+`, and otherwise asks for the number in a field of its own with `type="tel"` and `autocomplete="tel"`. A number the server refuses as malformed, or of a country the tenant does not list, is said next to the field, since it says nothing about anyone. Otherwise the page shows one field for the code, with `autocomplete="one-time-code"`, and one message whatever the number: "if this number belongs to an account here, we texted it a code". The person can ask for another code after 30 seconds, or use another number, which starts a new sign-in. A rejected code shows "that did not work" on the same form.
 
 ### Enrolling a second factor during a sign-in
 
@@ -211,6 +221,8 @@ A link that no longer works says so, in the same words whatever the reason.
 |---|---|
 | Authenticator application | Whether one is in use. Setting one up shows a QR code and the secret as text, in groups of four, then asks for a code; removing one asks to confirm first. Not shown when the installation offers none |
 | Security keys and passkeys | Each key with its name, whether it is a passkey, when it was added and last used. Adding a security key or a passkey asks for a name and then for the key; a key can be renamed and removed, removing after confirming |
+| HOTP token | Whether one is in use. Setting one up shows a QR code of the `otpauth://hotp/` address and the secret as text, then asks for a code; "resynchronize" asks for two codes in a row; removing asks to confirm first. Not shown when the installation offers none. Issue-190 |
+| Phone number | In a tenant that turned phone numbers on: the person's number, or "Add a phone number". Adding asks for the number in a field with `type="tel"` and `autocomplete="tel"`, texts a code, and asks for it; a new number replaces the one before. Removing asks to confirm first. Before the person adds one, the page says in a warning that a text message is the weakest second factor, that whoever takes over the number receives its codes, and offers a security key or an authenticator application instead. Issue-190 |
 | Recovery codes | How many unused codes are left. Generating a new set, after confirming, shows it once |
 | A recent sign-in | When changes need the person to sign in again, a notice says so, with a button to the sign-in page; the change buttons appear when the sign-in is recent |
 
@@ -468,6 +480,7 @@ The browser tests read the messages from the development mail server of the Comp
 | Item | Planned in |
 |---|---|
 | Browsers other than Chromium in the browser tests | Hardening pass |
+| The forms of the HOTP step, of codes by text message and of a phone number, as specified above | Issue-190 |
 | Enrolling a second factor during a sign-in in the browser tests. Today the pages are checked by their unit tests, and the whole sign-in against the real server by the tests of the server binary | Issue-104 |
 | The approximate place of a session, recognizing a device again, and the history of sign-ins | Issue-193 |
 | Linking an identity through a directory | When it is asked for |

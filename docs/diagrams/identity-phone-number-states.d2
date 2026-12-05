@@ -1,0 +1,20 @@
+# The life of a phone number on a person's account: asked for and waiting
+# for its code, then a verified login identifier, until it is removed or
+# moved to another person of the tenant who verified it. Shown in
+# docs/architecture/contexts/authentication.md, section "Adding a phone
+# number".
+...@../../site/diagrams/style.d2
+
+direction: down
+
+start: "" {class: start}
+waiting: "Waiting for its code:\nnot a login identifier" {class: box; width: 220}
+verified: "Verified:\na login identifier" {class: box; width: 220}
+end: "" {class: end}
+lapsed: "" {class: end}
+
+start -> waiting: "ask: a code is texted" {class: flow}
+waiting -> waiting: "ask again: a new code" {class: flow}
+waiting -> verified: "the code typed back" {class: flow}
+waiting -> lapsed: "five wrong codes,\nor five minutes" {class: flow}
+verified -> end: "removed by the person or an\nadministrator, or moved to another\nperson who verified it" {class: flow}
