@@ -9,6 +9,7 @@ The people of a tenant are its users who sign in: they register or are created b
 - [Change an email address](change-an-email-address.md)
 - [Give a temporary password](give-a-temporary-password.md)
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
+- [Edit the sign-in flow](edit-the-sign-in-flow.md)
 - [Give people custom attributes](give-people-custom-attributes.md)
 - [Offer codes by text message and HOTP tokens](offer-codes-by-text-message-and-hotp-tokens.md) (Issue-190)
 - [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
@@ -32,6 +33,9 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 **The tenant's rules for everyone**
 :   The length and history of passwords, how long sessions last, whether a second factor is required and whether anyone may register. [Set the tenant's policies for people](set-the-policies-for-people.md)
 
+**A sign-in flow of the tenant's own**
+:   Which steps people are asked, when a second factor is asked, which second factors they choose among, and which other ways in they are offered; checked, tried on people you name and on real sign-ins without changing any, published and rolled back. Specified for Issue-191, not built yet. [Edit the sign-in flow](edit-the-sign-in-flow.md)
+
 **Facts of your own about each person**
 :   A schema of attributes, such as a department or an employee number, that administrators, SCIM, identity providers and the person fill in, and that tokens and conditions read. [Give people custom attributes](give-people-custom-attributes.md)
 
@@ -54,6 +58,7 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 - A person married and changed their address: they change it on their profile page, or you do it for them.
 - A person's mail does not arrive and they cannot recover their password: give them a temporary password over the telephone.
 - Your security team asks for 15 characters at least and a second factor for everyone: set the password and second factor policies.
+- People in the office should not be asked a second factor, everyone else should, and may choose a key or a code: edit the sign-in flow, run it in report-only for a week, then publish it.
 
 ## What is not built yet
 

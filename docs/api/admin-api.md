@@ -4,7 +4,7 @@ The administration interface is how the people who run a tenant, and the program
 
 All paths are relative to the tenant: `https://{host}/t/{slug}/api/v1/admin`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
 
-Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`. The lists of users, groups, organizations, applications, clients, service accounts, agents and identity providers are [filtered, searched and sorted](admin-conventions.md#lists) with `filter[<field>]`, `search` and `sort`, and read a page at a time.
+Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`, and so do the changes of [the sign-in flow](#the-sign-in-flow) that replace a draft or change what is in force. The lists of users, groups, organizations, applications, clients, service accounts, agents and identity providers are [filtered, searched and sorted](admin-conventions.md#lists) with `filter[<field>]`, `search` and `sort`, and read a page at a time.
 
 The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/admin/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
 
@@ -212,6 +212,22 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /email-sign-in` | `users:write` | Set it |
 | `GET /text-messages` | `users:read` | Read whether people of the tenant may add a phone number, sign in with a code by text message, and use one as a second factor, and the countries. Issue-190 |
 | `PUT /text-messages` | `users:write` | Set it. Issue-190 |
+| `GET /flow` | `flows:read` | Read the tenant's [sign-in flow](#the-sign-in-flow): the version in force, the one in report-only, the latest publication. Issue-191, not built yet, like every route of the flow |
+| `GET /flow/built-in` | `flows:read` | Read the installation's built-in flow as a document |
+| `GET /flow/authenticators` | `flows:read` | List the authenticators a flow of the tenant may name, and the facts of conditions |
+| `GET /flow/publications` | `flows:read` | List the publications, newest first: the history |
+| `GET /flow/versions` | `flows:read` | List the versions, newest first |
+| `POST /flow/versions` | `flows:write` | Draft a version, from a document or from another version |
+| `GET /flow/versions/{number}` | `flows:read` | Read a version |
+| `GET /flow/versions/{number}/report` | `flows:read` | Check a version, against the installation and the tenant as they are now |
+| `PUT /flow/versions/{number}` | `flows:write` | Replace a draft's document |
+| `DELETE /flow/versions/{number}` | `flows:write` | Remove a draft |
+| `POST /flow/versions/{number}/simulations` | `flows:write` | Simulate a version, beside the flow in force, against people and contexts |
+| `POST /flow/versions/{number}:publish` | `flows:write` | Put a version in force |
+| `POST /flow:rollback` | `flows:write` | Put the version in force before back in force, or an earlier one |
+| `PUT /flow/report-only` | `flows:write` | Put a version in report-only |
+| `DELETE /flow/report-only` | `flows:write` | End report-only |
+| `GET /flow/report-only/results` | `flows:read` | Read what the version in report-only would have decided, with a summary |
 | `GET /pushed-authorization-requests` | `applications:read` | Read how long a pushed authorization request lives and whether every client must push its requests |
 | `PUT /pushed-authorization-requests` | `applications:write` | Set it |
 | `GET /dpop` | `applications:read` | Read whether every DPoP proof sent to the tenant must carry a nonce |
@@ -1711,6 +1727,155 @@ The tenant's [text message policy](../architecture/contexts/tenant.md#text-messa
 |---|---|---|
 | `sign_in` or `second_factor` on while `phone_numbers` is off; `phone_numbers` on with no country; more than 50 countries, one given twice, or one that is not a country calling code | `422` | `tenant.settings_invalid` |
 | Another body | `422` | `request.body_invalid` |
+### The sign-in flow
+
+> [!NOTE]
+> Specified for Issue-191, not built yet ([Decision 0135](../decisions/0135-editing-sign-in-flows.md)).
+
+The tenant's one sign-in flow, which every sign-in, step-up and console step-up of the tenant runs, specified in [editing a tenant's flow](../architecture/contexts/authentication.md#editing-a-tenants-flow); how an administrator uses these routes is [edit the sign-in flow](../guide/people/edit-the-sign-in-flow.md). Reading needs `flows:read`, which the tenant auditor holds; every other route needs `flows:write`.
+
+`GET /flow` answers what is in force, with the tag that publishing, rolling back and report-only require:
+
+```json
+{
+  "in_force": 4,
+  "report_only": { "version": 5, "started_at": "2026-12-05T09:00:00Z", "until": "2026-12-12T09:00:00Z", "records": 1832 },
+  "latest_publication": { "sequence": 3, "version": 4, "previous_version": 2, "rollback": false,
+                          "published_by": "0193f1c2-…", "published_at": "2026-12-04T17:20:00Z" }
+}
+```
+
+`in_force` is `"built-in"` while the tenant has published nothing, or after a rollback to it; `report_only` and `latest_publication` are `null` when there is none. `GET /flow/publications` answers every publication in that shape, newest first, `limit` and `cursor` as for [the lists](admin-conventions.md#lists), without filters. `GET /flow/built-in` answers the built-in flow as a document, and `GET /flow/authenticators` what a document may name:
+
+```json
+{
+  "authenticators": [
+    { "kind": "password", "identifies": false, "proves": "knowledge", "resists_phishing": false,
+      "used_as": ["step", "option"], "offered": true },
+    { "kind": "email_code", "identifies": true, "proves": "knowledge", "resists_phishing": false,
+      "used_as": ["alternative"], "offered": false, "why_not": "turned_off_by_the_tenant" }
+  ],
+  "facts": ["assurance_not_reached", "multi_factor_not_reached", "stronger_assurance_needed", "step_up"],
+  "members": ["application_in", "address_in", "member_of", "all", "any", "not"]
+}
+```
+
+#### Versions
+
+A version, as `GET /flow/versions/{number}` answers it with its tag:
+
+```json
+{
+  "number": 5,
+  "state": "draft",
+  "in_force": false,
+  "in_report_only": false,
+  "digest": "9c1e…4b07",
+  "drafted_from": 4,
+  "drafted_by": "0193f1c2-…",
+  "drafted_at": "2026-12-05T08:40:00Z",
+  "changed_at": "2026-12-05T08:52:00Z",
+  "document": { "description": "…", "minimum_assurance": "single_factor", "steps": [ … ], "alternatives": [ … ] }
+}
+```
+
+The document is the one [the authentication context](../architecture/contexts/authentication.md#editing-a-tenants-flow) specifies. `GET /flow/versions` answers the versions without their document, newest first, a page at a time. `GET /flow/versions/{number}/report` checks the version at the moment it is asked, against the installation and the tenant as they are then, and answers its [report](../architecture/contexts/authentication.md#checking-a-version); it carries no tag, since it is not a version of anything:
+
+```json
+{
+  "number": 5,
+  "digest": "9c1e…4b07",
+  "valid": true,
+  "problems": [
+    { "severity": "warning", "code": "administrators_locked_out", "step": null,
+      "message": "2 administrators could not sign in under this version", "people": ["0193f1d4-…", "0193f1d9-…"] }
+  ]
+}
+```
+
+- `POST /flow/versions` takes a document, `{ "document": { … } }`, or what to start from, `{ "from": 4 }` or `{ "from": "built-in" }`, and answers `201` with the version, a draft, recorded as `authentication.flow_version_drafted`. A draft is kept even when its report has errors.
+- `PUT /flow/versions/{number}` takes `{ "document": { … } }` and replaces a draft's document. It **requires** `If-Match` with the version's tag, and is recorded as `authentication.flow_version_changed`.
+- `DELETE /flow/versions/{number}` removes a draft, with `If-Match` when sent, answers `204`, and is recorded as `authentication.flow_version_removed`.
+
+#### Simulating
+
+`POST /flow/versions/{number}/simulations` takes 1 to 20 cases and answers `200` at once, keeping nothing and sending nothing:
+
+```json
+{
+  "cases": [
+    { "person": { "user_id": "0193f1c2-…" },
+      "context": { "application_id": "0193f3a0-…", "address": "198.51.100.7",
+                   "acr_values": "urn:hodor:acr:mfa", "step_up": false } },
+    { "person": { "means": ["password", "totp", "webauthn"], "groups": [] },
+      "context": { "address": "203.0.113.20" } }
+  ]
+}
+```
+
+A person is a user of the tenant by `user_id`, or `means` and `groups` with no account: the means are `password`, `totp`, `webauthn`, `passkey`, `recovery_code` and `external`. A context may hold `application_id`, `address`, `acr_values`, `max_age`, `step_up`, `carried`, the methods a step-up's session carries, and `alternative`, the one the person uses. What is left out is no application, no address, no level, not a step-up, and the steps rather than an alternative.
+
+```json
+{
+  "results": [
+    { "case": 0,
+      "version": { "steps": [ { "key": "identifier", "decision": "performed" },
+                              { "key": "password", "decision": "performed" },
+                              { "key": "second_factor", "decision": "performed", "options": ["webauthn", "totp"] },
+                              { "key": "enrollment", "decision": "passed_over", "because": "condition_false" } ],
+                   "alternatives": ["passkey"],
+                   "outcome": "completes", "methods": ["password", "webauthn"],
+                   "assurance": "phishing_resistant", "acr": "urn:hodor:acr:mfa" },
+      "in_force": { "…": "the same shape" },
+      "differs": true }
+  ]
+}
+```
+
+`outcome` is `completes` or `cannot_complete`, with `because` `assurance_not_reachable` or `may_not_sign_in`; a step passed over says `because` `condition_false`, `no_means`, `carried` or `not_offered`. Naming a user is recorded as `authentication.flow_simulated`.
+
+#### Publishing and rolling back
+
+- `POST /flow/versions/{number}:publish` takes `{ "digest": "<the digest read>" }` and **requires** `If-Match` with the tag of `GET /flow`. It answers `200` with the flow as it is now, and is recorded as `authentication.flow_published`. The version becomes final and in force for every sign-in that starts after it.
+- `POST /flow:rollback` takes `{}`, to put back the version in force before the current publication, or `{ "version": 2 }` or `{ "version": "built-in" }`, and **requires** `If-Match` with the tag of `GET /flow`. It answers `200` with the flow, recorded as `authentication.flow_published` with `rollback` true.
+
+Both run [the check against locking out](../architecture/contexts/authentication.md#administrators-are-never-locked-out), except a rollback to `built-in`.
+
+#### Report-only
+
+- `PUT /flow/report-only` takes `{ "version": 5, "days": 7 }`, `days` 1 to 30 and 7 when left out, and **requires** `If-Match` with the tag of `GET /flow`. It answers `200` with the flow, recorded as `authentication.flow_report_only_started`; the version becomes final.
+- `DELETE /flow/report-only` ends it, with the same `If-Match` required, answers `204`, and is recorded as `authentication.flow_report_only_ended` with `stopped`.
+- `GET /flow/report-only/results` answers the records of the run in report-only, or of the latest run while they are kept, newest first, a page at a time with `limit` and `cursor`, filtered by `filter[comparison]` and `filter[application_id]`, with the summary of the whole run:
+
+```json
+{
+  "version": 5,
+  "in_force": 4,
+  "summary": { "same": 1610, "asks_more": 190, "asks_less": 24, "asks_otherwise": 6, "cannot_complete": 2 },
+  "items": [
+    { "recorded_at": "2026-12-05T10:02:11Z", "transaction_id": "0193f5…", "user_id": "0193f1d4-…",
+      "application_id": "0193f3a0-…", "step_up": false, "ended": "completed",
+      "asked": ["password"], "would_ask": ["password", "webauthn"], "would_complete": true,
+      "comparison": "asks_more" }
+  ],
+  "next_cursor": "…"
+}
+```
+
+| Situation | Status | Code |
+|---|---|---|
+| A document that breaks a rule of its shape: a member missing or unknown, a requirement, a fact or an assurance that is not one of the words | `422` | `request.body_invalid` |
+| A document larger than 32 kibibytes | `413` | `request.body_too_large` |
+| Publishing, or putting in report-only, a version whose report has an error. The problem's `errors` lists them | `422` | `authentication.flow_invalid` |
+| Changing or removing a version that is final | `409` | `authentication.flow_version_final` |
+| Publishing a draft whose digest is not the one given | `409` | `authentication.flow_version_changed` |
+| Publishing or rolling back to a version under which no administrator, or not the person publishing, could sign in. The problem names who could not | `422` | `authentication.flow_would_lock_out` |
+| A twenty-first draft, or a five hundred and first version | `409` | `authentication.too_many_flow_versions` |
+| Starting report-only while a version is in it; ending it when none is | `409` | `authentication.flow_report_only_running`, `authentication.flow_report_only_not_running` |
+| Rolling back when nothing was in force before, or to a version that was never in force | `409` | `authentication.flow_nothing_to_roll_back` |
+| A simulation with no case or more than 20, a user or an application of another tenant or of none, an address that is not one, a level the tenant does not have | `422` | `authentication.flow_simulation_invalid` |
+| No such version in this tenant | `404` | `authentication.flow_version_not_found` |
+| The flow changed since its tag was read, or the draft since its tag was read | `412` | `request.precondition_failed` |
 
 ### The tenant's policies for people
 
