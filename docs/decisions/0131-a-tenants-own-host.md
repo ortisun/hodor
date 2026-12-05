@@ -1,6 +1,6 @@
 # Decision 0131: A tenant makes one of its verified domains its host, where every address of the tenant is answered without the path prefix and the issuer is the host itself; the installation's address keeps the prefix and its own issuer, and what a client or a browser carries is good only at the address it was made at; the operator's web server holds the certificates, and Hodor tells it which names are hosts
 
-Status: Proposed. It specifies Issue-186 of [Milestone 25](../product/epics.md#milestone-25-tenants-of-their-own), the rest of Requirement-Tenancy-02, the second part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)). It builds on [Decision 0123](0123-verified-domains.md), verified domains.
+Status: Accepted (by the project owner's coordinator on 2026-12-05: the passkey's relying party is the host itself, and the demonstration of Milestone 25 says so; a host's discovery names no mutual TLS endpoints until a conformance plan needs them; a link in a message points to the address the person was at, an invitation to the host). It specifies Issue-186 of [Milestone 25](../product/epics.md#milestone-25-tenants-of-their-own), the rest of Requirement-Tenancy-02, the second part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)). It builds on [Decision 0123](0123-verified-domains.md), verified domains.
 
 ## Context
 

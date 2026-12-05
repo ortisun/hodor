@@ -816,7 +816,7 @@ Trying the connectors against the real providers (Issue-246, with the owner's re
 
 **Goal**: a tenant answers on its own host, with its issuer, cookies and passkeys bound to it, shows its own name, logo, colors and words on every page, and sends its messages from its own address in its own templates. The second part of 0.8.0.
 
-**Demo script**: point `login.example.com` at the development stack, make it the tenant's host, and read discovery there with the issuer on that host. Sign in there, and see the `__Host-` cookie and a passkey registered for `example.com`. Give the tenant a logo, colors and a sentence on the sign-in page; try a color pair below the contrast of Web Content Accessibility Guidelines 2.2 level AA and see it refused. Turn registration off and see the link to register gone. Change the template of the verification message in Brazilian Portuguese and receive it in HTML from the tenant's own address.
+**Demo script**: point `login.example.com` at the development stack, make it the tenant's host, and read discovery there with the issuer on that host. Sign in there, and see the `__Host-` cookie and a passkey registered for `login.example.com`. Give the tenant a logo, colors and a sentence on the sign-in page; try a color pair below the contrast of Web Content Accessibility Guidelines 2.2 level AA and see it refused. Turn registration off and see the link to register gone. Change the template of the verification message in Brazilian Portuguese and receive it in HTML from the tenant's own address.
 
 ### Slice A tenant's host and appearance (Epics 1 and 5)
 
