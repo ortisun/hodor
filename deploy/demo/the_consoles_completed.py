@@ -48,7 +48,7 @@ from what_was_left_out import (
 )
 
 REPOSITORY = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# Strings that would be a secret, or a subject at a provider, in an export.
+# Names of fields that would hold a secret, in a page of the console or an export.
 SECRET_NAMES = ("password", "client_secret", "secret_hash", "totp_secret", "public_key", "credential_id")
 
 
@@ -138,9 +138,20 @@ def refreshed(application, token):
                      {"grant_type": "refresh_token", "refresh_token": token}, application.basic())
 
 
+def names_in(document):
+    """Every name of a field in a document, at any depth."""
+    if isinstance(document, dict):
+        return set(document) | {name for value in document.values() for name in names_in(value)}
+    if isinstance(document, list):
+        return {name for value in document for name in names_in(value)}
+    return set()
+
+
 def no_secret_in(document, what):
-    text = json.dumps(document)
-    found = [name for name in SECRET_NAMES if f'"{name}"' in text]
+    # The names of fields alone: "password" is also a way a session was
+    # signed in, which the export rightly says.
+    names = names_in(document)
+    found = [name for name in SECRET_NAMES if name in names]
     check(not found, f"{what} holds no secret" + (f": {found}" if found else ""))
 
 
