@@ -179,7 +179,7 @@ It needs Docker, for PostgreSQL, and prints both rows.
 The image is `ghcr.io/ortisun/hodor-ext-authz:<version>`, published and signed with each release beside Hodor's own ([what a release publishes](../security/supply-chain.md#what-a-release-publishes)). It holds the one binary, distroless, as a user that is not root. To build it:
 
 ```bash
-docker build --file deploy/docker/ext-authz.Dockerfile --tag registry.example.com/hodor-ext-authz:0.6.0 .
+docker build --file deploy/docker/ext-authz.Dockerfile --tag registry.example.com/hodor-ext-authz:0.7.0 .
 ```
 
 The chart installs it with `extAuthz.enabled`, beside Hodor or in a release of its own: a Deployment, its Service, its own Kubernetes service account, which gives it its mesh identity, a ConfigMap with the configuration file written from the values, and a PodDisruptionBudget. [Installing on Kubernetes](install-on-kubernetes.md#envoys-external-authorization) lists the values.
