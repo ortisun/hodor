@@ -1,6 +1,6 @@
 # Decision 0134: HOTP is a second factor whose counter only moves forward, through a look-ahead window of ten and a resynchronization by two codes in a row; a phone number is a login identifier only once a code texted to it was typed back; a code by text message is a step of the flow, off by default, never phishing-resistant, sent through a port with a Twilio adapter, a relay of the operator's and a development receiver
 
-Status: Proposed (written for Issue-190 of [Milestone 26](../product/epics.md#milestone-26-adaptive-authentication), the third part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)); the owner asked for HOTP, text messages and phone numbers, not for these choices).
+Status: Accepted (by the project owner's coordinator on 2026-12-05: a high level is one that requires a phishing-resistant factor; the code by text message as a sign-in alternative counts as a knowledge factor; a number moves to whoever verifies it; Twilio and the operator's relay only; administrators cannot add a number; a window of 10, resynchronization over 1000, codes living 5 minutes, limits of 60 and 10 a minute; the list of country calling codes required and empty by default). It was written for Issue-190 of [Milestone 26](../product/epics.md#milestone-26-adaptive-authentication), the third part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)).
 
 ## Context
 
