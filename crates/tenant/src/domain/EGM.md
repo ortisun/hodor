@@ -50,7 +50,8 @@ The record and the report of a deleted tenant's purge (Decision 0110).
 
 The vocabulary of limits on requests (Decision 0105).
 
-- `LimitedEndpoint`, the ten limited endpoints in `ALL`, written in snake
+- `LimitedEndpoint`, the twelve limited endpoints in `ALL` (with
+  `device_authorization` and `device_verification`, Issue-195), written in snake
   case (`as_str`, `from_name`), with `counts_clients()`, `has(Bound)` and
   `default_ceiling(Bound) -> Option<u32>`, the table of
   `docs/architecture/contexts/tenant.md`.

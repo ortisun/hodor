@@ -13,7 +13,7 @@ pub const SELF_SERVICE_CONTEXTS: [&str; 2] = ["authentication", "session"];
 /// The actions outside those contexts that a sign-in, a token or a
 /// person's own account writes. A new event a person writes about
 /// themself is added here with the event.
-pub const SELF_SERVICE_ACTIONS: [&str; 25] = [
+pub const SELF_SERVICE_ACTIONS: [&str; 28] = [
     "oauth.authorization_code_issued",
     "oauth.access_token_issued",
     "oauth.id_token_issued",
@@ -30,6 +30,9 @@ pub const SELF_SERVICE_ACTIONS: [&str; 25] = [
     "oauth.backchannel_authentication_requested",
     "oauth.backchannel_authentication_approved",
     "oauth.backchannel_authentication_denied",
+    "oauth.device_authorization_requested",
+    "oauth.device_authorization_approved",
+    "oauth.device_authorization_denied",
     "credential.password_changed",
     "credential.totp_enrolled",
     "credential.webauthn_registered",
@@ -210,7 +213,7 @@ mod tests {
         ] {
             assert!(!is_self_service(action), "{action}");
         }
-        assert_eq!(self_service_actions().len(), 28);
+        assert_eq!(self_service_actions().len(), 31);
     }
 
     #[test]

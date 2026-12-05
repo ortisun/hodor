@@ -42,6 +42,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/account/accept-invitation",
     "/account/sign-in-link",
     "/account/confirm-email",
+    "/account/device",
 ];
 
 /// The page an identity provider sends a person back to. It is the one

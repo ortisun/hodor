@@ -6233,8 +6233,8 @@ async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
     let in_force = read.body["in_force"].as_array().expect("every bound");
     assert_eq!(
         in_force.len(),
-        27,
-        "ten endpoints, seven with a bound per client"
+        32,
+        "twelve endpoints, eight with a bound per client"
     );
     assert_eq!(
         in_force[0],

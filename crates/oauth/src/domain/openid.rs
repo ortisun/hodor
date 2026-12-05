@@ -969,6 +969,11 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
     // the members above, which are as many as one `json!` can expand.
     document["introspection_signing_alg_values_supported"] =
         json!(IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str));
+    // The device authorization grant is a client's, never switched off by
+    // the tenant: its endpoint is named everywhere (RFC 8628, section 4;
+    // Decision 0128).
+    document["device_authorization_endpoint"] =
+        json!(format!("{issuer}/oauth2/device-authorization"));
     with_encryption(document)
 }
 

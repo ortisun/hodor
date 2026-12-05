@@ -108,6 +108,10 @@ Routers, as assembled in `run`:
   the person's verified primary email address in the person's language,
   with the tenant's name, the application's name, the expiry and a link to
   `{public_url}/t/{slug}/account`, never the hint (Issue-155, Decision 0100).
+- `device_answers` builds `DeviceAnswers` over the PostgreSQL stores, given
+  to `device_routes`, which is merged into `/interaction`; the token
+  service is given `PgDeviceAuthorizationStore` with
+  `with_device_authorization` (Issue-195).
 - `backchannel_answers` builds `BackchannelAnswers` over the PostgreSQL
   stores, given to the administration interface and to
   `backchannel_request_routes`, which is merged into `/interaction`.

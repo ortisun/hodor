@@ -98,6 +98,7 @@ pub(crate) fn endpoint_of(method: &Method, path: &str) -> Option<LimitedEndpoint
         ["oauth2", "token"] if post => Some(LimitedEndpoint::Token),
         ["oauth2", "par"] if post => Some(LimitedEndpoint::PushedRequest),
         ["oauth2", "bc-authorize"] if post => Some(LimitedEndpoint::BackchannelAuthentication),
+        ["oauth2", "device-authorization"] if post => Some(LimitedEndpoint::DeviceAuthorization),
         ["oauth2", "revoke"] if post => Some(LimitedEndpoint::Revocation),
         ["oauth2", "introspect"] if post => Some(LimitedEndpoint::Introspection),
         ["oauth2", "authorize"] if post || method == Method::GET => {
@@ -107,6 +108,9 @@ pub(crate) fn endpoint_of(method: &Method, path: &str) -> Option<LimitedEndpoint
         ["api", "v1", "authorization", ..] => Some(LimitedEndpoint::AuthorizationApi),
         ["interaction", "sign-in", "providers", _] if post => {
             Some(LimitedEndpoint::IdentityProvider)
+        }
+        ["interaction", "device"] | ["interaction", "device", "answer"] if post => {
+            Some(LimitedEndpoint::DeviceVerification)
         }
         ["interaction", ..] => Some(LimitedEndpoint::Interaction),
         _ => None,
@@ -121,6 +125,7 @@ const fn answers_oauth_errors(endpoint: LimitedEndpoint) -> bool {
         LimitedEndpoint::Token
             | LimitedEndpoint::PushedRequest
             | LimitedEndpoint::BackchannelAuthentication
+            | LimitedEndpoint::DeviceAuthorization
             | LimitedEndpoint::Revocation
             | LimitedEndpoint::Introspection
             | LimitedEndpoint::Registration
@@ -400,6 +405,22 @@ mod tests {
                 &post,
                 "/oauth2/bc-authorize",
                 Some(LimitedEndpoint::BackchannelAuthentication),
+            ),
+            (
+                &post,
+                "/oauth2/device-authorization",
+                Some(LimitedEndpoint::DeviceAuthorization),
+            ),
+            (&get, "/oauth2/device-authorization", None),
+            (
+                &post,
+                "/interaction/device",
+                Some(LimitedEndpoint::DeviceVerification),
+            ),
+            (
+                &post,
+                "/interaction/device/answer",
+                Some(LimitedEndpoint::DeviceVerification),
             ),
             (&post, "/oauth2/revoke", Some(LimitedEndpoint::Revocation)),
             (

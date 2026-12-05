@@ -235,6 +235,9 @@ jobs:
       - name: Run the demonstration of Milestone 23
         working-directory: .
         run: python3 deploy/demo/the_consoles_completed.py
+      - name: Run the demonstration of the device authorization grant
+        working-directory: .
+        run: python3 deploy/demo/device_authorization.py
       # Last: its second worker removes the ended sessions and delivered
       # messages of every tenant of the stack.
       - name: Run the demonstration of Milestone 6

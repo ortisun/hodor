@@ -96,7 +96,11 @@ pub(crate) enum ClientCommand {
         /// `confidential` or `public`. Never changes.
         #[arg(long = "type")]
         client_type: String,
-        /// A grant it may use; given once per grant.
+        /// A grant it may use; given once per grant: `authorization_code`,
+        /// `refresh_token`, `client_credentials`,
+        /// `urn:ietf:params:oauth:grant-type:token-exchange`,
+        /// `urn:openid:params:grant-type:ciba` or
+        /// `urn:ietf:params:oauth:grant-type:device_code`.
         #[arg(long = "grant", required = true)]
         grants: Vec<String>,
         /// A response type the authorization endpoint may answer it with:

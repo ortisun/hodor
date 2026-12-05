@@ -20,6 +20,7 @@ export const PAGES = [
   "sessions",
   "identities",
   "data",
+  "device",
 ] as const;
 
 export type PageName = (typeof PAGES)[number];
@@ -98,6 +99,26 @@ export function continuationOf(search: string): "authorization" | SignInAgainFor
   const named = new URLSearchParams(search).get("continue");
   const known = ["authorization", "security", "profile", "identities", "data", "account"] as const;
   return known.find((each) => each === named) ?? null;
+}
+
+/** Whether a sign-in started from this address goes back to the device page. */
+export function continuesDevice(search: string): boolean {
+  return new URLSearchParams(search).get("continue") === "device";
+}
+
+/** Where the device page sends a person who is not signed in. */
+export function deviceSignInPath(tenant: string): string {
+  return `/t/${tenant}/account/sign-in?continue=device`;
+}
+
+/**
+ * The code a device's `verification_uri_complete` carries, when it could
+ * be one: at most 64 characters of letters, hyphens and spaces. The server
+ * reads it; the page only fills the field in with it.
+ */
+export function userCodeOf(search: string): string | null {
+  const code = new URLSearchParams(search).get("user_code");
+  return code !== null && /^[A-Za-z -]{1,64}$/.test(code) ? code : null;
 }
 
 /**

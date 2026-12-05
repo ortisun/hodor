@@ -120,7 +120,11 @@ fn the_backchannel_grant_is_required_and_no_grant_but_refresh_beside_it() {
     let rule = refused(ClientType::Confidential, without);
     assert!(rule.contains("urn:openid:params:grant-type:ciba"), "{rule}");
 
-    for other in [GrantType::AuthorizationCode, GrantType::ClientCredentials] {
+    for other in [
+        GrantType::AuthorizationCode,
+        GrantType::ClientCredentials,
+        GrantType::DeviceCode,
+    ] {
         let mut settings = kept();
         settings.grant_types.push(other);
         if other == GrantType::AuthorizationCode {

@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import {
   continuationOf,
   continuesAuthorization,
+  continuesDevice,
   domainHintOf,
   loginHintOf,
   type NoticeName,
@@ -28,6 +29,7 @@ import {
   signInAgainPath,
   tokenOf,
   uiLocalesOf,
+  userCodeOf,
 } from "./address";
 import { App } from "./App";
 import { defaultThemeSlug, themes } from "./astryx-themes";
@@ -46,7 +48,10 @@ import {
 } from "./preferences";
 
 /** The page a completed sign-in goes back to, when nothing else is said. */
-function afterSignInOf(continuation: ReturnType<typeof continuationOf>): PageName {
+function afterSignInOf(continuation: ReturnType<typeof continuationOf>, search: string): PageName {
+  if (continuesDevice(search)) {
+    return "device";
+  }
   return continuation === "security" ||
     continuation === "profile" ||
     continuation === "identities" ||
@@ -143,7 +148,7 @@ function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
           forApplication={continuesAuthorization(search)}
           loginHint={loginHintOf(search)}
           domainHint={domainHintOf(search)}
-          afterSignIn={afterSignInOf(continuationOf(search))}
+          afterSignIn={afterSignInOf(continuationOf(search), search)}
           reauthenticate={() =>
             window.location.assign(
               signInAgainPath(
@@ -156,6 +161,7 @@ function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
           }
           continuesLogout={signedOutGoesTo === "logout"}
           continuesSessions={signedOutGoesTo === "sessions"}
+          userCode={place.page === "device" ? userCodeOf(search) : null}
         />
       </PreferencesContext.Provider>
     </Theme>
@@ -177,7 +183,9 @@ if (root !== null && place !== null) {
   // The token of a link to sign in, or to confirm a new address, is read
   // once and taken out of the address, so that it does not stay in the
   // browser's history.
-  if (place.page === "sign-in-link" || place.page === "confirm-email") {
+  // A device's code is read once and taken out of the address: the page
+  // fills its field in with it, and a reload does not offer it again.
+  if (place.page === "sign-in-link" || place.page === "confirm-email" || place.page === "device") {
     window.history.replaceState(null, "", window.location.pathname);
   }
   if (notice !== null || place.page === "provider-callback") {

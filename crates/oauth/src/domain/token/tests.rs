@@ -80,6 +80,35 @@ fn each_way_of_proving_who_the_client_is_is_read() {
     );
 }
 
+#[test]
+fn a_device_poll_is_read_with_its_device_code() {
+    let request = TokenRequest::parse(
+        None,
+        pairs(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("device_code", "the-device-code"),
+            ("client_id", "one"),
+        ]),
+    )
+    .expect("a poll");
+    assert_eq!(request.client.method(), AuthenticationMethod::None);
+    assert_eq!(
+        request.grant,
+        GrantRequest::Device {
+            device_code: Secret::from("the-device-code".to_owned()),
+        }
+    );
+    let missing = refused(TokenRequest::parse(
+        None,
+        pairs(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", "one"),
+        ]),
+    ));
+    assert_eq!(missing.error, "invalid_request");
+    assert!(SUPPORTED_GRANT_TYPES.contains(&"urn:ietf:params:oauth:grant-type:device_code"));
+}
+
 /// The `Basic` credentials and the form of a request, and the error it gets.
 type Case = (
     Option<BasicCredentials>,

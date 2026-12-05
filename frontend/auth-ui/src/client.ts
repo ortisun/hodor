@@ -219,6 +219,18 @@ export type BackchannelAnswer =
   | { status: "approved" | "denied" }
   | { status: "step_up"; continueTo: string };
 
+/** What a device's code is for, as the device page shows it. */
+export interface WaitingDevice {
+  /** The code as the device shows it: `WDJB-MJHT`. */
+  userCode: string;
+  /** The application's name. */
+  application: string;
+  scopes: AskedScope[];
+  /** Whether it asks to keep access when the person is not there. */
+  offlineAccess: boolean;
+  expiresAt: string;
+}
+
 /** The scopes of a request as the server words them for a person. */
 function askedScopesOf(listed: unknown[]): AskedScope[] {
   return listed.flatMap((entry: unknown): AskedScope[] => {
@@ -1066,6 +1078,39 @@ export class Client {
     const next = text(reply.body["continue"]);
     if (status === "step_up" && next === this.#stepUp) {
       return { status, continueTo: next };
+    }
+    throw new Failure(null, reply.status);
+  }
+
+  /**
+   * What the code a person typed is for. Needs `session()` to have
+   * answered first. A code that names nothing waiting fails with `404`
+   * `oauth.user_code_unknown`.
+   */
+  async lookUpDevice(userCode: string): Promise<WaitingDevice> {
+    const reply = await this.#send("POST", "/device", { user_code: userCode });
+    const shown = text(reply.body["user_code"]);
+    const application = text(reply.body["application"]);
+    const expiresAt = text(reply.body["expires_at"]);
+    if (shown === null || application === null || expiresAt === null) {
+      throw new Failure(null, reply.status);
+    }
+    const listed = reply.body["scopes"];
+    return {
+      userCode: shown,
+      application,
+      scopes: Array.isArray(listed) ? askedScopesOf(listed) : [],
+      offlineAccess: reply.body["offline_access"] === true,
+      expiresAt,
+    };
+  }
+
+  /** Allows or denies the device of a code. Needs `session()` to have answered first. */
+  async answerDevice(userCode: string, decision: "allow" | "deny"): Promise<"approved" | "denied"> {
+    const reply = await this.#send("POST", "/device/answer", { user_code: userCode, decision });
+    const status = reply.body["status"];
+    if (status === "approved" || status === "denied") {
+      return status;
     }
     throw new Failure(null, reply.status);
   }

@@ -317,13 +317,14 @@ pub fn advertise_forwarded_methods(document: &mut Value, methods: &[Authenticati
 /// `mtls_endpoint_aliases` (RFC 8705, section 5): those a client proves
 /// who it is at, or presents a bound token to, the backchannel
 /// authentication endpoint among them (Decision 0103).
-const ALIASED_ENDPOINTS: [&str; 6] = [
+const ALIASED_ENDPOINTS: [&str; 7] = [
     "token_endpoint",
     "pushed_authorization_request_endpoint",
     "revocation_endpoint",
     "introspection_endpoint",
     "userinfo_endpoint",
     "backchannel_authentication_endpoint",
+    "device_authorization_endpoint",
 ];
 
 /// Names, in a discovery document's `mtls_endpoint_aliases`, the
@@ -422,6 +423,7 @@ mod tests {
             "revocation_endpoint": "https://hodor.example/t/acme/oauth2/revoke",
             "userinfo_endpoint": "https://hodor.example/t/acme/oauth2/userinfo",
             "backchannel_authentication_endpoint": "https://hodor.example/t/acme/oauth2/bc-authorize",
+            "device_authorization_endpoint": "https://hodor.example/t/acme/oauth2/device-authorization",
         });
         advertise_mtls_endpoint_aliases(&mut document, issuer, "https://mtls.hodor.example/t/acme");
         assert_eq!(
@@ -431,6 +433,7 @@ mod tests {
                 "revocation_endpoint": "https://mtls.hodor.example/t/acme/oauth2/revoke",
                 "userinfo_endpoint": "https://mtls.hodor.example/t/acme/oauth2/userinfo",
                 "backchannel_authentication_endpoint": "https://mtls.hodor.example/t/acme/oauth2/bc-authorize",
+                "device_authorization_endpoint": "https://mtls.hodor.example/t/acme/oauth2/device-authorization",
             })
         );
         assert_eq!(document["issuer"], issuer, "the issuer stays");

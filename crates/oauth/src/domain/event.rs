@@ -9,6 +9,7 @@ use crate::domain::backchannel_notification::BackchannelNotificationId;
 use crate::domain::claim_mapper::ClaimMapperId;
 use crate::domain::client::ClientId;
 use crate::domain::client_certificate::ClientCertificateAuthorityId;
+use crate::domain::device_authorization::DeviceAuthorizationId;
 use crate::domain::initial_access_token::InitialAccessTokenId;
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::resource_server::ResourceServerId;
@@ -503,6 +504,35 @@ pub enum OauthEvent {
         /// Where the answer came from: `account_page` or `device_service`.
         through: &'static str,
     },
+    /// A device asked for a device code and a user code. Never carries
+    /// either.
+    DeviceAuthorizationRequested {
+        /// The request.
+        request_id: DeviceAuthorizationId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// When the request expires.
+        expires_at: Timestamp,
+    },
+    /// A person approved a device authorization request on the device
+    /// page.
+    DeviceAuthorizationApproved {
+        /// The request.
+        request_id: DeviceAuthorizationId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+    },
+    /// A person denied a device authorization request on the device page.
+    DeviceAuthorizationDenied {
+        /// The request.
+        request_id: DeviceAuthorizationId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+    },
     /// A notification of ping or push failed for the last time, was
     /// refused by its client, or could no longer be sent. Never carries the
     /// address, the notification token or `auth_req_id`.
@@ -589,6 +619,9 @@ impl DomainEvent for OauthEvent {
             Self::BackchannelNotificationSetAside { .. } => {
                 "oauth.backchannel_notification_set_aside"
             }
+            Self::DeviceAuthorizationRequested { .. } => "oauth.device_authorization_requested",
+            Self::DeviceAuthorizationApproved { .. } => "oauth.device_authorization_approved",
+            Self::DeviceAuthorizationDenied { .. } => "oauth.device_authorization_denied",
         }
     }
 }

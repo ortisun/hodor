@@ -627,6 +627,16 @@ fn discovery_names_only_what_is_built() {
         .expect("a list")
         .push(json!("implicit"));
     assert_eq!(document["grant_types_supported"], grants);
+    assert!(
+        document["grant_types_supported"]
+            .as_array()
+            .expect("a list")
+            .contains(&json!("urn:ietf:params:oauth:grant-type:device_code"))
+    );
+    assert_eq!(
+        document["device_authorization_endpoint"],
+        format!("{ISSUER}/oauth2/device-authorization")
+    );
     assert_eq!(
         document["response_types_supported"],
         json!([
@@ -768,9 +778,10 @@ fn discovery_names_only_what_is_built() {
     assert_eq!(document["request_uri_parameter_supported"], json!(true));
     assert_eq!(document["require_request_uri_registration"], json!(true));
     assert_eq!(document["claims_parameter_supported"], json!(true));
-    for absent in ["registration_endpoint", "device_authorization_endpoint"] {
-        assert!(document.get(absent).is_none(), "{absent} is not built");
-    }
+    assert!(
+        document.get("registration_endpoint").is_none(),
+        "registration_endpoint is not built"
+    );
 }
 
 #[test]

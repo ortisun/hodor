@@ -100,6 +100,7 @@ export const ptBRTenant: typeof enTenant = {
     token: "Token",
     pushed_request: "Requisições de autorização enviadas",
     backchannel_authentication: "Autenticação por canal secundário",
+    device_authorization: "Autorização de dispositivo",
     revocation: "Revogação",
     introspection: "Introspecção",
     authorization: "Autorização",
@@ -107,6 +108,7 @@ export const ptBRTenant: typeof enTenant = {
     authorization_api: "Interface de autorização",
     interaction: "Páginas de entrada",
     identity_provider: "Entrada por um provedor",
+    device_verification: "Códigos digitados na página do dispositivo",
   } as Record<string, string>,
   bounds: {
     tenant: "O tenant",

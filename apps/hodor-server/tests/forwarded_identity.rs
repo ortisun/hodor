@@ -1438,6 +1438,7 @@ async fn a_bound_request_without_a_certificate_is_refused_wherever_it_arrives() 
         "revocation_endpoint",
         "introspection_endpoint",
         "userinfo_endpoint",
+        "device_authorization_endpoint",
     ] {
         let alias = discovery["mtls_endpoint_aliases"][endpoint]
             .as_str()

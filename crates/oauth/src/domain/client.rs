@@ -772,6 +772,9 @@ pub enum GrantType {
     /// polls for the tokens (OpenID Connect Client-Initiated Backchannel
     /// Authentication).
     Ciba,
+    /// A device without a keyboard polls for the tokens while a person
+    /// types the code it shows (RFC 8628).
+    DeviceCode,
 }
 
 /// The name of the token exchange grant, as RFC 8693 writes it.
@@ -780,6 +783,9 @@ pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-e
 /// The name of the backchannel authentication grant, as OpenID Connect
 /// Client-Initiated Backchannel Authentication writes it.
 pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
+
+/// The name of the device authorization grant, as RFC 8628 writes it.
+pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// How a client of the backchannel authentication grant gets its tokens,
 /// its `backchannel_token_delivery_mode`. See
@@ -950,6 +956,7 @@ impl GrantType {
             Self::ClientCredentials => "client_credentials",
             Self::TokenExchange => TOKEN_EXCHANGE_GRANT,
             Self::Ciba => CIBA_GRANT,
+            Self::DeviceCode => DEVICE_CODE_GRANT,
         }
     }
 
@@ -965,6 +972,7 @@ impl GrantType {
             "client_credentials" => Ok(Self::ClientCredentials),
             TOKEN_EXCHANGE_GRANT => Ok(Self::TokenExchange),
             CIBA_GRANT => Ok(Self::Ciba),
+            DEVICE_CODE_GRANT => Ok(Self::DeviceCode),
             _ => Err(grants_invalid("the grant is not one Hodor knows")),
         }
     }
@@ -1498,10 +1506,11 @@ impl ClientSettings {
         }
         let has_code = grant_types.contains(&GrantType::AuthorizationCode);
         let backchannel = grant_types.contains(&GrantType::Ciba);
-        if grant_types.contains(&GrantType::RefreshToken) && !has_code && !backchannel {
+        let device = grant_types.contains(&GrantType::DeviceCode);
+        if grant_types.contains(&GrantType::RefreshToken) && !has_code && !backchannel && !device {
             return Err(grants_invalid(
-                "`refresh_token` without `authorization_code` or the backchannel \
-                 authentication grant",
+                "`refresh_token` without `authorization_code`, the backchannel authentication \
+                 grant or the device authorization grant",
             ));
         }
         // Only a confidential client asks for a person's sign-in through the
@@ -2668,6 +2677,53 @@ mod tests {
             vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
             vec!["https://payroll.example.com/callback".to_owned()],
         )
+    }
+
+    #[test]
+    fn a_public_or_confidential_client_may_have_the_device_authorization_grant() {
+        let television = |client_type: ClientType| {
+            ClientSettings::new(
+                "Television",
+                client_type,
+                vec![GrantType::DeviceCode, GrantType::RefreshToken],
+                Vec::new(),
+            )
+        };
+        // Public, with refresh tokens, no redirect address and no response
+        // type.
+        let checked = television(ClientType::Public)
+            .checked(ClientType::Public)
+            .expect("kept");
+        assert_eq!(
+            checked.grant_types,
+            vec![GrantType::RefreshToken, GrantType::DeviceCode]
+        );
+        assert!(checked.response_types.is_empty());
+        assert!(checked.redirect_uris.is_empty());
+        assert_eq!(checked.backchannel_delivery_mode, None);
+        television(ClientType::Confidential)
+            .checked(ClientType::Confidential)
+            .expect("confidential");
+        assert_eq!(
+            GrantType::parse(DEVICE_CODE_GRANT).expect("known"),
+            GrantType::DeviceCode
+        );
+        assert_eq!(
+            GrantType::DeviceCode.as_str(),
+            "urn:ietf:params:oauth:grant-type:device_code"
+        );
+
+        // Never for a client with a principal.
+        let mut workload = television(ClientType::Confidential);
+        workload.grant_types = vec![GrantType::ClientCredentials, GrantType::DeviceCode];
+        workload.principal = Some(UserId::generate());
+        assert_eq!(
+            workload
+                .checked(ClientType::Confidential)
+                .expect_err("principal")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
     }
 
     #[test]

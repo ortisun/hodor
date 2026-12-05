@@ -83,7 +83,7 @@ const BIA: &str = "bia@example.com";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 40] = [
+const ROWS: [(&str, &str); 41] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -265,6 +265,15 @@ const ROWS: [(&str, &str); 40] = [
              user_id, scopes, audiences, status, interval_seconds, received_at, expires_at, delivery_mode)
          VALUES ($1, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), $1, $2,
              ARRAY['openid'], ARRAY[]::text[], 'pending', 5, now(), now() + interval '2 minutes', 'poll')",
+    ),
+    (
+        "oauth.device_authorization",
+        "INSERT INTO oauth.device_authorization (tenant_id, id, device_code_hash, user_code_hash,
+             client_id, scopes, audiences, status, interval_seconds, received_at, expires_at, user_id,
+             answered_at)
+         VALUES ($1, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), $1, ARRAY['openid'],
+             ARRAY[]::text[], 'denied', 5, now(), now() + interval '10 minutes', $2, now())",
     ),
     (
         "oauth.authorization_request",

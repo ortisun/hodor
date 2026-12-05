@@ -314,6 +314,23 @@ address.
   and terms of service, each when it named one.
   `client.answerConsent(decision)` answers where to go, given to `leave`;
   a 404 shows the "nothing to answer" frame.
+- `DevicePage.tsx:DevicePage(DevicePageProps)` - the device page
+  (Issue-195, Decision 0128), its words in `device-messages.ts`
+  (`deviceEn`, `devicePtBR`, `deviceMessagesFor(text.locale)`), kept apart
+  from the other pages' messages. `client.session()`: none means the
+  `userCode` from the address is kept in `sessionStorage` under
+  `KEPT_CODE_KEY`, for this tab alone, and `leave` goes to
+  `/t/{tenant}/account/sign-in?continue=device`; signed in, the field
+  "Code shown on your device" is filled with `userCode` or the kept code,
+  which is then removed. "Continue" calls `client.lookUpDevice(code)` and
+  shows `wantsToSignIn(application)`, the warning naming the code in a
+  `Banner` of its own, the scopes worded as on the consent page,
+  `consentOffline` when asked, and the `Action`s "Allow" (primary) and
+  "Deny"; `client.answerDevice(userCode, decision)` then shows `approved`
+  or `denied` above an empty field. `oauth.user_code_unknown` is
+  `codeUnknown`, the same whatever the reason, and from the answer goes
+  back to the field; `request.too_many_requests` is `tooMany(seconds)`.
+  Tested in `DevicePage.test.tsx`.
 - `SignOutPage.tsx:SignOutPage(PageProps)` - the question an application's
   logout asks. `client.session()`: none means `leave` to
   `/t/{tenant}/oauth2/logout/finish` at once; else it shows

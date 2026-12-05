@@ -14446,3 +14446,185 @@ async fn automatic_linking_needs_the_tenants_own_provider_and_its_own_verified_d
     );
     assert!(links_of(&world, globex).await.is_empty());
 }
+
+/// A public client of the tenant with the device authorization grant, as
+/// a television's: its identifier.
+async fn device_client(world: &World, tenant: &Tenant) -> String {
+    use hodor_adapters_postgres::{PgApplicationStore, PgClientStore, PgResourceServerStore};
+    use hodor_oauth::api::{
+        ApplicationPorts, ApplicationService, ApplicationSettings, ClientSettings, ClientType,
+        CreateClient, GrantType,
+    };
+    let applications = ApplicationService::new(ApplicationPorts {
+        units_of_work: Arc::new(world.database.app().clone()),
+        applications: Arc::new(PgApplicationStore),
+        clients: Arc::new(PgClientStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    let application = applications
+        .create_application(
+            &tenant.context,
+            ApplicationSettings {
+                name: "Films".to_owned(),
+                first_party: true,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("application");
+    let mut settings = ClientSettings::new(
+        "Living-room television",
+        ClientType::Public,
+        vec![GrantType::DeviceCode],
+        Vec::new(),
+    );
+    settings.allowed_scopes = vec!["openid".to_owned()];
+    let (client, _) = applications
+        .create_client(
+            &tenant.context,
+            CreateClient {
+                application_id: application.id(),
+                client_type: ClientType::Public,
+                settings,
+                secret_lifetime: None,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("client");
+    client.id().to_string()
+}
+
+/// Posts a form to an endpoint of the tenant as a public client, which
+/// names itself with its identifier.
+async fn device_post(
+    world: &World,
+    tenant: &Tenant,
+    endpoint: &str,
+    client_id: &str,
+    pairs: &[(&str, &str)],
+) -> (StatusCode, serde_json::Value) {
+    let response = Client::new()
+        .post(format!(
+            "{}/t/{}/oauth2/{endpoint}",
+            world.server.base, tenant.slug
+        ))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .append_pair("client_id", client_id)
+                .extend_pairs(pairs.iter().copied())
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_device_s_codes_mean_nothing_in_another_tenant() {
+    const DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    for tenant in [acme, globex] {
+        let (status, answer) = world
+            .admin(
+                tenant,
+                &tenant.administrator_token,
+                Method::POST,
+                "/keys/sig:rotate",
+                None,
+            )
+            .await;
+        assert!(status.is_success(), "{answer}");
+    }
+    let acme_client = device_client(&world, acme).await;
+    let globex_client = device_client(&world, globex).await;
+    let (status, asked) = device_post(
+        &world,
+        acme,
+        "device-authorization",
+        &acme_client,
+        &[("scope", "openid")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    let user_code = asked["user_code"].as_str().expect("a user code").to_owned();
+    let device_code = asked["device_code"].as_str().expect("a device code");
+    let poll = [("grant_type", DEVICE_CODE), ("device_code", device_code)];
+
+    // Acme's client is no client at Globex.
+    let (status, refused) =
+        device_post(&world, globex, "device-authorization", &acme_client, &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
+    assert_eq!(refused["error"], "invalid_client");
+    let (status, refused) = device_post(&world, globex, "token", &acme_client, &poll).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
+    assert_eq!(refused["error"], "invalid_client");
+    // Globex's own client, with Acme's device code, is told of no request.
+    let (status, refused) = device_post(&world, globex, "token", &globex_client, &poll).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "invalid_grant");
+
+    // Ana, signed in at Globex, finds no device behind Acme's code, and
+    // cannot answer it either way.
+    let (mut browser, _, _) = signed_in(&world, globex).await;
+    let at_globex = |path: &str| format!("/t/globex/interaction/device{path}");
+    let (status, refused) = browser
+        .send(
+            Method::POST,
+            &at_globex(""),
+            Some(serde_json::json!({ "user_code": user_code })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_eq!(refused["code"], "oauth.user_code_unknown");
+    for decision in ["allow", "deny"] {
+        let (status, refused) = browser
+            .send(
+                Method::POST,
+                &at_globex("/answer"),
+                Some(serde_json::json!({ "user_code": user_code, "decision": decision })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{decision}: {refused}");
+        assert_eq!(refused["code"], "oauth.user_code_unknown");
+    }
+    // Globex's session is no session at Acme.
+    let cookie = browser.cookies[SESSION_COOKIE].clone();
+    let (status, _) = world
+        .with_session_cookie(acme, Method::POST, "/device", &cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // At Acme the request still waits, and Acme's Ana allows it.
+    let (status, pending) = device_post(&world, acme, "token", &acme_client, &poll).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(pending["error"], "authorization_pending", "untouched");
+    let (mut browser, _, _) = signed_in(&world, acme).await;
+    let (status, answered) = browser
+        .send(
+            Method::POST,
+            "/t/acme/interaction/device/answer",
+            Some(serde_json::json!({ "user_code": user_code, "decision": "allow" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answered}");
+    assert_eq!(answered["status"], "approved");
+    // The row is Acme's alone.
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT t.slug FROM oauth.device_authorization d JOIN tenant.tenant t ON t.id = d.tenant_id",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("rows");
+    assert_eq!(rows, [("acme".to_owned(),)]);
+}

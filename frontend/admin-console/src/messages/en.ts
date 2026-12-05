@@ -472,6 +472,7 @@ export const en = {
     client_credentials: "Client credentials: acts as itself",
     "urn:ietf:params:oauth:grant-type:token-exchange": "Token exchange: acts for someone else",
     "urn:openid:params:grant-type:ciba": "Backchannel authentication: a person approves on their own device",
+    "urn:ietf:params:oauth:grant-type:device_code": "Device authorization: a person types a code shown on the device",
   } as Record<string, string>,
 
   // Resource servers

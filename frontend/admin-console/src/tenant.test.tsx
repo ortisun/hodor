@@ -361,6 +361,9 @@ describe("the rules of the settings' forms", () => {
     expect(hasBound("interaction", "client")).toBe(false);
     expect(hasBound("authorization_api", "address")).toBe(true);
     expect(limitsReady([{ endpoint: "identity_provider", bound: "client", count: "5" }])).toBe(false);
+    expect(hasBound("device_authorization", "client")).toBe(true);
+    expect(hasBound("device_verification", "client")).toBe(false);
+    expect(limitsReady([{ endpoint: "device_verification", bound: "address", count: "20" }])).toBe(true);
     expect(
       limitsReady([
         { endpoint: "token", bound: "address", count: "5" },

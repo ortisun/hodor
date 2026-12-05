@@ -262,6 +262,20 @@ follows is `docs/architecture/contexts/oauth.md`.
   - [application](./application/EGM.md): the ports and the use cases.
   - [domain](./domain/EGM.md): the aggregates and their rules.
 
+- The device authorization grant (Issue-195, Decision 0128): the port
+  `DeviceAuthorizationStore`, given to `TokenService` by
+  `with_device_authorization`; `TokenService::device_authorize` with
+  `DeviceAuthorizationForm` and `DeviceAuthorizationAnswer`, and
+  `device_page(issuer)`; the person's answer, `DeviceAnswers` and
+  `DeviceAnswerPorts`, with `WaitingDevice` and `DeviceDecision`; the
+  domain: `DeviceAuthorization`, `DeviceAuthorizationId`,
+  `DeviceAuthorizationSnapshot`, `DeviceAuthorizationStatus`,
+  `NewDeviceAuthorization`, `UserCode`, `UserCodeHash`, `DeviceCode`,
+  `DeviceCodeHash`, `DevicePoll`, `user_code_unknown`, `user_code_taken`
+  and their limits; the client's `GrantType::DeviceCode`
+  (`DEVICE_CODE_GRANT`) and `GrantRequest::Device`. `testing` has
+  `InMemoryDeviceAuthorizations`, `DeviceAuthorizationStorePorts` and
+  `run_device_authorization_contract(ports)`.
 - Client-initiated backchannel authentication (Issue-154, Decision 0095):
   the ports `BackchannelRequestStore` and `HintedPersons`, with
   `BackchannelPorts` given to `TokenService` by

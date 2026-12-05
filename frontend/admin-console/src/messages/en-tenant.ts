@@ -98,6 +98,7 @@ export const enTenant = {
     token: "Token",
     pushed_request: "Pushed authorization requests",
     backchannel_authentication: "Backchannel authentication",
+    device_authorization: "Device authorization",
     revocation: "Revocation",
     introspection: "Introspection",
     authorization: "Authorization",
@@ -105,6 +106,7 @@ export const enTenant = {
     authorization_api: "Authorization interface",
     interaction: "Sign-in pages",
     identity_provider: "Sign-in through a provider",
+    device_verification: "Codes typed on the device page",
   } as Record<string, string>,
   bounds: {
     tenant: "The tenant",

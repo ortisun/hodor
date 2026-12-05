@@ -38,6 +38,7 @@ mod oauth_backchannel_notification;
 mod oauth_claim_mapper;
 mod oauth_client_certificate_authority;
 mod oauth_consent;
+mod oauth_device_authorization;
 mod oauth_dpop;
 mod oauth_frontchannel;
 mod oauth_logout;
@@ -115,6 +116,7 @@ pub use oauth_backchannel_notification::{
 pub use oauth_claim_mapper::PgClaimMapperStore;
 pub use oauth_client_certificate_authority::PgClientCertificateAuthorityStore;
 pub use oauth_consent::PgConsentStore;
+pub use oauth_device_authorization::PgDeviceAuthorizationStore;
 pub use oauth_dpop::PgDpopProofStore;
 pub use oauth_frontchannel::PgFrontChannelLogoutStore;
 pub use oauth_logout::{PgDueLogoutDeliveries, PgLogoutDeliveryStore, PgSessionClients};

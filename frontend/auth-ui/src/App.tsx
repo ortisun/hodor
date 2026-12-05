@@ -9,6 +9,7 @@ import { ConfirmEmailPage } from "./pages/ConfirmEmailPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { FinishPage } from "./pages/FinishPage";
 import { DataPage } from "./pages/DataPage";
+import { DevicePage } from "./pages/DevicePage";
 import { IdentitiesPage } from "./pages/IdentitiesPage";
 import { AttributesPage } from "./pages/AttributesPage";
 import { ProfilePage } from "./pages/ProfilePage";
@@ -50,6 +51,8 @@ export interface AppProps {
   continuesLogout?: boolean;
   /** The signed-out page goes back to the sessions page, after one application was signed out. */
   continuesSessions?: boolean;
+  /** The code a device's address carried, for the device page to fill in. */
+  userCode?: string | null;
 }
 
 /** Shows the page the address names. */
@@ -70,6 +73,7 @@ export function App({
   reauthenticate = () => undefined,
   continuesLogout = false,
   continuesSessions = false,
+  userCode = null,
 }: AppProps) {
   const { tenant } = place;
   const page = { tenant, client, text, go, leave, path: (name: PageName) => pathOf(tenant, name) };
@@ -114,6 +118,8 @@ export function App({
       return <DataPage {...page} reauthenticate={reauthenticate} />;
     case "consent":
       return <ConsentPage {...page} />;
+    case "device":
+      return <DevicePage {...page} userCode={userCode} />;
     case "accept-invitation":
       return <AcceptInvitationPage {...page} token={token} />;
     case "sign-in-link":

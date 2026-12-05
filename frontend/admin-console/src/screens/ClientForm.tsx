@@ -30,9 +30,16 @@ import { asFailure } from "../parts/Loaded";
 import { scopesOf } from "./ProviderForm";
 
 import { wholeIn } from "../parts/SettingsForm";
-import { BACKCHANNEL_GRANT, EXCHANGE_GRANT } from "./ClientSections";
+import { BACKCHANNEL_GRANT, DEVICE_GRANT, EXCHANGE_GRANT } from "./ClientSections";
 
-const GRANTS = ["authorization_code", "refresh_token", "client_credentials", EXCHANGE_GRANT, BACKCHANNEL_GRANT] as const;
+const GRANTS = [
+  "authorization_code",
+  "refresh_token",
+  "client_credentials",
+  EXCHANGE_GRANT,
+  BACKCHANNEL_GRANT,
+  DEVICE_GRANT,
+] as const;
 /** The grants a public client is never offered: it proves nothing of itself. */
 const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", EXCHANGE_GRANT, BACKCHANNEL_GRANT];
 /** The grants of a client of a workload's identity: it acts as itself, or, for an agent, for someone else. */

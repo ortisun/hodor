@@ -512,4 +512,51 @@ describe("the client for the interaction interface", () => {
     );
     expect(sent[0]?.body).toEqual({ receipt: "the-receipt", state: "the-state" });
   });
+  it("looks a device's code up and answers it with the session's token", async () => {
+    const { client, sent } = scripted({
+      "GET /session": [
+        json(200, {
+          user_id: "user",
+          session_id: "session",
+          signed_in_at: "2026-12-05T14:00:00Z",
+          expires_at: "2026-12-05T14:30:00Z",
+          csrf_token: "of-the-session",
+        }),
+      ],
+      "POST /device": [
+        json(200, {
+          user_code: "WDJB-MJHT",
+          application: "Living-room television",
+          scopes: [
+            { scope: "openid", kind: "openid" },
+            { scope: "films:watch", kind: "resource", description: "Watch films", resource_server: "Films" },
+          ],
+          offline_access: true,
+          expires_at: "2026-12-05T14:10:00Z",
+        }),
+        json(200, { application: "No code" }),
+      ],
+      "POST /device/answer": [json(200, { status: "approved" }), json(200, { status: "step_up" })],
+    });
+    await client.session();
+    expect(await client.lookUpDevice("wdjb mjht")).toEqual({
+      userCode: "WDJB-MJHT",
+      application: "Living-room television",
+      scopes: [
+        { kind: "openid", scope: "openid" },
+        { kind: "resource", scope: "films:watch", description: "Watch films", resourceServer: "Films" },
+      ],
+      offlineAccess: true,
+      expiresAt: "2026-12-05T14:10:00Z",
+    });
+    expect(sent[1]).toMatchObject({ method: "POST", path: "/device", body: { user_code: "wdjb mjht" } });
+    await expect(client.lookUpDevice("WDJB-MJHT")).rejects.toBeInstanceOf(Failure);
+    expect(await client.answerDevice("WDJB-MJHT", "allow")).toBe("approved");
+    expect(sent[3]).toMatchObject({
+      path: "/device/answer",
+      csrfToken: "of-the-session",
+      body: { user_code: "WDJB-MJHT", decision: "allow" },
+    });
+    await expect(client.answerDevice("WDJB-MJHT", "deny")).rejects.toBeInstanceOf(Failure);
+  });
 });

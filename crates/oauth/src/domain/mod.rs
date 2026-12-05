@@ -13,6 +13,7 @@ pub(crate) mod client;
 pub(crate) mod client_certificate;
 pub(crate) mod client_metadata;
 pub(crate) mod consent;
+pub(crate) mod device_authorization;
 pub(crate) mod dpop;
 pub(crate) mod event;
 pub(crate) mod exchange;

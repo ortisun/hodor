@@ -826,6 +826,26 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   audience from `audience` or `resource`), and `TokenSubject` carries `act`
   and an `amr` written as given.
 
+### The device authorization grant (`device_authorization.rs`)
+
+Issue-195, Decision 0128. `DeviceAuthorization::receive(NewDeviceAuthorization
+{ client_id, scopes, audiences }, &UserCode, now, random, digest)` makes a
+pending request of 600 seconds (`DEVICE_AUTHORIZATION_LIFETIME`) with an
+interval of 5 (`DEVICE_POLLING_INTERVAL`) and its `DeviceCode`, 32 random
+bytes in base64url, kept only as `DeviceCodeHash`. `UserCode::draw` takes
+eight letters of `USER_CODE_ALPHABET` (twenty consonants) by rejection
+sampling; `UserCode::read` accepts any case without hyphens or spaces, at
+most 64 bytes, and anything else is no code; `shown()` is `WDJB-MJHT`;
+`hash` the SHA-256 of the capitals. `approve(&SignedInPerson, now)` and
+`deny(user, now)` answer a pending request once, before it expires, else
+`oauth.user_code_unknown`, and give `oauth.device_authorization_approved`
+or `_denied`. `poll(client, now)` is a `DevicePoll`: `OtherClient`,
+`Redeemed`, `Expired`, `SlowDown` (the interval grows by 5, to 60),
+`Pending`, `Denied` or `Approved`, each with its `refusal()`; `redeem(now)`
+makes the grant once, and `as_code` the code its tokens are issued from.
+`DeviceAuthorizationForm::parse` reads the form as
+`BackchannelForm::parse` does. Tested in `device_authorization/tests.rs`.
+
 ### Client-initiated backchannel authentication (`backchannel_authentication.rs`)
 
 Issue-154, then the ping and push modes of Issue-156.
