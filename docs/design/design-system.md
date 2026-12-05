@@ -276,7 +276,7 @@ The frontends conform to Web Content Accessibility Guidelines 2.2 level AA (Requ
 - A visible focus ring (2 pixels, signal color, 2-pixel offset) on every focusable element; focus is never removed, only restyled.
 - Status and severity always pair color with a text label and a shape.
 - Targets at least 24 by 24 pixels.
-- Dialogs trap focus and return it on close; side panels do not trap focus.
+- Dialogs trap focus and, however they close, return it to the element that had it when they opened, if that element is still on the page; side panels do not trap focus.
 - Live regions announce toasts and the session-expiry warning.
 - Reduced motion and forced colors are respected ([section 3.5](#35-motion), [section 4](#4-themes)).
 

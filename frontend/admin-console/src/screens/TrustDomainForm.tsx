@@ -1,6 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Text } from "@astryxdesign/core/Text";
@@ -76,7 +77,7 @@ export function TrustDomainForm({ current, submit, onClose, text }: Props) {
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={640} purpose="form">
+    <Dialog onOpenChange={onClose} width={640} purpose="form">
       <DialogHeader
         title={current === null ? text.addTrustDomainTitle : text.replaceTrustDomainTitle(current.name)}
         subtitle={<Ladder action={current === null ? "addTrustDomain" : "replaceTrustDomain"} text={text} />}

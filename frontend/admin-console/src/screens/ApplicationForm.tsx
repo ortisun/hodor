@@ -1,6 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
@@ -50,7 +51,7 @@ export function ApplicationForm({ current, submit, onDone, onClose, text }: Prop
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={560} purpose="form">
+    <Dialog onOpenChange={onClose} width={560} purpose="form">
       <DialogHeader
         title={current === null ? text.addApplication : text.changeSettingsTitle(current.name)}
         subtitle={<Ladder action={current === null ? "addApplication" : "changeApplication"} text={text} />}

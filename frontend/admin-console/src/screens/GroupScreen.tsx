@@ -2,7 +2,8 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -283,7 +284,7 @@ function AddMember({ group, client, text, add, onClose, onAdded }: AddMemberProp
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={520} purpose="form">
+    <Dialog onOpenChange={onClose} width={520} purpose="form">
       <DialogHeader title={text.addMemberTitle(group.name)} subtitle={<Ladder action="addGroupMember" text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>
