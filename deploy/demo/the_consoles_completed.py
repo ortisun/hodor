@@ -462,11 +462,13 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
           "she now signs in through the provider, as herself")
 
     step("Her data")
-    downloaded = first.call("GET", f"/t/{tenant}/interaction/data")
+    # The download is a GET that carries the session's CSRF token, as the
+    # account page sends it: a link elsewhere cannot start it.
+    downloaded = first.call("GET", f"/t/{tenant}/interaction/data", headers={"X-CSRF-Token": first.csrf_token})
     export = downloaded.json()
     check(downloaded.status == 200 and export.get("export") == "hodor.personal_data.v1"
           and export["person"]["id"] == bia and "attachment" in downloaded.headers.get("Content-Disposition", ""),
-          "she downloads her data, hodor.personal_data.v1")
+          f"she downloads her data, hodor.personal_data.v1 (answered {downloaded.status})")
     check(len(export["sessions"]) >= 2 and export["linked_identities"][0]["provider"] == "development"
           and any(entry["action"] == "withdrawn" for entry in export["consent_history"])
           and export["audit_records"]["records"],
