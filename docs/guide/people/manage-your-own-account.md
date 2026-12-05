@@ -54,6 +54,17 @@ The applications of each ended session are told, as when you sign out.
 
 From then on you can sign in to the tenant through that provider. An identity is linked only after you prove both sides: your account, by being signed in, and the identity, at the provider. Hodor never links an identity because its email address matches yours. An identity linked to an account already, yours or another, is refused.
 
+## When a provider says you already have an account
+
+You may sign in through a provider for the first time with the address you already use here, such as **Continue with Google** when you registered with a password. The sign-in page then says that you already have an account with the address you use at Google, and asks you to sign in to it to link Google.
+
+1. On the same sign-in page, sign in to your account as usual: your address and password, or your passkey, or another provider you linked before. Give your second factor if the page asks.
+2. You are signed in, and Google is linked: from then on **Continue with Google** signs you in to this account.
+
+A code or a link by email does not link the provider: it proves your mailbox, which Google already vouched for. If you sign in that way, you are signed in and nothing is linked; link Google from **Identities you sign in with elsewhere** instead. If you do not recognize the account, do not sign in to it: someone may have made it with your address. Ask the tenant's administrators.
+
+Your organization may have set its own provider to link the accounts of its domain by itself: then you are signed in at once, and the provider is linked.
+
 ## To unlink an identity
 
 1. On the same page, choose **Unlink** beside it. Sign in again first if the page asks.
@@ -89,7 +100,7 @@ At the bottom of every page, choose **Language** and **Appearance**. The pages c
 
 - [The hosted pages](../../architecture/hosted-pages.md#a-persons-sessions)
 - [Signing an application out of a session](../../architecture/contexts/oauth.md#signing-an-application-out-of-a-session)
-- [Linking from the account page](../../architecture/contexts/federation.md#linking-from-the-account-page)
+- [Linking from the account page](../../architecture/contexts/federation.md#linking-from-the-account-page) and [linking at a sign-in](../../architecture/contexts/federation.md#linking-at-a-sign-in)
 - [Being sent to one's organization's provider](../../architecture/hosted-pages.md#being-sent-to-ones-organizations-provider)
 - [Decision 0119](../../decisions/0119-the-account-pages-completed.md)
 - [A person's data](../../architecture/contexts/identity.md#a-persons-data) and [Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)

@@ -220,7 +220,7 @@ B. Collision during social login:
 4. `hodor-server` has `notification` tell the user through the primary verified email.
 5. `hodor-server` answers linked.
 
-Automatic linking (no local authentication) happens only when all of these hold: the tenant enabled it for this provider; the provider asserts `email_verified = true`; the provider is marked authoritative for that email domain (for example Entra ID for a verified tenant domain); and the local identifier is verified. Otherwise path B applies. Matching on email alone is never enough.
+Automatic linking (no local authentication) happens only when all of these hold: an administrator named the address's domain among the provider's automatic linking domains, and the tenant holds that domain verified; the provider vouches for the address, by `email_verified = true` or because it is set to trust email; the local address is verified; and the account holds no link of a provider not trusted for that domain. Otherwise path B applies. Matching on email alone is never enough. What is built, and how path B completes when the sign-in does, is in [linking at a sign-in](../architecture/contexts/federation.md#linking-at-a-sign-in) and [automatic linking](../architecture/contexts/federation.md#automatic-linking) ([Decision 0127](../decisions/0127-linking-with-proof-of-control.md)).
 
 ## 6. Token lifecycle
 

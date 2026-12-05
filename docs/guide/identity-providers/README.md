@@ -9,6 +9,7 @@ An identity provider is somewhere else a person already has an account: Google, 
 - [Add Facebook](add-facebook.md)
 - [Add GitLab, on GitLab.com or your own instance](add-gitlab.md)
 - [Add LinkedIn](add-linkedin.md)
+- [Link people's existing accounts to a provider](link-existing-accounts.md)
 
 The other pages of this guide, how signing in through a provider works, its concepts, getting started, the other providers, security, limits and troubleshooting, are not written yet. Until they are, [the federation context](../../architecture/contexts/federation.md) specifies all of it, its [recipes](../../architecture/contexts/federation.md#recipes) say what to enter for each provider, and [signing in through identity providers](../../examples/signing-in-through-identity-providers.md) adds an OpenID Connect provider, a directory, a SAML identity provider and GitHub to the development stack.
 
@@ -18,7 +19,10 @@ The other pages of this guide, how signing in through a provider works, its conc
 :   OpenID Connect providers such as Google and GitLab, GitHub, Apple, Microsoft accounts of one organization or of several, Facebook, LinkedIn, LDAP directories and SAML identity providers. [Identity providers](../../architecture/contexts/federation.md#identity-providers)
 
 **An account is never taken by an address**
-:   A person signs in to the account their identity at the provider is linked to, or a new one; never to an existing account because the provider gave its address. [Who the person is](../../architecture/contexts/federation.md#who-the-person-is)
+:   A person signs in to the account their identity at the provider is linked to, or a new one; never to an existing account because the provider gave its address. A person whose address has an account proves that account in the same sign-in, and the provider is linked to it. [Who the person is](../../architecture/contexts/federation.md#who-the-person-is), [link people's existing accounts](link-existing-accounts.md)
+
+**Your own provider, trusted for your domains**
+:   A provider you name for a domain your tenant verified links the existing accounts of that domain by itself, when their addresses were proved. [Automatic linking](../../architecture/contexts/federation.md#automatic-linking)
 
 **Keys a tenant does not hold in the clear**
 :   Apple's private key is handed to the installation's key provider, which signs every client secret; with OpenBao, Hodor never holds the key again. [Apple's private key](../../architecture/contexts/federation.md#apples-private-key)

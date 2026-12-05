@@ -175,6 +175,7 @@ nav:
           - guide/identity-providers/add-facebook.md
           - guide/identity-providers/add-gitlab.md
           - guide/identity-providers/add-linkedin.md
+          - guide/identity-providers/link-existing-accounts.md
       - The audit log:
           - guide/audit/README.md
           - guide/audit/how-it-works.md
@@ -386,6 +387,7 @@ nav:
       - decisions/0124-apple-and-microsoft-accounts-of-any-organization.md
       - decisions/0125-routing-and-home-realm-discovery.md
       - decisions/0126-facebook-linkedin-and-gitlab.md
+      - decisions/0127-linking-with-proof-of-control.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

@@ -380,6 +380,7 @@ When the last step is satisfied:
    A sign-in that [needs a new password](#choosing-a-new-password-at-a-sign-in) reaches this point only once the person chose one.
 2. The satisfied methods must reach [what the sign-in must reach](#what-a-sign-in-must-reach), with the tenant's policy as it is now. If they do not, the sign-in fails as in step 1: `authentication.failed` is recorded and no session starts.
 3. The transaction is marked completed. Only one request can do this.
+   Then the port `SignInCompletion` is told that the sign-in completed, as whom and with which methods: the federation context makes there the [link that waited](federation.md#linking-at-a-sign-in) for this sign-in, when the person proved the account it was for ([Decision 0127](../../decisions/0127-linking-with-proof-of-control.md)). If it fails with an error, no session starts and the person signs in again.
 4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts and the client details. A [step-up](#step-up) raises its session instead.
 5. When the user is a [break-glass account](identity.md#break-glass-accounts), the use is recorded, `sign_in` for a new session and `step_up` for a raised one ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). If it cannot be recorded, the sign-in fails with the error and the token is never returned: the use of a break-glass account is never silent.
 6. When the person [asked for their account's deletion](identity.md#deletion-asked-by-the-person) and it is still due, it is cancelled: the identity context clears it and records `identity.deletion_cancelled`, with the person as the actor ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
@@ -741,6 +742,7 @@ Every change, by the person or by an administrator, is recorded through the even
 | `EmailSignInStore` | Keep what was sent for a sign-in by email, in place of what was sent for it before; load it; use it up exactly once |
 | `Authenticator` | Perform one step, say whether the person has the means for it, and make a challenge when the step needs one. The built-in ones live in this context; other contexts and plugins add theirs |
 | `SignInRouting` | Whether Hodor's own ways are allowed for an address, or for none, in a sign-in of an application from an address. Answered by the federation context's [routing rules](federation.md#routing-and-home-realm-discovery) |
+| `SignInCompletion` | Told when a sign-in completes, with the person and the methods satisfied, before the session starts. Answered by the federation context, which makes the [link that waited](federation.md#linking-at-a-sign-in) for the sign-in |
 
 This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on.
 
