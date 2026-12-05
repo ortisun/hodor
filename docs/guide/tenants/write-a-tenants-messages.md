@@ -135,7 +135,7 @@ Start the policy of DMARC at `p=none` while you read its reports, then raise it 
 - **Links go to Hodor.** The only link is the message's own, which Hodor writes.
 - **Your address needs your domain.** A sender on a domain your tenant does not hold verified is refused, and stops being used the moment the domain is lost.
 - **A broken version never stops a message.** A version Hodor cannot write when the message is due is replaced by Hodor's own in the same language.
-- **Every change is recorded**: `notification.template_changed`, `notification.template_removed`, `notification.sender_changed` and `notification.sender_removed`, with who made it. The threat model's entries are Threat-Tenancy-25 to 27 and Threat-General-35 and 36 ([the threat model](../../security/threat-model.md#multi-tenancy)).
+- **Every change is recorded**: `notification.template_changed`, `notification.template_removed`, `notification.sender_changed` and `notification.sender_removed`, with who made it. The threat model's entries are Threat-Tenancy-28 to 27 and Threat-General-35 and 36 ([the threat model](../../security/threat-model.md#multi-tenancy)).
 
 ## Troubleshooting
 
