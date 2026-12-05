@@ -11,6 +11,8 @@ export const enProviders = {
     microsoft: "Microsoft",
     ldap: "Directory",
     saml: "SAML",
+    facebook: "Facebook",
+    linkedin: "LinkedIn",
   } as Record<string, string>,
   providerKindHints: {
     openid_connect: "A provider that signs people in with OpenID Connect, such as Google, Microsoft Entra ID or Okta.",
@@ -20,6 +22,9 @@ export const enProviders = {
       "Microsoft work and school accounts of the organizations you choose, or of any organization, and personal accounts if you want them.",
     ldap: "Your organization's directory, reached over LDAP: people type their username and password on Hodor's page.",
     saml: "An identity provider that signs people in with SAML 2.0, such as Active Directory Federation Services.",
+    facebook:
+      "Facebook Login, through an application of yours at Meta for Developers. It creates nobody: people link Facebook from their account page, then sign in with it.",
+    linkedin: "Sign In with LinkedIn using OpenID Connect, through an application of yours at LinkedIn's Developer Portal.",
   } as Record<string, string>,
   providerKindLabel: "Kind of provider",
   githubIssuerLabel: "GitHub Enterprise Server address",
@@ -53,6 +58,14 @@ export const enProviders = {
   microsoftAnyTenant: "Any organization",
   microsoftAnyTenantWarning:
     "Anyone can create an organization at Microsoft and sign in through this provider. The addresses it gives cannot be trusted, so taking them as verified is turned off.",
+  facebookIssuerHint: "Leave empty: https://www.facebook.com.",
+  facebookClientIdHint: "The App ID of your application at Meta for Developers. Its App Secret is the client secret.",
+  facebookScopesHint: "Separated by spaces: public_profile email unless you change them.",
+  facebookCreatesNobody:
+    "Facebook does not say whether it checked an address, so this provider creates nobody and trusts no address. People link Facebook from their account page.",
+  linkedinIssuerHint: "Leave empty: https://www.linkedin.com/oauth.",
+  linkedinClientIdHint: "The Client ID of your application at LinkedIn's Developer Portal. Its Primary Client Secret is the client secret.",
+  linkedinTrustsNoAddress: "Anybody registers any address at LinkedIn: only LinkedIn's own word vouches for one.",
   directoryAddressLabel: "Directory address",
   directoryAddressHint: "ldaps://host or ldaps://host:port, nothing after the host. Its host and port must be on the installation's list of directories.",
   directoryBindLabel: "Name Hodor binds with",
@@ -135,6 +148,9 @@ export const enProvidersInvalid: Record<string, string> = {
   "federation.apple_invalid": "Apple's team identifier and key identifier are each 10 uppercase letters and digits.",
   "federation.microsoft_invalid":
     "The organizations break their rule: 1 to 100 tenant identifiers or any organization, never both; any organization never with addresses taken as verified; and the issuer of organizations never with the tenant of personal accounts.",
+  "federation.facebook_invalid":
+    "A Facebook provider creates nobody and trusts no address, and each of its custom attributes names a field of Facebook's Graph interface.",
+  "federation.linkedin_invalid": "A LinkedIn provider trusts no address LinkedIn does not vouch for.",
   "credential.api_key_overlap_invalid": "The days the current key keeps working are from 0 to 30.",
   "webhooks.overlap_invalid": "The hours the current secret keeps signing are from 0 to 168.",
 };

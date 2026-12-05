@@ -3,7 +3,8 @@
 
 Runs against the development stack and does what a person would do in a
 browser, through the development providers of the stack: an OpenID Connect
-provider, an LDAP directory and a SAML identity provider. Every answer is
+provider, the same provider answering as GitLab, LinkedIn and Facebook, an
+LDAP directory and a SAML identity provider. Every answer is
 checked; the first one that is not what it should be stops the
 demonstration with a non-zero exit status.
 
@@ -47,6 +48,10 @@ from demo import (
 )
 
 SAML_PROVIDER = os.environ.get("HODOR_SAML_PROVIDER_URL", "http://localhost:9500")
+# Where a browser on this machine reaches the development provider. Hodor
+# reaches it as `provider:9400`, and sends a browser there for Facebook,
+# whose login dialog is at the provider's issuer.
+PROVIDER = os.environ.get("HODOR_PROVIDER_URL", "http://localhost:9400")
 SAML_CERTIFICATE = Path(__file__).resolve().parent.parent / "dev-saml-provider" / "certificate.pem"
 SAML_ENTITY_ID = "urn:hodor:development-saml-provider"
 
@@ -143,6 +148,44 @@ def through_openid(browser, tenant, subject, email, vouched=True):
           "the provider sends the browser back to Hodor's page with a code")
     return browser.call("POST", f"/t/{tenant}/interaction/sign-in/providers/development/callback",
                         {"code": answer["code"], "state": answer["state"]})
+
+
+def through_shape(browser, tenant, alias, subject, email, vouched=True, link=False):
+    """A whole sign-in, or with `link` a link from the account page, through
+    the development provider answering as GitLab, LinkedIn or Facebook,
+    whose provider in the tenant is `alias`."""
+    if link:
+        begun = browser.call("POST", f"/t/{tenant}/interaction/links/{alias}")
+        if begun.status != 200:
+            raise Failed(f"{alias} could not be linked in {tenant}: {begun.status} {begun.text}")
+        address = begun.json()["redirect"]
+    else:
+        address = leave(browser, tenant, alias)
+    # Facebook's login dialog is at the provider's issuer, by the name Hodor
+    # knows it by.
+    address = address.replace("http://provider:9400", PROVIDER, 1)
+    sent = query_of(address)
+    page = request("GET", address)
+    check(page.status == 200 and "Development provider, as" in page.text,
+          f"the browser is at the sign-in page of {alias}")
+    _, action = hidden_fields(page.text)
+    provider = urllib.parse.urlsplit(address)
+    decided = post_form(f"{provider.scheme}://{provider.netloc}{action}", {
+        **{name: sent.get(name, "") for name in ("redirect_uri", "state", "nonce", "code_challenge",
+                                                  "code_challenge_method")},
+        "subject": subject,
+        "email": email,
+        "email_verified": "true" if vouched else "false",
+        "name": "Lia Example",
+        "decision": "allow",
+    })
+    back = decided.headers.get("Location", "")
+    answer = query_of(back)
+    check(decided.status == 303 and back.startswith(sent["redirect_uri"]) and "code" in answer,
+          f"{alias} sends the browser back to Hodor's page with a code")
+    path = f"/t/{tenant}/interaction/links/{alias}/callback" if link \
+        else f"/t/{tenant}/interaction/sign-in/providers/{alias}/callback"
+    return sent, browser.call("POST", path, {"code": answer["code"], "state": answer["state"]})
 
 
 def through_saml(browser, tenant, subject, email, tamper=None):
@@ -242,6 +285,56 @@ def tenants_apart(tenant, other):
           f"the provider of {tenant} does not exist in {other}")
 
 
+def gitlab_linkedin_and_facebook(tenant, suffix):
+    step("GitLab, LinkedIn and Facebook")
+    secret = [("HODOR_PROVIDER_CLIENT_SECRET", "development-client-secret")]
+    for alias, kind, issuer in [
+        ("gitlab", None, "http://provider:9400/gitlab"),
+        ("linkedin", "linkedin", "http://provider:9400/linkedin/oauth"),
+        ("facebook", "facebook", "http://provider:9400/facebook"),
+    ]:
+        kinded = ["--kind", kind] if kind else []
+        said = cli("provider", "add", "--tenant", tenant, "--alias", alias, *kinded,
+                   "--name", alias.capitalize(), "--issuer", issuer, "--client-id", "hodor",
+                   environment=secret)
+        check(said.startswith(f"created {alias} enabled {issuer} "),
+              f"the command-line tool added {alias}, of the kind {kind or 'openid_connect'}")
+
+    # A self-managed GitLab instance under a path, which vouches for the
+    # address: the person is created, known by their number.
+    number = str(int(suffix, 16))
+    email = f"gil-{suffix}@example.com"
+    sent, answer = through_shape(Browser(), tenant, "gitlab", number, email)
+    check("code_challenge" in sent and "nonce" in sent, "GitLab is sent PKCE and a nonce")
+    check(completed(answer), f"{email} signed in through GitLab under its path and was created")
+
+    # LinkedIn: no PKCE, a token without a nonce, and an address it does not
+    # vouch for creates nobody.
+    browser = Browser()
+    email = f"lia-{suffix}@example.com"
+    sent, answer = through_shape(browser, tenant, "linkedin", f"li-{suffix}", email, vouched=False)
+    check("code_challenge" not in sent, "LinkedIn is sent no PKCE")
+    check(rejected(answer), "an address LinkedIn does not vouch for creates nobody")
+    _, answer = through_shape(browser, tenant, "linkedin", f"li-{suffix}", email)
+    check(completed(answer), f"{email} signed in through LinkedIn, whose token carries no nonce")
+    lia = who(browser, tenant)
+
+    # Facebook vouches for no address, and creates nobody: not even Lia,
+    # whose address it gives, until she links it.
+    facebook_id = str(10158392000000000 + int(suffix, 16) % 1000000)
+    sent, answer = through_shape(Browser(), tenant, "facebook", facebook_id, email)
+    check("nonce" not in sent and "code_challenge" not in sent and sent.get("scope") == "public_profile,email",
+          "Facebook's login dialog is asked for public_profile and email")
+    check(rejected(answer), "a person nobody linked to Facebook is refused, whatever address Facebook gives")
+    _, linked = through_shape(browser, tenant, "facebook", facebook_id, email, link=True)
+    check(linked.status == 200 and linked.json().get("status") == "linked",
+          "Lia links Facebook from her account page")
+    again = Browser()
+    _, answer = through_shape(again, tenant, "facebook", facebook_id, email)
+    check(completed(answer) and who(again, tenant) == lia,
+          "Lia signs in through Facebook, known by her application-scoped identifier")
+
+
 def a_directory(tenant):
     step("A directory")
     said = cli("provider", "add", "--tenant", tenant, "--alias", "directory", "--kind", "ldap",
@@ -311,6 +404,7 @@ def main():
     the_second_sign_in(tenant, subject, email, user)
     no_takeover(tenant)
     tenants_apart(tenant, other)
+    gitlab_linkedin_and_facebook(tenant, suffix)
     a_directory(tenant)
     a_saml_identity_provider(tenant)
     a_tampered_response(tenant, email)

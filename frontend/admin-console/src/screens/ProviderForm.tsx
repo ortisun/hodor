@@ -39,6 +39,8 @@ const DEFAULT_SCOPES: Record<ProviderKind, string> = {
   microsoft: "openid email profile",
   ldap: "",
   saml: "",
+  facebook: "public_profile email",
+  linkedin: "openid email profile",
 };
 
 /** The Microsoft tenant identifiers as typed: one a line, spaces and commas allowed between them. */
@@ -253,6 +255,10 @@ export function ProviderForm(props: Props) {
     if (scopes === DEFAULT_SCOPES[kind]) {
       setScopes(DEFAULT_SCOPES[chosen]);
     }
+    // Facebook vouches for no address, and anybody registers any address at
+    // Facebook and LinkedIn: the server refuses these switches for them.
+    if (chosen === "facebook") setCreatesUsers(false);
+    if (chosen === "facebook" || chosen === "linkedin") setTrustsEmail(false);
     setKind(chosen);
   }
 
@@ -261,6 +267,8 @@ export function ProviderForm(props: Props) {
   const apple = kind === "apple";
   const microsoft = kind === "microsoft";
   const microsoftSettings = { allowedTenants: anyTenant ? [] : tenantsOf(tenants), anyTenant };
+  const facebook = kind === "facebook";
+  const linkedin = kind === "linkedin";
   const takesClaims = directory || saml;
   const directorySettings = {
     base,
@@ -325,7 +333,7 @@ export function ProviderForm(props: Props) {
     ? given(alias, name) &&
       (kind === "openid_connect"
         ? given(issuer, clientId, secret)
-        : kind === "github"
+        : kind === "github" || facebook || linkedin
           ? given(clientId, secret)
           : apple
             ? given(clientId, teamId, keyId, secret)
@@ -483,6 +491,14 @@ export function ProviderForm(props: Props) {
           )}
         </>
       ) : null}
+      {facebook || linkedin ? (
+        <>
+          {field(text.issuerLabel, issuer, setIssuer, facebook ? text.facebookIssuerHint : text.linkedinIssuerHint)}
+          {field(text.clientIdLabel, clientId, setClientId, facebook ? text.facebookClientIdHint : text.linkedinClientIdHint)}
+          {props.adding ? hidden(text.clientSecretLabel, text.clientSecretHint) : null}
+          {field(text.scopesLabel, scopes, setScopes, facebook ? text.facebookScopesHint : text.scopesHint)}
+        </>
+      ) : null}
       {directory ? (
         <>
           {field(text.directoryAddressLabel, issuer, setIssuer, text.directoryAddressHint)}
@@ -512,16 +528,24 @@ export function ProviderForm(props: Props) {
         </>
       ) : null}
 
-      <Switch label={text.createsUsersLabel} value={createsUsers} onChange={setCreatesUsers} />
-      <Switch
-        label={text.trustsEmailSwitch}
-        value={trustsEmail}
-        onChange={setTrustsEmail}
-        isDisabled={microsoft && anyTenant}
-      />
-      <Text type="supporting" color="secondary">
-        {text.trustsEmailHint}
-      </Text>
+      {facebook ? null : <Switch label={text.createsUsersLabel} value={createsUsers} onChange={setCreatesUsers} />}
+      {facebook || linkedin ? (
+        <Text type="supporting" color="secondary">
+          {facebook ? text.facebookCreatesNobody : text.linkedinTrustsNoAddress}
+        </Text>
+      ) : (
+        <>
+          <Switch
+            label={text.trustsEmailSwitch}
+            value={trustsEmail}
+            onChange={setTrustsEmail}
+            isDisabled={microsoft && anyTenant}
+          />
+          <Text type="supporting" color="secondary">
+            {text.trustsEmailHint}
+          </Text>
+        </>
+      )}
       {trustsEmail && shownName !== "" ? <Banner status="warning" title={text.trustsEmailWarning(shownName)} /> : null}
 
       {takesClaims ? (
