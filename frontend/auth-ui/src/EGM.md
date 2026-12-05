@@ -16,19 +16,24 @@ its header); the pages see plain values.
   font files, `@astryxdesign/core/reset.css`, `@astryxdesign/core/astryx.css`
   and `auth-ui.css`. When `#root` exists and `placeOf(location.pathname)` is
   not `null`, it reads `noticeOf`, `providerAnswerOf` and `tokenOf`, keeps
-  the query string as it arrived, and renders the root component `Pages`
-  with them.
-- `main.tsx:Pages({ place, notice, token, providerAnswer, search })` - the
+  the query string as it arrived, makes one `Client(place.tenant)`, reads
+  the tenant's description with `brand.ts:describeTenant`, adds its theme's
+  sheet with `brand.ts:loadTheme` and waits for it when there is one, then
+  renders the root component `Pages` with them (Decision 0129).
+- `main.tsx:Pages({ place, client, brand, notice, token, providerAnswer,
+  search })` - the
   root component. It keeps the chosen language and appearance in React
   state, read first from local storage (`rememberedLanguage` among the
   locales of `LANGUAGES`, `rememberedAppearance`; `storage()` is `null` when
   the browser refuses local storage). It picks the language with
   `chooseMessages` from the chosen language, then
-  `uiLocalesOf(search)`, then `navigator.languages`, and sets
+  `uiLocalesOf(search)`, then `navigator.languages`, falling back to
+  `brand.defaultLanguage`, and sets
   `document.documentElement.lang` to it. It renders `<Theme
   theme={themes[defaultThemeSlug]} mode={modeOf(appearance)}>`, holding
+  `BrandContext.Provider` (`parts/Brand.tsx`) with `brand`, holding
   `PreferencesContext.Provider` (`parts/Preferences.tsx`), holding `<App
-  .../>` with `client={new Client(place.tenant)}`, `go`
+  .../>` with `client`, `go`
   (`window.location.assign(pathOf(...))`), `leave`
   (`window.location.assign(url)`), and `continuesLogout` and
   `continuesSessions` from `signedOutContinuation(search)`. Choosing a
@@ -60,6 +65,13 @@ its header); the pages see plain values.
   reads the token and takes the fragment out of the address for both),
   `provider-callback` as `ComingBackPage`, and anything else as a "page not
   found" frame with a link to sign-in.
+- `brand.ts` (Decision 0129):
+  - `describeTenant(client): Promise<TenantDescription | null>` -
+    `client.tenantDescription()`, or `null` when it fails: the pages then
+    show the slug, Hodor's colors and the offer to register.
+  - `loadTheme(href, into = document.head): Promise<void>` - appends a
+    `link rel="stylesheet"` to `href` and settles when it loads or fails;
+    never a `style` element.
 - `address.ts`:
   - `PAGES` / `PageName` - `sign-in`, `register`, `complete-registration`,
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
@@ -184,7 +196,8 @@ its header); the pages see plain values.
     | `webAuthnOptions()` | `POST /sign-in/steps/webauthn/options` (answers `public_key`) |
     | `submitWebAuthn(answer)` | `POST /sign-in/steps/webauthn` |
     | `submitRecoveryCode(code)` | `POST /sign-in/steps/recovery_code` |
-    | `consentQuestion()` | `GET /consent` (404 gives `null`; answers a `ConsentQuestion` of `AskedScope`s, with `registered`, the `SelfDescription` of a client that registered itself, each address kept only when it is HTTPS) |
+    | `consentQuestion()` | `GET /consent` (404 gives `null`; answers a `ConsentQuestion` of `AskedScope`s, with `registered`, the `SelfDescription` of a client that registered itself, each address kept only when it is HTTPS, and `organization`, a `ConsentOrganization` `{ name, logo }` or `null`, its logo kept only when it is an address of this tenant's branding) |
+    | `tenantDescription()` | `GET /tenant` (Decision 0129; answers a `TenantDescription` `{ name, registrationOpen, defaultLanguage, signInMessage, logo, theme }`: `registrationOpen` unless `registration` is `closed`, only the non-empty string messages, and `logo` and `theme` only when they are paths under `/t/{tenant}/branding/` of letters, digits, `/`, `.`, `_` and `-`, without `//` or `..`; a missing or empty name is a `Failure`) |
     | `answerConsent("allow" or "deny")` | `POST /consent` (answers `continue`, refused unless it is an address of the tenant's authorization endpoint) |
     | `consents()` | `GET /consents` (answers `GivenConsent`s, each with `signInUri`, the address that starts a sign-in at the application, kept only when it is HTTPS) |
     | `withdrawConsent(clientId)` | `DELETE /consents/{clientId}` (404 is not an error) |

@@ -11,9 +11,15 @@ width, accessible roles). None of them talk to the server.
 
 - `Frame.tsx:Frame({ tenant, title, text, children })` - a `main.auth-page`
   holding a `section.auth-card` labelled by its heading, an Astryx `Card` with
-  the line `{text.organization}: {tenant}` and an `h1` (`Heading level={1}`,
+  the brand's logo (`img.auth-brand-logo`, `alt=""`) when `useBrand()` has
+  one, the line `{text.organization}: {name}`, `name` being the brand's name
+  or else `tenant`, and an `h1` (`Heading level={1}`,
   `tabIndex={-1}`, class `auth-title`), then the children, then
   `PreferenceFields` at the end.
+- `Brand.tsx:BrandContext` - a React context of `TenantDescription | null`
+  (`../client.ts`), `null` by default, given by `Pages` (`../main.tsx`);
+  `useBrand()` reads it and `useRegistrationOpen()` is its
+  `registrationOpen`, `true` without a description (Decision 0129).
 - `Preferences.tsx:PreferencesValue` - `{ language, appearance,
   chooseLanguage(locale), chooseAppearance(appearance) }`: the locale of the
   language shown, the `Appearance` of `../preferences.ts`, and the ways to
@@ -71,7 +77,9 @@ width, accessible roles). None of them talk to the server.
 
 ## Invariants
 
-- `Frame` focuses its heading whenever `title` or `tenant` changes, so that a
+- `Frame` shows the brand's name and logo as text and an image, never as
+  markup; the logo's address is one `Client` kept (`/t/{tenant}/branding/`).
+- `Frame` focuses its heading whenever `title` or the name changes, so that a
   screen reader announces the new page state (comment on `Frame`).
 - `Form` sets `noValidate`: what was typed is checked by the server, which
   answers in the person's language (comment on `Form`).
@@ -89,7 +97,7 @@ width, accessible roles). None of them talk to the server.
 
 ## Side Effects
 
-- `Frame` sets `document.title` to `` `${title} · ${tenant}` `` and moves
+- `Frame` sets `document.title` to `` `${title} · ${name}` `` and moves
   keyboard focus to its heading.
 - `PasswordField` keeps whether the password is shown in local React state.
 

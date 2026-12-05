@@ -74,9 +74,11 @@ words (comment on `index.ts:describe`).
 - `index.ts`:
   - `LANGUAGES` - `[en, ptBR]`. The language field at the end of every
     page offers them in this order.
-  - `chooseMessages(preferred: readonly string[]): Messages` - the first
-    preferred language tag that matches a catalog's `locale` exactly (case
-    ignored), or failing that by its primary subtag; `en` otherwise.
+  - `chooseMessages(preferred: readonly string[], fallback = "en"): Messages`
+    - the first preferred language tag that matches a catalog's `locale`
+    exactly (case ignored), or failing that by its primary subtag; the
+    catalog of `fallback`, the tenant's default language, otherwise, and
+    `en` when there is none.
   - `FieldProblem` - `{ field: "password" | "displayName" |
     "currentPassword" | "email"; message }`.
   - `fieldProblem(failure, text): FieldProblem | null` - maps
@@ -109,7 +111,8 @@ words (comment on `index.ts:describe`).
 
 - `ptBR` is declared `: Messages`, so the type checker refuses a Portuguese
   catalog that lacks a key of `en` or gives one the wrong shape.
-- `chooseMessages` always returns a catalog; English is the fallback.
+- `chooseMessages` always returns a catalog; the tenant's default language,
+  then English, is the fallback.
 - The server's `detail` is never shown; only `code`, `status`, `requestId` and
   `retryAfterSeconds` of `Failure` (`../client.ts`) decide the words. The
   profile page uses the first word of a `detail` only to know which field to

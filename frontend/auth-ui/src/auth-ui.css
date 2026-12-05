@@ -54,6 +54,26 @@ body {
   object-fit: contain;
 }
 
+/* The logo of the tenant, above its name, and of an organization, on the
+   consent page: at most 48 pixels high and 160 wide, in its own
+   proportions (Decision 0129). */
+.auth-brand-logo {
+  display: block;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: min(10rem, 100%);
+  max-block-size: 3rem;
+  object-fit: contain;
+  align-self: flex-start;
+}
+
+/* The organization a person signs in for, its logo beside its name. */
+.auth-consent-organization {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 /* A group of fields on the profile page: its legend reads as a heading, without a frame. */
 .auth-fieldset {
   margin: 0;

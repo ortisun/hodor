@@ -329,6 +329,27 @@ watched page and the steps a person repeats.
     with the cookies cleared, another address is asked for its password;
     both pages pass the accessibility check. With the keyboard alone, the
     same both ways.
+  - `branding.spec.ts` (Issue-187, Decision 0129) - each test in a tenant
+    of its own (`newTenant()`) given a brand by `brandedTenant()`: `tenant
+    branding` with the name `Acme Brand`, a message in English and in
+    Brazilian Portuguese and a theme of `THEME`, and `tenant logo` with a
+    PNG file of 96 by 32 pixels that `png()` writes; both run through
+    `operatorWithFiles`, which mounts a temporary directory of the files at
+    `/brand` of the `hodor-cli` container (`docker compose run -v`) and
+    removes it after. The sign-in page shows `Organization: Acme Brand`,
+    never the slug, in the tab's title too, the message, and the logo
+    loaded from `/t/{slug}/branding/logos/{sha256}.png`; the theme is one
+    `link` element to `/t/{slug}/branding/theme/…`, and the primary button
+    has the theme's accent, light and then dark; in Brazilian Portuguese the
+    message is the Brazilian Portuguese one. Closed with `tenant
+    registration --policy closed`, the sign-in page has no link to
+    register, and the registration page asks for nothing and links to the
+    sign-in page. On the consent page of a request that names an
+    organization (`organization create`, `organization member` with the
+    person's `user_id` from `GET /interaction/session`, `tenant logo
+    --organization`, and `organization=` in the authorization request),
+    the page says `consentForOrganization("Acme Corporation")` beside the
+    organization's loaded logo. Every page passes the accessibility check.
 
 ## Invariants
 
@@ -337,7 +358,7 @@ watched page and the steps a person repeats.
   `HODOR_TENANT` with open registration that offers the three development
   providers (commands in `stack.ts:HELP`). Otherwise `checkTheStack` stops
   the run before any test. `totp.spec.ts`, `consent.spec.ts`,
-  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts`, `enrollment.spec.ts`, `account-pages.spec.ts` and `data.spec.ts` also
+  `form-post.spec.ts`, `session-management.spec.ts`, `step-up.spec.ts`, `email-sign-in.spec.ts`, `enrollment.spec.ts`, `account-pages.spec.ts`, `data.spec.ts` and `branding.spec.ts` also
   need `docker compose` on the machine that runs the
   tests, to run `hodor-cli` in the stack.
 - A test reads the messages to an address by their number, `mailTo(address,

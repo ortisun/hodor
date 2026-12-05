@@ -8,9 +8,10 @@ export const LANGUAGES: readonly Messages[] = [en, ptBR];
 
 /**
  * The first of the browser's preferred languages that the pages have.
- * Anything else falls back to English.
+ * Anything else falls back to `fallback`, the tenant's default language,
+ * and to English when the pages do not have it.
  */
-export function chooseMessages(preferred: readonly string[]): Messages {
+export function chooseMessages(preferred: readonly string[], fallback = "en"): Messages {
   for (const tag of preferred) {
     const wanted = tag.toLowerCase();
     const exact = LANGUAGES.find((language) => language.locale.toLowerCase() === wanted);
@@ -23,7 +24,7 @@ export function chooseMessages(preferred: readonly string[]): Messages {
       return close;
     }
   }
-  return en;
+  return LANGUAGES.find((language) => language.locale === fallback) ?? en;
 }
 
 /** What is wrong with a field, when a failure is about one. */

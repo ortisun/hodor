@@ -559,4 +559,61 @@ describe("the client for the interaction interface", () => {
     });
     await expect(client.answerDevice("WDJB-MJHT", "deny")).rejects.toBeInstanceOf(Failure);
   });
+
+  it("reads the tenant's description, loading nothing but its own logos and theme", async () => {
+    const { client } = scripted({
+      "GET /tenant": [
+        json(200, {
+          name: "Acme",
+          registration: "closed",
+          default_language: "pt-BR",
+          sign_in_message: { en: "Use your Acme account.", "pt-BR": "Use a sua conta da Acme.", fr: 3 },
+          logo: "/t/acme/branding/logos/4b1c.png",
+          theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+        }),
+        json(200, { name: "Acme", registration: "open", sign_in_message: {}, logo: null, theme: null }),
+        json(200, { name: "Acme", logo: "https://elsewhere.example/logo.png", theme: "/t/globex/branding/theme/1.css" }),
+        json(200, { name: "Acme", logo: "/t/acme/branding/../interaction/x", theme: "//elsewhere.example/t/acme/branding/x.css" }),
+        json(200, { name: "" }),
+      ],
+    });
+    expect(await client.tenantDescription()).toEqual({
+      name: "Acme",
+      registrationOpen: false,
+      defaultLanguage: "pt-BR",
+      signInMessage: { en: "Use your Acme account.", "pt-BR": "Use a sua conta da Acme." },
+      logo: "/t/acme/branding/logos/4b1c.png",
+      theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+    });
+    expect(await client.tenantDescription()).toEqual({
+      name: "Acme",
+      registrationOpen: true,
+      defaultLanguage: "en",
+      signInMessage: {},
+      logo: null,
+      theme: null,
+    });
+    const elsewhere = await client.tenantDescription();
+    expect([elsewhere.logo, elsewhere.theme]).toEqual([null, null]);
+    const climbing = await client.tenantDescription();
+    expect([climbing.logo, climbing.theme]).toEqual([null, null]);
+    await expect(client.tenantDescription()).rejects.toBeInstanceOf(Failure);
+  });
+
+  it("reads the organization a request signs the person in for, with its logo only from this tenant", async () => {
+    const asked = { application: "Portal", scopes: [{ scope: "openid", words: null }] };
+    const { client } = scripted({
+      "GET /consent": [
+        json(200, { ...asked, organization: { name: "Acme Corporation", logo: "/t/acme/branding/logos/7d0e.png" } }),
+        json(200, { ...asked, organization: { name: "Acme Corporation", logo: "https://elsewhere.example/a.png" } }),
+        json(200, asked),
+      ],
+    });
+    expect((await client.consentQuestion())?.organization).toEqual({
+      name: "Acme Corporation",
+      logo: "/t/acme/branding/logos/7d0e.png",
+    });
+    expect((await client.consentQuestion())?.organization).toEqual({ name: "Acme Corporation", logo: null });
+    expect((await client.consentQuestion())?.organization).toBeNull();
+  });
 });

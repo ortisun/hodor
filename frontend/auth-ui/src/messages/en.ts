@@ -60,6 +60,8 @@ export const en = {
   nothingToSetUp: "This browser cannot set up a second factor here. Sign in from another browser.",
   enrollmentNotNeeded: "You have a second factor now. Sign in again to use it.",
 
+  registrationClosedTitle: "Registration is closed",
+  registrationClosedLead: "This organization creates its accounts itself. An administrator can invite you.",
   registerTitle: "Create an account",
   registerLead: "Give your email address. A message will bring you a link to finish.",
   emailLabel: "Email address",
@@ -123,6 +125,7 @@ export const en = {
   backchannelGone: "This request was already answered or has expired.",
 
   consentTitle: (application: string) => `${application} wants to access your account`,
+  consentForOrganization: (organization: string) => `For ${organization}`,
   consentLead: "If you allow it, it will be able to:",
   consentOffline: "Keep this access when you are not using it",
   consentScopeOpenid: "Know who you are",

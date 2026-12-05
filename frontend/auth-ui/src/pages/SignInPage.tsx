@@ -14,6 +14,7 @@ import type {
   WaitingLink,
 } from "../client";
 import { describe, fieldProblem, type Messages } from "../messages";
+import { useBrand } from "../parts/Brand";
 import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
@@ -805,6 +806,10 @@ export function SignInPage({
   }
 
   const told = noticeText(notice, text);
+  const brand = useBrand();
+  // The tenant's own words, in the language of the page, shown as text.
+  const message = brand?.signInMessage[text.locale] ?? null;
+  const registrationOpen = brand?.registrationOpen ?? true;
 
   if (keeping !== null) {
     return (
@@ -839,6 +844,7 @@ export function SignInPage({
 
   return (
     <Frame tenant={tenant} title={text.signInTitle} text={text}>
+      {message === null ? null : <Words quiet>{message}</Words>}
       {told !== null && view.kind !== "stopped" ? <Notice kind={told.kind}>{told.said}</Notice> : null}
       {expired ? <Notice kind="info">{text.signInExpired}</Notice> : null}
       {failure !== null ? <Notice kind="danger">{describe(failure, text)}</Notice> : null}
@@ -1274,9 +1280,11 @@ export function SignInPage({
         <li>
           <PageLink href={path("recover")}>{text.forgotPassword}</PageLink>
         </li>
-        <li>
-          {text.noAccountYet} <PageLink href={path("register")}>{text.register}</PageLink>
-        </li>
+        {registrationOpen ? (
+          <li>
+            {text.noAccountYet} <PageLink href={path("register")}>{text.register}</PageLink>
+          </li>
+        ) : null}
       </Ways>
     </Frame>
   );
