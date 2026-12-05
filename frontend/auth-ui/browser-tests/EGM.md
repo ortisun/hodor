@@ -214,6 +214,18 @@ watched page and the steps a person repeats.
     `authorization_pending`; after the code, back on the account page,
     "Approve" approves, and the client's poll after its interval gets an
     ID token (Issue-155, Decision 0100).
+  - `device-authorization.spec.ts` - a tenant of its own, with its key
+    rotated and a public client of the grant
+    `urn:ietf:params:oauth:grant-type:device_code` added by `hodor-cli`. The
+    client asks at `device-authorization`; the user code is eight letters
+    of the alphabet in two groups. The person, registered and signed out,
+    opens `verification_uri_complete`, goes to `sign-in?continue=device`,
+    signs in and comes back to the device page with the field filled in,
+    while the client's poll still answers `authorization_pending`;
+    "Continue" shows what the code is for with its warning, and passes the
+    accessibility check; "Allow" approves, the client's poll after its
+    interval gets an ID token, the next `invalid_grant`, and the code typed
+    again matches no device waiting (Issue-195, Decision 0128).
   - `step-up.spec.ts` - an application of the tenant, registered with
     `hodor-cli application add --first-party` and `client add` after
     `keys rotate`, waits for the browser at a page of its own on

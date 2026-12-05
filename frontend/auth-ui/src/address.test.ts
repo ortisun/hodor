@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   continuationOf,
+  continuesDevice,
   continuesLogout,
+  deviceSignInPath,
   loginHintOf,
   noticeOf,
   pathOf,
@@ -11,6 +13,7 @@ import {
   signInAgainPath,
   tokenOf,
   uiLocalesOf,
+  userCodeOf,
 } from "./address";
 
 describe("placeOf", () => {
@@ -172,5 +175,26 @@ describe("signing in again", () => {
     expect(signInAgainPath("acme", "profile")).toBe("/t/acme/account/sign-in?continue=profile");
     expect(signInAgainPath("acme", "identities")).toBe("/t/acme/account/sign-in?continue=identities");
     expect(signInAgainPath("acme", "data")).toBe("/t/acme/account/sign-in?continue=data");
+  });
+});
+
+describe("the device page", () => {
+  it("is a page of its own, signed in to and come back to", () => {
+    expect(placeOf("/t/acme/account/device")).toEqual({ tenant: "acme", page: "device" });
+    expect(pathOf("acme", "device")).toBe("/t/acme/account/device");
+    expect(deviceSignInPath("acme")).toBe("/t/acme/account/sign-in?continue=device");
+    expect(continuesDevice("?continue=device")).toBe(true);
+    expect(continuesDevice("?continue=account")).toBe(false);
+    // Coming back to the device page asks for no new sign-in.
+    expect(continuationOf("?continue=device")).toBeNull();
+  });
+
+  it("fills the field with a code from its address, and with nothing that cannot be one", () => {
+    expect(userCodeOf("?user_code=WDJB-MJHT")).toBe("WDJB-MJHT");
+    expect(userCodeOf("?user_code=wdjb%20mjht")).toBe("wdjb mjht");
+    expect(userCodeOf("?user_code=<script>")).toBeNull();
+    expect(userCodeOf(`?user_code=${"A".repeat(65)}`)).toBeNull();
+    expect(userCodeOf("?user_code=")).toBeNull();
+    expect(userCodeOf("")).toBeNull();
   });
 });

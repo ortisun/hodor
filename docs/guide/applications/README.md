@@ -17,6 +17,7 @@ An application is a web site, a single-page application, a mobile application or
 - [Rotate a client's secret](rotate-a-client-secret.md)
 - [Configure a client](configure-a-client.md)
 - [Add claims to a client's tokens](add-claims-to-tokens.md)
+- [Sign a person in on a device without a keyboard](sign-in-on-a-device.md)
 - [Let clients register themselves](let-clients-register-themselves.md)
 - [Set the tenant's OAuth settings](set-the-oauth-settings.md)
 - [Trust authorities for client certificates](trust-authorities-for-client-certificates.md)
@@ -49,6 +50,9 @@ This guide has no monitoring page yet: the audit events of applications are list
 **Applications that run in a browser**
 :   A single-page application calls the token endpoint, the revocation endpoint and UserInfo from its own origin, which its client lists among its allowed origins. [Allowed origin](concepts.md#allowed-origin)
 
+**Devices without a keyboard**
+:   A television or a command-line tool shows a short code, and the person types it on their phone after signing in. [Sign a person in on a device](sign-in-on-a-device.md)
+
 **Revocation and introspection**
 :   An application ends a token before it expires, and a resource server asks whether a token is still good. [Checking a token](how-it-works.md#a-service-calling-another-service)
 
@@ -68,7 +72,6 @@ This guide has no monitoring page yet: the audit events of applications are list
 
 ## What is not built yet
 
-- The device authorization grant, for devices without a browser, comes with Issue-195 ([Milestone 27](../../product/epics.md#milestone-27-devices-assertions-and-detailed-requests)).
 - Removing a client: an administrator disables it; only a client that registered itself removes itself. Not scheduled.
 
 ## How to start

@@ -196,6 +196,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `frontchannel_logouts` | The [frames kept for a signed-out page](../architecture/contexts/oauth.md#kept-on-the-server) expired, 120 seconds after the session ended | 0 | — |
 | `dpop_proofs` | The remembered `jti` of a [DPoP proof](../architecture/contexts/oauth.md#dpop) expired, 60 seconds after the proof's `iat` | 0 | — |
 | `backchannel_authentication_requests` | The [backchannel authentication request](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication) expired, whatever its state | 1 day | — |
+| `device_authorizations` | The [device request](../architecture/contexts/oauth.md#the-device-authorization-grant) expired, whatever its state | 1 day | — |
 | `request_counters` | The window of a [counter of requests](../architecture/contexts/tenant.md#limits-on-requests) ended, one minute after it started | 0 | — |
 | `idempotency_keys` | The [`Idempotency-Key`](../api/admin-conventions.md#repeating-a-request-safely) of a request to the administration interface passed its 24 hours | 0 | Its kept answer, sealed |
 | `resource_locks` | The [lock of a resource](../api/admin-conventions.md#one-change-at-a-time) passed its 30 seconds without being given back, because its server stopped | 0 | — |

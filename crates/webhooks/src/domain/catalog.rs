@@ -133,6 +133,9 @@ mod tests {
             "oauth.access_token_issued",
             "oauth.backchannel_authentication_approved",
             "oauth.backchannel_authentication_denied",
+            "oauth.device_authorization_requested",
+            "oauth.device_authorization_approved",
+            "oauth.device_authorization_denied",
             "identity.user_created ",
             "",
         ] {

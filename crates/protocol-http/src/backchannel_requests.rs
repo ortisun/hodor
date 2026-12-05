@@ -237,7 +237,7 @@ fn unreachable() -> Response {
 
 /// The sign-in of the session as it approves: every method, the time of
 /// the latest, and the tenant's level they reach.
-fn sign_in_of(
+pub(crate) fn sign_in_of(
     session: &Session,
     reached: Option<Assurance>,
     settings: &TenantSettings,

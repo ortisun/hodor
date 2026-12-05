@@ -194,6 +194,8 @@ pub enum ExpiredKind {
     /// Backchannel authentication requests that expired, whatever their
     /// state.
     BackchannelAuthenticationRequests,
+    /// Device authorization requests that expired, whatever their state.
+    DeviceAuthorizations,
     /// The counters of limits on requests whose window ended.
     RequestCounters,
     /// The idempotency keys of the administration interface past their
@@ -283,7 +285,7 @@ const SESSIONS: (&str, &str) = (
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Sessions,
         Self::SignIns,
         Self::PendingLinks,
@@ -304,6 +306,7 @@ impl ExpiredKind {
         Self::FrontChannelLogouts,
         Self::DpopProofs,
         Self::BackchannelAuthenticationRequests,
+        Self::DeviceAuthorizations,
         Self::RequestCounters,
         Self::IdempotencyKeys,
         Self::ResourceLocks,
@@ -333,6 +336,7 @@ impl ExpiredKind {
             Self::FrontChannelLogouts => "frontchannel_logouts",
             Self::DpopProofs => "dpop_proofs",
             Self::BackchannelAuthenticationRequests => "backchannel_authentication_requests",
+            Self::DeviceAuthorizations => "device_authorizations",
             Self::RequestCounters => "request_counters",
             Self::IdempotencyKeys => "idempotency_keys",
             Self::ResourceLocks => "resource_locks",
@@ -356,7 +360,8 @@ impl ExpiredKind {
             Self::SignIns
             | Self::EmailSignIns
             | Self::AuthorizationCodes
-            | Self::BackchannelAuthenticationRequests => 1,
+            | Self::BackchannelAuthenticationRequests
+            | Self::DeviceAuthorizations => 1,
             Self::Sessions | Self::VerificationTokens => 7,
             Self::Messages
             | Self::RevokedGrants
@@ -435,6 +440,9 @@ impl ExpiredKind {
                 "oauth.backchannel_authentication_request",
                 "expires_at <= $1"
             ),
+            Self::DeviceAuthorizations => {
+                expired_rows!("oauth.device_authorization", "expires_at <= $1")
+            }
             Self::RequestCounters => {
                 expired_rows!("tenant.request_counter", "window_end <= $1")
             }

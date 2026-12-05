@@ -1537,6 +1537,7 @@ export const LIMITED_ENDPOINTS = [
   "token",
   "pushed_request",
   "backchannel_authentication",
+  "device_authorization",
   "revocation",
   "introspection",
   "authorization",
@@ -1544,6 +1545,7 @@ export const LIMITED_ENDPOINTS = [
   "authorization_api",
   "interaction",
   "identity_provider",
+  "device_verification",
 ] as const;
 export const BOUNDS = ["tenant", "client", "address"] as const;
 

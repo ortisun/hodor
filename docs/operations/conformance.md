@@ -182,6 +182,8 @@ For the FAPI plans the suite also probes the TLS of every endpoint it calls and 
 
 OpenID Connect for Identity Assurance and OpenID Federation (in the suite but not part of certification), OpenID for Verifiable Credential Issuance and for Verifiable Presentations (certified, for issuers, wallets and verifiers rather than OpenID Providers), the Shared Signals Framework, AuthZEN, and the ecosystems' profiles of FAPI. [Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md#what-is-in-and-what-is-out) gives the reason for each.
 
+**The device authorization grant** (RFC 8628, Issue-195) has no plan in the suite at `release-v5.3.5`: none of its test plans names the grant or `device_authorization_endpoint`, and no profile of the Foundation certifies it. Hodor runs no device plan; its own tests and [the demonstration of the device authorization grant](quick-start.md#the-demonstration-of-the-device-authorization-grant) stand in ([Decision 0128](../decisions/0128-the-device-authorization-grant.md#discovery-and-conformance)).
+
 ### The helper for backchannel authentication
 
 The FAPI-CIBA plan has the person approve or deny each request through `automated_ciba_approval_url`, an address the suite calls with `{auth_req_id}` and `{action}`, `allow` or `deny`. Nothing in Hodor serves such an address: a request is approved by its person, or by the tenant's authentication device service through the administration interface ([Decision 0054](../decisions/0054-backchannel-authentication.md), [Decision 0100](../decisions/0100-approving-a-backchannel-authentication-request.md)). The stack's helper, `deploy/conformance/ciba-approver.mjs`, is such a service and nothing more:

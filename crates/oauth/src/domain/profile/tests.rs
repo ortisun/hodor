@@ -462,3 +462,13 @@ fn message_signing_answers_as_the_security_profile_and_asks_for_request_objects(
         LONGEST_PROFILE_PUSHED_LIFETIME
     );
 }
+
+#[test]
+fn the_device_authorization_grant_is_refused() {
+    // The FAPI 2.0 profiles list their grants, and the device authorization grant is
+    // not one of them (Decision 0128).
+    let mut settings = kept();
+    settings.grant_types.push(GrantType::DeviceCode);
+    let rule = refused(ClientType::Confidential, settings);
+    assert!(rule.contains("`client_credentials`"), "{rule}");
+}

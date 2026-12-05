@@ -4,7 +4,8 @@
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Token endpoint and
 //! client authentication", "Revocation, introspection and metadata" and
-//! "Client-initiated backchannel authentication", whose endpoint is here.
+//! "Client-initiated backchannel authentication" and "The device
+//! authorization grant", whose endpoints are here.
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
@@ -21,10 +22,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hodor_kernel::{CorrelationId, Secret, TenantContext};
 use hodor_oauth::api::{
-    BackchannelAnswer, BackchannelBounds, BackchannelForm, BasicCredentials, ForwardedIdentity,
-    GrantRequest, IntrospectionAnswer, IssuedTokens, Issuer, PushedAnswer, PushedRequest,
-    PushedRequestPolicy, SIGNED_INTROSPECTION_MEDIA_TYPE, TokenError, TokenQuery, TokenRequest,
-    TokenService, asks_for_signed_answer,
+    BackchannelAnswer, BackchannelBounds, BackchannelForm, BasicCredentials,
+    DeviceAuthorizationAnswer, DeviceAuthorizationForm, ForwardedIdentity, GrantRequest,
+    IntrospectionAnswer, IssuedTokens, Issuer, PushedAnswer, PushedRequest, PushedRequestPolicy,
+    SIGNED_INTROSPECTION_MEDIA_TYPE, TokenError, TokenQuery, TokenRequest, TokenService,
+    asks_for_signed_answer,
 };
 use hodor_tenant::api::{TenantService, TenantSettings};
 use serde::Serialize;
@@ -54,6 +56,7 @@ pub fn token_routes(state: TokenState) -> Router {
         .route("/token", post(token))
         .route("/par", post(push))
         .route("/bc-authorize", post(backchannel_authenticate))
+        .route("/device-authorization", post(device_authorize))
         .route("/revoke", post(revoke))
         .route("/introspect", post(introspect))
         .with_state(state)
@@ -72,6 +75,16 @@ struct TokenAnswer<'a> {
     id_token: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     issued_token_type: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct DeviceAuthorizationBody<'a> {
+    device_code: &'a str,
+    user_code: &'a str,
+    verification_uri: &'a str,
+    verification_uri_complete: &'a str,
+    expires_in: i64,
+    interval: i64,
 }
 
 #[derive(Serialize)]
@@ -545,6 +558,72 @@ async fn backchannel_authenticate(
         Ok(Err(error)) => refused(error, used_basic, &issuer),
         Err(error) => {
             tracing::error!(%error, "the backchannel authentication endpoint could not answer");
+            refused(
+                TokenError::server_error("storage failed"),
+                used_basic,
+                &issuer,
+            )
+        }
+    }
+}
+
+fn device_answered(answer: &DeviceAuthorizationAnswer) -> Response {
+    not_cached(
+        Json(DeviceAuthorizationBody {
+            device_code: answer.device_code.expose(),
+            user_code: &answer.user_code,
+            verification_uri: &answer.verification_uri,
+            verification_uri_complete: &answer.verification_uri_complete,
+            expires_in: answer.expires_in,
+            interval: answer.interval,
+        })
+        .into_response(),
+    )
+}
+
+/// The device authorization endpoint (RFC 8628, section 3.1): a device
+/// asks for a device code and a user code.
+async fn device_authorize(
+    State(state): State<TokenState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    forwarded: Option<Extension<ForwardedIdentity>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let issuer = issuer_of(&state.public_url, &slug);
+    let token_endpoint = format!("{issuer}/oauth2/token");
+    let endpoint = format!("{issuer}/oauth2/device-authorization");
+    let FormRequest { basic, used_basic } = match read_form(&headers) {
+        Ok(form) => form,
+        Err((error, used_basic)) => return refused(error, used_basic, &issuer),
+    };
+    let mut form =
+        match DeviceAuthorizationForm::parse(basic, form_urlencoded::parse(&body).into_owned()) {
+            Ok(form) => form,
+            Err(error) => return refused(error, used_basic, &issuer),
+        };
+    form.client = form
+        .client
+        .with_forwarded(forwarded.map(|Extension(found)| found));
+    let answer = state
+        .tokens
+        .device_authorize(
+            &tenant,
+            Issuer {
+                issuer: &issuer,
+                token_endpoint: &token_endpoint,
+            },
+            &endpoint,
+            form,
+            CorrelationId::generate(),
+        )
+        .await;
+    match answer {
+        Ok(Ok(answer)) => device_answered(&answer),
+        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Err(error) => {
+            tracing::error!(%error, "the device authorization endpoint could not answer");
             refused(
                 TokenError::server_error("storage failed"),
                 used_basic,

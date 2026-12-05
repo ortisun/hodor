@@ -89,10 +89,11 @@ A grant type is a way of getting tokens. A client is allowed one or more:
 | Grant type | Who gets a token | For |
 |---|---|---|
 | `authorization_code` | A client, for a person who signed in | Web, single-page and mobile applications ([signing a person in](how-it-works.md#signing-a-person-in)) |
-| `refresh_token` | A client, again for the same person | Staying signed in. Only beside `authorization_code` or backchannel authentication |
+| `refresh_token` | A client, again for the same person | Staying signed in. Only beside `authorization_code`, backchannel authentication or the device authorization grant |
 | `client_credentials` | A confidential client, for itself | Services ([a service calling another](how-it-works.md#a-service-calling-another-service)) |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | An agent's client, on behalf of a person | An agent that acts for a person ([token exchange](../../architecture/contexts/oauth.md#token-exchange)) |
 | `urn:openid:params:grant-type:ciba` | A confidential client, for a person who approves on a device of theirs | A client with no browser, such as a call centre ([backchannel authentication](../../architecture/contexts/oauth.md#client-initiated-backchannel-authentication)). The request and its polling are built; the person's approval comes with Issue-155 ([Milestone 19](../../product/epics.md#milestone-19-client-initiated-backchannel-authentication)) |
+| `urn:ietf:params:oauth:grant-type:device_code` | A public or confidential client, for a person who types a code shown on the device | A television or a command-line tool without a browser or a keyboard ([sign a person in on a device](sign-in-on-a-device.md)) |
 
 When Hodor issues tokens for a person, it records a **grant**: that this person let this client act for them, with these scopes. Revoking a grant ends every token issued from it.
 

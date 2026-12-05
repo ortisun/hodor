@@ -14,7 +14,7 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 26] = [
+pub const ERASED_TABLES: [&str; 27] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
     "authentication.transaction",
@@ -38,6 +38,7 @@ pub const ERASED_TABLES: [&str; 26] = [
     "oauth.backchannel_authentication_request",
     "oauth.consent",
     "oauth.consent_history",
+    "oauth.device_authorization",
     "provisioning.user_attribute",
     "session.administrator_session",
     "session.session",
@@ -172,7 +173,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 23] = [
+const BY_PERSON: [&str; 24] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -198,6 +199,7 @@ const BY_PERSON: [&str; 23] = [
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.consent WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.backchannel_authentication_request WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.device_authorization WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.authorization_request WHERE tenant_id = $1 AND consent_user_id = $2",
     "DELETE FROM identity.break_glass_account WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND accepted_by = $2",

@@ -1131,6 +1131,48 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 
 Nothing is answered for the person before a button is pressed, and an answer is recorded once: `oauth.backchannel_authentication_approved` or `…_denied`, with `through` `account_page` and the person as the actor.
 
+## A device's code
+
+When a device without a keyboard asks for a sign-in through [the device authorization grant](../architecture/contexts/oauth.md#the-device-authorization-grant), it shows the person a user code. These routes are what [the device page](../architecture/hosted-pages.md#the-device-page) uses to look the code up and answer it. Issue-195.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /interaction/device` | What the code is for |
+| `POST /interaction/device/answer` | The person's answer to it |
+
+Each needs a valid session cookie, and is answered `401` with `session.not_authenticated` without one; each passes the origin check, and the answer needs the session's CSRF token in `X-CSRF-Token`, as [for a signed-in person](#protection-for-these-requests). Both are counted as the limited endpoint `device_verification`, 20 requests a minute per address, and not as `interaction` ([limits on requests](#limits-on-requests)).
+
+### What a code is for
+
+`POST /interaction/device` with `{ "user_code": "wdjb mjht" }`, the code as the person typed it: any case, with or without the hyphen and spaces. The answer is `200`:
+
+```json
+{
+  "user_code": "WDJB-MJHT",
+  "application": "Living-room television",
+  "scopes": [
+    { "scope": "openid", "kind": "openid" },
+    { "scope": "films:watch", "kind": "resource", "description": "Watch films", "resource_server": "Films" }
+  ],
+  "offline_access": true,
+  "expires_at": "2026-12-05T14:10:00Z"
+}
+```
+
+`user_code` is the code as the device shows it, for the page to show back; `application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart. Nothing is changed.
+
+### The answer to a code
+
+`POST /interaction/device/answer` with `{ "user_code": "WDJB-MJHT", "decision": "allow" }` or `"deny"`. The answer is `200`, `{ "status": "approved" }` or `{ "status": "denied" }`: the device's next poll gets the tokens, or `access_denied`. The approval carries the session's sign-in; the code is then used.
+
+| Situation | Status | Code |
+|---|---|---|
+| A code that is not eight letters of the alphabet once read, unknown, expired, already answered or redeemed, or of another tenant, alike | `404` | `oauth.user_code_unknown` |
+| A body that is not one of the two shapes above | `422` | `request.body_invalid` |
+| Too many codes from this address in the current minute | `429`, with `Retry-After` | `request.too_many_requests` |
+
+An answer is recorded once: `oauth.device_authorization_approved` or `…_denied`, with the person as the actor.
+
 ## Registering and recovering a password
 
 These requests are made by a person who is not signed in and has no sign-in in progress. The rules behind them are in [the authentication context](../architecture/contexts/authentication.md#registration-and-password-recovery).
@@ -1201,7 +1243,7 @@ The address recorded for a sign-in, and used to limit attempts, is the [client a
 
 ## Limits on requests
 
-Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`, and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
+Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`, and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, and a device's code, `POST /interaction/device` and `POST /interaction/device/answer`, as the limited endpoint `device_verification`, 20 a minute per address, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
 
 | Situation | Status | Code |
 |---|---|---|

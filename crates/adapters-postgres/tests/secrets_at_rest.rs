@@ -574,6 +574,16 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "the SHA-256 of a backchannel authentication request's `auth_req_id`, never the value",
     ),
     (
+        "oauth.device_authorization",
+        "device_code_hash",
+        "the SHA-256 of a device authorization request's `device_code`, never the value",
+    ),
+    (
+        "oauth.device_authorization",
+        "user_code_hash",
+        "the SHA-256 of a device authorization request's user code, never the value",
+    ),
+    (
         "tenant.request_counter",
         "key",
         "the SHA-256 of the client's identifier or of the address a limit on requests counts",

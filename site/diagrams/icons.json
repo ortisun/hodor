@@ -30,6 +30,7 @@
 
     "web-application":        { "glyph": "app-window",        "category": "application" },
     "mobile-application":     { "glyph": "smartphone",        "category": "application" },
+    "device":                 { "glyph": "tv",                "category": "application" },
     "browser":                { "glyph": "globe",             "category": "application" },
     "single-page-application":{ "glyph": "monitor-smartphone","category": "application" },
     "backend-service":        { "glyph": "server",            "category": "application" },

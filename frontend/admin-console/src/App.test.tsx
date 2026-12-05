@@ -767,6 +767,10 @@ describe("the applications", () => {
     expect(within(dialog).queryByText(en.securityProfileLabel)).toBeNull();
     expect(within(dialog).queryByText(en.encryptionTitle)).toBeNull();
     expect(within(dialog).queryByText(backchannel)).toBeNull();
+    // A public client may poll for a person's sign-in typed on another
+    // screen: the device authorization grant stays offered.
+    const device = en.grants["urn:ietf:params:oauth:grant-type:device_code"] ?? "";
+    expect(within(dialog).getAllByText(device).length).toBeGreaterThan(0);
   });
 
   it("are disabled only with the name typed in full", async () => {

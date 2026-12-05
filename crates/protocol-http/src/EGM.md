@@ -506,6 +506,25 @@ with `unsupported_grant_type` while the policy is off, before the client
 is authenticated. Discovery adds the endpoint, the grant and their members
 with `with_backchannel_authentication` while it is on.
 
+`POST /oauth2/device-authorization` (`device_authorize` in `token.rs`,
+Issue-195, Decision 0128) reads the form and `Basic` credentials as
+`/oauth2/bc-authorize` does and answers `TokenService::device_authorize`:
+`{ device_code, user_code, verification_uri, verification_uri_complete,
+expires_in, interval }` with `no-store`, or the refusal as the token
+endpoint writes it. `/oauth2/token` answers the grant
+`urn:ietf:params:oauth:grant-type:device_code` through the same service.
+
+`device.rs`: `device_routes(DeviceState { answers, sessions,
+authentication, tenants, digest })`, merged under `/interaction` behind
+the origin check: `POST /device` with `{ user_code }` answers `{
+user_code, application, scopes, offline_access, expires_at }` from
+`DeviceAnswers::look_up`; `POST /device/answer` with the CSRF token and `{
+user_code, decision: "allow" | "deny" }` answers `{ status: "approved" |
+"denied" }` from `DeviceAnswers::answer`, the approval carrying the
+session's sign-in (`sign_in_of`). Both need the session cookie (`401`
+`session.not_authenticated`); a code that names nothing waiting is `404`
+`oauth.user_code_unknown`.
+
 `GET` and `PUT /pushed-authorization-requests` (`read_pushed_requests`,
 `set_pushed_requests` in `admin.rs`, `applications:read` and
 `applications:write`) read and replace the tenant's `pushed_requests` as
@@ -581,7 +600,7 @@ A client's secret is written only by `create_client` (`client_secret` in
 path of `PAGE_PATHS` plus `PROVIDER_CALLBACK_PAGE` (hosted pages) or of
 `CONSOLE_PATHS` (console), to be mounted under `/t/{slug}`. The account
 pages in `PAGE_PATHS` include `/account/sessions`,
-`/account/identities` and `/account/data`. The hosted pages
+`/account/identities`, `/account/data` and `/account/device`. The hosted pages
 also answer `SIGNED_OUT_PAGE` with `signed_out_page` (`signed_out.rs`).
 `Pages::asset_routes` serves the `assets` directory with
 `.nest_service(PAGE_ASSETS_PATH | CONSOLE_ASSETS_PATH, ServeDir)`, at the

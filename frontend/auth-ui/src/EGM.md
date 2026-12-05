@@ -64,7 +64,13 @@ its header); the pages see plain values.
   - `PAGES` / `PageName` - `sign-in`, `register`, `complete-registration`,
     `recover`, `reset-password`, `consent`, `account`, `sign-out`,
     `security`, `profile`, `attributes`, `accept-invitation`, `sign-in-link`,
-    `signed-out`, `confirm-email`, `sessions`, `identities`, `data`.
+    `signed-out`, `confirm-email`, `sessions`, `identities`, `data`, `device`.
+  - `continuesDevice(search)` - whether `?continue=device` asks a sign-in to
+    go back to the device page (`main.tsx` gives `afterSignIn` `device`);
+    `deviceSignInPath(tenant)` is `/t/{tenant}/account/sign-in?continue=device`;
+    `userCodeOf(search)` reads `?user_code=`, at most 64 letters, hyphens
+    and spaces, which `main.tsx` gives the device page and takes out of the
+    address.
   - `SignInAgainFor` - `"security" | "profile" | "identities" | "data"`, a page that
     asks the person to sign in again for a change and is come back to.
   - `continuationOf(search)` - `"authorization"`, `"security"`,
@@ -184,6 +190,8 @@ its header); the pages see plain values.
     | `withdrawConsent(clientId)` | `DELETE /consents/{clientId}` (404 is not an error) |
     | `backchannelRequests()` | `GET /backchannel-requests` (answers `BackchannelRequest`s: `id`, `application`, `scopes` as `AskedScope`s, `offlineAccess`, `bindingMessage`, `expiresAt`) |
     | `answerBackchannelRequest(id, "allow" or "deny")` | `POST /backchannel-requests/{id}` (answers `BackchannelAnswer`: `approved`, `denied`, or `step_up` with `continueTo`, refused unless it is `/t/{tenant}/account/sign-in?continue=account`) |
+    | `lookUpDevice(userCode)` | `POST /device` `{ user_code }` (answers a `WaitingDevice`: `userCode` as the device shows it, `application`, `scopes` as `AskedScope`s, `offlineAccess`, `expiresAt`) |
+    | `answerDevice(userCode, "allow" or "deny")` | `POST /device/answer` `{ user_code, decision }` (answers `approved` or `denied`) |
     | `profile()` | `GET /profile` (answers a `Profile`, with the read-only `email`, `null` when there is none) |
     | `saveProfile(displayName, claims)` | `PUT /profile` `{ display_name?, claims }` (answers the `Profile` kept) |
     | `attributes()` | `GET /attributes` (answers `CustomAttribute`s; an item without a name or of another type is left out) |

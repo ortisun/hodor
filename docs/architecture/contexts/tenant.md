@@ -343,8 +343,10 @@ Each bound has a ceiling, the installation's, which the operator may replace wit
 | `authorization_api` | Every request under `/api/v1/authorization` | 120,000 | — | 30,000 |
 | `interaction` | Every request under `/interaction` but the next one: sign-in steps, registration, recovery, consent, invitations, sessions and factors | 60,000 | — | 1,200 |
 | `identity_provider` | `POST /interaction/sign-in/providers/{alias}`, the start of a sign-in through an identity provider | 6,000 | — | 60 |
+| `device_authorization` | `POST /oauth2/device-authorization`, the [device authorization endpoint](oauth.md#the-device-authorization-endpoint) | 6,000 | 600 | 120 |
+| `device_verification` | `POST /interaction/device` and `POST /interaction/device/answer`, a person typing the code of a device on [the device page](oauth.md#the-device-page) | 6,000 | — | 20 |
 
-The device endpoint of the device authorization grant takes a limited endpoint of its own when Issue-195 builds it. The bounds per account are the [authentication context's](authentication.md): the attempts of the password step and the lockout, and the codes and links by email per address asked about. The registration endpoint's ten registrations a minute from one address ([bounds of registration](oauth.md#bounds-of-registration)) stay beside these.
+The two endpoints of the device authorization grant were added by Issue-195 ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)); a request to `/interaction/device` is counted as `device_verification` and not as `interaction`. The bounds per account are the [authentication context's](authentication.md): the attempts of the password step and the lockout, and the codes and links by email per address asked about. The registration endpoint's ten registrations a minute from one address ([bounds of registration](oauth.md#bounds-of-registration)) stay beside these.
 
 ### The answer
 
@@ -354,7 +356,7 @@ The device endpoint of the device authorization grant takes a limited endpoint o
 | `RateLimit-Policy` | Every answer of a limited endpoint | Each bound counted, as `"<bound>";q=<count a minute>;w=60`: `"address";q=600;w=60, "client";q=3000;w=60, "tenant";q=30000;w=60` |
 | `RateLimit` | Every answer of a limited endpoint | The bound that refused the request, or else the one with the fewest requests left, as `"<bound>";r=<left>;t=<seconds to the end of the window>`: `"address";r=0;t=17` |
 
-The two last are the fields of [the draft of the HTTP working group on rate limit headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), version 10. The body of a refusal is the endpoint's kind of error: `{"error": "temporarily_unavailable", "error_description": "…"}` with `Cache-Control: no-store` from the token, pushed request, backchannel authentication, revocation, introspection and registration endpoints, and a problem document with the code `request.too_many_requests` from the others.
+The two last are the fields of [the draft of the HTTP working group on rate limit headers](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/), version 10. The body of a refusal is the endpoint's kind of error: `{"error": "temporarily_unavailable", "error_description": "…"}` with `Cache-Control: no-store` from the token, pushed request, backchannel authentication, device authorization, revocation, introspection and registration endpoints, and a problem document with the code `request.too_many_requests` from the others.
 
 ### Metrics
 
@@ -663,7 +665,7 @@ The counters of [limits on requests](#limits-on-requests): one row per tenant, l
 | Column | Type | Notes |
 |---|---|---|
 | `tenant_id` | `uuid` | |
-| `endpoint` | `text` | The limited endpoint, one of the ten names |
+| `endpoint` | `text` | The limited endpoint, one of the twelve names; the last two by migration 0187 |
 | `bound` | `text` | `address`, `client` or `tenant` |
 | `key` | `bytea` | The SHA-256 of the client's identifier or of the address, 32 bytes; empty for the bound per tenant |
 | `window_start` | `timestamptz` | The start of the minute counted |

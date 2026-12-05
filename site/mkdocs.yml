@@ -138,6 +138,7 @@ nav:
           - guide/applications/rotate-a-client-secret.md
           - guide/applications/configure-a-client.md
           - guide/applications/add-claims-to-tokens.md
+          - guide/applications/sign-in-on-a-device.md
           - guide/applications/let-clients-register-themselves.md
           - guide/applications/set-the-oauth-settings.md
           - guide/applications/trust-authorities-for-client-certificates.md
@@ -388,6 +389,7 @@ nav:
       - decisions/0125-routing-and-home-realm-discovery.md
       - decisions/0126-facebook-linkedin-and-gitlab.md
       - decisions/0127-linking-with-proof-of-control.md
+      - decisions/0128-the-device-authorization-grant.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

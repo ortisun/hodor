@@ -21,6 +21,7 @@ mod backchannel_notification;
 mod claim_mapper;
 mod client_certificate_authority;
 mod consent;
+mod device_authorization;
 mod dpop;
 mod frontchannel;
 mod pairwise;
@@ -51,6 +52,9 @@ pub use claim_mapper::{
 };
 pub use client_certificate_authority::InMemoryClientCertificateAuthorities;
 pub use consent::{ConsentStorePorts, InMemoryConsents, consent_service, run_consent_contract};
+pub use device_authorization::{
+    DeviceAuthorizationStorePorts, InMemoryDeviceAuthorizations, run_device_authorization_contract,
+};
 pub use dpop::{DpopProofStorePorts, InMemoryDpopProofs, TestDpopKey, run_dpop_proof_contract};
 pub use frontchannel::{
     FrontChannelLogoutStorePorts, InMemoryFrontChannelLogouts, run_frontchannel_logout_contract,

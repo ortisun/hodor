@@ -712,6 +712,27 @@ checked by `check_redemption` (`CodeRefusal::OtherKey`).
 { proof, method, address }), forwarded)` checks the proof with `ath` before
 the token, then `check_presented_access_token`.
 
+### The device authorization grant (`device_authorization.rs`)
+
+Issue-195, Decision 0128. `TokenService::with_device_authorization(store)`.
+`device_authorize(tenant, issuer, endpoint, form, correlation_id)`
+authenticates the client as `push` does, asks for the grant
+(`unauthorized_client`), reads the scopes and resources, then draws a user
+code and stores the request, each try in a unit of work of its own, drawing
+again on `oauth.user_code_taken` up to `MOST_USER_CODE_DRAWS` (3), and
+records `oauth.device_authorization_requested` with no actor. It answers a
+`DeviceAuthorizationAnswer` whose `verification_uri` is `device_page(issuer)`.
+`TokenService::token` answers `GrantRequest::Device` with `poll_device`:
+the request found by the hash of `device_code` with its row locked, the
+`DevicePoll`, and for an approved request `may_sign_in`, the grant inserted
+and the request redeemed in the same unit of work, then `issue_for_code`.
+Without the store the endpoint is `server_error` and the grant
+`unsupported_grant_type`. `DeviceAnswers::new(DeviceAnswerPorts)`:
+`look_up(tenant, typed)` answers a `WaitingDevice` and changes nothing;
+`answer(tenant, typed, person, DeviceDecision, correlation_id)` approves or
+denies with the person as the actor. Both answer `oauth.user_code_unknown`
+for a code that is no code or names nothing waiting.
+
 ### Backchannel authentication (`backchannel_authentication.rs`)
 
 `TokenService::with_backchannel_authentication(BackchannelPorts { requests,

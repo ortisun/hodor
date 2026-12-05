@@ -217,6 +217,8 @@ pub struct TokenService {
     pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
     endpoint_aliases: Option<EndpointAliases>,
     pub(crate) backchannel: Option<BackchannelPorts>,
+    pub(crate) device:
+        Option<Arc<dyn crate::application::device_authorization::DeviceAuthorizationStore>>,
     pub(crate) encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
 }
 
@@ -295,6 +297,7 @@ impl TokenService {
             client_certificate_authorities: None,
             endpoint_aliases: None,
             backchannel: None,
+            device: None,
             encryption: None,
         }
     }
@@ -543,6 +546,17 @@ impl TokenService {
                     issuer,
                     &client,
                     auth_req_id.expose(),
+                    bound,
+                    correlation_id,
+                )
+                .await
+            }
+            GrantRequest::Device { device_code } => {
+                self.poll_device(
+                    tenant,
+                    issuer,
+                    &client,
+                    device_code.expose(),
                     bound,
                     correlation_id,
                 )

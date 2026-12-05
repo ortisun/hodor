@@ -310,11 +310,12 @@ impl PresentedClient {
 
 /// The grants the token endpoint answers, as the discovery document names
 /// them. A grant added to [`GrantRequest`] is added here too.
-pub const SUPPORTED_GRANT_TYPES: [&str; 4] = [
+pub const SUPPORTED_GRANT_TYPES: [&str; 5] = [
     "authorization_code",
     "refresh_token",
     "client_credentials",
     crate::domain::client::TOKEN_EXCHANGE_GRANT,
+    crate::domain::client::DEVICE_CODE_GRANT,
 ];
 
 /// The one kind of token Hodor exchanges and issues by exchange.
@@ -366,6 +367,13 @@ pub enum GrantRequest {
     Backchannel {
         /// The request's `auth_req_id`.
         auth_req_id: Secret<String>,
+    },
+    /// The tokens of a device authorization request, polled for by the
+    /// device code the device authorization endpoint answered (RFC 8628,
+    /// section 3.4).
+    Device {
+        /// The device code.
+        device_code: Secret<String>,
     },
 }
 
@@ -436,6 +444,12 @@ impl PartialEq for GrantRequest {
                     auth_req_id: other_id,
                 },
             ) => auth_req_id.expose() == other_id.expose(),
+            (
+                Self::Device { device_code },
+                Self::Device {
+                    device_code: other_code,
+                },
+            ) => device_code.expose() == other_code.expose(),
             _ => false,
         }
     }
@@ -526,6 +540,12 @@ impl TokenRequest {
                 auth_req_id: Secret::from(
                     text("auth_req_id")
                         .ok_or(TokenError::invalid_request("auth_req_id is missing"))?,
+                ),
+            },
+            Some(crate::domain::client::DEVICE_CODE_GRANT) => GrantRequest::Device {
+                device_code: Secret::from(
+                    text("device_code")
+                        .ok_or(TokenError::invalid_request("device_code is missing"))?,
                 ),
             },
             Some(_) => {

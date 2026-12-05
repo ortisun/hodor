@@ -22861,7 +22861,8 @@
                 "refresh_token",
                 "client_credentials",
                 "urn:ietf:params:oauth:grant-type:token-exchange",
-                "urn:openid:params:grant-type:ciba"
+                "urn:openid:params:grant-type:ciba",
+                "urn:ietf:params:oauth:grant-type:device_code"
               ]
             }
           },
@@ -23520,7 +23521,8 @@
                 "refresh_token",
                 "client_credentials",
                 "urn:ietf:params:oauth:grant-type:token-exchange",
-                "urn:openid:params:grant-type:ciba"
+                "urn:openid:params:grant-type:ciba",
+                "urn:ietf:params:oauth:grant-type:device_code"
               ]
             }
           },
@@ -23938,7 +23940,8 @@
                 "refresh_token",
                 "client_credentials",
                 "urn:ietf:params:oauth:grant-type:token-exchange",
-                "urn:openid:params:grant-type:ciba"
+                "urn:openid:params:grant-type:ciba",
+                "urn:ietf:params:oauth:grant-type:device_code"
               ]
             }
           },
@@ -28252,7 +28255,9 @@
               "registration",
               "authorization_api",
               "interaction",
-              "identity_provider"
+              "identity_provider",
+              "device_authorization",
+              "device_verification"
             ],
             "description": "The limited endpoint."
           },
@@ -28263,7 +28268,7 @@
               "client",
               "address"
             ],
-            "description": "Which of its bounds. `client` is not a bound of `authorization_api`, `interaction` and `identity_provider`."
+            "description": "Which of its bounds. `client` is not a bound of `authorization_api`, `interaction`, `identity_provider` and `device_verification`."
           },
           "per_minute": {
             "type": "integer",
@@ -28296,7 +28301,9 @@
               "registration",
               "authorization_api",
               "interaction",
-              "identity_provider"
+              "identity_provider",
+              "device_authorization",
+              "device_verification"
             ],
             "description": "The limited endpoint."
           },
@@ -28307,7 +28314,7 @@
               "client",
               "address"
             ],
-            "description": "Which of its bounds. `client` is not a bound of `authorization_api`, `interaction` and `identity_provider`."
+            "description": "Which of its bounds. `client` is not a bound of `authorization_api`, `interaction`, `identity_provider` and `device_verification`."
           },
           "per_minute": {
             "type": "integer",

@@ -462,6 +462,7 @@ export const ptBR: Messages = {
     client_credentials: "Credenciais do cliente: age por si",
     "urn:ietf:params:oauth:grant-type:token-exchange": "Troca de tokens: age por outra pessoa",
     "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
+    "urn:ietf:params:oauth:grant-type:device_code": "Autorização de dispositivo: a pessoa digita um código mostrado no aparelho",
   },
 
   // Resource servers

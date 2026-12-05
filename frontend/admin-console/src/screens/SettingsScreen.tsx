@@ -39,7 +39,12 @@ import { Page, type ScreenProps } from "./shared";
 export const SETTINGS_READS: readonly Permission[] = ["users:read", "assurance-levels:read", "applications:read", "audit:read"];
 
 /** The limited endpoints that have no bound per client. */
-const WITHOUT_CLIENT_BOUND = new Set(["authorization_api", "interaction", "identity_provider"]);
+const WITHOUT_CLIENT_BOUND = new Set([
+  "authorization_api",
+  "interaction",
+  "identity_provider",
+  "device_verification",
+]);
 
 /** Whether a limited endpoint has the bound. */
 export function hasBound(endpoint: string, bound: string): boolean {

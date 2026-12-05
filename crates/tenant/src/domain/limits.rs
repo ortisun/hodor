@@ -51,12 +51,17 @@ pub enum LimitedEndpoint {
     Interaction,
     /// The start of a sign-in through an identity provider.
     IdentityProvider,
+    /// `POST /oauth2/device-authorization`.
+    DeviceAuthorization,
+    /// `POST /interaction/device` and `POST /interaction/device/answer`:
+    /// a user code typed on the device page.
+    DeviceVerification,
 }
 
 impl LimitedEndpoint {
     /// Every limited endpoint, in the order of the table of the
     /// documentation.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Token,
         Self::PushedRequest,
         Self::BackchannelAuthentication,
@@ -67,6 +72,8 @@ impl LimitedEndpoint {
         Self::AuthorizationApi,
         Self::Interaction,
         Self::IdentityProvider,
+        Self::DeviceAuthorization,
+        Self::DeviceVerification,
     ];
 
     /// Its name in settings, metrics and events.
@@ -83,6 +90,8 @@ impl LimitedEndpoint {
             Self::AuthorizationApi => "authorization_api",
             Self::Interaction => "interaction",
             Self::IdentityProvider => "identity_provider",
+            Self::DeviceAuthorization => "device_authorization",
+            Self::DeviceVerification => "device_verification",
         }
     }
 
@@ -99,7 +108,10 @@ impl LimitedEndpoint {
     pub const fn counts_clients(self) -> bool {
         !matches!(
             self,
-            Self::AuthorizationApi | Self::Interaction | Self::IdentityProvider
+            Self::AuthorizationApi
+                | Self::Interaction
+                | Self::IdentityProvider
+                | Self::DeviceVerification
         )
     }
 
@@ -118,14 +130,18 @@ impl LimitedEndpoint {
     pub const fn default_ceiling(self, bound: Bound) -> Option<u32> {
         let (tenant, client, address) = match self {
             Self::Token | Self::Authorization => (30_000, 3_000, 600),
-            Self::PushedRequest | Self::BackchannelAuthentication | Self::Revocation => {
-                (6_000, 600, 120)
-            }
+            Self::PushedRequest
+            | Self::BackchannelAuthentication
+            | Self::Revocation
+            | Self::DeviceAuthorization => (6_000, 600, 120),
             Self::Introspection => (60_000, 6_000, 3_000),
             Self::Registration => (600, 60, 30),
             Self::AuthorizationApi => (120_000, 0, 30_000),
             Self::Interaction => (60_000, 0, 1_200),
             Self::IdentityProvider => (6_000, 0, 60),
+            // A person types a code, never a client; an address that
+            // guesses reaches 20 codes a minute (Decision 0128).
+            Self::DeviceVerification => (6_000, 0, 20),
         };
         if !self.has(bound) {
             return None;
@@ -387,9 +403,18 @@ mod tests {
             LimitedEndpoint::AuthorizationApi,
             LimitedEndpoint::Interaction,
             LimitedEndpoint::IdentityProvider,
+            LimitedEndpoint::DeviceVerification,
         ] {
             assert_eq!(endpoint.default_ceiling(Bound::Client), None);
         }
+        assert_eq!(
+            LimitedEndpoint::DeviceVerification.default_ceiling(Bound::Address),
+            Some(20)
+        );
+        assert_eq!(
+            LimitedEndpoint::DeviceAuthorization.default_ceiling(Bound::Client),
+            Some(600)
+        );
         assert_eq!(
             LimitedEndpoint::Token.default_ceiling(Bound::Client),
             Some(3_000)

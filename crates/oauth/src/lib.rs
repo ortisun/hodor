@@ -56,6 +56,10 @@ pub mod api {
         AskedScope, ConsentPorts, ConsentQuestion, ConsentService, HISTORY_READ, ListedConsent,
         ReadHistoryEntry, SIGNED_OUT, SelfDescription, SignedInApplication,
     };
+    pub use crate::application::device_authorization::{
+        DeviceAnswerPorts, DeviceAnswers, DeviceAuthorizationAnswer, DeviceAuthorizationStore,
+        DeviceDecision, WaitingDevice, device_page,
+    };
     pub use crate::application::dpop::{DpopNonces, DpopProofPorts, DpopProofs, ProofRequest};
     pub use crate::application::frontchannel::{
         FrontChannelLogoutPorts, FrontChannelLogoutService, FrontChannelLogoutStore,
@@ -151,8 +155,8 @@ pub mod api {
     pub use crate::domain::client::{
         ApplicationType, AuthenticationMethod, BackchannelDeliveryMode,
         BackchannelSigningAlgorithm, CIBA_GRANT, Client, ClientId, ClientSettings, ClientSnapshot,
-        ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS,
-        MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm,
+        ClientType, DEVICE_CODE_GRANT, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+        MAX_CLIENTS, MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm,
         SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
     };
     pub use crate::domain::client_certificate::{
@@ -169,6 +173,13 @@ pub mod api {
         Consent, ConsentAction, ConsentActor, ConsentAnswer, ConsentHistoryEntry, ConsentWait,
         DEFAULT_CONSENT_LIFETIME, LONGEST_CONSENT_LIFETIME, SHORTEST_CONSENT_LIFETIME,
         consented_scopes, must_ask,
+    };
+    pub use crate::domain::device_authorization::{
+        DEVICE_AUTHORIZATION_LIFETIME, DEVICE_POLLING_INTERVAL, DeviceAuthorization,
+        DeviceAuthorizationForm, DeviceAuthorizationId, DeviceAuthorizationSnapshot,
+        DeviceAuthorizationStatus, DeviceCode, DeviceCodeHash, DevicePoll, MOST_USER_CODE_DRAWS,
+        NewDeviceAuthorization, USER_CODE_ALPHABET, USER_CODE_LENGTH, UserCode, UserCodeHash,
+        unknown_device_code, user_code_taken, user_code_unknown,
     };
     pub use crate::domain::dpop::{
         CheckedProof, DPOP_HEADER, KEY_THUMBPRINT_MEMBER, KeyThumbprint, MAX_NONCE_LENGTH,

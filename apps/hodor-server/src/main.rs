@@ -22,14 +22,14 @@ use hodor_adapters_postgres::{
     PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgBackchannelRequestStore,
     PgBreakGlassAccountStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
     PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
-    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDpopProofStore,
-    PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore, PgFrontChannelLogoutStore,
-    PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore,
-    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
-    PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository,
-    PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore, PgPendingLinkStore,
-    PgPersonalDataEraser, PgPolicyVersionStore, PgPostureStore, PgProviderStore,
-    PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
+    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDeviceAuthorizationStore,
+    PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
+    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
+    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
+    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
+    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
+    PgPendingLinkStore, PgPersonalDataEraser, PgPolicyVersionStore, PgPostureStore,
+    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
     PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
     PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore, PgSealingStateStore,
     PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
@@ -79,21 +79,21 @@ use hodor_oauth::api::{
     AuthorizationCodeService, BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts,
     ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
     ClientCertificateAuthorityService, ClientKeySets, ClientRegistrationPorts,
-    ClientRegistrationService, ConsentPorts, ConsentService, DpopNoncePolicy, DpopNonces,
-    DpopProofPorts, DpopProofs, EndpointAliases, FrontChannelLogoutPorts,
-    FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts, PairwiseSubjects,
-    ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts, TokenPorts, TokenService,
-    UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
+    ClientRegistrationService, ConsentPorts, ConsentService, DeviceAnswerPorts, DeviceAnswers,
+    DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
+    FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts,
+    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts,
+    TokenPorts, TokenService, UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
     AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
-    ConsentState, ConsoleState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
+    ConsentState, ConsoleState, DeviceState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
     IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, PersonalData,
     ReadinessCheck, RegistrationState, RequestLimiting, ResolvedTenant, ScimState, TenantResolver,
     TenantStatus as HttpTenantStatus, TokenState, TrustedProxies, UserInfoState, admin_routes,
     authority_bundle_routes, authorization_api_routes, authorization_routes,
-    backchannel_request_routes, consent_routes, console_routes, discovery_routes,
+    backchannel_request_routes, consent_routes, console_routes, device_routes, discovery_routes,
     interaction_routes, invitation_routes, key_set_routes, logout_routes, ops_router,
     parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, record_posture,
     registration_routes, scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
@@ -543,6 +543,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 }))
                 .merge(backchannel_request_routes(BackchannelRequestsState {
                     answers: backchannel_answers(&database),
+                    sessions: authorization.sessions.clone(),
+                    authentication: authorization.authentication.clone(),
+                    tenants: authorization.tenants.clone(),
+                    digest: Arc::new(Sha256Digest),
+                }))
+                .merge(device_routes(DeviceState {
+                    answers: device_answers(&database),
                     sessions: authorization.sessions.clone(),
                     authentication: authorization.authentication.clone(),
                     tenants: authorization.tenants.clone(),
@@ -1380,7 +1387,10 @@ fn token(
         persons: Arc::new(hinted),
         issuers: Some(Arc::new(PgSoftwareStatementIssuerStore)),
         notices: Some(Arc::new(notices)),
-    });
+    })
+    // A device without a keyboard may ask for a person's sign-in, which
+    // the person gives on the device page.
+    .with_device_authorization(Arc::new(PgDeviceAuthorizationStore));
     let tokens = match mtls_public_url(config)? {
         Some(address) => {
             tokens.with_endpoint_aliases(EndpointAliases::new(&config.public_url, &address))
@@ -2211,6 +2221,20 @@ fn backchannel_answers(database: &Database) -> BackchannelAnswers {
         clients: Arc::new(PgClientStore),
         applications: Arc::new(PgApplicationStore),
         resource_servers: Arc::new(PgResourceServerStore),
+        clock: Arc::new(SystemClock),
+    })
+}
+
+/// The person's look-up of a device's user code and their answer to it, on
+/// the device page.
+fn device_answers(database: &Database) -> DeviceAnswers {
+    DeviceAnswers::new(DeviceAnswerPorts {
+        units_of_work: Arc::new(database.clone()),
+        requests: Arc::new(PgDeviceAuthorizationStore),
+        clients: Arc::new(PgClientStore),
+        applications: Arc::new(PgApplicationStore),
+        resource_servers: Arc::new(PgResourceServerStore),
+        digest: Arc::new(Sha256Digest),
         clock: Arc::new(SystemClock),
     })
 }
