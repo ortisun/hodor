@@ -426,7 +426,7 @@ Planned in [the epics](epics.md#milestone-20-limits-origins-and-breached-passwor
 
 What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7.0. Their acceptances, Issue-162 and Issue-168, came after 0.6.0 and are Done, so both milestones are complete; the acceptances ship in 0.7.0. Milestone 22 is complete too: its acceptance, Issue-173, is Done. Milestone 23, the last part of 0.7.0, is complete: its acceptance, Issue-178, is Done.
 
-0.7.0 was released on 2026-12-05, as a pre-release, with Milestones 20 to 23 whole and the work of 0.8.0 built by then, Issue-179 and Issue-180 of Milestone 24; [its section of the changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#070---2026-12-05) says what it holds and what still stands between it and general availability.
+0.7.0 was released on 2026-12-05, as a pre-release, with Milestones 20 to 23 whole and the work of 0.8.0 built by then, Issue-179, Issue-180 and Issue-182 of Milestone 24; [its section of the changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#070---2026-12-05) says what it holds and what still stands between it and general availability.
 
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|
@@ -434,7 +434,7 @@ What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7
 | 0.7.0 | 21 — The administration interface completed | The interface; audit and the life of a tenant | 6 | 6 |
 | 0.7.0 | 22 — The console protects itself | Administrators; alerts | 5 | 5 |
 | 0.7.0 | 23 — The consoles completed | The admin console; the account pages | 5 | 5 |
-| 0.8.0 | 24 — Every provider, and the way to the right one | Domains and connectors; linking and routing | 2 | 7 |
+| 0.8.0 | 24 — Every provider, and the way to the right one | Domains and connectors; linking and routing | 3 | 7 |
 | 0.8.0 | 25 — Tenants of their own | A tenant's host and appearance | 0 | 4 |
 | 0.8.0 | 26 — Adaptive authentication | Factors; flows, risk and sessions | 0 | 5 |
 | 0.8.0 | 27 — Devices, assertions and detailed requests | Grants | 0 | 4 |
