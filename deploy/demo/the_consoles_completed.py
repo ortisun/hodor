@@ -449,7 +449,9 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
           "she withdraws it, and the history says so")
 
     step("A second way in, linked after proving both")
-    subject = f"bia-{suffix}"
+    # Her subject at the provider. The export never holds it, so it is no
+    # part of her address, which the export does hold.
+    subject = f"provider-subject-{suffix}"
     check(rejected(through_openid(Browser(), tenant, subject, address)),
           "at the provider, with her address vouched for, nobody is let in: an address alone links nothing")
     begun = first.call("POST", f"/t/{tenant}/interaction/links/development")
