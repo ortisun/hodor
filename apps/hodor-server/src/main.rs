@@ -26,15 +26,15 @@ use hodor_adapters_postgres::{
     PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
     PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
     PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
-    PgInvitationRepository, PgKeyStore, PgLinkStore, PgMessageQueue, PgNativeRoleStore,
-    PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore, PgPendingAuthorizationStore,
-    PgPendingLinkStore, PgPersonalDataEraser, PgPolicyVersionStore, PgPostureStore,
-    PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository, PgPublicationStore,
-    PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter, PgResourceLocks,
-    PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore, PgSealingStateStore,
-    PgSessionClients, PgSessionStore, PgSimulationStore, PgSoftwareStatementIssuerStore,
-    PgStreamRecords, PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore,
-    PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
+    PgInvitationRepository, PgKeyStore, PgLinkStore, PgLogoStore, PgMessageQueue,
+    PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore,
+    PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser, PgPolicyVersionStore,
+    PgPostureStore, PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository,
+    PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter,
+    PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore,
+    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
+    PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
     PgWebAuthnStore, PgWorkloadRepository,
 };
@@ -88,22 +88,23 @@ use hodor_oauth::api::{
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
     AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
-    ConsentState, ConsoleState, DeviceState, DiscoveryState, ForwardedHeader, FrontChannel, Health,
-    IdentityHeader, InteractionState, InvitationState, Limits, LogoutState, Pages, PersonalData,
-    ReadinessCheck, RegistrationState, RequestLimiting, ResolvedTenant, ScimState, TenantResolver,
-    TenantStatus as HttpTenantStatus, TokenState, TrustedProxies, UserInfoState, admin_routes,
-    authority_bundle_routes, authorization_api_routes, authorization_routes,
-    backchannel_request_routes, consent_routes, console_routes, device_routes, discovery_routes,
-    interaction_routes, invitation_routes, key_set_routes, logout_routes, ops_router,
-    parse_gateways, parse_ranges, policy_agent_routes, public_router_limited, record_posture,
-    registration_routes, scim_routes, serve, token_routes, userinfo_routes, with_cross_origin,
+    BrandingState, ConsentState, ConsoleState, DeviceState, DiscoveryState, ForwardedHeader,
+    FrontChannel, Health, IdentityHeader, InteractionState, InvitationState, Limits, LogoutState,
+    Pages, PersonalData, ReadinessCheck, RegistrationState, RequestLimiting, ResolvedTenant,
+    ScimState, TenantResolver, TenantStatus as HttpTenantStatus, TokenState, TrustedProxies,
+    UserInfoState, admin_routes, authority_bundle_routes, authorization_api_routes,
+    authorization_routes, backchannel_request_routes, branding_routes, consent_routes,
+    console_routes, device_routes, discovery_routes, interaction_routes, invitation_routes,
+    key_set_routes, logout_routes, ops_router, parse_gateways, parse_ranges, policy_agent_routes,
+    public_router_limited, record_posture, registration_routes, scim_routes, serve,
+    tenant_description_routes, token_routes, userinfo_routes, with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
-    DomainPorts, DomainService, InterfaceGuardPorts, InterfaceGuards, PostureService, PurgePorts,
-    RequestLimitCeilings, RequestLimits, SupportGrantService, TenantDirectory as _,
-    TenantPurgeService, TenantService, TenantStatus,
+    BrandingService, DomainPorts, DomainService, InterfaceGuardPorts, InterfaceGuards,
+    PostureService, PurgePorts, RequestLimitCeilings, RequestLimits, SupportGrantService,
+    TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
 };
 use hodor_webhooks::api::{AlertService, AuditStreamPorts, AuditStreamService, WebhookService};
 use standing::{ServerMemberships, ServerStanding};
@@ -535,6 +536,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                     sessions: authorization.sessions.clone(),
                     digest: Arc::new(Sha256Digest),
                     public_url: config.public_url.clone(),
+                    organizations: organization_service(&database),
+                    branding: branding(&database),
+                }))
+                .merge(tenant_description_routes(BrandingState {
+                    branding: branding(&database),
                 }))
                 .merge(invitation_routes(InvitationState {
                     invitations: invitations.clone(),
@@ -557,6 +563,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 })),
         )
         .nest("/oauth2", oauth2)
+        .merge(branding_routes(BrandingState {
+            branding: branding(&database),
+        }))
         .nest(
             "/api/v1/admin",
             admin_routes(administration(
@@ -1101,6 +1110,29 @@ fn domains(config: &Config, database: &Database) -> Result<DomainService, Domain
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
     }))
+}
+
+/// The tenant's brand and the logos of the tenant and of its
+/// organizations (Decision 0129).
+fn branding(database: &Database) -> BrandingService {
+    BrandingService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgTenantRepository),
+        Arc::new(PgLogoStore),
+        Arc::new(Sha256Digest),
+        Arc::new(SystemClock),
+    )
+}
+
+/// The tenant's organizations, as a page shows the one a sign-in is for.
+fn organization_service(database: &Database) -> OrganizationService {
+    OrganizationService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgOrganizationRepository),
+        Arc::new(PgInvitationRepository),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    )
 }
 
 /// The acceptances of the security posture's findings and the score of
@@ -2428,6 +2460,7 @@ fn administration(
         break_glass: break_glass(database),
         support_grants: support_grants(database),
         domains: domains(config, database)?,
+        branding: branding(database),
         routing: routing_service(database),
         posture: posture(database),
         personal_data: personal_data(config, database)?,

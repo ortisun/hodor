@@ -43,6 +43,8 @@ hodor-authorization-opa = { workspace = true, features = ["testing"] }
 hodor-credential = { workspace = true, features = ["testing"] }
 # The sample bundles of the trust domain commands.
 hodor-keys = { workspace = true, features = ["testing"] }
+# The PNG files of the logo commands.
+hodor-tenant = { workspace = true, features = ["testing"] }
 # The DNS server the domain commands look records up in.
 hodor-test-containers.workspace = true
 regex.workspace = true

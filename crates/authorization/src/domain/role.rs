@@ -122,11 +122,17 @@ pub enum Permission {
     /// Exporting everything Hodor keeps about a person, on their request:
     /// their sessions, factors and audit records with the rest.
     UsersExport,
+    /// Seeing the tenant's brand: its name, logo, theme, message on the
+    /// sign-in page and default language.
+    BrandingRead,
+    /// Changing the tenant's brand and setting or removing its logo
+    /// (Decision 0129).
+    BrandingWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 48] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -173,6 +179,8 @@ impl Permission {
         Self::DomainsWrite,
         Self::PostureWrite,
         Self::UsersExport,
+        Self::BrandingRead,
+        Self::BrandingWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -225,6 +233,8 @@ impl Permission {
             Self::DomainsWrite => "domains:write",
             Self::PostureWrite => "posture:write",
             Self::UsersExport => "users:export",
+            Self::BrandingRead => "branding:read",
+            Self::BrandingWrite => "branding:write",
         }
     }
 
@@ -369,6 +379,7 @@ impl Role {
                 Permission::TenantsRead,
                 Permission::SupportGrantsRead,
                 Permission::DomainsRead,
+                Permission::BrandingRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
@@ -459,13 +470,14 @@ mod tests {
             .filter(|permission| permission.is_grantable_to_support())
             .map(Permission::as_str)
             .collect();
-        assert_eq!(grantable.len(), 19);
+        assert_eq!(grantable.len(), 20);
         assert!(grantable.iter().all(|name| name.ends_with(":read")));
         assert!(!grantable.contains(&"tenants:read"));
         assert!(!grantable.contains(&"support-grants:read"));
         assert!(grantable.contains(&"users:read"));
         assert!(grantable.contains(&"audit:read"));
         assert!(grantable.contains(&"domains:read"));
+        assert!(grantable.contains(&"branding:read"));
     }
 
     #[test]

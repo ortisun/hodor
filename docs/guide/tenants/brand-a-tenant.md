@@ -55,7 +55,7 @@ A theme below any of them is refused with `422` and `tenant.theme_contrast_too_l
 ```json
 {
   "code": "tenant.theme_contrast_too_low",
-  "detail": "in the light appearance, accent_text #7fb2c0 on the background #ffffff has a contrast of 2.27 to 1, below 4.5 to 1"
+  "detail": "in the light appearance, accent_text #7fb2c0 on the background #ffffff has a contrast of 2.32 to 1, below 4.5 to 1"
 }
 ```
 

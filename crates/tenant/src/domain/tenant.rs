@@ -1,5 +1,6 @@
 //! The tenant aggregate and its lifecycle.
 
+use crate::domain::branding::Branding;
 use crate::domain::event::TenantEvent;
 use crate::domain::settings::TenantSettings;
 use crate::domain::slug::Slug;
@@ -347,6 +348,49 @@ impl Tenant {
         })
     }
 
+    /// Replaces the brand: the tenant's name, and the default language,
+    /// the messages and the theme kept in its settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns `tenant.display_name_invalid` for a name that is empty,
+    /// longer than 100 characters, holds a control character or a space at
+    /// either end; the errors of [`Branding::validate`]; and a `Conflict`
+    /// error if the tenant is deleted.
+    pub fn change_branding(
+        &mut self,
+        name: &str,
+        branding: Branding,
+        now: Timestamp,
+    ) -> Result<TenantEvent, DomainError> {
+        if self.state.status == TenantStatus::Deleted {
+            return Err(self.wrong_status("changed"));
+        }
+        let length = name.chars().count();
+        if length == 0
+            || length > Self::MAX_DISPLAY_NAME_LENGTH
+            || name.trim() != name
+            || name.chars().any(char::is_control)
+        {
+            return Err(DomainError::invalid(
+                "tenant.display_name_invalid",
+                "a tenant name has 1 to 100 characters, no control character and no space at \
+                 either end",
+            ));
+        }
+        branding.validate()?;
+        name.clone_into(&mut self.state.display_name);
+        self.state.settings.branding = branding.clone();
+        self.state.updated_at = now;
+        Ok(TenantEvent::BrandingChanged {
+            tenant_id: self.state.id,
+            name: name.to_owned(),
+            default_language: branding.default_language,
+            sign_in_message: branding.sign_in_message,
+            theme: branding.theme,
+        })
+    }
+
     fn require(&self, allowed: &[TenantStatus], action: &'static str) -> Result<(), DomainError> {
         if allowed.contains(&self.state.status) {
             Ok(())
@@ -412,6 +456,68 @@ mod tests {
         assert_eq!(state.version, 0);
         assert!(!state.status.serves_requests());
         assert_eq!(event.event_type(), "tenant.created");
+    }
+
+    #[test]
+    fn the_brand_replaces_the_name_and_keeps_the_rest_of_the_settings() {
+        use crate::domain::branding::{Color, Language, Theme, ThemeColors};
+        let mut tenant = active();
+        let colors = ThemeColors {
+            accent: Color::parse("#0b5cad").expect("a color"),
+            text_on_accent: Color::parse("#ffffff").expect("a color"),
+            accent_text: Color::parse("#0b5cad").expect("a color"),
+        };
+        let dark = ThemeColors {
+            accent: Color::parse("#4d9be6").expect("a color"),
+            text_on_accent: Color::parse("#0f1114").expect("a color"),
+            accent_text: Color::parse("#8cc0f2").expect("a color"),
+        };
+        let branding = Branding {
+            default_language: Language::BrazilianPortuguese,
+            sign_in_message: std::collections::BTreeMap::from([(
+                Language::English,
+                "Use your Acme account.".to_owned(),
+            )]),
+            theme: Some(Theme {
+                light: colors,
+                dark,
+            }),
+        };
+        let event = tenant
+            .change_branding("Acme Corporation", branding.clone(), NOW)
+            .expect("a brand");
+        assert_eq!(event.event_type(), "tenant.branding_changed");
+        assert_eq!(tenant.snapshot().display_name, "Acme Corporation");
+        assert_eq!(tenant.snapshot().settings.branding, branding);
+        assert_eq!(
+            tenant.snapshot().settings.password,
+            TenantSettings::default().password
+        );
+        let json = serde_json::to_value(&event).expect("json");
+        assert_eq!(json["name"], "Acme Corporation");
+        assert_eq!(json["default_language"], "pt-BR");
+        assert_eq!(json["theme"]["dark"]["accent"], "#4d9be6");
+    }
+
+    #[test]
+    fn a_brand_that_breaks_a_rule_changes_nothing() {
+        let mut tenant = active();
+        let before = tenant.snapshot().clone();
+        for name in ["", " Acme", "Acme ", "Ac\u{7}me", &"x".repeat(101)] {
+            let error = tenant
+                .change_branding(name, Branding::default(), NOW)
+                .expect_err(name);
+            assert_eq!(error.code(), "tenant.display_name_invalid");
+        }
+        let mut branding = Branding::default();
+        branding
+            .sign_in_message
+            .insert(crate::domain::branding::Language::English, String::new());
+        let error = tenant
+            .change_branding("Acme", branding, NOW)
+            .expect_err("an empty message");
+        assert_eq!(error.code(), "tenant.branding_invalid");
+        assert_eq!(tenant.snapshot(), &before);
     }
 
     #[test]

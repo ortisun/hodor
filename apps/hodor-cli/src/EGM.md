@@ -12,7 +12,8 @@ The operations tool of a Hodor installation: `main.rs`, and
 its audience; `bind` knows the engine names `native` and `open_policy_agent`
 through a registry of names only, since the tool never evaluates), and
 `webhooks.rs` for `hodor-cli webhook`, `client_certificate_authorities.rs` for
-`hodor-cli client-certificate-authority`, `trust_domains.rs` for
+`hodor-cli client-certificate-authority`, `branding.rs` for `hodor-cli tenant
+branding` and `tenant logo`, `trust_domains.rs` for
 `hodor-cli trust-domain`, `routing.rs` for `hodor-cli routing
 list|add|change|remove`, `mesh.rs` for `hodor-cli mesh linkerd-policy`, and
 `users.rs` for `hodor-cli user list`, `user claims` and `user attributes`,
@@ -48,6 +49,8 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant purge-report` | `--slug` | `TenantPurgeService::report` and `PurgeReport::verify` (`TenantCommand::PurgeReport`) |
 | `hodor-cli tenant support-grants` | `--slug` | `SupportGrantService::list`; one line `<id> <state> <requester or -> <scope, comma-separated> expires <time or ->` per grant, newest first (`TenantCommand::SupportGrants`, `support_grant_line`) |
 | `hodor-cli tenant end-support-grant` | `--slug`, `--grant` | `SupportGrantService::end` as the system; prints `<id> ended` (`TenantCommand::EndSupportGrant`) |
+| `hodor-cli tenant branding` | `--slug`, `--name`, `--default-language`, `--sign-in-message <language>=<text>` (repeated; replaces every message), `--no-sign-in-message`, `--theme <file>` (JSON of the theme of `PUT /branding`), `--no-theme` | `BrandingService::read`, then, with any option, `BrandingService::replace` as the system with what is given and what was; prints `<slug> branding name <name> default-language <language> sign-in-messages <languages or none> theme <custom or none> logo <sha256 or none>` (`branding.rs`, Decision 0129) |
+| `hodor-cli tenant logo` | `--slug`, `--organization <id>`, `--png <file>` or `--remove` | `BrandingService::set_logo` or `remove_logo` as the system, for the tenant or the organization; a file over `LARGEST_LOGO_BYTES` is `tenant.logo_too_large` before it is read; prints `<slug> logo <sha256> <width>x<height>` or `<slug> logo removed` |
 | `hodor-cli tenant domains` | `--slug` | `DomainService::list`; one line `<id> <name> <status> <outcome or -> <next check or ->` per domain, ordered by name (`TenantCommand::Domains`, `domains::line`) |
 | `hodor-cli tenant claim-domain` | `--slug`, `--domain` | `DomainService::claim` as the system; prints `<id> <name> unverified`, then `_hodor-challenge.<name> TXT hodor-domain-verification=<token>` (`domains::claimed`) |
 | `hodor-cli tenant verify-domain` | `--slug`, `--domain`, `--dns-resolvers` (`HODOR_DNS_RESOLVERS`, empty: the host's own) | `DomainService::verify` as the system, through `hodor_adapters_dns::DnsResolver`; prints `<name> <status> <outcome>` and exits with a non-zero status unless the record was found (`domains::checked`, `domains::NOT_VERIFIED`). The other domain commands look nothing up (`domains::NoLookups`) |

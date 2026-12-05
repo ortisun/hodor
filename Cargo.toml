@@ -97,6 +97,9 @@ kube = { version = "5", default-features = false, features = [
 hickory-resolver = { version = "0.26", default-features = false, features = ["system-config", "tokio"] }
 ldap3 = { version = "0.12", default-features = false, features = ["tls-rustls-aws-lc-rs"] }
 miniz_oxide = "0.9"
+# The logos of tenants and organizations (Decision 0129): decoded whole and
+# written again as PNG, only in hodor-tenant.
+png = "0.18"
 lettre = { version = "0.11", default-features = false, features = [
     "builder",
     "smtp-transport",

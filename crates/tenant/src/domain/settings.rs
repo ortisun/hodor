@@ -4,6 +4,7 @@
 //! them. Settings are validated as a whole: a tenant never holds a partly
 //! valid policy.
 
+use crate::domain::branding::Branding;
 use crate::domain::limits::RequestLimitPolicy;
 use hodor_kernel::DomainError;
 use serde::{Deserialize, Serialize};
@@ -747,6 +748,11 @@ pub struct TenantSettings {
     /// forever, sessions as the installation keeps them.
     #[serde(default)]
     pub retention: RetentionPolicy,
+    /// The brand's default language, its messages on the sign-in page and
+    /// its theme. Settings stored before the brand existed read as the
+    /// default: English, no message, Hodor's colors.
+    #[serde(default)]
+    pub branding: Branding,
 }
 
 impl TenantSettings {
@@ -765,6 +771,7 @@ impl TenantSettings {
         self.backchannel_authentication.validate()?;
         self.request_limits.validate()?;
         self.retention.validate()?;
+        self.branding.validate()?;
         self.authentication.assurance_levels.validate()
     }
 }

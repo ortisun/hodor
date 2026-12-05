@@ -24,6 +24,12 @@ use hodor_kernel::{
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+mod logos;
+pub use logos::{
+    InMemoryLogos, LogoStorePorts, in_memory_branding, png_file, png_file_of_noise,
+    png_file_with_text, run_logo_contract, sample_logo,
+};
+
 mod domains;
 pub use domains::{
     DomainStorePorts, FakeResolver, InMemoryDomains, claimed_domain, in_memory_domains,

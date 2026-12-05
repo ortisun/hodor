@@ -638,7 +638,8 @@ grants, clients, applications, resource_servers, digest, random, clock })`:
   lives; otherwise the `ConsentQuestion`: the application's name, each
   scope as `AskedScope::OpenId` or `AskedScope::Resource` with the
   description and name of the resource server of the request that defines
-  it, and whether `offline_access` was asked.
+  it, whether `offline_access` was asked, and the organization the request
+  names, if any, whose name and logo the consent page shows (Decision 0129).
 - `answer(tenant, id, secret, person, answer, caller)`: `false` under the
   same conditions as `describe`, or when another answer won; records the
   answer on the request once. `Agreed` saves the consent

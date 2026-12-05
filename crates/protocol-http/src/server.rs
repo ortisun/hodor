@@ -36,6 +36,10 @@ pub struct Limits {
     /// SCIM server answers itself, with its own error, so that a body a
     /// little past that bound is refused as SCIM says.
     pub max_scim_bulk_bytes: usize,
+    /// Largest accepted body of a request that sets a logo, the tenant's
+    /// or an organization's, whose body is the PNG file itself
+    /// (Decision 0129).
+    pub max_logo_bytes: usize,
     /// Longest time a request may take before it is answered with 408.
     pub request_timeout: Duration,
 }
@@ -47,6 +51,7 @@ impl Default for Limits {
             max_saml_response_bytes: 2 * hodor_federation::api::MAX_SAML_POSTED_BYTES,
             max_policy_agent_report_bytes: 1024 * 1024,
             max_scim_bulk_bytes: 2 * hodor_provisioning::api::MAX_BULK_BYTES,
+            max_logo_bytes: hodor_tenant::api::LARGEST_LOGO_BYTES,
             request_timeout: Duration::from_secs(30),
         }
     }
@@ -143,7 +148,8 @@ fn assemble(
                 .max_body_bytes
                 .max(limits.max_saml_response_bytes)
                 .max(limits.max_policy_agent_report_bytes)
-                .max(limits.max_scim_bulk_bytes),
+                .max(limits.max_scim_bulk_bytes)
+                .max(limits.max_logo_bytes),
         ))
         .layer(middleware::from_fn_with_state(limits, limit_bodies))
         .layer(TimeoutLayer::with_status_code(
@@ -185,7 +191,8 @@ fn posts_a_scim_bulk_request(request: &Request) -> bool {
 /// Refuses a body larger than the limit of its request, whether it says
 /// its length or not: `max_body_bytes` for every request, the larger
 /// `max_saml_response_bytes` for a posted SAML response only, and
-/// `max_policy_agent_report_bytes` for an instance's report only.
+/// `max_policy_agent_report_bytes` for an instance's report only, and
+/// `max_logo_bytes` for a logo only.
 async fn limit_bodies(State(limits): State<Limits>, request: Request, next: Next) -> Response {
     let largest = if posts_a_saml_response(&request) {
         limits.max_saml_response_bytes
@@ -193,6 +200,8 @@ async fn limit_bodies(State(limits): State<Limits>, request: Request, next: Next
         limits.max_policy_agent_report_bytes
     } else if posts_a_scim_bulk_request(&request) {
         limits.max_scim_bulk_bytes
+    } else if sets_a_logo(&request) {
+        limits.max_logo_bytes
     } else {
         limits.max_body_bytes
     };
@@ -232,4 +241,32 @@ where
     )
     .with_graceful_shutdown(shutdown)
     .await
+}
+
+/// Whether a request sets a logo through the administration or the
+/// console interface: `PUT /t/{slug}/api/v1/admin/branding/logo`,
+/// `PUT /t/{slug}/api/v1/admin/organizations/{organization_id}/logo`, and
+/// the same under `/t/{slug}/console/api`.
+fn sets_a_logo(request: &Request) -> bool {
+    let path = request.uri().path();
+    let Some(within) = path
+        .strip_prefix("/t/")
+        .and_then(|rest| rest.split_once('/').map(|(_, within)| within))
+    else {
+        return false;
+    };
+    let Some(operation) = within
+        .strip_prefix("api/v1/admin/")
+        .or_else(|| within.strip_prefix("console/api/"))
+    else {
+        return false;
+    };
+    request.method() == Method::PUT
+        && (operation == "branding/logo"
+            || operation
+                .strip_prefix("organizations/")
+                .and_then(|rest| rest.strip_suffix("/logo"))
+                .is_some_and(|organization| {
+                    !organization.is_empty() && !organization.contains('/')
+                }))
 }

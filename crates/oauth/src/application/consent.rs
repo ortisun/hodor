@@ -21,8 +21,8 @@ use crate::domain::event::OauthEvent;
 use crate::domain::refresh::OFFLINE_ACCESS;
 use crate::domain::resource_server::{OPENID_SCOPES, ResourceServer};
 use hodor_kernel::{
-    Caller, Clock, Digest, DomainError, EventEnvelope, EventMetadata, RandomSource, TenantContext,
-    Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Caller, Clock, Digest, DomainError, EventEnvelope, EventMetadata, OrganizationId, RandomSource,
+    TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_session::api::SessionId;
 use std::sync::Arc;
@@ -106,6 +106,9 @@ pub struct ConsentQuestion {
     pub scopes: Vec<AskedScope>,
     /// Whether it asks for access while the person is not there.
     pub offline_access: bool,
+    /// The organization the person signs in for, when the request names
+    /// one: the consent page shows its name and logo.
+    pub organization: Option<OrganizationId>,
 }
 
 /// A consent as a list shows it.
@@ -381,6 +384,7 @@ impl ConsentService {
             registered,
             scopes,
             offline_access: request.scopes.iter().any(|scope| scope == OFFLINE_ACCESS),
+            organization: request.organization,
         }))
     }
 

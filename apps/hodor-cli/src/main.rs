@@ -5,6 +5,7 @@
 mod applications;
 mod attributes;
 mod authority;
+mod branding;
 mod client_certificate_authorities;
 mod decisions;
 mod domains;
@@ -1279,6 +1280,55 @@ enum TenantCommand {
         #[arg(long)]
         domain: String,
     },
+    /// Change a tenant's brand: its name, the language its pages fall back
+    /// to, its messages on the sign-in page and its theme, keeping what is
+    /// not given. Without an option, print it.
+    Branding {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The tenant's name, 1 to 100 characters, shown on its pages.
+        #[arg(long)]
+        name: Option<String>,
+        /// The language of the pages for a person whose browser asks for
+        /// none of theirs: `en` or `pt-BR`.
+        #[arg(long)]
+        default_language: Option<String>,
+        /// A message under the sign-in heading, as `<language>=<text>`, at
+        /// most 300 characters; once per language. The messages given
+        /// replace every other.
+        #[arg(long = "sign-in-message")]
+        sign_in_messages: Vec<String>,
+        /// Remove every message of the sign-in page.
+        #[arg(long, conflicts_with = "sign_in_messages")]
+        no_sign_in_message: bool,
+        /// A JSON file holding the theme, as `PUT /branding` takes it:
+        /// `{ "light": { "accent", "text_on_accent", "accent_text" },
+        /// "dark": { ... } }`, each color `#rrggbb`. Refused, naming the
+        /// pair, when a pair of colors is below level AA.
+        #[arg(long)]
+        theme: Option<String>,
+        /// Go back to Hodor's colors.
+        #[arg(long, conflicts_with = "theme")]
+        no_theme: bool,
+    },
+    /// Set a tenant's logo, or one of its organizations', from a PNG file
+    /// of at most 256 kibibytes and 1024 pixels on each side, which Hodor
+    /// decodes and writes again; or remove it.
+    Logo {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The organization whose logo it is; the tenant's own without it.
+        #[arg(long)]
+        organization: Option<String>,
+        /// The PNG file.
+        #[arg(long, required_unless_present = "remove", conflicts_with = "remove")]
+        png: Option<std::path::PathBuf>,
+        /// Remove the logo instead.
+        #[arg(long)]
+        remove: bool,
+    },
     /// Print the report of a deleted tenant's purge and check its
     /// signature.
     PurgeReport {
@@ -1571,9 +1621,63 @@ async fn run_tenant(
     purge: &TenantPurgeService,
     grants: &SupportGrantService,
     domains: &DomainService,
+    brand: &hodor_tenant::api::BrandingService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::Branding {
+            slug,
+            name,
+            default_language,
+            sign_in_messages,
+            no_sign_in_message,
+            theme,
+            no_theme,
+        } => {
+            let entry = existing(service, &slug).await?;
+            branding::branding(
+                brand,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                branding::BrandingChange {
+                    name,
+                    default_language,
+                    sign_in_messages,
+                    no_sign_in_message,
+                    theme,
+                    no_theme,
+                },
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::Logo {
+            slug,
+            organization,
+            png,
+            remove: _,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let organization = organization
+                .map(|given| {
+                    given.parse::<hodor_kernel::OrganizationId>().map_err(|_| {
+                        DomainError::not_found(
+                            "identity.organization_not_found",
+                            format!("`{given}` is not an organization's identifier"),
+                        )
+                    })
+                })
+                .transpose()?;
+            branding::logo(
+                brand,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                organization,
+                png.as_deref(),
+                caller(),
+            )
+            .await
+        }
         TenantCommand::Domains { slug } => {
             let entry = existing(service, &slug).await?;
             let listed = domains
@@ -3361,7 +3465,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 _ => None,
             };
             let domains = domains::service(&database, resolvers)?;
-            match run_tenant(&service, &purge, &grants, &domains, command).await {
+            let brand = branding::service(&database);
+            match run_tenant(&service, &purge, &grants, &domains, &brand, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) if error.code() == domains::NOT_VERIFIED => {

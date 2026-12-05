@@ -30,8 +30,9 @@ use hodor_kernel::{
 use hodor_keys::api::{KeyService, RotationPolicy};
 use hodor_keys::testing::{FakeKeyProvider, InMemoryKeys};
 use hodor_protocol_http::{
-    ADMIN_OPENAPI, ADMIN_OPERATIONS, AdminState, Limits, ResolvedTenant, TenantResolver,
-    TenantStatus, admin_routes, public_router,
+    ADMIN_OPENAPI, ADMIN_OPERATIONS, AdminState, BrandingState, Limits, ResolvedTenant,
+    TenantResolver, TenantStatus, admin_routes, branding_routes, public_router,
+    tenant_description_routes,
 };
 use hodor_session::api::{
     Assurance, ClientInfo, SessionService, SessionTimeouts, SessionToken, StartSession,
@@ -540,6 +541,12 @@ async fn world_with_keys(with_keys: bool) -> World {
         audit: audit.clone(),
         clock: clock.clone(),
     };
+    let branding = hodor_tenant::testing::in_memory_branding(
+        units(),
+        tenant_rows.clone(),
+        hodor_tenant::testing::InMemoryLogos::default(),
+        clock.clone(),
+    );
     let state = AdminState {
         accounts: accounts.clone(),
         tokens: tokens.clone(),
@@ -648,6 +655,7 @@ async fn world_with_keys(with_keys: bool) -> World {
             clock.clone(),
         ),
         routing,
+        branding: branding.clone(),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
@@ -662,7 +670,15 @@ async fn world_with_keys(with_keys: bool) -> World {
             globex: globex.clone(),
             system: system.clone(),
         }),
-        Router::new().nest("/api/v1/admin", admin_routes(state)),
+        Router::new()
+            .nest("/api/v1/admin", admin_routes(state))
+            .nest(
+                "/interaction",
+                tenant_description_routes(BrandingState {
+                    branding: branding.clone(),
+                }),
+            )
+            .merge(branding_routes(BrandingState { branding })),
         Router::new(),
         Limits::default(),
     );
@@ -1028,7 +1044,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 249);
+    assert_eq!(served.len(), 255);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -14960,4 +14976,567 @@ async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_
         .await;
     assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
     assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(1));
+}
+
+/// A request whose body is a file of a type, with headers, as Acme's
+/// administrator or another bearer.
+async fn send_file(
+    world: &World,
+    method: Method,
+    path: &str,
+    token: &str,
+    content_type: &str,
+    file: Vec<u8>,
+) -> Reply {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "auth.example")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_LENGTH, file.len())
+        .body(Body::from(file))
+        .expect("request");
+    let response = world
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("response");
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.expect("body").to_bytes();
+    Reply {
+        status: parts.status,
+        headers: parts.headers,
+        body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    }
+}
+
+/// What a browser gets at an address, with no token: its status, headers
+/// and bytes.
+async fn fetch(world: &World, path: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let request = Request::builder()
+        .uri(path)
+        .header(header::HOST, "auth.example")
+        .body(Body::empty())
+        .expect("request");
+    let response = world
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("response");
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.expect("body").to_bytes();
+    (parts.status, parts.headers, bytes.to_vec())
+}
+
+fn a_brand() -> serde_json::Value {
+    serde_json::json!({
+        "name": "Acme Corporation",
+        "default_language": "pt-BR",
+        "sign_in_message": { "en": "Use your Acme account.", "pt-BR": "Use a sua conta da Acme." },
+        "theme": {
+            "light": { "accent": "#0B5CAD", "text_on_accent": "#ffffff", "accent_text": "#0b5cad" },
+            "dark": { "accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2" }
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_brand_is_read_and_replaced_whole_and_a_theme_below_level_aa_is_refused() {
+    let world = world().await;
+    let first = world.as_administrator(Method::GET, "/branding", None).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(
+        first.body,
+        serde_json::json!({
+            "name": "ACME",
+            "default_language": "en",
+            "sign_in_message": {},
+            "theme": null,
+            "logo": null
+        })
+    );
+
+    let replaced = world.replace("/branding", Some(a_brand())).await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(replaced.body["name"], "Acme Corporation");
+    assert_eq!(replaced.body["default_language"], "pt-BR");
+    assert_eq!(replaced.body["theme"]["light"]["accent"], "#0b5cad");
+    assert_eq!(
+        replaced.body["sign_in_message"]["en"],
+        "Use your Acme account."
+    );
+
+    // A tag read before the change no longer matches.
+    let stale = world
+        .as_administrator_with(
+            Method::PUT,
+            "/branding",
+            &[(
+                "if-match",
+                first
+                    .headers
+                    .get(header::ETAG)
+                    .and_then(|value| value.to_str().ok())
+                    .expect("a tag"),
+            )],
+            Some(a_brand()),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    let mut pale = a_brand();
+    pale["name"] = "Another name".into();
+    pale["theme"]["light"]["accent_text"] = "#7fb2c0".into();
+    let refused = world
+        .as_administrator(Method::PUT, "/branding", Some(pale))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "tenant.theme_contrast_too_low");
+    assert_eq!(
+        refused.body["detail"],
+        "in the light appearance, accent_text #7fb2c0 on the background #ffffff has a contrast \
+         of 2.32 to 1, below 4.5 to 1"
+    );
+    let unchanged = world.as_administrator(Method::GET, "/branding", None).await;
+    assert_eq!(unchanged.body, replaced.body);
+
+    let types: Vec<String> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .map(|event| event.event_type)
+        .filter(|name| name == "tenant.branding_changed")
+        .collect();
+    assert_eq!(types.len(), 1);
+}
+
+#[tokio::test]
+async fn a_theme_never_carries_a_style_or_a_script_and_each_broken_rule_has_its_code() {
+    let world = world().await;
+    let with = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut brand = a_brand();
+        change(&mut brand);
+        brand
+    };
+    let injections = [
+        "#0b5cad; } body { background: url(https://tracker.example/pixel) } x {",
+        "#0b5cad</style><script>alert(1)</script>",
+        "red",
+        "#0b5cad80",
+        "#fff",
+        "var(--color-text)",
+        "rgb(0 0 0)",
+        "#0b5cad\\9",
+        "expression(alert(1))",
+        "#0b5cad !important",
+    ];
+    for injection in injections {
+        let refused = world
+            .as_administrator(
+                Method::PUT,
+                "/branding",
+                Some(with(&|brand| {
+                    brand["theme"]["light"]["accent"] = injection.into()
+                })),
+            )
+            .await;
+        assert_eq!(
+            refused.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{injection}"
+        );
+        assert_eq!(refused.code(), "tenant.theme_invalid", "{injection}");
+    }
+    for (change, code) in [
+        (
+            with(&|brand| brand["theme"]["light"]["font_family"] = "Comic Sans".into()),
+            "tenant.theme_invalid",
+        ),
+        (
+            with(&|brand| brand["theme"]["css"] = "* { display: none }".into()),
+            "tenant.theme_invalid",
+        ),
+        (
+            with(&|brand| {
+                brand["theme"]["dark"]
+                    .as_object_mut()
+                    .expect("dark")
+                    .remove("accent");
+            }),
+            "tenant.theme_invalid",
+        ),
+        (
+            with(&|brand| brand["default_language"] = "fr".into()),
+            "tenant.branding_invalid",
+        ),
+        (
+            with(&|brand| brand["sign_in_message"]["fr"] = "Bonjour".into()),
+            "tenant.branding_invalid",
+        ),
+        (
+            with(&|brand| brand["sign_in_message"]["en"] = "two\nlines".into()),
+            "tenant.branding_invalid",
+        ),
+        (
+            with(&|brand| brand["sign_in_message"]["en"] = "x".repeat(301).into()),
+            "tenant.branding_invalid",
+        ),
+        (
+            with(&|brand| brand["name"] = "".into()),
+            "tenant.display_name_invalid",
+        ),
+        (
+            with(&|brand| {
+                brand.as_object_mut().expect("brand").remove("theme");
+            }),
+            "request.body_invalid",
+        ),
+        (
+            with(&|brand| brand["stylesheet"] = "https://evil.example/a.css".into()),
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/branding", Some(change.clone()))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{change}");
+        assert_eq!(refused.code(), code, "{change}");
+    }
+    let read = world.as_administrator(Method::GET, "/branding", None).await;
+    assert_eq!(
+        read.body["theme"],
+        serde_json::Value::Null,
+        "nothing was kept"
+    );
+
+    // The sheet Hodor serves holds the five properties and nothing else.
+    world.replace("/branding", Some(a_brand())).await;
+    let described = world
+        .send(Method::GET, "/t/acme/interaction/tenant", None, None)
+        .await;
+    let theme = described.body["theme"]
+        .as_str()
+        .expect("a theme")
+        .to_owned();
+    assert!(theme.starts_with("/t/acme/branding/theme/") && theme.ends_with(".css"));
+    let (status, headers, sheet) = fetch(&world, &theme).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let sheet = String::from_utf8(sheet).expect("text");
+    let declarations: Vec<&str> = sheet
+        .lines()
+        .filter(|line| line.trim_start().starts_with("--"))
+        .map(|line| line.trim().split(':').next().expect("a property"))
+        .collect();
+    assert_eq!(
+        declarations,
+        [
+            "--color-accent",
+            "--focus-outline-color",
+            "--color-on-accent",
+            "--color-text-accent",
+            "--color-icon-accent"
+        ]
+    );
+    assert_eq!(sheet.matches('{').count(), 1, "one rule");
+    for absent in ["url(", "@import", "<", "expression", "!important"] {
+        assert!(!sheet.contains(absent), "{absent}");
+    }
+    // Another tenant has no such sheet.
+    let (status, _, _) = fetch(&world, &theme.replace("/t/acme/", "/t/globex/")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
+    let world = world().await;
+    let token = world.administrator_token.clone();
+    let set = send_file(
+        &world,
+        Method::PUT,
+        "/t/acme/api/v1/admin/branding/logo",
+        &token,
+        "image/png",
+        hodor_tenant::testing::png_file_with_text("<script>alert(document.domain)</script>"),
+    )
+    .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let sha256 = set.body["sha256"].as_str().expect("a name").to_owned();
+    assert_eq!(sha256.len(), 64);
+    assert_eq!(
+        (set.body["width"].as_u64(), set.body["height"].as_u64()),
+        (Some(2), Some(2))
+    );
+    let address = format!("/t/acme/branding/logos/{sha256}.png");
+    assert_eq!(set.body["address"], address.as_str());
+    let read = world.as_administrator(Method::GET, "/branding", None).await;
+    assert_eq!(read.body["logo"], set.body);
+
+    let (status, headers, png) = fetch(&world, &address).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'; sandbox"
+    );
+    assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
+    assert_eq!(
+        headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(!String::from_utf8_lossy(&png).contains("script"));
+
+    // Another tenant, a name of another form, or another file: not found.
+    for path in [
+        format!("/t/globex/branding/logos/{sha256}.png"),
+        format!("/t/acme/branding/logos/{sha256}.svg"),
+        format!("/t/acme/branding/logos/{}.png", "0".repeat(64)),
+        "/t/acme/branding/logos/..%2F..%2Fsecrets.png".to_owned(),
+    ] {
+        let (status, _, _) = fetch(&world, &path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    for (file, code) in [
+        (
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(),
+            "tenant.logo_invalid",
+        ),
+        (vec![0xff, 0xd8, 0xff, 0xe0, 0, 0], "tenant.logo_invalid"),
+        (
+            hodor_tenant::testing::png_file(1025, 1, 0),
+            "tenant.logo_invalid",
+        ),
+    ] {
+        let refused = send_file(
+            &world,
+            Method::PUT,
+            "/t/acme/api/v1/admin/branding/logo",
+            &token,
+            "image/png",
+            file,
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(refused.code(), code);
+    }
+
+    // A logo of more than the 64 kibibytes of other requests is taken, up
+    // to 256 kibibytes.
+    let large = hodor_tenant::testing::png_file_of_noise(200);
+    assert!(large.len() > 64 * 1024 && large.len() <= 256 * 1024);
+    let taken = send_file(
+        &world,
+        Method::PUT,
+        "/t/acme/api/v1/admin/branding/logo",
+        &token,
+        "image/png",
+        large,
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    let larger = hodor_tenant::testing::png_file_of_noise(300);
+    assert!(larger.len() > 256 * 1024);
+    let too_large = send_file(
+        &world,
+        Method::PUT,
+        "/t/acme/api/v1/admin/branding/logo",
+        &token,
+        "image/png",
+        larger,
+    )
+    .await;
+    assert_eq!(too_large.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_large.code(), "request.body_too_large");
+    // The exception is the logo's alone.
+    let elsewhere = send_file(
+        &world,
+        Method::PUT,
+        "/t/acme/api/v1/admin/branding",
+        &token,
+        "application/json",
+        vec![b' '; 100 * 1024],
+    )
+    .await;
+    assert_eq!(elsewhere.status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    // The first logo is no longer served once replaced.
+    let (status, _, _) = fetch(&world, &address).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let removed = world
+        .as_administrator(Method::DELETE, "/branding/logo", None)
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let again = world
+        .as_administrator(Method::DELETE, "/branding/logo", None)
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    assert_eq!(again.code(), "tenant.logo_not_found");
+    let types: Vec<String> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .map(|event| event.event_type)
+        .filter(|name| name.starts_with("tenant.logo"))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "tenant.logo_changed",
+            "tenant.logo_changed",
+            "tenant.logo_removed"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_organization_has_a_logo_of_its_own_shown_in_its_read() {
+    let world = world().await;
+    let token = world.administrator_token.clone();
+    let organization = world
+        .as_administrator(
+            Method::POST,
+            "/organizations",
+            Some(serde_json::json!({ "name": "Initech" })),
+        )
+        .await
+        .body["id"]
+        .as_str()
+        .expect("an organization")
+        .to_owned();
+    let read = world
+        .as_administrator(Method::GET, &format!("/organizations/{organization}"), None)
+        .await;
+    assert_eq!(read.body["logo"], serde_json::Value::Null);
+    assert_eq!(read.body["name"], "Initech");
+
+    let set = send_file(
+        &world,
+        Method::PUT,
+        &format!("/t/acme/api/v1/admin/organizations/{organization}/logo"),
+        &token,
+        "image/png",
+        hodor_tenant::testing::png_file(4, 2, 7),
+    )
+    .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let read = world
+        .as_administrator(Method::GET, &format!("/organizations/{organization}"), None)
+        .await;
+    assert_eq!(read.body["logo"], set.body);
+    // The tenant's own brand has no logo.
+    let brand = world.as_administrator(Method::GET, "/branding", None).await;
+    assert_eq!(brand.body["logo"], serde_json::Value::Null);
+    let (status, _, _) = fetch(&world, set.body["address"].as_str().expect("address")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let unknown = send_file(
+        &world,
+        Method::PUT,
+        &format!(
+            "/t/acme/api/v1/admin/organizations/{}/logo",
+            UserId::generate()
+        ),
+        &token,
+        "image/png",
+        hodor_tenant::testing::png_file(4, 2, 7),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.code(), "identity.organization_not_found");
+
+    let removed = world
+        .as_administrator(
+            Method::DELETE,
+            &format!("/organizations/{organization}/logo"),
+            None,
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let read = world
+        .as_administrator(Method::GET, &format!("/organizations/{organization}"), None)
+        .await;
+    assert_eq!(read.body["logo"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_closed() {
+    let world = world().await;
+    let described = world
+        .send(Method::GET, "/t/acme/interaction/tenant", None, None)
+        .await;
+    assert_eq!(described.status, StatusCode::OK, "{}", described.body);
+    assert_eq!(described.headers[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(
+        described.body,
+        serde_json::json!({
+            "name": "ACME",
+            "registration": "closed",
+            "default_language": "en",
+            "sign_in_message": {},
+            "logo": null,
+            "theme": null
+        })
+    );
+
+    world.replace("/branding", Some(a_brand())).await;
+    let set = send_file(
+        &world,
+        Method::PUT,
+        "/t/acme/api/v1/admin/branding/logo",
+        &world.administrator_token,
+        "image/png",
+        hodor_tenant::testing::png_file(3, 3, 1),
+    )
+    .await;
+    let opened = world
+        .replace(
+            "/registration-policy",
+            Some(serde_json::json!({ "registration": "open" })),
+        )
+        .await;
+    assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
+    let described = world
+        .send(Method::GET, "/t/acme/interaction/tenant", None, None)
+        .await;
+    assert_eq!(described.body["name"], "Acme Corporation");
+    assert_eq!(described.body["registration"], "open");
+    assert_eq!(described.body["default_language"], "pt-BR");
+    assert_eq!(
+        described.body["sign_in_message"]["pt-BR"],
+        "Use a sua conta da Acme."
+    );
+    assert_eq!(described.body["logo"], set.body["address"]);
+    let keys: Vec<&String> = described
+        .body
+        .as_object()
+        .expect("an object")
+        .keys()
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "default_language",
+            "logo",
+            "name",
+            "registration",
+            "sign_in_message",
+            "theme"
+        ],
+        "nothing else of the tenant"
+    );
+
+    // Globex's description is its own.
+    let other = world
+        .send(Method::GET, "/t/globex/interaction/tenant", None, None)
+        .await;
+    assert_eq!(other.body["name"], "GLOBEX");
+    assert_eq!(other.body["logo"], serde_json::Value::Null);
 }

@@ -253,6 +253,59 @@ the score of each day, and the acceptance of a finding as a known risk.
   `AcceptanceWithdrawn { acceptance_id, check, object_id }`
   (`tenant.posture_acceptance_withdrawn`).
 
+### `branding.rs`
+
+A tenant's brand (Decision 0129): its default language, its messages on the
+sign-in page and its theme, checked for contrast.
+
+- `Color`, `#rrggbb` only: `parse` (`Invalid` `tenant.theme_invalid` for
+  three digits, an alpha, a name, a function or anything after the six
+  digits), `from_bytes`, `luminance()` (the relative luminance of the Web
+  Content Accessibility Guidelines); written lowercase by `Display` and
+  `Serialize`. `contrast(first, second)`, from 1 to 21.
+- `TEXT_CONTRAST` = 4.5, `CONTROL_CONTRAST` = 3; `LIGHT_BACKGROUNDS`
+  (`#ffffff`, `#eff1f2`) and `DARK_BACKGROUNDS` (`#181c20`, `#22262b`).
+- `Language` (`English` `en`, `BrazilianPortuguese` `pt-BR`; `ALL`,
+  `as_str`, `parse`, `Invalid` `tenant.branding_invalid` otherwise).
+- `ThemeColors { accent, text_on_accent, accent_text }` and `Theme { light,
+  dark }`, both `deny_unknown_fields`. `Theme::check_contrast()` checks, light
+  first, the accent on each background (3 to 1), the text on the accent
+  (4.5 to 1), then the accent's text on each background (4.5 to 1), and
+  refuses the first pair below with `Invalid`
+  `tenant.theme_contrast_too_low`, naming the appearance, the two colors
+  and the ratio rounded down to two decimals. `Theme::style_sheet()` writes
+  one rule on `[data-astryx-theme="hodor"]` with `--color-accent`,
+  `--focus-outline-color`, `--color-on-accent`, `--color-text-accent` and
+  `--color-icon-accent`, each `light-dark(<light>, <dark>)`, and nothing
+  else.
+- `Branding { default_language, sign_in_message: BTreeMap<Language,
+  String>, theme: Option<Theme> }`, every field `serde(default)`, kept in
+  `TenantSettings::branding`. `validate()`: a message of 1 to
+  `LONGEST_SIGN_IN_MESSAGE` = 300 characters without a control character or
+  a space at either end (`tenant.branding_invalid`), then the theme's
+  contrast. `theme_tag(sha256)`: the first 16 hexadecimal digits.
+
+### `logo.rs`
+
+Logos of a tenant and of its organizations (Decision 0129).
+
+- `LogoImage::from_upload(file)`: refuses a file over `LARGEST_LOGO_BYTES` =
+  262,144 (`Invalid` `tenant.logo_too_large`), one that does not start with
+  PNG's signature, whose header says a side over `LONGEST_LOGO_SIDE` = 1024
+  (read before any pixel is decoded), or that does not decode whole with
+  every checksum (`Invalid` `tenant.logo_invalid`). The decoder may
+  allocate 16 mebibytes and skips text chunks. The first frame's pixels are
+  written again as a PNG of 8-bit red, green, blue and alpha holding
+  `IHDR`, `IDAT` and `IEND` only. `png()`, `width()`, `height()`,
+  `sha256(digest)` in lowercase hexadecimal.
+- `LogoOwner` (`Tenant`, `Organization(OrganizationId)`; `organization()`).
+- `Logo { id: LogoId, owner, sha256, png, width, height, changed_by,
+  changed_at }`, `Logo::new(owner, image, digest, by, at)`, `summary() ->
+  LogoSummary { sha256, width, height, changed_at }`.
+- `is_logo_name(name)`: 64 lowercase hexadecimal digits.
+  `logo_not_found()` (`NotFound` `tenant.logo_not_found`),
+  `logo_too_large(length)`.
+
 ### `event.rs`
 
 `TenantEvent` (`Serialize`, untagged) implements `hodor_kernel::DomainEvent`:
@@ -269,6 +322,9 @@ the score of each day, and the acceptance of a finding as a known risk.
 | `Purged` | `tenant_id`, `slug`, `rows`, `report_sha256`; recorded in the system tenant | `tenant.purged` |
 | `SettingsChanged` | `tenant_id`, `settings: TenantSettings` | `tenant.settings_changed` |
 | `RequestLimitReached` | `endpoint`, `bound`, `per_minute`, `window_started_at` (RFC 3339), `client_id` when the bound is a client's; never the address | `tenant.request_limit_reached` |
+| `BrandingChanged` | `tenant_id`, `name`, `default_language`, `sign_in_message`, `theme` | `tenant.branding_changed` |
+| `LogoChanged` | `organization_id` (null for the tenant's own), `sha256`, `width`, `height` | `tenant.logo_changed` |
+| `LogoRemoved` | `organization_id`, `sha256` | `tenant.logo_removed` |
 
 ## Invariants
 

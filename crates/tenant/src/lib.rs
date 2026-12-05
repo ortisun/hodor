@@ -56,6 +56,19 @@ pub mod api {
         posture_acceptance_not_found, posture_score,
     };
 
+    /// A tenant's brand: `docs/architecture/contexts/tenant.md`, "The
+    /// brand".
+    pub use crate::application::branding::{BrandingRead, BrandingService, TenantDescription};
+    pub use crate::application::ports::LogoStore;
+    pub use crate::domain::branding::{
+        Branding, CONTROL_CONTRAST, Color, DARK_BACKGROUNDS, LIGHT_BACKGROUNDS,
+        LONGEST_SIGN_IN_MESSAGE, Language, TEXT_CONTRAST, Theme, ThemeColors, contrast,
+    };
+    pub use crate::domain::logo::{
+        LARGEST_LOGO_BYTES, LONGEST_LOGO_SIDE, Logo, LogoId, LogoImage, LogoOwner, LogoSummary,
+        is_logo_name, logo_not_found, logo_too_large,
+    };
+
     /// Verified domains: `docs/architecture/contexts/tenant.md`,
     /// "Verified domains".
     pub use crate::application::domains::{
