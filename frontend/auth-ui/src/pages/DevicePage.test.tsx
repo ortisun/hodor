@@ -72,14 +72,14 @@ describe("the device page", () => {
     expect(sent.map((request) => request.path)).toEqual(["/session"]);
 
     await user.click(screen.getByRole("button", { name: deviceEn.continueLabel }));
-    expect(await screen.findByText(deviceEn.wantsToSignIn("Living-room television"))).toBeTruthy();
+    expect(await main().findByText(deviceEn.wantsToSignIn("Living-room television"))).toBeTruthy();
     expect(main().getByText(deviceEn.warning("WDJB-MJHT"))).toBeTruthy();
     expect(main().getByText(en.consentScopeOfResource("Watch films", "Films"))).toBeTruthy();
     expect(main().getByText(en.consentOffline)).toBeTruthy();
     expect(sent.map((request) => request.path)).toEqual(["/session", "/device"]);
 
     await user.click(screen.getByRole("button", { name: deviceEn.allow }));
-    expect(await screen.findByText(deviceEn.approved)).toBeTruthy();
+    expect(await main().findByText(deviceEn.approved)).toBeTruthy();
     expect(sent.at(-1)).toMatchObject({
       path: "/device/answer",
       csrfToken: "of-the-session",
@@ -101,7 +101,7 @@ describe("the device page", () => {
     render(<DevicePage {...props} />);
     await user.click(await screen.findByRole("button", { name: deviceEn.continueLabel }));
     await user.click(await screen.findByRole("button", { name: deviceEn.deny }));
-    expect(await screen.findByText(deviceEn.denied)).toBeTruthy();
+    expect(await main().findByText(deviceEn.denied)).toBeTruthy();
   });
 
   it("says a code matches no device waiting, whatever the reason, and how long to wait after too many", async () => {
@@ -115,14 +115,14 @@ describe("the device page", () => {
     render(<DevicePage {...props} />);
     const field = await screen.findByLabelText(deviceEn.codeLabel);
     await user.click(screen.getByRole("button", { name: deviceEn.continueLabel }));
-    expect(await screen.findByText(deviceEn.codeEmpty)).toBeTruthy();
+    expect(await main().findByText(deviceEn.codeEmpty)).toBeTruthy();
 
     await user.click(field);
     await user.paste("BCDF-GHJK");
     await user.click(screen.getByRole("button", { name: deviceEn.continueLabel }));
-    expect(await screen.findByText(deviceEn.codeUnknown)).toBeTruthy();
+    expect(await main().findByText(deviceEn.codeUnknown)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: deviceEn.continueLabel }));
-    expect(await screen.findByText(deviceEn.tooMany(40))).toBeTruthy();
+    expect(await main().findByText(deviceEn.tooMany(40))).toBeTruthy();
   });
 
   it("goes back to the field when the code was answered in the meantime", async () => {
@@ -137,7 +137,7 @@ describe("the device page", () => {
     render(<DevicePage {...props} />);
     await user.click(await screen.findByRole("button", { name: deviceEn.continueLabel }));
     await user.click(await screen.findByRole("button", { name: deviceEn.allow }));
-    expect(await screen.findByText(deviceEn.codeUnknown)).toBeTruthy();
+    expect(await main().findByText(deviceEn.codeUnknown)).toBeTruthy();
     expect(screen.getByLabelText(deviceEn.codeLabel)).toBeTruthy();
   });
 
