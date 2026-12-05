@@ -549,7 +549,7 @@ export interface Provider {
   updatedAt: string;
 }
 
-export const PROVIDER_KINDS = ["openid_connect", "github", "apple", "microsoft", "ldap", "saml"] as const;
+export const PROVIDER_KINDS = ["openid_connect", "github", "apple", "microsoft", "ldap", "saml", "facebook", "linkedin"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** How a directory is searched, and which attribute gives the subject, the address, the name and each standard claim. */
@@ -2678,8 +2678,8 @@ export class Client {
       scopes: added.scopes,
       creates_users: added.createsUsers,
     };
-    // GitHub, Apple and Microsoft have an issuer of their own when none is given.
-    if (!["github", "apple", "microsoft"].includes(kind) || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
+    // GitHub, Apple, Microsoft, Facebook and LinkedIn have an issuer of their own when none is given.
+    if (!["github", "apple", "microsoft", "facebook", "linkedin"].includes(kind) || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
     if (kind !== "saml") {
       body["client_id"] = added.clientId.trim();
       body["client_secret"] = added.clientSecret;

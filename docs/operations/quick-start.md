@@ -155,11 +155,12 @@ python3 deploy/demo/external_identities.py
 | The second sign-in | The same person signs in again and is the same user |
 | No takeover | Someone who registered with a password keeps their account to themselves: the provider vouching for their address does not let anyone into it |
 | Tenants apart | The provider of the first tenant does not exist in a second one |
+| GitLab, LinkedIn and Facebook | The development provider, answering as a GitLab instance under a path, as LinkedIn and as Facebook: GitLab creates a person, LinkedIn creates nobody with an address it does not vouch for, and Facebook signs in only a person who linked it from the account page |
 | A directory | A person signs in through the LDAP directory, with what they would type on the page |
 | A SAML identity provider | A person signs in through the SAML identity provider: the request, the signed response posted back by the browser, the receipt, the finish |
 | A tampered response | The same, with the subject of the signed response changed on the way: refused, and the audit log says why, `digest` |
 
-It ends with `The demonstration passed.` It can be run again and again, and runs in continuous integration after the one of Milestone 1. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_SAML_PROVIDER_URL` where the SAML identity provider is, `http://localhost:9500` unless set.
+It ends with `The demonstration passed.` It can be run again and again, and runs in continuous integration after the one of Milestone 1. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, `HODOR_SAML_PROVIDER_URL` where the SAML identity provider is, `http://localhost:9500` unless set, and `HODOR_PROVIDER_URL` where the development provider is, `http://localhost:9400` unless set.
 
 ## The demonstration of Milestone 3
 

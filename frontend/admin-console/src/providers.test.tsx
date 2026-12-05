@@ -119,6 +119,69 @@ describe("adding a provider of each kind", () => {
     expect(screen.queryByDisplayValue(SECRET)).toBeNull();
   });
 
+  it("sends Facebook without an issuer, creating nobody and trusting no address, with no switch to say otherwise", async () => {
+    const { sent, user } = show(
+      "/t/acme/console/identity-providers",
+      list({ "POST /console/api/identity-providers": [json(201, providerBody({ kind: "facebook" }))] }),
+    );
+    const dialog = await adding(user, "facebook");
+    expect(within(dialog).queryByRole("switch", { name: en.createsUsersLabel })).toBeNull();
+    expect(within(dialog).queryByRole("switch", { name: en.trustsEmailSwitch })).toBeNull();
+    expect(within(dialog).getByText(en.facebookCreatesNobody)).toBeTruthy();
+    await user.click(within(dialog).getByLabelText(en.aliasLabel));
+    await user.paste("facebook");
+    await user.click(within(dialog).getByLabelText(en.providerNameLabel));
+    await user.paste("Facebook");
+    await user.click(within(dialog).getByLabelText(en.clientIdLabel));
+    await user.paste("1234567890123456");
+    await user.click(within(dialog).getByLabelText(en.clientSecretLabel));
+    await user.paste(SECRET);
+    await user.click(within(dialog).getByRole("button", { name: en.addProvider }));
+    await waitFor(() => expect(sent.at(-1)?.body).toBeTruthy());
+    expect(sent.at(-1)?.body).toEqual({
+      kind: "facebook",
+      alias: "facebook",
+      display_name: "Facebook",
+      scopes: ["public_profile", "email"],
+      creates_users: false,
+      client_id: "1234567890123456",
+      client_secret: SECRET,
+      trusts_email: false,
+      custom_attributes: {},
+    });
+  });
+
+  it("sends LinkedIn without an issuer, with OpenID Connect's scopes, and no switch to trust its addresses", async () => {
+    const { sent, user } = show(
+      "/t/acme/console/identity-providers",
+      list({ "POST /console/api/identity-providers": [json(201, providerBody({ kind: "linkedin" }))] }),
+    );
+    const dialog = await adding(user, "linkedin");
+    expect(within(dialog).getByRole("switch", { name: en.createsUsersLabel })).toBeTruthy();
+    expect(within(dialog).queryByRole("switch", { name: en.trustsEmailSwitch })).toBeNull();
+    await user.click(within(dialog).getByLabelText(en.aliasLabel));
+    await user.paste("linkedin");
+    await user.click(within(dialog).getByLabelText(en.providerNameLabel));
+    await user.paste("LinkedIn");
+    await user.click(within(dialog).getByLabelText(en.clientIdLabel));
+    await user.paste("86abcdefghij12");
+    await user.click(within(dialog).getByLabelText(en.clientSecretLabel));
+    await user.paste(SECRET);
+    await user.click(within(dialog).getByRole("button", { name: en.addProvider }));
+    await waitFor(() => expect(sent.at(-1)?.body).toBeTruthy());
+    expect(sent.at(-1)?.body).toEqual({
+      kind: "linkedin",
+      alias: "linkedin",
+      display_name: "LinkedIn",
+      scopes: ["openid", "email", "profile"],
+      creates_users: true,
+      client_id: "86abcdefghij12",
+      client_secret: SECRET,
+      trusts_email: false,
+      custom_attributes: {},
+    });
+  });
+
   it("sends a directory with its search, its attributes and its pairs, the custom attributes chosen from the schema", async () => {
     const { sent, user } = show(
       "/t/acme/console/identity-providers",
@@ -131,13 +194,20 @@ describe("adding a provider of each kind", () => {
     expect(within(dialog).queryByLabelText(en.scopesLabel)).toBeNull();
     await user.type(within(dialog).getByLabelText(en.aliasLabel), "company");
     await user.type(within(dialog).getByLabelText(en.providerNameLabel), "Company");
-    await user.type(within(dialog).getByLabelText(en.directoryAddressLabel), "ldaps://directory.example");
-    await user.type(within(dialog).getByLabelText(en.directoryBindLabel), "cn=hodor,dc=example,dc=com");
+    // Long values are pasted, so that the test does not outlast its time on a
+    // busy machine.
+    await user.click(within(dialog).getByLabelText(en.directoryAddressLabel));
+    await user.paste("ldaps://directory.example");
+    await user.click(within(dialog).getByLabelText(en.directoryBindLabel));
+    await user.paste("cn=hodor,dc=example,dc=com");
     const password = within(dialog).getByLabelText(en.directoryPasswordLabel);
     expect(password.getAttribute("type")).toBe("password");
-    await user.type(password, SECRET);
-    await user.type(within(dialog).getByLabelText(en.directoryBase), "ou=people,dc=example,dc=com");
-    await user.type(within(dialog).getByLabelText(en.directoryFilter), "(uid={{identifier})");
+    await user.click(password);
+    await user.paste(SECRET);
+    await user.click(within(dialog).getByLabelText(en.directoryBase));
+    await user.paste("ou=people,dc=example,dc=com");
+    await user.click(within(dialog).getByLabelText(en.directoryFilter));
+    await user.paste("(uid={identifier})");
 
     // A standard claim, first of the list unless changed, from an attribute.
     const [claims, custom] = within(dialog).getAllByRole("button", { name: en.addPair });
@@ -148,7 +218,8 @@ describe("adding a provider of each kind", () => {
     // A custom attribute of the schema, from an attribute.
     await user.click(custom as HTMLElement);
     expect(within(dialog).getByRole("combobox", { name: en.pairCustomAttribute(1) })).toBeTruthy();
-    await user.type(within(dialog).getAllByLabelText(en.pairFrom(1))[1] as HTMLElement, "departmentNumber");
+    await user.click(within(dialog).getAllByLabelText(en.pairFrom(1))[1] as HTMLElement);
+    await user.paste("departmentNumber");
 
     const add = within(dialog).getByRole("button", { name: en.addProvider });
     await user.click(add);

@@ -164,7 +164,7 @@ component. `App.tsx` decides what a person sees from who they are
   | `endSession(sessionId)` | `DELETE /sessions/{id}` |
   | `listProviders()` | `GET /identity-providers` |
   | `getProvider(id)` | `GET /identity-providers/{id}` |
-  | `addProvider(added)` | `POST /identity-providers`, with `kind` when given and only the fields that kind takes: no issuer for GitHub, Apple or Microsoft when empty, no client identifier or secret for SAML, `directory` for a directory, `saml` for SAML, `apple` with the team and key identifiers for Apple, whose `.p8` key is the client secret, `microsoft` with either `allowed_tenants` or `any_tenant: true` for Microsoft, attribute names left out when empty |
+  | `addProvider(added)` | `POST /identity-providers`, with `kind` when given and only the fields that kind takes: no issuer for GitHub, Apple, Microsoft, Facebook or LinkedIn when empty, no client identifier or secret for SAML, `directory` for a directory, `saml` for SAML, `apple` with the team and key identifiers for Apple, whose `.p8` key is the client secret, `microsoft` with either `allowed_tenants` or `any_tenant: true` for Microsoft, attribute names left out when empty |
   | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` with only what the change gives; Apple's `team_id` alone, Microsoft's `microsoft` whole |
   | `replaceClientSecret(id, secret, keyId?)` | `PUT /identity-providers/{id}/client-secret`, with `key_id` for Apple's new key |
   | `disableProvider(id)` | `POST /identity-providers/{id}:disable` |

@@ -3012,6 +3012,8 @@
                 "github",
                 "apple",
                 "microsoft",
+                "facebook",
+                "linkedin",
                 "ldap",
                 "saml"
               ]
@@ -21616,6 +21618,8 @@
               "github",
               "apple",
               "microsoft",
+              "facebook",
+              "linkedin",
               "ldap",
               "saml"
             ]
@@ -21753,7 +21757,7 @@
           "issuer": {
             "type": "string",
             "format": "uri",
-            "description": "May be left out for the kinds `github`, `apple` and `microsoft`."
+            "description": "May be left out for the kinds `github`, `apple`, `microsoft`, `facebook` and `linkedin`."
           },
           "client_id": {
             "type": "string",
@@ -21771,7 +21775,8 @@
             }
           },
           "creates_users": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "`true` unless given, but for `facebook`, which creates nobody: `false` unless given, and `true` is refused with `federation.facebook_invalid`."
           },
           "kind": {
             "type": "string",
@@ -21780,6 +21785,8 @@
               "github",
               "apple",
               "microsoft",
+              "facebook",
+              "linkedin",
               "ldap",
               "saml"
             ],
@@ -21787,7 +21794,8 @@
           },
           "trusts_email": {
             "type": "boolean",
-            "default": false
+            "default": false,
+            "description": "Refused as `true` for `facebook` (`federation.facebook_invalid`), for `linkedin` (`federation.linkedin_invalid`) and for a `microsoft` provider that lets in any organization."
           },
           "directory": {
             "$ref": "#/components/schemas/DirectoryInput"

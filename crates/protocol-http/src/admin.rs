@@ -4200,10 +4200,12 @@ async fn create_provider(
                 Some("saml") => ProviderKind::Saml,
                 Some("apple") => ProviderKind::Apple,
                 Some("microsoft") => ProviderKind::Microsoft,
+                Some("facebook") => ProviderKind::Facebook,
+                Some("linkedin") => ProviderKind::LinkedIn,
                 Some(_) => {
                     return Err(failed(DomainError::invalid(
                         "federation.kind_invalid",
-                        "an identity provider is of the kind `openid_connect`, `github`, `ldap`, `saml`, `apple` or `microsoft`",
+                        "an identity provider is of the kind `openid_connect`, `github`, `ldap`, `saml`, `apple`, `microsoft`, `facebook` or `linkedin`",
                     )));
                 }
             };
@@ -4227,7 +4229,9 @@ async fn create_provider(
                     scopes: new
                         .scopes
                         .unwrap_or_else(|| ProviderSettings::default_scopes_for(kind)),
-                    creates_users: new.creates_users.unwrap_or(true),
+                    creates_users: new
+                        .creates_users
+                        .unwrap_or(ProviderSettings::creates_users_by_default(kind)),
                     trusts_email: new.trusts_email.unwrap_or(false),
                     // Given for a directory, laid over the usual names;
                     // for any other kind it is refused when given.

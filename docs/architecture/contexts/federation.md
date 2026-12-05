@@ -20,14 +20,14 @@ A tenant has its own identity providers. Nothing about a provider is shared betw
 |---|---|
 | Identifier | Generated; never changes |
 | Alias | The name of the provider in addresses, such as `google`. 2 to 32 lowercase letters, digits and hyphens, starting with a letter or digit. Unique in the tenant. **Never changes**: it is part of the address registered at the provider, where answers are sent back |
-| Kind | `openid_connect`, `github`, `apple`, `microsoft`, `ldap` or `saml`. Never changes |
+| Kind | `openid_connect`, `github`, `apple`, `microsoft`, `facebook`, `linkedin`, `ldap` or `saml`. Never changes |
 | Display name | What a person reads on the sign-in page, such as "Google". 1 to 64 characters |
-| Issuer | The address that identifies the provider, such as `https://accounts.google.com`. HTTPS, no query and no fragment, at most 512 characters. Plain HTTP is accepted only for a host and port on the installation's list of [development hosts](../../security/outbound-http.md#the-exception-for-development), which is empty anywhere real. Compared exactly, character by character, with what the provider says about itself. For `github`, `apple` and `microsoft` it may be left out, and is then GitHub's, Apple's or Microsoft's `organizations` |
+| Issuer | The address that identifies the provider, such as `https://accounts.google.com`. HTTPS, no query and no fragment, at most 512 characters. Plain HTTP is accepted only for a host and port on the installation's list of [development hosts](../../security/outbound-http.md#the-exception-for-development), which is empty anywhere real. Compared exactly, character by character, with what the provider says about itself. For `github`, `apple`, `microsoft`, `facebook` and `linkedin` it may be left out, and is then GitHub's, Apple's, Microsoft's `organizations`, Facebook's or LinkedIn's |
 | Client identifier | Who Hodor is to the provider. 1 to 255 characters |
 | Client secret | What Hodor proves that with. [Kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.client_secret`. Written, never read back: no operation, interface or event returns it. For Apple it is Apple's private key, which is [handed to the key provider](#apples-private-key) instead and kept nowhere as it was given |
-| Scopes | What Hodor asks the provider for. At most 16. For `openid_connect` and `microsoft`: always includes `openid`; `openid email profile` unless said otherwise. For `github`: `read:user user:email` unless said otherwise. For `apple`: only `name` and `email`, each at most once, possibly neither; `name email` unless said otherwise |
-| Creates users | Whether a person nobody knows yet is created on their first sign-in through this provider. Yes unless said otherwise |
-| Trusts email | Whether every email address this provider gives is taken as vouched for, even when the provider does not say so. No unless said otherwise. See [below](#when-a-provider-does-not-say-whether-it-vouches) |
+| Scopes | What Hodor asks the provider for. At most 16. For `openid_connect`, `microsoft` and `linkedin`: always includes `openid`; `openid email profile` unless said otherwise. For `github`: `read:user user:email` unless said otherwise. For `apple`: only `name` and `email`, each at most once, possibly neither; `name email` unless said otherwise. For `facebook`: `public_profile email` unless said otherwise |
+| Creates users | Whether a person nobody knows yet is created on their first sign-in through this provider. Yes unless said otherwise. Never for `facebook`, which [vouches for no address](#what-hodor-takes-from-facebook) |
+| Trusts email | Whether every email address this provider gives is taken as vouched for, even when the provider does not say so. No unless said otherwise. Never for `facebook` and `linkedin`, where anybody registers any address. See [below](#when-a-provider-does-not-say-whether-it-vouches) |
 | Custom attributes | Which claim or attribute of the provider gives which of the tenant's [custom attributes](identity.md#custom-attributes) to a person it creates. None unless said. See [custom attributes from a provider](#custom-attributes-from-a-provider) |
 | Status | Enabled or disabled. A disabled provider is not offered and signs nobody in; its links are kept |
 
@@ -100,7 +100,7 @@ A person who is signed in links an identity of a provider to their account, on [
 
 | Rule | Why |
 |---|---|
-| Only the providers a person leaves for: OpenID Connect, GitHub, Apple, Microsoft and SAML. A directory is `federation.provider_not_found` | Nobody types a directory's password on the account page |
+| Only the providers a person leaves for: OpenID Connect, GitHub, Apple, Microsoft, Facebook, LinkedIn and SAML. A directory is `federation.provider_not_found` | Nobody types a directory's password on the account page |
 | The pending authorization belongs to one session and its person; the finish needs that session's cookie and token | A link begun in one browser is never finished in another, nor for another person (Threat-Federation-13) |
 | The external identity is never found by an email address or a name | Threat-Federation-01 and 11: linking never happens on an address alone |
 | An identity linked to anyone is refused, not moved | Moving one would take a way in from another account; merging accounts is Issue-207 |
@@ -179,6 +179,8 @@ Some providers give an email address and never say whether they checked it. Micr
 
 It changes one thing: an address from this provider counts as vouched for when a person nobody knows is created. It never lets an external identity into an account that already exists; that rule has no exception.
 
+It cannot be set for a provider of the kind `facebook` or `linkedin` (`federation.facebook_invalid`, `federation.linkedin_invalid`), nor for a `microsoft` provider that lets in any organization. On Facebook and LinkedIn anybody registers with any address, so no administrator can make that statement for them: an address either of them does not say it verified is never taken as the person's (Threat-Federation-19).
+
 ## Signing in through GitHub
 
 GitHub is not an OpenID Connect provider: it issues no ID token. A provider of the kind `github` asks GitHub's own interface who the person is, with an access token that is used for that and then forgotten.
@@ -194,6 +196,54 @@ GitHub is not an OpenID Connect provider: it issues no ID token. A provider of t
 The issuer is `https://github.com` unless another is given, for an installation of GitHub Enterprise Server. The interface is at `https://api.github.com` for the first and at `{issuer}/api/v3` for any other.
 
 There is no nonce and no ID token to check: what stands in their place is that the answer comes from GitHub's interface over TLS, asked with a token GitHub issued for this code a moment ago. The state, the pending authorization and every rule about who the person is are the same as for OpenID Connect.
+
+## Signing in with Facebook
+
+A provider of the kind `facebook` is Facebook Login ([Decision 0126](../../decisions/0126-facebook-linkedin-and-gitlab.md)). Facebook is not an OpenID Connect provider for a site that sends a browser to it: it issues no ID token there. As for GitHub, Hodor asks Facebook's Graph interface who the person is, with an access token that is used for that and then forgotten.
+
+A Facebook provider uses the parts of a provider this way:
+
+| Part | For Facebook |
+|---|---|
+| Issuer | `https://www.facebook.com` unless another is given, which only a development stack does |
+| Client identifier, client secret | The App ID and the App Secret of the application registered at Meta for Developers |
+| Scopes | `public_profile email` unless said otherwise. Facebook's own names of permissions; at least one |
+| Creates users | Never: `false`, and `true` is refused with `federation.facebook_invalid`. Facebook vouches for no address, and a person is created only with an address a provider vouches for |
+| Trusts email | Never: refused with `federation.facebook_invalid` |
+| Custom attributes | Each names a field of the Graph interface's user, such as `birthday`: a lowercase letter, then at most 63 lowercase letters, digits and underscores. Hodor asks for these fields as well |
+
+![Signing in with Facebook, between the browser, Hodor, Facebook's login dialog and its Graph interface: the browser chooses Facebook and Hodor answers with the address of the login dialog; the person signs in and approves there; Facebook sends the browser back to Hodor's callback page with a code and the state; the page finishes with them; Hodor takes the pending authorization once, exchanges the code at the Graph interface for an access token, asks the Graph interface who the person is with the token and its proof, and finds the person by their application-scoped identifier](../../images/diagrams/federation-facebook-sign-in.svg)
+
+1. The browser chooses the Facebook provider, and Hodor keeps a [pending authorization](#the-pending-authorization) for the sign-in and answers with the address of Facebook's login dialog: `https://www.facebook.com/v27.0/dialog/oauth`, with the client identifier, the address to come back to, `response_type=code`, the scopes separated by commas, and the `state`.
+2. The person signs in at Facebook, and approves what the application asks for. They may refuse the address.
+3. Facebook sends the browser back to the provider's callback page with `code` and `state`, or with `error` when the person cancelled.
+4. The page finishes with them, from Hodor's own origin, as for any provider.
+5. Hodor takes the pending authorization away, checks the state, and exchanges the code at `https://graph.facebook.com/v27.0/oauth/access_token`. It posts the client identifier, the client secret, the code and the address it came back to as a form: Facebook's guide writes the same parameters in the address of a `GET`, which would put the secret in an address. A refusal is an answer whose status is not `200`; its `error` object says why.
+6. Hodor asks `GET https://graph.facebook.com/v27.0/me?fields=id,name,email&appsecret_proof={proof}` with the access token in the `Authorization` header, adding to `fields` the fields the custom attributes name. The proof is the HMAC-SHA256 of the access token under the client secret, in lowercase hexadecimal: Facebook refuses a call without it when the application turns on **Require App Secret**, which is recommended.
+7. The person is found by the answer's `id`, and the sign-in finishes as for any provider.
+
+For any other issuer, which only a development stack has, the login dialog is `{issuer}/v27.0/dialog/oauth` and the Graph interface is at `{issuer}`.
+
+**The version of the Graph interface** is part of every address, and is Hodor's: `v27.0`, raised in a release of Hodor. Facebook keeps a version for at least two years after the next one comes out, and answers a call to a version that is no longer kept with the oldest one that is; the three fields Hodor reads have not changed between versions.
+
+There is no ID token, no nonce and no PKCE: Facebook's guide for a site names none. What stands in their place is that the answer comes from Facebook's Graph interface over TLS, asked with a token Facebook issued a moment ago for this code and this client secret. The state, the pending authorization and every rule about who the person is are the same as for OpenID Connect. A code taken on its way back is the risk this leaves, as for GitHub (Threat-Federation-20).
+
+### What Hodor takes from Facebook
+
+| From the Graph interface's answer | Becomes |
+|---|---|
+| `id` | The subject of the external identity: the person's **application-scoped identifier**, digits only, at most 64. Facebook gives each application its own identifier for a person, so the same person has another identifier in another application. Anything else refuses the sign-in |
+| `email` | The address, **never vouched for**. Facebook's answer has no `email_verified`, and its documentation does not say that the address was checked |
+| `name` | A suggestion for the profile |
+| The fields the custom attributes name | The tenant's custom attributes, as for any provider |
+
+Nothing else of the answer is used.
+
+Since no address is vouched for, a Facebook provider **creates nobody**. A person who is not linked yet and signs in with Facebook is refused, and the audit log records why. A person links Facebook to the account they already have, [from the account page](#linking-from-the-account-page), and signs in with it from then on. Linking at a sign-in, after the person proves the account their address names, is [Issue-183](../../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one).
+
+**The application is the scope of every identifier.** Changing the provider's client identifier to another Facebook application makes every linked person unknown to it: Facebook gives the new application other identifiers. A tenant keeps one Facebook application for as long as its people use it. Facebook can map the identifiers of several applications of one business, which Hodor does not use.
+
+**Limited Login is not used.** It is a mode of Facebook Login for the software development kit of iOS and of Unity, which gives an application an OpenID Connect token inside the application; there is no page to send a browser to. Hodor sends browsers, so it uses the login dialog above. An application that holds such a token signs in with Hodor through Hodor's own pages, not by handing the token over.
 
 ## Signing in with Apple
 
@@ -317,6 +367,60 @@ Every other check is [as for any ID token](#when-the-person-comes-back): the sig
 | `name`, `locale`, the standard claims, the custom attributes | As for any ID token |
 
 An organization at Microsoft can give its people any address, including one of a domain it does not own. With any organization let in, anyone can make an organization: an address is believed only when Microsoft says that its domain is the organization's.
+
+## Signing in with LinkedIn
+
+A provider of the kind `linkedin` is "Sign In with LinkedIn using OpenID Connect" ([Decision 0126](../../decisions/0126-facebook-linkedin-and-gitlab.md)). LinkedIn is an OpenID Connect provider, and Hodor treats it as one with every check of [asking an OpenID Connect provider who somebody is](#asking-an-openid-connect-provider-who-somebody-is), except where LinkedIn departs from the specification or from its own documentation. Each departure is a quirk of LinkedIn's, written down here, and the kind exists so that an `openid_connect` provider never has to accept any of them.
+
+A LinkedIn provider uses the parts of a provider this way:
+
+| Part | For LinkedIn |
+|---|---|
+| Issuer | `https://www.linkedin.com/oauth` unless another is given, which only a development stack does |
+| Client identifier, client secret | The Client ID and the Primary Client Secret of the application registered at LinkedIn's Developer Portal, which has the product **Sign In with LinkedIn using OpenID Connect** |
+| Scopes | `openid profile email` unless said otherwise; always includes `openid`. LinkedIn offers no other scope to this product |
+| Trusts email | Never: refused with `federation.linkedin_invalid` |
+
+### LinkedIn's quirks
+
+| Quirk | What Hodor does |
+|---|---|
+| **The issuer.** LinkedIn's guide says that tokens are issued by `https://www.linkedin.com`, but its description, at `https://www.linkedin.com/oauth/.well-known/openid-configuration`, names `https://www.linkedin.com/oauth`, and so do its tokens | The issuer is `https://www.linkedin.com/oauth`, so that the description is at `{issuer}/.well-known/openid-configuration` as for any provider. The description's issuer and every token's `iss` are compared with it character for character; a token of `https://www.linkedin.com` is refused |
+| **How the client proves who it is.** LinkedIn's description names no method, which by the specification means the `Authorization` header; its guide sends the client identifier and secret in the body of the request, and that is what it accepts | The client secret is always sent in the body (`client_secret_post`) |
+| **PKCE.** LinkedIn offers PKCE only to native applications it has enabled for it; a site's code is redeemed with the client secret | No PKCE challenge is sent, and no verifier when the code is exchanged |
+| **The nonce.** LinkedIn takes `nonce` and does not put it in the ID token | The nonce is still sent. A token that carries one must carry this request's; a token without one is accepted, for LinkedIn only. The token comes straight from LinkedIn's token endpoint over TLS, in exchange for a code redeemed with the client secret, and never through the browser |
+| **The keys.** LinkedIn's key set says neither what a key is for (`use`) nor its algorithm (`alg`) | Accepted, as for any provider: a key that says neither may verify any algorithm its type allows, and LinkedIn signs with `RS256` |
+| **The subject.** LinkedIn's `sub` is pairwise: each application is given its own identifier for a member | As for Facebook, changing the client identifier to another LinkedIn application makes every linked person unknown to it |
+| **The address.** `email` and `email_verified` may both be missing | The address is vouched for only when `email_verified` is the JSON value `true`. Without one the person is not created, and signs in only through a link made from the account page |
+| **The language.** LinkedIn's guide writes `locale` as text such as `en-US` | Taken as for any provider, and left out when it is not text |
+
+Without PKCE and without the nonce in the token, a code taken on its way back could be finished in the sign-in of whoever took it, as for GitHub and Facebook; Threat-Federation-20 says what limits that.
+
+LinkedIn's note on its product holds for Hodor too: signing in with LinkedIn says that a person holds a LinkedIn account, not who they are in the world.
+
+## GitLab, an OpenID Connect provider
+
+GitLab is an OpenID Connect provider with nothing Hodor must work around, so it is a provider of the kind `openid_connect`, with the rules every such provider has ([Decision 0126](../../decisions/0126-facebook-linkedin-and-gitlab.md)). This section writes down what is GitLab's own.
+
+| Part | For GitLab |
+|---|---|
+| Issuer | `https://gitlab.com` for GitLab.com. For GitLab Self-Managed, the instance's external address exactly as its administrator configured it, with its path if it has one, such as `https://example.com/gitlab`, and no `/` at the end. For GitLab Dedicated, the instance's address. GitLab names this address as its issuer, and its description is at `{issuer}/.well-known/openid-configuration` |
+| Client identifier, client secret | The Application ID and the Secret of an application registered at the instance, marked **Confidential**, with the scopes `openid`, `profile` and `email` |
+| Scopes | `openid profile email` |
+
+| What GitLab says | What Hodor does with it |
+|---|---|
+| `sub`: the person's numeric identifier at the instance, as text | The subject. It is the instance's own: the same number at another instance is another person, and each instance is a provider of its own with its own issuer. `sub_legacy`, the hash GitLab used before, is not read |
+| `email`: with the scope `email`, the person's primary address | The address |
+| `email_verified`: with the scope `email`, whether the primary address was confirmed at the instance | The address is vouched for only when it is the JSON value `true` |
+| `name`, `nickname`, `preferred_username`, `given_name`, `family_name`, `website`, `profile`, `picture` | The name and the [standard claims](identity.md#standard-claims) of a person created by the first sign-in, as for any provider |
+| `groups_direct` in the ID token, the groups the person belongs to directly; `groups` and `https://gitlab.org/claims/groups/owner`, `maintainer` and `developer`, only from GitLab's UserInfo endpoint | **Not used.** No group, role or permission is taken from a provider (Threat-Federation-07); mapping groups from what a provider says is [Issue-184](../../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one). Hodor does not call the UserInfo endpoint |
+
+GitLab accepts PKCE with `S256`, puts the nonce in its tokens, signs them with `RS256`, and accepts the client secret in the header or in the body; Hodor uses the header.
+
+**A self-managed instance vouches only as well as its administrators.** Its administrators can create accounts with any address, and can turn off the confirmation of addresses, in which case GitLab says that every address is confirmed. A tenant that adds a self-managed instance it does not run itself leaves **creates users** on only if it trusts that instance's administrators, and never sets **trusts email** for it (Threat-Federation-19). Whatever an instance says, its address never lets a person into an account that already exists.
+
+**An instance on a private network is not reached.** Hodor reads the description, the keys and the token of an OpenID Connect provider through [the guarded outbound client](../../security/outbound-http.md), which calls only public addresses, over HTTPS: a self-managed instance needs a public address, and a certificate that chains to an authority Hodor trusts, which is [the system's, or those `SSL_CERT_FILE` names](../../security/outbound-http.md#the-authorities-it-trusts). Its sign-in page may stay on the private network: only the person's browser goes there.
 
 ## Signing in through a directory
 
@@ -510,6 +614,10 @@ What to enter for the providers people ask for first. None of these is checked a
 | Microsoft, accounts of several organizations | `microsoft` | leave empty, or `https://login.microsoftonline.com/common/v2.0` to add personal accounts | List the organizations in `microsoft.allowed_tenants`, or set `microsoft.any_tenant`. Add the optional claim `xms_edov` to the ID token at Microsoft, or no address is vouched for. [Add Microsoft accounts](../../guide/identity-providers/add-microsoft-accounts.md) |
 | Apple | `apple` | leave empty | The client identifier is the Services ID, the secret the `.p8` key, with `apple.team_id` and `apple.key_id`. [Add Sign in with Apple](../../guide/identity-providers/add-sign-in-with-apple.md) |
 | GitHub | `github` | leave empty | |
+| Facebook | `facebook` | leave empty | The client identifier is the App ID, the secret the App Secret. Creates nobody: people link it from the account page. [Add Facebook](../../guide/identity-providers/add-facebook.md) |
+| LinkedIn | `linkedin` | leave empty | The application needs the product **Sign In with LinkedIn using OpenID Connect**. [Add LinkedIn](../../guide/identity-providers/add-linkedin.md) |
+| GitLab.com | `openid_connect` | `https://gitlab.com` | An application marked **Confidential** with the scopes `openid`, `profile` and `email`. [Add GitLab](../../guide/identity-providers/add-gitlab.md) |
+| GitLab Self-Managed or Dedicated | `openid_connect` | The instance's external address, with its path if it has one | As for GitLab.com. The instance needs a public address; leave **trusts email** off |
 | Keycloak, one realm | `openid_connect` | `https://{host}/realms/{realm}` | |
 | OpenLDAP | `ldap` | `ldaps://{host}` | Filter `(uid={identifier})`, subject attribute `entryUUID` |
 | Active Directory | `ldap` | `ldaps://{host}` | Filter `(sAMAccountName={identifier})`, subject attribute `objectGUID` |
@@ -614,6 +722,8 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.saml_invalid` | Invalid | A SAML provider's single sign-on address, certificate or attribute name breaks its rule; the certificate's reason, such as `key_too_short`, is in the detail |
 | `federation.custom_attributes_invalid` | Invalid | A provider's [custom attributes](#custom-attributes-from-a-provider) break their rules |
 | `federation.apple_invalid` | Invalid | An Apple provider's team identifier or key identifier breaks its rule, a key identifier is given without a key, or Apple's settings are given for another kind |
+| `federation.facebook_invalid` | Invalid | A Facebook provider is set to create users or to trust email, or a custom attribute names something that is not a field of the Graph interface |
+| `federation.linkedin_invalid` | Invalid | A LinkedIn provider is set to trust email |
 | `federation.microsoft_invalid` | Invalid | A Microsoft provider's issuer does not end in `/organizations/v2.0` or `/common/v2.0`, its allowed tenants break their rule, it both lists them and lets in any, or neither, or it trusts email while letting in any organization; or Microsoft's settings are given for another kind |
 | `federation.directory_not_allowed` | Forbidden | The directory's host and port are not on the installation's list |
 | `federation.identity_not_verified` | Unauthenticated | The provider's answer does not establish who the person is: the code was refused, or the ID token failed a check |
@@ -646,7 +756,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `alias` | `text` | Unique with `tenant_id` |
-| `kind` | `text` | `openid_connect`, `github`, `apple`, `microsoft`, `ldap` or `saml` |
+| `kind` | `text` | `openid_connect`, `github`, `apple`, `microsoft`, `facebook`, `linkedin`, `ldap` or `saml`. `facebook` and `linkedin` added by migration 0183, which also holds that a `facebook` provider neither creates users nor trusts email, and a `linkedin` provider does not trust email |
 | `display_name`, `issuer`, `client_id` | `text` | The client identifier is empty for `saml` |
 | `client_secret` | `bytea` | The sealed secret |
 | `scopes` | `text[]` | |
@@ -693,7 +803,10 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | Item | Planned in |
 |---|---|
 | Apple's notifications to the server, when a person stops using Sign in with Apple, deletes their Apple account or changes their relay address's forwarding | When it is asked for |
-| Trying Apple and Microsoft themselves, with registrations of the owner's | Issue-246 |
+| Trying Apple, Microsoft, Facebook, GitLab and LinkedIn themselves, with registrations of the owner's | Issue-246 |
+| Creating a person through Facebook, once Hodor can confirm the address itself at that first sign-in, with a code sent to it | When it is asked for |
+| Facebook's callbacks for a person who removes the application or asks for their data to be deleted. A tenant gives Facebook the address of the account page's data instead | When it is asked for |
+| Facebook Limited Login, whose token an iOS application holds | Not planned: Hodor sends browsers ([Decision 0126](../../decisions/0126-facebook-linkedin-and-gitlab.md)) |
 | Directories on the pages and in the administration interface | Issue-45 |
 | A directory's own certificate authority. The connection trusts what the operating system trusts | When a directory with a private authority is to be used |
 | Reusing connections to a directory between sign-ins | When the volume calls for it |
@@ -703,7 +816,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | Signature algorithms beyond `RS256`, `PS256` and `ES256`; encrypted ID tokens; the UserInfo endpoint | When a provider that needs them is to be supported |
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | What happens to the sessions of a provider's users when it is disabled (Threat-Federation-10). Today disabling stops new sign-ins only | With the consoles |
-| Mapping what a provider says about a person to the user's groups or roles | Not scheduled |
+| Mapping what a provider says about a person to the user's groups or roles, such as GitLab's `groups_direct` | Issue-184 |
 | Routing by email domain, over the tenant's [verified domains](tenant.md#verified-domains) | Issue-182 |
 | Linking through a directory from the account page | When it is asked for |
 | Linking at a sign-in whose address an account of the tenant has, after the person proves that account | Issue-183 |

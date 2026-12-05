@@ -14454,3 +14454,113 @@ async fn an_administrator_adds_microsoft_with_the_organizations_it_lets_in() {
         assert_eq!(reply.code(), "federation.microsoft_invalid", "{refused}");
     }
 }
+
+#[tokio::test]
+async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_its_word() {
+    let world = world().await;
+    let facebook = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "facebook",
+                "kind": "facebook",
+                "display_name": "Facebook",
+                "client_id": "1234567890123456",
+                "client_secret": "the-app-secret",
+                "custom_attributes": { "birthday": "birthday" },
+            })),
+        )
+        .await;
+    assert_eq!(facebook.status, StatusCode::CREATED, "{:?}", facebook.body);
+    assert_eq!(facebook.body["kind"], "facebook");
+    assert_eq!(facebook.body["issuer"], "https://www.facebook.com");
+    assert_eq!(
+        facebook.body["scopes"],
+        serde_json::json!(["public_profile", "email"])
+    );
+    assert_eq!(facebook.body["creates_users"], false);
+    assert_eq!(facebook.body["trusts_email"], false);
+    assert_eq!(
+        facebook.body["callback_address"],
+        "https://auth.example/t/acme/account/providers/facebook/callback"
+    );
+    let path = format!(
+        "/identity-providers/{}",
+        facebook.body["id"].as_str().expect("id")
+    );
+    for refused in [
+        serde_json::json!({ "creates_users": true }),
+        serde_json::json!({ "trusts_email": true }),
+        serde_json::json!({ "custom_attributes": { "birthday": "user.birthday" } }),
+    ] {
+        let reply = world
+            .as_administrator(Method::PATCH, &path, Some(refused.clone()))
+            .await;
+        assert_eq!(reply.code(), "federation.facebook_invalid", "{refused}");
+    }
+    let creating = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "facebook-2", "kind": "facebook", "display_name": "Facebook",
+                "client_id": "1234567890123456", "client_secret": "the-app-secret",
+                "creates_users": true,
+            })),
+        )
+        .await;
+    assert_eq!(creating.code(), "federation.facebook_invalid");
+
+    let linkedin = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(serde_json::json!({
+                "alias": "linkedin",
+                "kind": "linkedin",
+                "display_name": "LinkedIn",
+                "client_id": "86abcdefghij12",
+                "client_secret": "the-primary-client-secret",
+            })),
+        )
+        .await;
+    assert_eq!(linkedin.status, StatusCode::CREATED, "{:?}", linkedin.body);
+    assert_eq!(linkedin.body["issuer"], "https://www.linkedin.com/oauth");
+    assert_eq!(
+        linkedin.body["scopes"],
+        serde_json::json!(["openid", "email", "profile"])
+    );
+    assert_eq!(linkedin.body["creates_users"], true);
+    let path = format!(
+        "/identity-providers/{}",
+        linkedin.body["id"].as_str().expect("id")
+    );
+    let trusting = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "trusts_email": true })),
+        )
+        .await;
+    assert_eq!(trusting.code(), "federation.linkedin_invalid");
+    // LinkedIn issues an ID token only when asked for `openid`.
+    let without_openid = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "scopes": ["profile", "email"] })),
+        )
+        .await;
+    assert_eq!(without_openid.code(), "federation.scopes_invalid");
+
+    let listed = world
+        .as_administrator(
+            Method::GET,
+            "/identity-providers?filter[kind]=facebook",
+            None,
+        )
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+    assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(1));
+}

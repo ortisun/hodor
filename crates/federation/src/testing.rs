@@ -500,6 +500,32 @@ fn microsoft_provider(alias: &str, allowed: &[&str], any_tenant: bool) -> Identi
     .expect("a Microsoft provider")
 }
 
+/// A provider of a kind with no settings of its own, such as Facebook or
+/// LinkedIn, with what that kind is given by default.
+fn plain_provider(alias: &str, kind: ProviderKind, issuer: &str) -> IdentityProvider {
+    IdentityProvider::create(
+        Alias::parse(alias).expect("alias"),
+        kind,
+        ProviderSettings {
+            display_name: alias.to_owned(),
+            issuer: issuer.to_owned(),
+            client_id: "1234567890123456".to_owned(),
+            scopes: ProviderSettings::default_scopes_for(kind),
+            creates_users: ProviderSettings::creates_users_by_default(kind),
+            trusts_email: false,
+            directory: None,
+            saml: None,
+            apple: None,
+            microsoft: None,
+            custom_attributes: Default::default(),
+        },
+        SealedSecret::from_stored(vec![7, 8, 9]),
+        &[],
+        Timestamp::UNIX_EPOCH,
+    )
+    .expect("a provider")
+}
+
 macro_rules! within {
     ($ports:expr, $tenant:expr, |$uow:ident| $body:expr) => {{
         let mut unit = $ports.units_of_work.begin($tenant).await.expect("begin");
@@ -643,12 +669,22 @@ pub async fn run_contract(ports: Ports<'_>) {
         false,
     );
     let anyone = microsoft_provider("anyone", &[], true);
+    let facebook = plain_provider(
+        "facebook",
+        ProviderKind::Facebook,
+        "https://www.facebook.com",
+    );
+    let linkedin = plain_provider(
+        "linkedin",
+        ProviderKind::LinkedIn,
+        "https://www.linkedin.com/oauth",
+    );
     within!(ports, &tenant, |uow| {
-        for provider in [&apple, &microsoft, &anyone] {
+        for provider in [&apple, &microsoft, &anyone, &facebook, &linkedin] {
             ports.providers.insert(uow, provider).await.expect("insert");
         }
     });
-    for provider in [&apple, &microsoft, &anyone] {
+    for provider in [&apple, &microsoft, &anyone, &facebook, &linkedin] {
         let stored = within!(ports, &tenant, |uow| ports
             .providers
             .get(uow, provider.id())

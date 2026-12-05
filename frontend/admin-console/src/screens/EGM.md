@@ -522,8 +522,11 @@ change sends the tag of what the person saw (Decision 0118).
   differ and is disabled until one does; when adding, alias, display name,
   issuer, client identifier and secret must all be non-empty; for Apple the
   Services ID, team and key identifiers and the key file, for Microsoft the
-  client identifier, the secret and at least one organization or any. The
-  secret field, and Apple's chosen file, are cleared after a successful submit
+  client identifier, the secret and at least one organization or any, for
+  GitHub, Facebook and LinkedIn the client identifier and the secret. Facebook
+  shows neither the creates-users switch nor the trusts-email switch, and
+  LinkedIn not the trusts-email switch: choosing either kind turns them off,
+  and a sentence says why. The secret field, and Apple's chosen file, are cleared after a successful submit
   and never shown again.
 - `UsersScreen.tsx:CreateUser` is a level 0 form, its own confirmation; the
   codes `identity.identifier_taken` and `identity.email_invalid` show on the

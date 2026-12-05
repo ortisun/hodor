@@ -59,8 +59,8 @@ use hodor_credential::api::{
     RelyingParty, TotpService, WebAuthnService,
 };
 use hodor_federation::api::{
-    EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FederationService, GitHubClient,
-    HeldKeys, LockoutPolicy, OpenIdClient, SamlClient,
+    EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FacebookClient,
+    FederationService, GitHubClient, HeldKeys, LockoutPolicy, OpenIdClient, SamlClient,
 };
 use hodor_identity::api::{
     AttributeService, BreakGlassService, GroupService, IdentityService, OrganizationService,
@@ -1973,10 +1973,12 @@ fn external_sign_in(
     )
     .allowing_development_hosts(&development_hosts);
     let github = GitHubClient::new(http.clone(), Arc::new(OsRandom));
+    let facebook = FacebookClient::new(http.clone(), Arc::new(OsRandom), Arc::new(AwsLcHmacSha256));
     let sign_in = ExternalSignIn::new(
         federation,
         openid,
         github,
+        facebook,
         SamlClient::new(Arc::new(OsRandom)),
         identity.clone(),
         Arc::new(PgPendingAuthorizationStore),

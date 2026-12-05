@@ -338,6 +338,14 @@ pub trait HeldKeys: Send + Sync {
     ) -> Result<Vec<u8>, DomainError>;
 }
 
+/// HMAC-SHA256, for the proof that goes with every call to Facebook's
+/// Graph interface. Implemented by `hodor-adapters-crypto`: Hodor
+/// implements no cryptography of its own.
+pub trait HmacSha256: Send + Sync {
+    /// The HMAC-SHA256 of `message` under `key`.
+    fn mac(&self, key: &[u8], message: &[u8]) -> [u8; 32];
+}
+
 /// The tenant's rules for counting attempts. They belong to the tenant
 /// context, which the composition root asks.
 #[async_trait::async_trait]

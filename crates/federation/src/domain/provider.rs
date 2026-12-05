@@ -75,6 +75,12 @@ pub enum ProviderKind {
     /// Microsoft accounts of several organizations: OpenID Connect, with
     /// an issuer for each organization.
     Microsoft,
+    /// Facebook Login, which issues no ID token to a site: its Graph
+    /// interface is asked who a person is. It vouches for no address.
+    Facebook,
+    /// Sign In with LinkedIn using OpenID Connect, with LinkedIn's quirks:
+    /// the secret in the body, no PKCE, and no nonce in the token.
+    LinkedIn,
 }
 
 impl ProviderKind {
@@ -88,6 +94,8 @@ impl ProviderKind {
             Self::Saml => "saml",
             Self::Apple => "apple",
             Self::Microsoft => "microsoft",
+            Self::Facebook => "facebook",
+            Self::LinkedIn => "linkedin",
         }
     }
 
@@ -104,6 +112,8 @@ impl ProviderKind {
             "saml" => Ok(Self::Saml),
             "apple" => Ok(Self::Apple),
             "microsoft" => Ok(Self::Microsoft),
+            "facebook" => Ok(Self::Facebook),
+            "linkedin" => Ok(Self::LinkedIn),
             _ => Err(stored_data_invalid()),
         }
     }
@@ -216,6 +226,12 @@ fn check_custom_attributes(
         return Err(invalid(
             "a custom attribute's name is a lowercase letter, then at most 63 lowercase \
              letters, digits and underscores",
+        ));
+    }
+    if kind == ProviderKind::Facebook && !custom.values().all(|field| is_graph_field(field)) {
+        return Err(facebook_invalid(
+            "a Facebook provider's custom attribute names a field of the Graph interface: a \
+             lowercase letter, then at most 63 lowercase letters, digits and underscores",
         ));
     }
     for given in custom.values() {
@@ -718,10 +734,11 @@ impl ProviderSettings {
     #[must_use]
     pub fn default_scopes_for(kind: ProviderKind) -> Vec<String> {
         match kind {
-            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 ["openid", "email", "profile"].map(str::to_owned).to_vec()
             }
             ProviderKind::GitHub => ["read:user", "user:email"].map(str::to_owned).to_vec(),
+            ProviderKind::Facebook => ["public_profile", "email"].map(str::to_owned).to_vec(),
             ProviderKind::Apple => ["name", "email"].map(str::to_owned).to_vec(),
             ProviderKind::Ldap | ProviderKind::Saml => Vec::new(),
         }
@@ -736,7 +753,17 @@ impl ProviderSettings {
             ProviderKind::GitHub => Some("https://github.com"),
             ProviderKind::Apple => Some("https://appleid.apple.com"),
             ProviderKind::Microsoft => Some("https://login.microsoftonline.com/organizations/v2.0"),
+            ProviderKind::Facebook => Some(FACEBOOK),
+            ProviderKind::LinkedIn => Some("https://www.linkedin.com/oauth"),
         }
+    }
+
+    /// Whether a provider of this kind creates a person nobody knows yet
+    /// unless said otherwise: yes, but for Facebook, which vouches for no
+    /// address and so creates nobody.
+    #[must_use]
+    pub const fn creates_users_by_default(kind: ProviderKind) -> bool {
+        !matches!(kind, ProviderKind::Facebook)
     }
 
     /// Checks every setting against its rule and tidies what may be
@@ -841,7 +868,10 @@ impl ProviderSettings {
         }
         // An OpenID Connect provider issues no ID token unless asked for
         // `openid`; other kinds have no scope that must be there.
-        let needs_openid = matches!(kind, ProviderKind::OpenIdConnect | ProviderKind::Microsoft);
+        let needs_openid = matches!(
+            kind,
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn
+        );
         // A directory and a SAML identity provider are asked for nothing
         // by scope; Apple for its two scopes or none; every other kind is
         // asked for something.
@@ -903,9 +933,42 @@ impl ProviderSettings {
                 ));
             }
         };
+        // Facebook vouches for no address, and anybody registers any
+        // address at Facebook and LinkedIn: no setting says otherwise.
+        if kind == ProviderKind::Facebook && (self.creates_users || self.trusts_email) {
+            return Err(facebook_invalid(
+                "a Facebook provider creates nobody and trusts no address: Facebook vouches for none",
+            ));
+        }
+        if kind == ProviderKind::LinkedIn && self.trusts_email {
+            return Err(DomainError::invalid(
+                "federation.linkedin_invalid",
+                "a LinkedIn provider trusts no address LinkedIn does not vouch for",
+            ));
+        }
         check_custom_attributes(kind, &self.custom_attributes)?;
         Ok(self)
     }
+}
+
+/// Facebook's issuer: where its login dialog is.
+pub(crate) const FACEBOOK: &str = "https://www.facebook.com";
+
+fn facebook_invalid(message: &'static str) -> DomainError {
+    DomainError::invalid("federation.facebook_invalid", message)
+}
+
+/// Whether `field` is the name of a field of the Graph interface's user,
+/// such as `birthday`: a lowercase letter, then at most 63 lowercase
+/// letters, digits and underscores.
+#[must_use]
+pub(crate) fn is_graph_field(field: &str) -> bool {
+    let bytes = field.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
 fn scopes_invalid() -> DomainError {
@@ -1281,6 +1344,119 @@ mod tests {
 
     fn code(result: Result<ProviderSettings, DomainError>) -> String {
         result.map_or_else(|error| error.code().to_owned(), |_| "ok".to_owned())
+    }
+
+    fn facebook_settings() -> ProviderSettings {
+        ProviderSettings {
+            issuer: ProviderSettings::default_issuer_for(ProviderKind::Facebook)
+                .expect("Facebook's issuer")
+                .to_owned(),
+            client_id: "1234567890123456".to_owned(),
+            scopes: ProviderSettings::default_scopes_for(ProviderKind::Facebook),
+            creates_users: ProviderSettings::creates_users_by_default(ProviderKind::Facebook),
+            ..settings()
+        }
+    }
+
+    #[test]
+    fn a_facebook_provider_creates_nobody_and_trusts_no_address() {
+        assert_eq!(
+            code(facebook_settings().checked_for(ProviderKind::Facebook, &[])),
+            "ok"
+        );
+        assert_eq!(
+            facebook_settings().scopes,
+            ["public_profile", "email"],
+            "Facebook's own names of permissions, without openid"
+        );
+        assert!(!ProviderSettings::creates_users_by_default(
+            ProviderKind::Facebook
+        ));
+        assert!(ProviderSettings::creates_users_by_default(
+            ProviderKind::LinkedIn
+        ));
+        let mut creating = facebook_settings();
+        creating.creates_users = true;
+        assert_eq!(
+            code(creating.checked_for(ProviderKind::Facebook, &[])),
+            "federation.facebook_invalid"
+        );
+        let mut trusting = facebook_settings();
+        trusting.trusts_email = true;
+        assert_eq!(
+            code(trusting.checked_for(ProviderKind::Facebook, &[])),
+            "federation.facebook_invalid"
+        );
+        let mut empty = facebook_settings();
+        empty.scopes = Vec::new();
+        assert_eq!(
+            code(empty.checked_for(ProviderKind::Facebook, &[])),
+            "federation.scopes_invalid"
+        );
+    }
+
+    #[test]
+    fn a_facebook_provider_names_fields_of_the_graph_interface_for_custom_attributes() {
+        let named = |given: &str| {
+            let mut settings = facebook_settings();
+            settings.custom_attributes = [("birthday".to_owned(), given.to_owned())]
+                .into_iter()
+                .collect();
+            code(settings.checked_for(ProviderKind::Facebook, &[]))
+        };
+        assert_eq!(named("birthday"), "ok");
+        assert_eq!(named("age_range"), "ok");
+        for wrong in ["Birthday", "1st", "a,b", "name{first}", &"x".repeat(65)] {
+            assert_eq!(named(wrong), "federation.facebook_invalid", "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_linkedin_provider_asks_for_openid_and_trusts_no_address() {
+        let linkedin = ProviderSettings {
+            issuer: ProviderSettings::default_issuer_for(ProviderKind::LinkedIn)
+                .expect("LinkedIn's issuer")
+                .to_owned(),
+            scopes: ProviderSettings::default_scopes_for(ProviderKind::LinkedIn),
+            ..settings()
+        };
+        assert_eq!(linkedin.issuer, "https://www.linkedin.com/oauth");
+        assert_eq!(
+            code(linkedin.clone().checked_for(ProviderKind::LinkedIn, &[])),
+            "ok"
+        );
+        let mut without_openid = linkedin.clone();
+        without_openid.scopes = vec!["profile".to_owned(), "email".to_owned()];
+        assert_eq!(
+            code(without_openid.checked_for(ProviderKind::LinkedIn, &[])),
+            "federation.scopes_invalid"
+        );
+        let mut trusting = linkedin;
+        trusting.trusts_email = true;
+        assert_eq!(
+            code(trusting.checked_for(ProviderKind::LinkedIn, &[])),
+            "federation.linkedin_invalid"
+        );
+    }
+
+    #[test]
+    fn every_kind_is_stored_by_its_own_name() {
+        for kind in [
+            ProviderKind::OpenIdConnect,
+            ProviderKind::GitHub,
+            ProviderKind::Ldap,
+            ProviderKind::Saml,
+            ProviderKind::Apple,
+            ProviderKind::Microsoft,
+            ProviderKind::Facebook,
+            ProviderKind::LinkedIn,
+        ] {
+            assert_eq!(
+                ProviderKind::from_stored(kind.as_str()).expect("a kind"),
+                kind
+            );
+        }
+        assert!(ProviderKind::from_stored("gitlab").is_err());
     }
 
     #[test]
