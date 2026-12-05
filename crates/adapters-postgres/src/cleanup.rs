@@ -154,6 +154,9 @@ pub enum ExpiredKind {
     Sessions,
     /// Sign-ins in progress that expired.
     SignIns,
+    /// Links that waited at a sign-in for the person to prove their
+    /// account, expired.
+    PendingLinks,
     /// Registration and recovery links that were used, replaced or expired.
     VerificationTokens,
     /// Codes and links to sign in by email that expired.
@@ -280,9 +283,10 @@ const SESSIONS: (&str, &str) = (
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Sessions,
         Self::SignIns,
+        Self::PendingLinks,
         Self::VerificationTokens,
         Self::EmailSignIns,
         Self::Messages,
@@ -311,6 +315,7 @@ impl ExpiredKind {
         match self {
             Self::Sessions => "sessions",
             Self::SignIns => "sign_ins",
+            Self::PendingLinks => "pending_links",
             Self::VerificationTokens => "verification_tokens",
             Self::EmailSignIns => "email_sign_ins",
             Self::Messages => "messages",
@@ -339,7 +344,8 @@ impl ExpiredKind {
     #[must_use]
     pub const fn default_retention_days(self) -> u32 {
         match self {
-            Self::WebauthnRegistrations
+            Self::PendingLinks
+            | Self::WebauthnRegistrations
             | Self::AuthorizationRequests
             | Self::ClientAssertions
             | Self::FrontChannelLogouts
@@ -370,6 +376,7 @@ impl ExpiredKind {
             // of its own, `now` (`$4`) less its days, read from its row.
             Self::Sessions => SESSIONS,
             Self::SignIns => expired_rows!("authentication.transaction", "expires_at <= $1"),
+            Self::PendingLinks => expired_rows!("federation.pending_link", "expires_at <= $1"),
             // A used one expires ten minutes after it was made at the
             // latest, so its expiry says when it stopped being useful.
             Self::EmailSignIns => {

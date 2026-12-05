@@ -35,7 +35,11 @@ address.
   On mount calls `client.route()` (on a failure, `client.providers()` with
   Hodor's own ways) and `findOut`: `client.session()` (someone signed in
   means `go("account")`), then `client.currentSignIn()`, else
-  `client.startSignIn()`. Routing (docs/architecture/hosted-pages.md,
+  `client.startSignIn()`. An answer with a `link` keeps that provider for
+  the rest of the sign-in (`linking`, cleared when a sign-in starts again)
+  and shows `text.linkWaiting(displayName)` as information above the step,
+  in place of the "rejected" notice for that answer, with the identifier
+  form in place of a directory's (Decision 0127). Routing (docs/architecture/hosted-pages.md,
   "Being sent to one's organization's provider"):
   - `following(route)` - `submit` (Hodor's own ways and no provider: the
     identifier goes on to the next step), `one` (one provider and no own
@@ -361,7 +365,9 @@ address.
   `client.currentSignIn()` (a `null` answer means `provider-refused`) and
   `client.finishWithProvider(provider, state, { code } | { receipt })`;
   `completed` means `go("account")` (or `leave(continueTo)`), `pending`, a
-  second factor asked next, `go("sign-in")` with no notice, anything else
+  second factor asked next, `go("sign-in")` with no notice, `rejected` with
+  a `link`, an account that has the address the provider vouched for,
+  `go("sign-in")` with no notice too, anything else
   `go("sign-in", "provider-refused")`. A `state` that starts with
   `LINK_MARK` (`link-`) is a link begun on the linked identities page, not
   a sign-in (`finishLink`): `client.session()` first (none means

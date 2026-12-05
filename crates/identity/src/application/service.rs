@@ -335,6 +335,22 @@ impl IdentityService {
             .await
     }
 
+    /// As [`IdentityService::find_by_login`], in the caller's unit of work.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only if storage fails.
+    pub async fn find_by_login_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        typed: &str,
+    ) -> Result<Option<User>, DomainError> {
+        let Some(identifier) = NormalizedIdentifier::from_login(typed) else {
+            return Ok(None);
+        };
+        self.users.find_by_identifier(uow, &identifier).await
+    }
+
     /// Confirms a pending user.
     ///
     /// # Errors

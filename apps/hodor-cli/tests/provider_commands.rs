@@ -161,6 +161,50 @@ async fn an_operator_names_the_custom_attributes_a_provider_gives() {
 }
 
 #[tokio::test]
+async fn an_operator_names_the_domains_a_provider_links_by_itself() {
+    let database = TestDatabase::start().await;
+    let tool = Tool {
+        database: &database,
+        keys: format!("test:{}", SecretKeys::generate(&OsRandom).expose()),
+    };
+    let created = tool.run(
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+        None,
+    );
+    assert!(created.status.success(), "{created:?}");
+    let mut arguments = ADD.to_vec();
+    arguments.extend([
+        "--automatic-linking-domain",
+        "Example.com",
+        "--automatic-linking-domain",
+        "staff.example.org",
+    ]);
+    let added = tool.run(&arguments, Some(CLIENT_SECRET));
+    assert!(added.status.success(), "{added:?}");
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT automatic_linking_domains FROM federation.identity_provider")
+            .fetch_one(database.owner())
+            .await
+            .expect("stored");
+    assert_eq!(stored, ["example.com", "staff.example.org"]);
+
+    let mut twice = ADD.to_vec();
+    twice[5] = "other";
+    twice.extend([
+        "--automatic-linking-domain",
+        "example.com",
+        "--automatic-linking-domain",
+        "EXAMPLE.com",
+    ]);
+    let refused = tool.run(&twice, Some(CLIENT_SECRET));
+    assert!(!refused.status.success());
+    assert!(
+        text(&refused.stderr).contains("federation.automatic_linking_invalid"),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn what_cannot_be_done_is_refused_with_its_reason() {
     let database = TestDatabase::start().await;
     let tool = Tool {

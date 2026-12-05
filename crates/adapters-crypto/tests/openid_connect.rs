@@ -47,6 +47,7 @@ fn configured(issuer: &str) -> IdentityProvider {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             apple: None,
             microsoft: None,

@@ -30,8 +30,8 @@ pub mod api {
         InvitationContexts, InvitationDescription, InvitationService,
     };
     pub use crate::application::ports::{
-        AttemptStore, EmailSignInStore, RoutingQuestion, SignInRouting, TransactionStore,
-        VerificationTokenStore,
+        AttemptStore, EmailSignInStore, RoutingQuestion, SignInCompletion, SignInRouting,
+        TransactionStore, VerificationTokenStore,
     };
     pub use crate::application::service::{
         AuthenticationService, NEW_PASSWORD, ProvenSignIn, SignIn, SignInOrigin, StartedSignIn,

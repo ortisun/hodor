@@ -277,7 +277,7 @@ routes and the whole router.
 | GET, PUT | `/attributes` | `attributes::read_attributes`, `attributes::replace_attributes` (`interaction/attributes.rs`; answer `{ "attributes": [...] }`, every attribute of the schema with its bounds, `required`, `editable` and the person's `value` or `null`, never the SCIM attribute; body `{ "attributes": { … } }`, the PUT with the session's CSRF token, `AttributeChange::Person`; `404 route.not_found` when `InteractionState.attributes` is `None`) |
 | GET | `/sign-in/providers` | `offered_providers` |
 | POST | `/sign-in/providers/{alias}` | `choose_provider` |
-| POST | `/sign-in/providers/{alias}/callback` | `finish_with_provider` |
+| POST | `/sign-in/providers/{alias}/callback` | `finish_with_provider` (a rejection holds `link`, `{ "provider", "display_name" }`, when `ExternalSignIn::link_waiting` names a provider whose identity waits for the person to prove their account; `GET /sign-in` holds it too while it waits) |
 | POST | `/sign-in/providers/{alias}/password` | `sign_in_with_directory` (LDAP directory sign-in) |
 | GET, DELETE | `/session` | `current_session`, `sign_out` |
 | GET | `/signed-out` | `frames_of_sign_out` (`{ "frames": [...] }`, the frames kept under the handle of `__Secure-hodor_signed_out`, `no-store`; no session needed) |

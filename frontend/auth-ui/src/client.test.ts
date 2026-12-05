@@ -450,6 +450,23 @@ describe("the client for the interaction interface", () => {
     expect(sent[0]?.body).toEqual({ code: "the-code", state: "the-state" });
   });
 
+  it("reads the provider whose identity waits to be linked, and only from an answer that goes on", async () => {
+    const link = { provider: "google", display_name: "Google" };
+    const { client } = scripted({
+      "POST /sign-in/providers/google/callback": [
+        json(200, { status: "rejected", step: "identifier", attempts_left: 4, csrf_token: "t", link }),
+        json(200, { status: "rejected", step: "identifier", attempts_left: 3, csrf_token: "t", link: { provider: 7 } }),
+        json(200, { status: "completed", link }),
+      ],
+    });
+    expect((await client.finishWithProvider("google", "s", { code: "c" })).link).toEqual({
+      provider: "google",
+      displayName: "Google",
+    });
+    expect((await client.finishWithProvider("google", "s", { code: "c" })).link).toBeUndefined();
+    expect((await client.finishWithProvider("google", "s", { code: "c" })).link).toBeUndefined();
+  });
+
   it("sets up a second factor at the enrollment step and reads the recovery codes shown once", async () => {
     const { client, sent } = scripted({
       "GET /sign-in/steps/enrollment/kinds": [json(200, { kinds: ["passkey", "sms", "authenticator_application"] })],

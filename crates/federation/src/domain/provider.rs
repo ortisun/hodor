@@ -1,5 +1,6 @@
 //! Identity providers: who a tenant trusts to vouch for people.
 
+use crate::domain::routing::RoutedDomain;
 use hodor_identity::api::{ClaimField, StandardClaims, is_attribute_name};
 use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp};
 use serde_json::Value;
@@ -19,6 +20,8 @@ hodor_kernel::define_id!(
 /// The most identity providers a tenant may have.
 pub(crate) const MAX_PROVIDERS: usize = 20;
 const MAX_SCOPES: usize = 16;
+/// Most domains a provider links accounts of by itself.
+pub const MAX_AUTOMATIC_LINKING_DOMAINS: usize = 20;
 
 /// The name of a provider in addresses. It never changes: it is part of
 /// the address registered at the provider.
@@ -705,6 +708,11 @@ pub struct ProviderSettings {
     /// Whether every address the provider gives is taken as vouched for,
     /// even when the provider does not say so.
     pub trusts_email: bool,
+    /// The domains for which the provider links an identity to an
+    /// existing account of the same address by itself, written as the
+    /// names of verified domains are. See `docs/architecture/contexts/
+    /// federation.md`, "Automatic linking".
+    pub automatic_linking_domains: Vec<String>,
     /// What only a directory has. There for the kind `ldap` and for no
     /// other.
     pub directory: Option<DirectorySettings>,
@@ -934,10 +942,16 @@ impl ProviderSettings {
             }
         };
         // Facebook vouches for no address, and anybody registers any
-        // address at Facebook and LinkedIn: no setting says otherwise.
+        // address at Facebook and LinkedIn: no setting says otherwise, and
+        // neither is authoritative for a domain to link by itself.
         if kind == ProviderKind::Facebook && (self.creates_users || self.trusts_email) {
             return Err(facebook_invalid(
                 "a Facebook provider creates nobody and trusts no address: Facebook vouches for none",
+            ));
+        }
+        if kind == ProviderKind::Facebook && !self.automatic_linking_domains.is_empty() {
+            return Err(facebook_invalid(
+                "a Facebook provider links nobody by itself: Facebook vouches for no address",
             ));
         }
         if kind == ProviderKind::LinkedIn && self.trusts_email {
@@ -946,9 +960,70 @@ impl ProviderSettings {
                 "a LinkedIn provider trusts no address LinkedIn does not vouch for",
             ));
         }
+        if kind == ProviderKind::LinkedIn && !self.automatic_linking_domains.is_empty() {
+            return Err(DomainError::invalid(
+                "federation.linkedin_invalid",
+                "a LinkedIn provider links nobody by itself: anybody registers any address there",
+            ));
+        }
         check_custom_attributes(kind, &self.custom_attributes)?;
+        let lets_in_any_organization = self
+            .microsoft
+            .as_ref()
+            .is_some_and(|microsoft| microsoft.any_tenant);
+        self.automatic_linking_domains =
+            checked_linking_domains(&self.automatic_linking_domains, lets_in_any_organization)?;
         Ok(self)
     }
+
+    /// Whether this provider links the accounts of `domain`, written as
+    /// verified domains are, by itself.
+    #[must_use]
+    pub fn links_automatically_for(&self, domain: &str) -> bool {
+        self.automatic_linking_domains
+            .iter()
+            .any(|named| named == domain)
+    }
+}
+
+fn automatic_linking_invalid(message: String) -> DomainError {
+    DomainError::invalid("federation.automatic_linking_invalid", message)
+}
+
+/// The automatic linking domains as they are kept: each written as the
+/// names of verified domains are, each once, at most 20, and none for a
+/// Microsoft provider that lets in any organization, whose organizations
+/// give their people any address.
+fn checked_linking_domains(
+    given: &[String],
+    lets_in_any_organization: bool,
+) -> Result<Vec<String>, DomainError> {
+    if given.len() > MAX_AUTOMATIC_LINKING_DOMAINS {
+        return Err(automatic_linking_invalid(
+            "a provider names at most 20 automatic linking domains".to_owned(),
+        ));
+    }
+    if lets_in_any_organization && !given.is_empty() {
+        return Err(automatic_linking_invalid(
+            "a Microsoft provider that lets in any organization links nobody by itself".to_owned(),
+        ));
+    }
+    let mut domains: Vec<String> = Vec::with_capacity(given.len());
+    for name in given {
+        let Some(domain) = RoutedDomain::parse(name) else {
+            return Err(automatic_linking_invalid(format!(
+                "`{name}` is not a domain name as DNS writes it"
+            )));
+        };
+        let domain = domain.as_str().to_owned();
+        if domains.contains(&domain) {
+            return Err(automatic_linking_invalid(format!(
+                "`{domain}` is named twice"
+            )));
+        }
+        domains.push(domain);
+    }
+    Ok(domains)
 }
 
 /// Facebook's issuer: where its login dialog is.
@@ -1305,6 +1380,7 @@ mod tests {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: None,
@@ -1387,6 +1463,13 @@ mod tests {
             code(trusting.checked_for(ProviderKind::Facebook, &[])),
             "federation.facebook_invalid"
         );
+        let mut linking = facebook_settings();
+        linking.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(
+            code(linking.checked_for(ProviderKind::Facebook, &[])),
+            "federation.facebook_invalid",
+            "no domain is Facebook's to vouch for"
+        );
         let mut empty = facebook_settings();
         empty.scopes = Vec::new();
         assert_eq!(
@@ -1430,6 +1513,13 @@ mod tests {
         assert_eq!(
             code(without_openid.checked_for(ProviderKind::LinkedIn, &[])),
             "federation.scopes_invalid"
+        );
+        let mut linking = linkedin.clone();
+        linking.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(
+            code(linking.checked_for(ProviderKind::LinkedIn, &[])),
+            "federation.linkedin_invalid",
+            "no domain is LinkedIn's to vouch for"
         );
         let mut trusting = linkedin;
         trusting.trusts_email = true;
@@ -1694,6 +1784,68 @@ mod tests {
     }
 
     #[test]
+    fn automatic_linking_domains_are_domain_names_each_once_and_never_for_any_organization() {
+        let with = |domains: &[&str]| ProviderSettings {
+            automatic_linking_domains: domains.iter().map(|&name| name.to_owned()).collect(),
+            ..settings()
+        };
+        let checked = with(&["Example.COM.", "staff.example.org"])
+            .checked_for(ProviderKind::OpenIdConnect, &[])
+            .expect("valid");
+        assert_eq!(
+            checked.automatic_linking_domains,
+            ["example.com", "staff.example.org"],
+            "written as verified domains are"
+        );
+        assert!(checked.links_automatically_for("example.com"));
+        assert!(!checked.links_automatically_for("other.example.com"));
+        assert!(
+            !settings().links_automatically_for("example.com"),
+            "none unless named"
+        );
+
+        for broken in [
+            &["example.com", "EXAMPLE.com"][..],
+            &["localhost"],
+            &["not a domain"],
+            &["ana@example.com"],
+            &[""],
+        ] {
+            assert_eq!(
+                code(with(broken).checked_for(ProviderKind::OpenIdConnect, &[])),
+                "federation.automatic_linking_invalid",
+                "{broken:?}"
+            );
+        }
+        let many: Vec<String> = (0..=MAX_AUTOMATIC_LINKING_DOMAINS)
+            .map(|index| format!("domain{index}.example.com"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            code(with(&many).checked_for(ProviderKind::OpenIdConnect, &[])),
+            "federation.automatic_linking_invalid"
+        );
+        assert_eq!(
+            code(
+                with(&many[..MAX_AUTOMATIC_LINKING_DOMAINS])
+                    .checked_for(ProviderKind::OpenIdConnect, &[])
+            ),
+            "ok"
+        );
+
+        // Any organization at Microsoft gives its people any address.
+        let mut any = microsoft_settings(COMMON_ISSUER, &[], true);
+        any.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(
+            code(any.checked_for(ProviderKind::Microsoft, &[])),
+            "federation.automatic_linking_invalid"
+        );
+        let mut one = microsoft_settings(ORGANIZATIONS_ISSUER, &[CONTOSO], false);
+        one.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(code(one.checked_for(ProviderKind::Microsoft, &[])), "ok");
+    }
+
+    #[test]
     fn settings_that_follow_the_rules_are_kept_and_tidied() {
         let mut given = settings();
         given.display_name = "  Example  ".to_owned();
@@ -1859,6 +2011,7 @@ mod tests {
             scopes: Vec::new(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: Some(directory),
             saml: None,
             apple: None,
@@ -1949,6 +2102,7 @@ mod tests {
             scopes: Vec::new(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: Some(SamlSettings::new(
                 "https://idp.example.com/sso",

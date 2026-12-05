@@ -83,7 +83,7 @@ const BIA: &str = "bia@example.com";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 39] = [
+const ROWS: [(&str, &str); 40] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -140,6 +140,13 @@ const ROWS: [(&str, &str); 39] = [
              nonce, code_verifier, redirect_uri, expires_at, link_user_id)
          VALUES ($1, gen_random_uuid(), $1, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
              'nonce', '\\x03', 'https://id.example.com/callback', now() + interval '10 minutes', $2)",
+    ),
+    (
+        "federation.pending_link",
+        "INSERT INTO federation.pending_link (tenant_id, transaction_id, provider_id, subject,
+             user_id, expires_at)
+         VALUES ($1, gen_random_uuid(), $1, gen_random_uuid()::text, $2,
+             now() + interval '10 minutes')",
     ),
     // Sign-ins at a SAML or Apple provider whose kept answers name the person: one
     // by the subject they linked there, one by their address as typed.

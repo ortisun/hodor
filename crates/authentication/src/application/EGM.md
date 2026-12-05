@@ -73,6 +73,12 @@ the tenant the unit of work is bound to.
     session's identifier. A person not marked records nothing; a use that
     cannot be recorded fails the sign-in, so no break-glass sign-in goes
     unrecorded (Decision 0117).
+  - `with_completion(Arc<dyn SignInCompletion>)`: once a sign-in completes,
+    right after it is marked completed and before the session is started or
+    raised, `complete` calls `SignInCompletion::completed(tenant,
+    transaction, user, methods)` with the methods the sign-in satisfied. The
+    federation context's `ExternalSignIn` implements it to make a link that
+    waited for the sign-in (Decision 0127); an error fails the sign-in.
   - When a sign-in or a step-up completes, `complete` cancels a deletion
     the person asked for, if one is due, through
     `IdentityService::cancel_deletion_in` with the person as the actor, in

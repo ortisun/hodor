@@ -790,6 +790,12 @@ enum ProviderCommand {
         /// addresses the organization itself hands out.
         #[arg(long)]
         trust_email: bool,
+        /// A domain whose people's existing accounts this provider links by
+        /// itself, such as `example.com`: one the tenant verified, whose
+        /// addresses this provider is authoritative for. May be given once
+        /// per domain, at most 20 times.
+        #[arg(long = "automatic-linking-domain")]
+        automatic_linking_domains: Vec<String>,
         /// For a directory or a SAML provider: the attribute that gives a
         /// standard claim of a person it creates, as `claim=attribute`,
         /// such as `given_name=givenName` or `address.locality=l`. May be
@@ -2434,6 +2440,7 @@ async fn run_provider(
             scopes,
             no_create_users,
             trust_email,
+            automatic_linking_domains,
             base,
             filter,
             subject_attribute,
@@ -2565,6 +2572,7 @@ async fn run_provider(
                             creates_users: !no_create_users
                                 && ProviderSettings::creates_users_by_default(kind),
                             trusts_email: trust_email,
+                            automatic_linking_domains,
                             directory,
                             apple,
                             microsoft,

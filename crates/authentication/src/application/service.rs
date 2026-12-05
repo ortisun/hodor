@@ -1,6 +1,8 @@
 //! The use cases of the authentication context: running a sign-in.
 
-use crate::application::ports::{RoutingQuestion, SignInRouting, TransactionStore};
+use crate::application::ports::{
+    RoutingQuestion, SignInCompletion, SignInRouting, TransactionStore,
+};
 use crate::application::routing::{Routing, own_address, own_ways_allowed};
 use crate::domain::authenticator::{ExternalInput, StepInput};
 use crate::domain::engine::{FlowEngine, Progress, Submitted, method_not_offered};
@@ -137,6 +139,7 @@ pub struct AuthenticationService {
     clock: Arc<dyn Clock>,
     break_glass: Option<BreakGlassService>,
     routing: Routing,
+    completion: Option<Arc<dyn SignInCompletion>>,
 }
 
 impl std::fmt::Debug for AuthenticationService {
@@ -216,6 +219,7 @@ impl AuthenticationService {
             clock,
             break_glass: None,
             routing: None,
+            completion: None,
         })
     }
 
@@ -237,6 +241,15 @@ impl AuthenticationService {
     #[must_use]
     pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
         self.routing = Some(routing);
+        self
+    }
+
+    /// Tells `completion` of every sign-in that completes, before its
+    /// session starts, as the federation context needs to make a link that
+    /// waited for it. Without it, nobody is told.
+    #[must_use]
+    pub fn with_completion(mut self, completion: Arc<dyn SignInCompletion>) -> Self {
+        self.completion = Some(completion);
         self
     }
 
@@ -788,6 +801,13 @@ impl AuthenticationService {
         self.store(tenant, &transaction, None).await?;
 
         let methods = transaction.snapshot().satisfied_methods.clone();
+        // A link that waited for this sign-in is made now, once the person
+        // proved the account it is for, before the session starts.
+        if let Some(completion) = &self.completion {
+            completion
+                .completed(tenant, transaction.id(), user_id, &methods)
+                .await?;
+        }
         let started = match transaction.snapshot().raised_session {
             // A step-up raises its session, only while it is still active
             // and still the person's.

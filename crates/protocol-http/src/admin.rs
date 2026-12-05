@@ -3920,6 +3920,7 @@ struct ProviderBody {
     scopes: Vec<String>,
     creates_users: bool,
     trusts_email: bool,
+    automatic_linking_domains: Vec<String>,
     status: &'static str,
     callback_address: Option<String>,
     directory: Option<DirectoryBody>,
@@ -3946,6 +3947,7 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         scopes: state.settings.scopes.clone(),
         creates_users: state.settings.creates_users,
         trusts_email: state.settings.trusts_email,
+        automatic_linking_domains: state.settings.automatic_linking_domains.clone(),
         custom_attributes: state.settings.custom_attributes.clone(),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
@@ -4137,6 +4139,7 @@ struct NewProviderBody {
     scopes: Option<Vec<String>>,
     creates_users: Option<bool>,
     trusts_email: Option<bool>,
+    automatic_linking_domains: Option<Vec<String>>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
     apple: Option<AppleInput>,
@@ -4153,6 +4156,7 @@ struct ProviderChangesBody {
     scopes: Option<Vec<String>>,
     creates_users: Option<bool>,
     trusts_email: Option<bool>,
+    automatic_linking_domains: Option<Vec<String>>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
     apple: Option<AppleChanges>,
@@ -4269,6 +4273,7 @@ async fn create_provider(
                         .creates_users
                         .unwrap_or(ProviderSettings::creates_users_by_default(kind)),
                     trusts_email: new.trusts_email.unwrap_or(false),
+                    automatic_linking_domains: new.automatic_linking_domains.unwrap_or_default(),
                     // Given for a directory, laid over the usual names;
                     // for any other kind it is refused when given.
                     directory: new
@@ -4349,6 +4354,10 @@ async fn change_provider(
                 scopes: changes.scopes.unwrap_or(now.scopes),
                 creates_users: changes.creates_users.unwrap_or(now.creates_users),
                 trusts_email: changes.trusts_email.unwrap_or(now.trusts_email),
+                // Given, the list replaces the one there was.
+                automatic_linking_domains: changes
+                    .automatic_linking_domains
+                    .unwrap_or(now.automatic_linking_domains),
                 directory: match (changes.directory, now.directory) {
                     (Some(given), Some(was)) => Some(given.over(was)),
                     (Some(given), None) => Some(given.over(DirectorySettings::new("", ""))),

@@ -43,6 +43,17 @@ export interface SignInAnswer {
    * during the sign-in, shown once before the page goes on.
    */
   recoveryCodes?: string[];
+  /**
+   * The provider whose identity waits to be linked once the person signs
+   * in to the account that has the address it vouched for.
+   */
+  link?: WaitingLink;
+}
+
+/** A provider whose identity waits for the person to prove their account. */
+export interface WaitingLink {
+  provider: string;
+  displayName: string;
 }
 
 /** What a person may set up at the enrollment step of a sign-in. */
@@ -517,6 +528,17 @@ function codesOf(body: Record<string, unknown>): string[] | null {
   return Array.isArray(codes) ? codes.filter((code): code is string => typeof code === "string") : null;
 }
 
+/** The provider a sign-in answer says waits to be linked, when it says one in full. */
+function waitingLinkOf(value: unknown): WaitingLink | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const fields = value as Record<string, unknown>;
+  const provider = text(fields["provider"]);
+  const displayName = text(fields["display_name"]);
+  return provider !== null && displayName !== null ? { provider, displayName } : null;
+}
+
 interface Reply {
   status: number;
   body: Record<string, unknown>;
@@ -620,6 +642,10 @@ export class Client {
     const codes = codesOf(reply.body);
     if (codes !== null && codes.length > 0) {
       answer.recoveryCodes = codes;
+    }
+    const link = waitingLinkOf(reply.body["link"]);
+    if (link !== null && (status === "pending" || status === "rejected")) {
+      answer.link = link;
     }
     return answer;
   }

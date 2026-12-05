@@ -10,8 +10,9 @@ use hodor_authentication::api::TransactionId;
 use hodor_federation::api::{
     Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, ExternalIdentity,
     HeldKey, HeldKeyId, IdentityProvider, KeptAnswer, LinkId, LinkStore, MicrosoftSettings,
-    PendingAuthorization, PendingAuthorizationStore, ProviderId, ProviderKind, ProviderSettings,
-    ProviderSnapshot, ProviderStatus, ProviderStore, SamlSettings, Subject,
+    PendingAuthorization, PendingAuthorizationStore, PendingLink, PendingLinkStore, ProviderId,
+    ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore, SamlSettings,
+    Subject,
 };
 use hodor_kernel::Page;
 use hodor_kernel::list::ListQuery;
@@ -59,6 +60,7 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
             scopes: row.try_get("scopes").map_err(get)?,
             creates_users: row.try_get("creates_users").map_err(get)?,
             trusts_email: row.try_get("trusts_email").map_err(get)?,
+            automatic_linking_domains: row.try_get("automatic_linking_domains").map_err(get)?,
             directory: match row
                 .try_get::<Option<String>, _>("directory_base")
                 .map_err(get)?
@@ -302,10 +304,10 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant)
+                    microsoft_any_tenant, automatic_linking_domains)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0,
                      $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-                     $26, $27, $28, $29, $30, $31, $32, $33)",
+                     $26, $27, $28, $29, $30, $31, $32, $33, $34)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -358,6 +360,7 @@ impl ProviderStore for PgProviderStore {
         .bind(kind.key_public)
         .bind(kind.allowed_tenants)
         .bind(kind.any_tenant)
+        .bind(&state.settings.automatic_linking_domains)
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -396,7 +399,8 @@ impl ProviderStore for PgProviderStore {
                  claim_attributes = $22, custom_attributes = $23,
                  apple_team_id = $24, apple_key_id = $25, apple_key_version = $26,
                  apple_key_provider = $27, apple_key_material = $28, apple_key_public = $29,
-                 microsoft_allowed_tenants = $30, microsoft_any_tenant = $31
+                 microsoft_allowed_tenants = $30, microsoft_any_tenant = $31,
+                 automatic_linking_domains = $32
              WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
@@ -448,6 +452,7 @@ impl ProviderStore for PgProviderStore {
         .bind(kind.key_public)
         .bind(kind.allowed_tenants)
         .bind(kind.any_tenant)
+        .bind(&state.settings.automatic_linking_domains)
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -476,7 +481,7 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant
+                    microsoft_any_tenant, automatic_linking_domains
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND id = $2",
         )
@@ -505,7 +510,7 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant
+                    microsoft_any_tenant, automatic_linking_domains
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND alias = $2",
         )
@@ -530,7 +535,7 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant
+                    microsoft_any_tenant, automatic_linking_domains
              FROM federation.identity_provider
              WHERE tenant_id = $1 ORDER BY alias COLLATE \"C\"",
         )
@@ -901,6 +906,109 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         .await
         .map_err(|e| database_error(&e))?;
         Ok(removed.rows_affected())
+    }
+}
+
+const PENDING_LINK_PROVIDER_CONSTRAINT: &str = "pending_link_provider_fk";
+
+fn pending_link_from(row: &PgRow) -> Result<PendingLink, DomainError> {
+    let get = |error: sqlx::Error| database_error(&error);
+    let subject: String = row.try_get("subject").map_err(get)?;
+    Ok(PendingLink {
+        transaction_id: TransactionId::from_uuid(row.try_get("transaction_id").map_err(get)?),
+        provider_id: ProviderId::from_uuid(row.try_get("provider_id").map_err(get)?),
+        subject: Subject::parse(&subject).map_err(|_| corrupted("subject"))?,
+        user_id: UserId::from_uuid(row.try_get("user_id").map_err(get)?),
+        expires_at: row.try_get("expires_at").map_err(get)?,
+    })
+}
+
+/// [`PendingLinkStore`] on `federation.pending_link`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PgPendingLinkStore;
+
+#[async_trait::async_trait]
+impl PendingLinkStore for PgPendingLinkStore {
+    async fn put(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        pending: &PendingLink,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let stored = sqlx::query(
+            "INSERT INTO federation.pending_link
+                 (tenant_id, transaction_id, provider_id, subject, user_id, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (tenant_id, transaction_id) DO UPDATE
+             SET provider_id = EXCLUDED.provider_id, subject = EXCLUDED.subject,
+                 user_id = EXCLUDED.user_id, expires_at = EXCLUDED.expires_at",
+        )
+        .bind(tenant.as_uuid())
+        .bind(pending.transaction_id.as_uuid())
+        .bind(pending.provider_id.as_uuid())
+        .bind(pending.subject.expose())
+        .bind(pending.user_id.as_uuid())
+        .bind(pending.expires_at)
+        .execute(connection(uow)?)
+        .await;
+        match stored {
+            Ok(_) => Ok(()),
+            // Row-level security hides other tenants' providers from the
+            // foreign key check too.
+            Err(sqlx::Error::Database(error))
+                if error.constraint() == Some(PENDING_LINK_PROVIDER_CONSTRAINT) =>
+            {
+                Err(DomainError::not_found(
+                    "federation.provider_not_found",
+                    "there is no such identity provider",
+                ))
+            }
+            Err(error) => Err(database_error(&error)),
+        }
+    }
+
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "SELECT transaction_id, provider_id, subject, user_id, expires_at
+             FROM federation.pending_link
+             WHERE tenant_id = $1 AND transaction_id = $2",
+        )
+        .bind(tenant.as_uuid())
+        .bind(transaction_id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .as_ref()
+        .map(pending_link_from)
+        .transpose()
+    }
+
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // One statement: of several callers at the same moment, one
+        // deletes the row and gets it back.
+        sqlx::query(
+            "DELETE FROM federation.pending_link
+             WHERE tenant_id = $1 AND transaction_id = $2
+             RETURNING transaction_id, provider_id, subject, user_id, expires_at",
+        )
+        .bind(tenant.as_uuid())
+        .bind(transaction_id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .as_ref()
+        .map(pending_link_from)
+        .transpose()
     }
 }
 

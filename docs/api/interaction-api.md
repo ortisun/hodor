@@ -54,7 +54,7 @@ Every response about a sign-in has the same shape:
 | `csrf_token` | When `pending` or `rejected` | The value to send back in the `X-CSRF-Token` header |
 | `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/t/{slug}/oauth2/authorize/resume`, instead of the account page |
 | `recovery_codes` | When the answer satisfied the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) and a new set of recovery codes was made with the factor | The codes, once: `["7K2M-QX9D-4HVN-R8TA", …]`. The pages show them before going on |
-| `link` | When `rejected` by a provider whose identity is not linked and whose address an account of the tenant has: [a link waits](#when-a-link-waits) | The provider, `{ "provider": "google", "display_name": "Google" }` |
+| `link` | When `rejected` by a provider whose identity is not linked and whose address an account of the tenant has, and in `GET /interaction/sign-in` while that link waits: [a link waits](#when-a-link-waits) | The provider, `{ "provider": "google", "display_name": "Google" }` |
 
 | Status | HTTP status | What the pages do |
 |---|---|---|
@@ -309,7 +309,7 @@ When the provider vouched for an address that an account of the tenant has, and 
 }
 ```
 
-It names neither the address nor the account. The page asks the person to sign in to their account in the same sign-in: the identifier and the password, a passkey, or a provider already linked to it, then every step the account asks. When that sign-in completes as the account, the identity is linked before the answer `completed`; nothing in the answer says so, and the next sign-in through the provider signs the person in to the account. A sign-in that completes with a code or a link by email alone, or as another account, completes and links nothing. The directory's answer below holds `link` the same way.
+It names neither the address nor the account. `GET /interaction/sign-in` holds the same `link` for as long as it waits, so that the sign-in page, opened afresh after the provider's callback page, can say so. The page asks the person to sign in to their account in the same sign-in: the identifier and the password, a passkey, or a provider already linked to it, then every step the account asks. When that sign-in completes as the account, the identity is linked before the answer `completed`; nothing in the answer says so, and the next sign-in through the provider signs the person in to the account. A sign-in that completes with a code or a link by email alone, or as another account, completes and links nothing. The directory's answer below holds `link` the same way.
 
 A provider in the list carries its `kind`. For one of the kind `ldap`, a [directory](../architecture/contexts/federation.md#signing-in-through-a-directory), nobody leaves: the page asks for an identifier and a password and sends them to `POST /interaction/sign-in/providers/{alias}/password`, with the sign-in cookie and the CSRF token:
 

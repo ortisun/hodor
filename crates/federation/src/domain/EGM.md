@@ -18,7 +18,7 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
   - `LONGEST_CLAIM_VALUE` = 1024: the longest value, in characters, kept of a claim a provider gives. Past it no rule of a claim could hold.
   - `DirectorySettings` has the public fields `base`, `filter`, `subject_attribute`, `email_attribute`, `name_attribute` and `claim_attributes`. `new(base, filter)` uses the default attribute names `entryUUID`, `mail` and `cn`, and no claim attributes.
   - `SamlSettings` has the public fields `single_sign_on_address`, `certificate`, `email_attribute`, `name_attribute` and `claim_attributes`. `new(single_sign_on_address, certificate)` uses the default attribute names `email` and `name`, and no claim attributes. `key()` turns the certificate into a `hodor_saml::IdentityProviderKey`. If the certificate cannot be used, it returns `federation.saml_invalid` with the certificate error's reason as the error detail.
-  - `ProviderSettings` has the public fields `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `directory: Option<DirectorySettings>` and `saml: Option<SamlSettings>`. Its methods are:
+  - `ProviderSettings` has the public fields `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `automatic_linking_domains: Vec<String>` (at most `MAX_AUTOMATIC_LINKING_DOMAINS` = 20 domain names, written as `RoutedDomain` writes them, each once, refused for a Microsoft provider that lets in any organization, `federation.automatic_linking_invalid`, and for a Facebook or a LinkedIn provider, `federation.facebook_invalid` and `federation.linkedin_invalid`; `links_automatically_for(domain)`), `directory: Option<DirectorySettings>` and `saml: Option<SamlSettings>`. Its methods are:
     - `default_scopes()` and `default_scopes_for(kind)`: `openid email profile` for OpenID Connect, `read:user user:email` for GitHub, and none for LDAP or SAML.
     - `default_issuer_for(kind)`: `https://github.com` for GitHub, and `None` for every other kind.
     - `checked()` and `checked_allowing(development_hosts)`, which both check the settings as OpenID Connect.
@@ -42,6 +42,9 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 - `pending_authorization.rs`
   - `PendingAuthorization` has the public fields `transaction_id`, `link_user_id: Option<UserId>`, `provider_id`, `state_hash: [u8; 32]`, `nonce`, `code_verifier: SealedSecret`, `redirect_uri`, `expires_at`, `saml_answer: Option<SamlAnswer>` and `saml_receipt_hash: Option<[u8; 32]>`.
   - `SamlAnswer` is what a SAML response said once it was checked on arrival: `Verified { subject, email, name, claims }`, where `claims` is a `BTreeMap<String, String>` of the standard claims the provider's claim attributes gave, by the claim's name, as given; or `Refused { reason }`. `refusal_named(name)` reads a stored reason back as its fixed name.
+- `pending_link.rs`
+  - `PendingLink` has the public fields `transaction_id`, `provider_id`, `subject`, `user_id` and `expires_at`: the identity that waits, at one sign-in, for the person to prove the account whose address the provider vouched for. `PENDING_LINK_LIFETIME` is ten minutes.
+  - `proof_of_account(methods) -> Option<&'static str>`: how the methods a sign-in satisfied prove the account, `password`, `passkey` or `another_provider` (for `external`); `None` for a code or a link by email alone.
 - `routing.rs`
   - `RoutingRuleId`, declared with `hodor_kernel::define_id!`.
   - Limits: `MOST_ROUTING_RULES` = 50 a tenant, `MOST_RULE_DOMAINS` = 20, `MOST_RULE_NETWORKS` = 20, `MOST_RULE_PROVIDERS` = 10, `LONGEST_RULE_NAME` = 64, `PRIORITIES` = 1 to 1000, `DEFAULT_PRIORITY` = 100.
@@ -61,8 +64,8 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 | `ProviderSecretChanged` | `provider_id`, `alias` | `federation.provider_secret_changed` |
 | `ProviderDisabled` | `provider_id`, `alias` | `federation.provider_disabled` |
 | `ProviderEnabled` | `provider_id`, `alias` | `federation.provider_enabled` |
-| `IdentityLinked` | `provider_id`, `user_id`, `through: &'static str` (`sign_in` or `account_page`) | `federation.identity_linked` |
-| `IdentityUnlinked` | `provider_id`, `user_id`, `through: Option<&'static str>` (`account_page`; skipped when `None`, as the operator's use case leaves it) | `federation.identity_unlinked` |
+| `IdentityLinked` | `provider_id`, `user_id`, `through: &'static str` (`sign_in` or `account_page`), `proof: &'static str` (`new_person`, `password`, `passkey`, `another_provider`, `trusted_domain` or `recent_sign_in`) | `federation.identity_linked` |
+| `IdentityUnlinked` | `provider_id`, `user_id`, `through: &'static str` (`account_page`), `proof: &'static str` (`recent_sign_in`) | `federation.identity_unlinked` |
 | `LinkRefused` | `provider_id: Option<ProviderId>`, `user_id`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.link_refused` |
 | `SignInRefused` | `provider_id: Option<ProviderId>`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.sign_in_refused` |
 | `RoutingRuleCreated` | `rule_id`, `name` | `federation.routing_rule_created` |

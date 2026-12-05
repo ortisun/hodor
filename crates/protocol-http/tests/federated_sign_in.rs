@@ -29,7 +29,7 @@ use hodor_federation::api::{
     LockoutPolicy, MicrosoftSettings, OpenIdClient, ProviderId, ProviderKind, ProviderSettings,
     ProviderStatus, SamlClient, SamlSettings, saml_service_provider,
 };
-use hodor_federation::testing::InMemoryFederation;
+use hodor_federation::testing::{InMemoryFederation, InMemoryVerifiedDomains};
 use hodor_identity::api::{
     AttributeService, AttributeSettings, AttributeType, CreateUser, IdentifierKind,
     IdentityService, Profile, UserKind,
@@ -242,6 +242,11 @@ struct World {
     example: ProviderId,
     /// The federation stores, to look at what is kept.
     stores: InMemoryFederation,
+    /// The domains each tenant holds verified.
+    verified_domains: InMemoryVerifiedDomains,
+    /// The sign-in through providers, as the authentication context
+    /// reaches it when a sign-in completes.
+    external: ExternalSignIn,
 }
 
 fn settings(creates_users: bool) -> ProviderSettings {
@@ -253,6 +258,7 @@ fn settings(creates_users: bool) -> ProviderSettings {
         scopes: ProviderSettings::default_scopes(),
         creates_users,
         trusts_email: false,
+        automatic_linking_domains: Vec::new(),
         directory: None,
         // Given only where the tenant's schema has the attribute.
         apple: None,
@@ -340,6 +346,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         &[("linkedin-key", &platform_key)],
     );
     let stores = InMemoryFederation::default();
+    let verified_domains = InMemoryVerifiedDomains::default();
     // A directory in a container is reached in the clear at a private
     // address: both lists name it, as they would on a development stack.
     let hosts: Vec<String> = directory.iter().map(|(host, _)| host.clone()).collect();
@@ -388,7 +395,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         clock.clone(),
         PUBLIC,
     )
-    .with_attributes(attributes.clone());
+    .with_attributes(attributes.clone())
+    .with_linking(Arc::new(stores.clone()), Arc::new(verified_domains.clone()));
     let external = match directory {
         Some((_, client)) => {
             external.with_directories(client, guard.clone(), Arc::new(FiveAttempts))
@@ -436,7 +444,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         Arc::new(SequentialRandom::default()),
         clock.clone(),
     )
-    .expect("the flow with its alternative is valid");
+    .expect("the flow with its alternative is valid")
+    .with_completion(Arc::new(external.clone()));
 
     let mut contexts = Vec::new();
     for slug in ["acme", "globex"] {
@@ -494,7 +503,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         accounts,
         sessions,
         factors,
-        external: Some(external),
+        external: Some(external.clone()),
         digest,
         clock: clock.clone(),
         front_channel: None,
@@ -532,6 +541,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         acme,
         example,
         stores,
+        verified_domains,
+        external,
     }
 }
 
@@ -813,6 +824,25 @@ impl World {
     }
 }
 
+/// A rejection that says only that a link waits for the person to prove
+/// their account, to the provider `alias` shown as `display_name`.
+#[track_caller]
+fn waits_for_link(reply: &Reply, alias: &str, display_name: &str) {
+    assert_eq!(
+        reply.body["link"],
+        json!({ "provider": alias, "display_name": display_name }),
+        "{:?}",
+        reply.body
+    );
+    let mut rest = Reply {
+        status: reply.status,
+        headers: reply.headers.clone(),
+        body: reply.body.clone(),
+    };
+    rest.body.as_object_mut().expect("an object").remove("link");
+    rejected(&rest);
+}
+
 #[track_caller]
 fn rejected(reply: &Reply) {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
@@ -901,6 +931,11 @@ async fn a_person_nobody_knows_is_created_and_signed_in_on_their_first_visit() {
     ] {
         assert_eq!(world.count(event), 1, "{event}");
     }
+    assert_eq!(
+        world.links_recorded(),
+        [("sign_in".into(), "new_person".into(), user.id().to_string())],
+        "there was no account to prove"
+    );
     assert!(world.refusals().is_empty());
 }
 
@@ -992,7 +1027,8 @@ async fn an_external_identity_is_never_let_into_an_existing_account_by_its_email
         .sign_in("subject-of-a-stranger", Some(("ana@example.com", true)))
         .await;
 
-    rejected(&reply);
+    // Asked to sign in to the account, which they cannot.
+    waits_for_link(&reply, "example", "Example");
     assert_eq!(
         browser.who(&world, "acme").await.status,
         StatusCode::UNAUTHORIZED
@@ -1031,12 +1067,23 @@ async fn an_external_identity_is_never_let_into_an_existing_account_by_its_email
         )
         .await;
     assert_eq!(signed.sign_in_status(), "completed");
+    // Her own sign-in, in her own browser, finishes nothing the stranger
+    // began: the link waited for the stranger's sign-in.
+    assert!(
+        world
+            .federation
+            .links_of(&world.acme, ana)
+            .await
+            .expect("links")
+            .is_empty()
+    );
+    assert!(world.link_refusals().is_empty());
 
     // The same in any spelling of the address.
     let (_, reply) = world
         .sign_in("subject-of-another", Some(("ANA@Example.COM", true)))
         .await;
-    rejected(&reply);
+    waits_for_link(&reply, "example", "Example");
 }
 
 #[tokio::test]
@@ -1548,6 +1595,7 @@ impl World {
                         scopes: ProviderSettings::default_scopes_for(ProviderKind::GitHub),
                         creates_users: true,
                         trusts_email: false,
+                        automatic_linking_domains: Vec::new(),
                         directory: None,
                         apple: None,
                         microsoft: None,
@@ -1567,9 +1615,19 @@ impl World {
         browser
             .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
             .await;
+        let reply = browser.continue_with_github(self, code).await;
+        (browser, reply)
+    }
+}
+
+impl Browser {
+    /// Chooses GitHub in the sign-in of this browser, and comes back with
+    /// this code.
+    async fn continue_with_github(&mut self, world: &World, code: &str) -> Reply {
+        let browser = self;
         let chosen = browser
             .send(
-                self,
+                world,
                 Method::POST,
                 "/t/acme/interaction/sign-in/providers/github",
                 None,
@@ -1590,10 +1648,9 @@ impl World {
         );
         let state = sent["state"].clone();
         assert_eq!(state.len(), 64);
-        let reply = browser
-            .come_back(self, "acme", "github", code, &state)
-            .await;
-        (browser, reply)
+        browser
+            .come_back(world, "acme", "github", code, &state)
+            .await
     }
 }
 
@@ -1738,7 +1795,7 @@ async fn github_does_not_open_an_account_that_exists_with_the_same_address() {
 
     let (_, reply) = world.sign_in_with_github("github-code").await;
 
-    rejected(&reply);
+    waits_for_link(&reply, "github", "GitHub");
     assert_eq!(world.refusals(), ["email_belongs_to_a_user"]);
     assert!(
         world
@@ -1785,7 +1842,7 @@ async fn a_provider_trusted_with_addresses_creates_people_it_does_not_vouch_for_
     let (_, reply) = world
         .sign_in("subject-of-a-stranger", Some(("ana@example.com", false)))
         .await;
-    rejected(&reply);
+    waits_for_link(&reply, "example", "Example");
     assert!(
         world
             .federation
@@ -1888,6 +1945,7 @@ async fn directory_world(trusts_email: bool) -> DirectoryWorld {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email,
+                    automatic_linking_domains: Vec::new(),
                     directory: Some(DirectorySettings {
                         claim_attributes: [
                             ("family_name", "sn"),
@@ -2101,7 +2159,7 @@ async fn a_directory_does_not_open_an_account_that_exists_with_the_same_address(
     let reply = setup
         .sign_in(&mut browser, "ana", ANA_IN_DIRECTORY.password)
         .await;
-    rejected(&reply);
+    waits_for_link(&reply, "company", "Company directory");
     assert_eq!(setup.world.refusals(), ["email_belongs_to_a_user"]);
     assert!(
         setup
@@ -2164,6 +2222,7 @@ async fn a_directory_that_is_not_on_the_list_cannot_be_added() {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email: false,
+                    automatic_linking_domains: Vec::new(),
                     directory: Some(DirectorySettings::new(BASE, "(uid={identifier})")),
                     apple: None,
                     microsoft: None,
@@ -2202,6 +2261,7 @@ async fn saml_world() -> (World, TestIdentityProvider) {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email: true,
+                    automatic_linking_domains: Vec::new(),
                     directory: None,
                     saml: Some(SamlSettings {
                         claim_attributes: [
@@ -2893,6 +2953,7 @@ async fn a_person_links_an_identity_after_proving_both_and_signs_in_through_it()
         .collect();
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0]["through"], "account_page");
+    assert_eq!(recorded[0]["proof"], "recent_sign_in");
     assert_eq!(recorded[0]["user_id"], ana.to_string());
 
     // From then on, the provider signs Ana in.
@@ -2935,7 +2996,7 @@ async fn an_identity_linked_to_anyone_is_refused_and_an_address_links_nothing() 
     let (_, reply) = world
         .sign_in("subject-with-anas-address", Some(("ana@example.com", true)))
         .await;
-    rejected(&reply);
+    waits_for_link(&reply, "example", "Example");
 }
 
 #[tokio::test]
@@ -3096,6 +3157,7 @@ async fn a_person_unlinks_an_identity_but_never_their_last_way_in() {
         .collect();
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0]["through"], "account_page");
+    assert_eq!(recorded[0]["proof"], "recent_sign_in");
     let (_, reply) = world.sign_in("subject-of-ana", None).await;
     rejected(&reply);
 }
@@ -3850,6 +3912,7 @@ impl World {
                         scopes: ProviderSettings::default_scopes_for(kind),
                         creates_users: ProviderSettings::creates_users_by_default(kind),
                         trusts_email: false,
+                        automatic_linking_domains: Vec::new(),
                         directory: None,
                         apple: None,
                         microsoft: None,
@@ -4124,4 +4187,574 @@ async fn linkedin_creates_a_person_only_with_an_address_linkedin_vouches_for() {
     assert_eq!(world.user_with("carla@example.com").await, None);
     assert_eq!(world.count("identity.user_created"), 1);
     assert_eq!(world.refusals(), ["no_vouched_email", "answer_refused"]);
+}
+
+// Linking at a sign-in, with proof of control of the account: Decision
+// 0127, `docs/architecture/contexts/federation.md`, "Linking at a sign-in".
+
+impl World {
+    /// Ana, who registered in acme with a password and proved her address.
+    async fn ana_registered(&self) -> UserId {
+        let ana = self.ana_with_a_password().await;
+        let user = self
+            .identity
+            .find_by_login(&self.acme, "ana@example.com")
+            .await
+            .expect("find")
+            .expect("ana");
+        self.identity
+            .verify_identifier(&self.acme, ana, user.identifiers()[0].id, Caller::system())
+            .await
+            .expect("verified");
+        ana
+    }
+
+    /// Bia, with a password of her own and her address proved.
+    async fn bia_registered(&self) -> UserId {
+        let bia = self
+            .identity
+            .create(
+                &self.acme,
+                CreateUser {
+                    kind: UserKind::Human,
+                    identifiers: vec![(IdentifierKind::Email, "bia@example.com".to_owned())],
+                    profile: Profile::default(),
+                    confirmed: true,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("user")
+            .id();
+        let password = Secret::from(PASSWORD.to_owned());
+        let new = NewPassword {
+            password: &password,
+            rules: PasswordRules {
+                min_length: 12,
+                max_length: 128,
+                history_depth: 5,
+                reject_breached: false,
+                refuse_when_unreachable: false,
+            },
+            own_names: &[],
+        };
+        self.credentials
+            .set_password(&self.acme, bia, new, false, Caller::system())
+            .await
+            .expect("password");
+        bia
+    }
+
+    /// The provider `example` links by itself the accounts of `domains`.
+    async fn links_automatically(&self, domains: &[&str]) {
+        let mut policy = settings(true);
+        policy.automatic_linking_domains = domains.iter().map(|&name| name.to_owned()).collect();
+        self.federation
+            .change_provider(
+                &self.acme,
+                hodor_federation::api::ChangeProvider {
+                    id: self.example,
+                    settings: policy,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("change");
+    }
+
+    /// How each link was made and proved, with whom it is for, in order.
+    fn links_recorded(&self) -> Vec<(String, String, String)> {
+        self.units_of_work
+            .committed_events()
+            .into_iter()
+            .filter(|event| event.event_type == "federation.identity_linked")
+            .map(|event| {
+                let field =
+                    |name: &str| event.payload[name].as_str().unwrap_or_default().to_owned();
+                (field("through"), field("proof"), field("user_id"))
+            })
+            .collect()
+    }
+
+    /// The subjects linked to `user`.
+    async fn subjects_of(&self, user: UserId) -> Vec<String> {
+        self.federation
+            .links_of(&self.acme, user)
+            .await
+            .expect("links")
+            .iter()
+            .map(|link| link.subject.expose().to_owned())
+            .collect()
+    }
+}
+
+impl Browser {
+    /// Signs in to an account in the sign-in of this browser, with its
+    /// identifier and its password.
+    async fn prove_with_password(&mut self, world: &World, identifier: &str) -> Reply {
+        let named = self
+            .send(
+                world,
+                Method::POST,
+                "/t/acme/interaction/sign-in/steps/identifier",
+                Some(json!({ "identifier": identifier })),
+            )
+            .await;
+        assert_eq!(named.sign_in_status(), "pending", "{:?}", named.body);
+        self.send(
+            world,
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/password",
+            Some(json!({ "password": PASSWORD })),
+        )
+        .await
+    }
+
+    /// The sign-in of this browser, read from its cookie.
+    fn sign_in_id(&self) -> hodor_authentication::api::TransactionId {
+        let value = &self.cookies["__Secure-hodor_signin"];
+        let (id, _) = value.split_once('.').expect("identifier.secret");
+        id.parse().expect("a sign-in identifier")
+    }
+}
+
+#[tokio::test]
+async fn a_person_who_proves_the_account_with_its_password_links_the_provider_to_it() {
+    let world = world().await;
+    let ana = world.ana_registered().await;
+
+    let (mut browser, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    assert!(
+        world.subjects_of(ana).await.is_empty(),
+        "nothing linked yet"
+    );
+    // The sign-in page, opened afresh, is told the same.
+    let described = browser
+        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .await;
+    assert_eq!(
+        described.sign_in_status(),
+        "pending",
+        "{:?}",
+        described.body
+    );
+    assert_eq!(
+        described.body["link"],
+        json!({ "provider": "example", "display_name": "Example" })
+    );
+
+    // In the same sign-in, Ana signs in to her account.
+    let proved = browser.prove_with_password(&world, "ana@example.com").await;
+    assert_eq!(proved.sign_in_status(), "completed", "{:?}", proved.body);
+    assert_eq!(
+        browser.who(&world, "acme").await.body["user_id"],
+        ana.to_string()
+    );
+    assert_eq!(world.subjects_of(ana).await, ["subject-of-ana"]);
+    assert_eq!(
+        world.links_recorded(),
+        [("sign_in".into(), "password".into(), ana.to_string())],
+        "how it was proved is recorded"
+    );
+    assert!(world.link_refusals().is_empty());
+    assert_eq!(world.count("identity.user_created"), 1, "only Ana exists");
+
+    // From then on the provider signs her in to her account.
+    let (mut later, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    assert_eq!(
+        later.who(&world, "acme").await.body["user_id"],
+        ana.to_string()
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_creates_nobody_still_links_a_person_who_proves_the_account() {
+    let world = world().await;
+    let ana = world.ana_with_a_password().await;
+    world
+        .federation
+        .change_provider(
+            &world.acme,
+            hodor_federation::api::ChangeProvider {
+                id: world.example,
+                settings: settings(false),
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("change");
+
+    let (mut browser, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    let proved = browser.prove_with_password(&world, "ana@example.com").await;
+    assert_eq!(proved.sign_in_status(), "completed", "{:?}", proved.body);
+    assert_eq!(world.subjects_of(ana).await, ["subject-of-ana"]);
+}
+
+#[tokio::test]
+async fn a_provider_already_linked_proves_the_account_too() {
+    use hodor_kernel::UnitOfWorkFactory as _;
+    let world = world().await;
+    world.with_github().await;
+    let ana = world.ana_registered().await;
+    let github = world
+        .federation
+        .provider_by_alias(&world.acme, "github")
+        .await
+        .expect("github")
+        .id();
+    let mut uow = world.units_of_work.begin(&world.acme).await.expect("begin");
+    world
+        .federation
+        .link(
+            uow.as_mut(),
+            github,
+            hodor_federation::api::Subject::parse("4242").expect("subject"),
+            ana,
+            Caller::system(),
+        )
+        .await
+        .expect("link");
+    uow.commit().await.expect("commit");
+    world.github.is(
+        json!({ "id": 4242, "login": "ana" }),
+        json!([{ "email": "ana@example.com", "primary": true, "verified": true }]),
+    );
+
+    let (mut browser, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    let proved = browser.continue_with_github(&world, "github-code").await;
+    assert_eq!(proved.sign_in_status(), "completed", "{:?}", proved.body);
+
+    let mut subjects = world.subjects_of(ana).await;
+    subjects.sort();
+    assert_eq!(subjects, ["4242", "subject-of-ana"]);
+    assert_eq!(
+        world.links_recorded().last().cloned(),
+        Some(("sign_in".into(), "another_provider".into(), ana.to_string()))
+    );
+}
+
+#[tokio::test]
+async fn an_account_made_in_advance_with_someone_elses_address_does_not_capture_them() {
+    let world = world().await;
+    // Somebody made an account with Bia's address and a password of
+    // their own; the provider vouches for Bia.
+    let premade = world.bia_registered().await;
+
+    let (mut browser, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    // Bia does not hold the password of that account: she cannot sign in
+    // to it, and her identity is linked to nothing.
+    let wrong = browser
+        .send(
+            &world,
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/identifier",
+            Some(json!({ "identifier": "bia@example.com" })),
+        )
+        .await;
+    assert_eq!(wrong.sign_in_status(), "pending");
+    let wrong = browser
+        .send(
+            &world,
+            Method::POST,
+            "/t/acme/interaction/sign-in/steps/password",
+            Some(json!({ "password": "not the password at all" })),
+        )
+        .await;
+    assert_eq!(wrong.sign_in_status(), "rejected");
+    assert!(world.subjects_of(premade).await.is_empty());
+    assert_eq!(world.count("federation.identity_linked"), 0);
+    // And the provider never signs her in to it.
+    let (mut again, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    assert_eq!(
+        again.who(&world, "acme").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_that_completes_as_another_account_links_nothing() {
+    let world = world().await;
+    let ana = world.ana_registered().await;
+    let bia = world.bia_registered().await;
+
+    // An identity with Ana's address waits; the sign-in completes as Bia.
+    let (mut browser, reply) = world
+        .sign_in("subject-with-anas-address", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    let proved = browser.prove_with_password(&world, "bia@example.com").await;
+    assert_eq!(proved.sign_in_status(), "completed", "{:?}", proved.body);
+    assert_eq!(
+        browser.who(&world, "acme").await.body["user_id"],
+        bia.to_string(),
+        "the sign-in completes as it would have"
+    );
+    assert!(world.subjects_of(ana).await.is_empty());
+    assert!(world.subjects_of(bia).await.is_empty());
+    assert_eq!(world.link_refusals(), ["another_person"]);
+}
+
+#[tokio::test]
+async fn a_pending_link_is_made_only_by_the_accounts_own_way_in_once_and_in_time() {
+    use hodor_authentication::api::SignInCompletion as _;
+    let world = world().await;
+    let ana = world.ana_registered().await;
+    let methods = |names: &[&str]| {
+        names
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // A code or a link by email proves the mailbox the provider vouched
+    // for already: nothing is linked.
+    for proved_by in [&["email_code"][..], &["email_link", "totp"]] {
+        let (browser, reply) = world
+            .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+            .await;
+        waits_for_link(&reply, "example", "Example");
+        world
+            .external
+            .completed(&world.acme, browser.sign_in_id(), ana, &methods(proved_by))
+            .await
+            .expect("completed");
+    }
+    assert!(world.subjects_of(ana).await.is_empty());
+    assert_eq!(world.link_refusals(), ["not_proved", "not_proved"]);
+
+    // A passkey proves it, once: the pending link is taken by the first
+    // completion, and another tenant's completion finds nothing.
+    let (browser, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    let globex = TenantContext::assume(hodor_kernel::TenantId::generate());
+    world
+        .external
+        .completed(&globex, browser.sign_in_id(), ana, &methods(&["passkey"]))
+        .await
+        .expect("nothing there");
+    assert!(world.subjects_of(ana).await.is_empty());
+    for _ in 0..2 {
+        world
+            .external
+            .completed(
+                &world.acme,
+                browser.sign_in_id(),
+                ana,
+                &methods(&["passkey"]),
+            )
+            .await
+            .expect("completed");
+    }
+    assert_eq!(world.subjects_of(ana).await, ["subject-of-ana"]);
+    assert_eq!(
+        world.links_recorded(),
+        [("sign_in".into(), "passkey".into(), ana.to_string())]
+    );
+    assert_eq!(world.link_refusals().len(), 2, "nothing more refused");
+
+    // Too late: ten minutes passed.
+    let (browser, reply) = world
+        .sign_in("another-subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    world.clock.advance(Duration::minutes(10));
+    world
+        .external
+        .completed(
+            &world.acme,
+            browser.sign_in_id(),
+            ana,
+            &methods(&["password"]),
+        )
+        .await
+        .expect("completed");
+    assert_eq!(world.subjects_of(ana).await, ["subject-of-ana"]);
+    assert_eq!(
+        world.link_refusals(),
+        ["not_proved", "not_proved", "expired"]
+    );
+}
+
+#[tokio::test]
+async fn an_identity_linked_meanwhile_is_not_linked_again() {
+    use hodor_authentication::api::SignInCompletion as _;
+    let world = world().await;
+    let ana = world.ana_registered().await;
+    // Two sign-ins with the same identity wait for Ana.
+    let (first, _) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    let (second, _) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    for browser in [&first, &second] {
+        world
+            .external
+            .completed(
+                &world.acme,
+                browser.sign_in_id(),
+                ana,
+                &["password".to_owned()],
+            )
+            .await
+            .expect("completed");
+    }
+    assert_eq!(world.subjects_of(ana).await, ["subject-of-ana"]);
+    assert_eq!(world.link_refusals(), ["already_linked"]);
+}
+
+#[tokio::test]
+async fn a_provider_links_by_itself_only_the_domains_it_names_and_the_tenant_verified() {
+    let world = world().await;
+    let ana = world.ana_registered().await;
+    world.links_automatically(&["example.com"]).await;
+
+    // The tenant has not verified example.com: the person proves the
+    // account as with any provider.
+    let (_, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+
+    // Another tenant holding it is not this one.
+    world
+        .verified_domains
+        .verify(hodor_kernel::TenantId::generate(), "example.com");
+    let (_, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+
+    // A domain the provider does not name.
+    world
+        .verified_domains
+        .verify(world.acme.tenant_id(), "example.org");
+    world.links_automatically(&["example.org"]).await;
+    let (_, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    assert!(world.subjects_of(ana).await.is_empty());
+
+    // Named, and verified by the tenant: linked by itself, and signed in.
+    world.links_automatically(&["example.com"]).await;
+    world
+        .verified_domains
+        .verify(world.acme.tenant_id(), "example.com");
+    let (mut browser, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    assert_eq!(
+        browser.who(&world, "acme").await.body["user_id"],
+        ana.to_string()
+    );
+    assert_eq!(world.subjects_of(ana).await, ["subject-of-ana"]);
+    assert_eq!(
+        world.links_recorded(),
+        [("sign_in".into(), "trusted_domain".into(), ana.to_string())]
+    );
+}
+
+#[tokio::test]
+async fn automatic_linking_never_joins_an_address_nobody_proved_or_an_account_another_provider_holds()
+ {
+    use hodor_kernel::UnitOfWorkFactory as _;
+    let world = world().await;
+    world.links_automatically(&["example.com"]).await;
+    world
+        .verified_domains
+        .verify(world.acme.tenant_id(), "example.com");
+
+    // An account an administrator made with Ana's address, which nobody
+    // proved.
+    let made = world.ana_with_a_password().await;
+    let (_, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    assert!(world.subjects_of(made).await.is_empty());
+
+    // A provider that does not vouch for the address links nothing, and
+    // asks nothing.
+    let (_, reply) = world
+        .sign_in("subject-of-ana", Some(("ana@example.com", false)))
+        .await;
+    rejected(&reply);
+
+    // Bia's account, proved, but holding the link of a provider not
+    // trusted for the domain, such as one that trusts every address.
+    let bia = world.bia_registered().await;
+    let user = world
+        .identity
+        .find_by_login(&world.acme, "bia@example.com")
+        .await
+        .expect("find")
+        .expect("bia");
+    world
+        .identity
+        .verify_identifier(&world.acme, bia, user.identifiers()[0].id, Caller::system())
+        .await
+        .expect("verified");
+    world.with_github().await;
+    let github = world
+        .federation
+        .provider_by_alias(&world.acme, "github")
+        .await
+        .expect("github")
+        .id();
+    let mut uow = world.units_of_work.begin(&world.acme).await.expect("begin");
+    world
+        .federation
+        .link(
+            uow.as_mut(),
+            github,
+            hodor_federation::api::Subject::parse("77").expect("subject"),
+            bia,
+            Caller::system(),
+        )
+        .await
+        .expect("link");
+    uow.commit().await.expect("commit");
+    let (_, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    assert_eq!(world.subjects_of(bia).await, ["77"]);
+
+    // An account that may not sign in is not joined either.
+    world
+        .identity
+        .suspend(&world.acme, bia, "a review", Caller::system())
+        .await
+        .expect("suspended");
+    let (_, reply) = world
+        .sign_in("subject-of-bia", Some(("bia@example.com", true)))
+        .await;
+    waits_for_link(&reply, "example", "Example");
+    assert_eq!(
+        world.count("federation.identity_linked"),
+        1,
+        "the one made by hand"
+    );
 }

@@ -4,7 +4,9 @@ use hodor_federation::api::{
     ChangeProvider, CreateProvider, FederationService, ProviderKind, ProviderSettings,
     ProviderStatus, SamlSettings, Subject,
 };
-use hodor_federation::testing::{InMemoryFederation, Ports, run_contract};
+use hodor_federation::testing::{
+    InMemoryFederation, Ports, run_contract, run_pending_link_contract,
+};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::sealing::testing::FakeSecretBox;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
@@ -47,6 +49,7 @@ fn settings() -> ProviderSettings {
         scopes: ProviderSettings::default_scopes(),
         creates_users: true,
         trusts_email: false,
+        automatic_linking_domains: Vec::new(),
         directory: None,
         apple: None,
         microsoft: None,
@@ -78,6 +81,7 @@ async fn the_in_memory_stores_pass_the_contract() {
         pending: &stores,
     })
     .await;
+    run_pending_link_contract(&units_of_work, &stores, &stores).await;
 }
 
 #[tokio::test]
@@ -474,24 +478,33 @@ async fn an_external_identity_is_linked_to_one_user_and_found_by_its_subject_alo
             .is_empty()
     );
 
+    // Unlinking is only the person's own, and never their last way in.
+    let link = world
+        .service
+        .links_of(&world.tenant, ana)
+        .await
+        .expect("links")[0]
+        .id;
+    let error = world
+        .service
+        .unlink_own(&world.tenant, ana, link, false, Caller::system())
+        .await
+        .expect_err("last way in");
+    assert_eq!(error.code(), "federation.last_way_in");
+    let error = world
+        .service
+        .unlink_own(&world.tenant, bia, link, true, Caller::system())
+        .await
+        .expect_err("not hers");
+    assert_eq!(error.code(), "federation.link_not_found");
     world
         .service
-        .unlink(
-            &world.tenant,
-            provider.id(),
-            &subject("subject-of-ana"),
-            Caller::system(),
-        )
+        .unlink_own(&world.tenant, ana, link, true, Caller::system())
         .await
         .expect("unlink");
     let error = world
         .service
-        .unlink(
-            &world.tenant,
-            provider.id(),
-            &subject("subject-of-ana"),
-            Caller::system(),
-        )
+        .unlink_own(&world.tenant, ana, link, true, Caller::system())
         .await
         .expect_err("gone");
     assert_eq!(error.code(), "federation.link_not_found");
@@ -501,6 +514,27 @@ async fn an_external_identity_is_linked_to_one_user_and_found_by_its_subject_alo
     let said = format!("{events:?}");
     assert!(said.contains("federation.identity_linked"));
     assert!(said.contains("federation.identity_unlinked"));
+    // Each says where it was made and how it was proved.
+    let how = |kind: &str| {
+        events
+            .iter()
+            .filter(|event| event.event_type == kind)
+            .map(|event| {
+                (
+                    event.payload["through"].clone(),
+                    event.payload["proof"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        how("federation.identity_linked"),
+        [("sign_in".into(), "new_person".into())]
+    );
+    assert_eq!(
+        how("federation.identity_unlinked"),
+        [("account_page".into(), "recent_sign_in".into())]
+    );
     // The subject is not hexadecimal, so no identifier can contain it by chance.
     assert!(!said.contains("subject-of-ana"), "{said}");
 }
@@ -548,6 +582,7 @@ fn saml(certificate: &str, secret: &str) -> CreateProvider {
             scopes: Vec::new(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: Some(SamlSettings::new(
                 "https://corp.okta.com/app/sso/saml",

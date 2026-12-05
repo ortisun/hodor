@@ -20,8 +20,8 @@ pub mod api {
     pub use crate::application::openid::{AuthorizationRequest, OpenIdClient, VerifiedIdentity};
     pub use crate::application::ports::{
         DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, HeldKeys, HmacSha256,
-        LinkStore, LockoutPolicy, PendingAuthorizationStore, ProviderStore, RoutingRuleStore,
-        VerifiedDomains,
+        LinkStore, LockoutPolicy, PendingAuthorizationStore, PendingLinkStore, ProviderStore,
+        RoutingRuleStore, VerifiedDomains,
     };
     pub use crate::application::routing::{
         Given, NamedRoutingRule, Route, RouteQuestion, RoutingPorts, RoutingService,
@@ -32,7 +32,8 @@ pub mod api {
     };
     pub use crate::application::service::{
         CLIENT_SECRET as CLIENT_SECRET_PURPOSE, ChangeProvider, CreateProvider, FederationService,
-        LINKED_AT_SIGN_IN, THROUGH_ACCOUNT_PAGE,
+        LINKED_AT_SIGN_IN, PROOF_ANOTHER_PROVIDER, PROOF_NEW_PERSON, PROOF_PASSKEY, PROOF_PASSWORD,
+        PROOF_RECENT_SIGN_IN, PROOF_TRUSTED_DOMAIN, THROUGH_ACCOUNT_PAGE,
     };
     pub use crate::application::sign_in::CODE_VERIFIER as CODE_VERIFIER_PURPOSE;
     pub use crate::application::sign_in::{
@@ -46,12 +47,14 @@ pub mod api {
         provider_value,
     };
     pub use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
+    pub use crate::domain::pending_link::{PENDING_LINK_LIFETIME, PendingLink, proof_of_account};
     pub use crate::domain::provider::{
         Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, HeldKey,
         HeldKeyId, IdentityProvider, LONGEST_CLAIM_VALUE, MAX_ALLOWED_TENANTS,
-        MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings, PERSONAL_ACCOUNTS_TENANT, ProviderId,
-        ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, SamlSettings,
-        claims_from, custom_values_from, directory_host, is_tenant_identifier,
+        MAX_AUTOMATIC_LINKING_DOMAINS, MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings,
+        PERSONAL_ACCOUNTS_TENANT, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
+        ProviderStatus, SamlSettings, claims_from, custom_values_from, directory_host,
+        is_tenant_identifier,
     };
     pub use crate::domain::routing::{
         CheckedRuleInput, DEFAULT_PRIORITY, LONGEST_RULE_NAME, MOST_ROUTING_RULES,

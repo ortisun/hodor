@@ -21987,6 +21987,7 @@
           "scopes",
           "creates_users",
           "trusts_email",
+          "automatic_linking_domains",
           "status",
           "callback_address",
           "created_at",
@@ -22066,6 +22067,14 @@
           "trusts_email": {
             "type": "boolean",
             "description": "Whether every address the provider gives is taken as vouched for, even when the provider does not say so."
+          },
+          "automatic_linking_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "The domains whose accounts this provider links by itself, at most 20, lowercased: an identity whose address the provider vouches for, in one of these domains, held verified by the tenant, joins the account with that address when the account's address is verified and it holds no link of a provider not trusted for the domain. Empty when none."
           },
           "custom_attributes": {
             "type": "object",
@@ -22193,6 +22202,17 @@
             "default": false,
             "description": "Refused as `true` for `facebook` (`federation.facebook_invalid`), for `linkedin` (`federation.linkedin_invalid`) and for a `microsoft` provider that lets in any organization."
           },
+          "automatic_linking_domains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "maxItems": 20,
+            "uniqueItems": true,
+            "default": [],
+            "description": "Domain names, each once, whose accounts the provider links by itself. Refused for a Microsoft provider that lets in any organization."
+          },
           "directory": {
             "$ref": "#/components/schemas/DirectoryInput"
           },
@@ -22248,6 +22268,16 @@
           },
           "trusts_email": {
             "type": "boolean"
+          },
+          "automatic_linking_domains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "maxItems": 20,
+            "uniqueItems": true,
+            "description": "Replaces the list whole; `[]` turns automatic linking off."
           },
           "directory": {
             "$ref": "#/components/schemas/DirectoryInput"

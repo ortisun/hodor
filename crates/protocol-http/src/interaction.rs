@@ -235,6 +235,18 @@ struct SignInBody {
     /// just put in use, shown once.
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_codes: Option<Vec<String>>,
+    /// The provider whose identity waits to be linked once the person
+    /// proves their account in this sign-in: on a rejection through a
+    /// provider only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<LinkBody>,
+}
+
+/// A provider whose identity waits for the person to prove their account.
+#[derive(Debug, Serialize)]
+struct LinkBody {
+    provider: String,
+    display_name: String,
 }
 
 /// Recovery codes to show once, or nothing when none were made.
@@ -493,6 +505,18 @@ fn respond(
     status: StatusCode,
     outcome: SignIn,
 ) -> Response {
+    answer(state, slug, headers, secret, (status, outcome), None)
+}
+
+/// As [`respond`], with the provider whose identity waits on a rejection.
+fn answer(
+    state: &InteractionState,
+    slug: &str,
+    headers: &HeaderMap,
+    secret: &str,
+    (status, outcome): (StatusCode, SignIn),
+    link: Option<LinkBody>,
+) -> Response {
     let token = || Some(csrf_token(state.digest.as_ref(), secret));
     match outcome {
         SignIn::Pending {
@@ -508,6 +532,7 @@ fn respond(
                 csrf_token: token(),
                 continue_to: None,
                 recovery_codes: shown(&recovery_codes),
+                link,
             }),
         )
             .into_response(),
@@ -524,6 +549,7 @@ fn respond(
                 csrf_token: token(),
                 continue_to: None,
                 recovery_codes: None,
+                link,
             }),
         )
             .into_response(),
@@ -537,6 +563,7 @@ fn respond(
                     csrf_token: None,
                     continue_to: None,
                     recovery_codes: None,
+                    link: None,
                 }),
             )
                 .into_response();
@@ -560,6 +587,7 @@ fn respond(
                     csrf_token: None,
                     continue_to: crate::authorize::waiting(headers, slug),
                     recovery_codes: shown(&recovery_codes),
+                    link: None,
                 }),
             )
                 .into_response();
@@ -642,6 +670,7 @@ async fn start_sign_in(
             csrf_token: Some(csrf_token(state.digest.as_ref(), secret)),
             continue_to: None,
             recovery_codes: None,
+            link: None,
         }),
     )
         .into_response();
@@ -662,21 +691,49 @@ async fn describe_sign_in(
     let Some(handle) = handle(&headers) else {
         return no_sign_in();
     };
-    match state
+    let outcome = match state
         .authentication
         .describe(&tenant, handle.id, handle.secret.expose())
         .await
     {
-        Ok(outcome) => respond(
-            &state,
-            &slug,
-            &headers,
-            handle.secret.expose(),
-            StatusCode::OK,
-            outcome,
-        ),
-        Err(error) => Problem::from(error).into_response(),
-    }
+        Ok(outcome) => outcome,
+        Err(error) => return Problem::from(error).into_response(),
+    };
+    // A page opened afresh, such as the sign-in page a provider's
+    // callback page sent the person to, still says which link waits.
+    let link = match (&outcome, &state.external) {
+        (SignIn::Pending { .. } | SignIn::Rejected { .. }, Some(external)) => {
+            match link_waiting(external, &tenant, handle.id).await {
+                Ok(link) => link,
+                Err(error) => return Problem::from(error).into_response(),
+            }
+        }
+        _ => None,
+    };
+    answer(
+        &state,
+        &slug,
+        &headers,
+        handle.secret.expose(),
+        (StatusCode::OK, outcome),
+        link,
+    )
+}
+
+/// The provider whose identity waits, in the sign-in `transaction`, for
+/// the person to prove their account.
+async fn link_waiting(
+    external: &ExternalSignIn,
+    tenant: &TenantContext,
+    transaction: TransactionId,
+) -> Result<Option<LinkBody>, DomainError> {
+    Ok(external
+        .link_waiting(tenant, transaction)
+        .await?
+        .map(|provider| LinkBody {
+            provider: provider.alias,
+            display_name: provider.display_name,
+        }))
 }
 
 async fn submit(
@@ -696,21 +753,35 @@ async fn submit(
             "the request is missing its CSRF token, or the token is wrong",
         );
     }
-    match state
+    let through_a_provider =
+        matches!(&input, StepInput::External(asked) if asked.step == EXTERNAL_STEP);
+    let outcome = match state
         .authentication
         .submit(tenant, handle.id, handle.secret.expose(), input)
         .await
     {
-        Ok(outcome) => respond(
-            state,
-            slug,
-            headers,
-            handle.secret.expose(),
-            StatusCode::OK,
-            outcome,
-        ),
-        Err(error) => Problem::from(error).into_response(),
-    }
+        Ok(outcome) => outcome,
+        Err(error) => return Problem::from(error).into_response(),
+    };
+    // A provider's identity refused because an account has its address
+    // waits for the person to prove that account: the page says which.
+    let link = match (&outcome, &state.external) {
+        (SignIn::Rejected { .. }, Some(external)) if through_a_provider => {
+            match link_waiting(external, tenant, handle.id).await {
+                Ok(link) => link,
+                Err(error) => return Problem::from(error).into_response(),
+            }
+        }
+        _ => None,
+    };
+    answer(
+        state,
+        slug,
+        headers,
+        handle.secret.expose(),
+        (StatusCode::OK, outcome),
+        link,
+    )
 }
 
 async fn submit_identifier(
@@ -2046,6 +2117,7 @@ async fn signed_in_at_the_end(
                 csrf_token: None,
                 continue_to: None,
                 recovery_codes: None,
+                link: None,
             }),
         )
             .into_response(),

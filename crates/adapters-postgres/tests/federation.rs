@@ -3,12 +3,13 @@
 use hodor_adapters_crypto::{LocalKeyProvider, OsRandom, SecretKeys};
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    PgKeyStore, PgLinkStore, PgPendingAuthorizationStore, PgProviderStore, PgSealingStateStore,
+    PgKeyStore, PgLinkStore, PgPendingAuthorizationStore, PgPendingLinkStore, PgProviderStore,
+    PgSealingStateStore,
 };
 use hodor_federation::api::{
     CreateProvider, FederationService, ProviderKind, ProviderSettings, Subject,
 };
-use hodor_federation::testing::{Ports, run_contract};
+use hodor_federation::testing::{Ports, run_contract, run_pending_link_contract};
 use hodor_kernel::{
     Caller, Secret, SystemClock, TenantContext, TenantId, UnitOfWorkFactory, UserId,
 };
@@ -27,6 +28,157 @@ async fn the_postgres_stores_pass_the_contract() {
         pending: &PgPendingAuthorizationStore,
     })
     .await;
+    run_pending_link_contract(database.app(), &PgProviderStore, &PgPendingLinkStore).await;
+}
+
+#[tokio::test]
+async fn a_provider_s_automatic_linking_domains_are_kept_and_changed_whole() {
+    use hodor_federation::api::ChangeProvider;
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let tenant = TenantContext::assume(TenantId::generate());
+    let mut given = create("corporate");
+    given.settings.automatic_linking_domains =
+        vec!["Example.com".to_owned(), "staff.example.org".to_owned()];
+    let created = service
+        .create_provider(&tenant, given, Caller::system())
+        .await
+        .expect("a provider");
+    let read = service.provider(&tenant, created.id()).await.expect("read");
+    assert_eq!(
+        read.snapshot().settings.automatic_linking_domains,
+        ["example.com", "staff.example.org"]
+    );
+
+    let mut settings = read.snapshot().settings.clone();
+    settings.automatic_linking_domains = vec!["example.net".to_owned()];
+    service
+        .change_provider(
+            &tenant,
+            ChangeProvider {
+                id: created.id(),
+                settings,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("change");
+    let read = service.provider(&tenant, created.id()).await.expect("read");
+    assert_eq!(
+        read.snapshot().settings.automatic_linking_domains,
+        ["example.net"]
+    );
+
+    // More than twenty is refused by the database itself.
+    let many: Vec<String> = (0..21)
+        .map(|index| format!("d{index}.example.com"))
+        .collect();
+    assert!(
+        sqlx::query("UPDATE federation.identity_provider SET automatic_linking_domains = $1")
+            .bind(&many)
+            .execute(database.owner())
+            .await
+            .is_err()
+    );
+
+    // Nor does the database hold domains for a Facebook or a LinkedIn
+    // provider, where anybody registers any address; without them, it
+    // holds either kind.
+    for kind in ["facebook", "linkedin"] {
+        let as_kind = |domains: &'static str| {
+            sqlx::query(
+                "UPDATE federation.identity_provider
+                 SET kind = $1, creates_users = false, trusts_email = false,
+                     automatic_linking_domains = $2::text[]",
+            )
+            .bind(kind)
+            .bind(domains)
+        };
+        assert!(
+            as_kind("{example.net}")
+                .execute(database.owner())
+                .await
+                .is_err(),
+            "{kind}"
+        );
+        as_kind("{}")
+            .execute(database.owner())
+            .await
+            .unwrap_or_else(|error| panic!("{kind}: {error}"));
+    }
+}
+
+#[tokio::test]
+async fn expired_pending_links_are_removed_by_the_cleanup_in_every_tenant() {
+    use hodor_adapters_postgres::{ExpiredKind, ExpiredRowCleanup};
+    use hodor_authentication::api::TransactionId;
+    use hodor_federation::api::{PendingLink, PendingLinkStore as _};
+    use hodor_kernel::Timestamp;
+
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let now = Timestamp::now_utc();
+    let mut kept = Vec::new();
+    for _ in 0..2 {
+        let tenant = TenantContext::assume(TenantId::generate());
+        let provider = service
+            .create_provider(&tenant, create("example"), Caller::system())
+            .await
+            .expect("a provider");
+        let mut unit = UnitOfWorkFactory::begin(database.app(), &tenant)
+            .await
+            .expect("begin");
+        for expires_at in [
+            now - time::Duration::minutes(1),
+            now + time::Duration::minutes(5),
+        ] {
+            let transaction_id = TransactionId::generate();
+            PgPendingLinkStore
+                .put(
+                    unit.as_mut(),
+                    &PendingLink {
+                        transaction_id,
+                        provider_id: provider.id(),
+                        subject: Subject::parse("subject-of-ana").expect("subject"),
+                        user_id: UserId::generate(),
+                        expires_at,
+                    },
+                )
+                .await
+                .expect("put");
+            if expires_at > now {
+                kept.push((tenant.clone(), transaction_id));
+            }
+        }
+        unit.commit().await.expect("commit");
+    }
+
+    let kind = ExpiredKind::PendingLinks;
+    assert_eq!(
+        (kind.name(), kind.default_retention_days()),
+        ("pending_links", 0)
+    );
+    let cleanup = ExpiredRowCleanup::new(
+        kind,
+        kind.default_retention_days(),
+        database.platform().clone(),
+        database.app().clone(),
+    );
+    let report = cleanup.run(now, 10).await.expect("cleanup");
+    assert_eq!(report.removed, 2, "one expired in each tenant");
+
+    for (tenant, transaction_id) in kept {
+        let mut unit = UnitOfWorkFactory::begin(database.app(), &tenant)
+            .await
+            .expect("begin");
+        assert!(
+            PgPendingLinkStore
+                .find(unit.as_mut(), transaction_id)
+                .await
+                .expect("find")
+                .is_some()
+        );
+    }
 }
 
 fn service(database: &TestDatabase) -> FederationService {
@@ -62,6 +214,7 @@ fn create(alias: &str) -> CreateProvider {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             apple: None,
             microsoft: None,
@@ -314,6 +467,7 @@ async fn a_directory_comes_back_with_its_own_settings() {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email: true,
+                    automatic_linking_domains: Vec::new(),
                     directory: Some(settings.clone()),
                     apple: None,
                     microsoft: None,
@@ -379,6 +533,7 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email: true,
+                    automatic_linking_domains: Vec::new(),
                     directory: None,
                     saml: Some(saml),
                     apple: None,

@@ -301,7 +301,10 @@ tenant without a score for the day, through
 assurance levels, which `administration` and the discovery document read
 too),
 `external_sign_in` (`ExternalSignIn` with OpenID Connect, GitHub, SAML and,
-through `with_directories`, `LdapDirectoryClient`), `keys`, `key_rotation`
+through `with_directories`, `LdapDirectoryClient`, and through `with_linking`,
+`PgPendingLinkStore` and `PgVerifiedDomains`; the `AuthenticationService` of
+the hosted pages takes it `with_completion`, so that a link that waited is
+made when the sign-in completes), `keys`, `key_rotation`
 (the default policy with `HODOR_KEY_OVERLAP_HOURS`), `token` (the token
 endpoint, with `PgRefreshTokenStore`, `ServerStanding`, the secret box,
 the retry window of `HODOR_REFRESH_RETRY_SECONDS`, `pairwise_subjects`, and

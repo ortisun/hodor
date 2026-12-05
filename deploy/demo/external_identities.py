@@ -272,6 +272,34 @@ def no_takeover(tenant):
     check(completed(own), f"{address} still signs in with the password")
 
 
+def linking_with_proof(tenant):
+    step("Linking with proof of control")
+    address = f"bia-{int(time.time() * 1000):x}@example.com"
+    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    check(asked.status == 202, f"{address} asks to register with a password")
+    _, token = link_from_message(address, tenant)
+    registered, done = from_the_link(tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(registered, done), f"{address} has an account with a password")
+    user = who(registered, tenant)
+    subject = f"subject-of-{address}"
+
+    browser = Browser()
+    answer = through_openid(browser, tenant, subject, address)
+    waiting = answer.json().get("link") if answer.status == 200 else None
+    check(rejected(answer) and waiting == {"provider": "development", "display_name": "Development provider"},
+          "at the provider with her address: refused, and told that a link waits for her account")
+    check(who(browser, tenant) is None, "nobody is signed in by the address alone")
+    base = f"/t/{tenant}/interaction/sign-in/steps"
+    browser.call("POST", f"{base}/identifier", {"identifier": address})
+    proved = browser.call("POST", f"{base}/password", {"password": PASSWORD})
+    check(completed(proved) and who(browser, tenant) == user,
+          "in the same sign-in she signs in to her account with its password")
+    again = Browser()
+    check(completed(through_openid(again, tenant, subject, address)) and who(again, tenant) == user,
+          "from then on the provider signs her in to her own account: linked")
+    shown(f"user {user}")
+
+
 def tenants_apart(tenant, other):
     step("Tenants apart")
     said = cli("tenant", "create", "--slug", other, "--name", "Globex")
@@ -403,6 +431,7 @@ def main():
     user = the_first_sign_in(tenant, subject, email)
     the_second_sign_in(tenant, subject, email, user)
     no_takeover(tenant)
+    linking_with_proof(tenant)
     tenants_apart(tenant, other)
     gitlab_linkedin_and_facebook(tenant, suffix)
     a_directory(tenant)

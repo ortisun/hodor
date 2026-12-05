@@ -154,6 +154,7 @@ python3 deploy/demo/external_identities.py
 | The first sign-in | A person signs in through it and is created, with the address the provider vouched for |
 | The second sign-in | The same person signs in again and is the same user |
 | No takeover | Someone who registered with a password keeps their account to themselves: the provider vouching for their address does not let anyone into it |
+| Linking with proof of control | Someone who registered with a password and arrives through the provider with the same address is asked to sign in to the account; once they do, in the same sign-in, the provider is linked to it and signs them in to it from then on |
 | Tenants apart | The provider of the first tenant does not exist in a second one |
 | GitLab, LinkedIn and Facebook | The development provider, answering as a GitLab instance under a path, as LinkedIn and as Facebook: GitLab creates a person, LinkedIn creates nobody with an address it does not vouch for, and Facebook signs in only a person who linked it from the account page |
 | A directory | A person signs in through the LDAP directory, with what they would type on the page |
