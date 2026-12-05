@@ -1,6 +1,6 @@
 # Decision 0130: A provider says what happens to its people when it is disabled, keep, end their sessions or unlink, and the worker applies it in batches; at every sign-in it brings a person's profile and custom attributes up to date under a precedence per field, the provider's, the person's or once; and it gives and takes away the groups its mappings name, from the exact values of a claim
 
-Status: Proposed. It builds Issue-184 of [Milestone 24](../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one), the first part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), on the custom attributes of [Decision 0113](0113-custom-attributes.md) and the links of [Decision 0127](0127-linking-with-proof-of-control.md).
+Status: Accepted (by the project owner's coordinator on 2026-12-05: `end_sessions` ends every session of a linked person, as the alternatives explain; changing group mappings asks for `groups:write` and no recent sign-in beyond the console's usual level; the account page showing which fields a provider keeps stays for later). It builds Issue-184 of [Milestone 24](../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one), the first part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), on the custom attributes of [Decision 0113](0113-custom-attributes.md) and the links of [Decision 0127](0127-linking-with-proof-of-control.md).
 
 ## Context
 
