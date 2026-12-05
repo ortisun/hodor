@@ -1040,7 +1040,8 @@ export const ptBR: Messages = {
     "federation.display_name_invalid": "O nome deve ter de 1 a 64 caracteres.",
     "federation.issuer_invalid": "O emissor deve ser um endereço HTTPS sem consulta nem fragmento.",
     "federation.client_id_invalid": "O identificador do cliente deve ter de 1 a 255 caracteres.",
-    "federation.client_secret_invalid": "O servidor não aceita este segredo do cliente.",
+    "federation.client_secret_invalid":
+      "O servidor não aceita este segredo do cliente. Para a Apple, o arquivo precisa ser o arquivo .p8 que a Apple deu, com uma chave P-256.",
     "federation.scopes_invalid": "Os escopos devem ser no máximo 16 palavras, sem espaços dentro.",
     "oauth.application_name_invalid": "O nome deve ter de 1 a 100 caracteres, sem caracteres de controle.",
     "oauth.client_name_invalid": "O nome deve ter de 1 a 100 caracteres, sem caracteres de controle.",

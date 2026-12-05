@@ -63,7 +63,7 @@ Building it raised these questions:
 - Migration 0179 gives the pending authorization a kept answer for any provider, its columns renamed from `saml_` to `answer_`, and whether the address is vouched for. Migration 0180 gives the provider the settings of the two kinds and Apple's key as the key provider answered it.
 - The name Apple sends once is lost if the first sign-in creates nobody: the person types it on the account page.
 - None of this is tried against Apple or Microsoft themselves: the tests use providers shaped like them. Issue-246 tries the real ones with the owner's registrations.
-- The console's form for providers does not offer the two kinds yet; the administration interface and `hodor-cli` do.
+- The console's form for providers offered the two kinds in a pull request of their own, after the administration interface and `hodor-cli` ([identity providers of every kind](../architecture/admin-console.md#identity-providers-of-every-kind)).
 
 ## Alternatives considered
 

@@ -1,6 +1,7 @@
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
+import { FileInput } from "@astryxdesign/core/FileInput";
 import { Heading } from "@astryxdesign/core/Heading";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { Text } from "@astryxdesign/core/Text";
@@ -24,6 +25,9 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
   const [loading, again, replace] = useLoaded<Provider>(load);
   const [open, setOpen] = useState<Open>(null);
   const [secret, setSecret] = useState("");
+  // Apple's key comes from a file, with the identifier Apple gave it.
+  const [keyFile, setKeyFile] = useState<File | null>(null);
+  const [keyId, setKeyId] = useState("");
 
   function back(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
@@ -35,8 +39,19 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
 
   function close() {
     setOpen(null);
-    // A secret that was typed and not sent is forgotten.
+    // A secret that was typed and not sent is forgotten, and so is a key read from a file.
     setSecret("");
+    setKeyFile(null);
+    setKeyId("");
+  }
+
+  function chooseKeyFile(chosen: File | File[] | null) {
+    const file = Array.isArray(chosen) ? (chosen[0] ?? null) : chosen;
+    setKeyFile(file);
+    setSecret("");
+    if (file !== null) {
+      void file.text().then(setSecret);
+    }
   }
 
   const above = (
@@ -65,7 +80,8 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
   const mayReplace = may(me.permissions, "replaceClientSecret");
   const directory = provider.kind === "ldap";
   const saml = provider.kind === "saml";
-  // A SAML provider has no secret; a directory's is the password Hodor binds with.
+  const apple = provider.kind === "apple";
+  // A SAML provider has no secret; a directory's is the password Hodor binds with, and Apple's is its private key.
   const hasSecret = !saml;
   const enabled = provider.status === "enabled";
   const pairs = (mapping: Record<string, string>) =>
@@ -92,7 +108,7 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
             <Button label={text.changeSettings} onClick={() => setOpen("change")} />
             {hasSecret && mayReplace ? (
               <Button
-                label={directory ? text.replaceDirectoryPassword : text.replaceSecret}
+                label={directory ? text.replaceDirectoryPassword : apple ? text.replaceAppleKey : text.replaceSecret}
                 onClick={() => setOpen("secret")}
               />
             ) : null}
@@ -176,6 +192,46 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
         </Card>
       ) : null}
 
+      {provider.apple !== null ? (
+        <Card>
+          <VStack gap={3}>
+            <Heading level={2}>{named(text.providerKindNames, "apple")}</Heading>
+            <MetadataList>
+              <MetadataListItem label={text.appleTeamIdLabel}>
+                <span className="console-mono">{provider.apple.teamId}</span>
+              </MetadataListItem>
+              <MetadataListItem label={text.appleKeyIdLabel}>
+                <span className="console-mono">{provider.apple.keyId}</span>
+              </MetadataListItem>
+            </MetadataList>
+          </VStack>
+        </Card>
+      ) : null}
+
+      {provider.microsoft !== null ? (
+        <Card>
+          <VStack gap={3}>
+            <Heading level={2}>{text.microsoftTenantsLabel}</Heading>
+            {provider.microsoft.anyTenant ? (
+              <>
+                <Text>{text.microsoftAnyTenant}</Text>
+                <Text type="supporting" color="secondary">
+                  {text.microsoftAnyTenantWarning}
+                </Text>
+              </>
+            ) : (
+              <ul className="console-facts">
+                {provider.microsoft.allowedTenants.map((tenant) => (
+                  <li key={tenant} className="console-mono">
+                    {tenant}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </VStack>
+        </Card>
+      ) : null}
+
       {provider.directory !== null || provider.saml !== null ? (
         <Card>
           <VStack gap={3}>
@@ -214,13 +270,17 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
               <span className="console-wrap">{provider.issuer}</span>
             </MetadataListItem>
             {saml ? null : (
-              <MetadataListItem label={directory ? text.directoryBindLabel : text.clientIdLabel}>
+              <MetadataListItem
+                label={directory ? text.directoryBindLabel : apple ? text.appleServicesIdLabel : text.clientIdLabel}
+              >
                 <span className="console-mono console-wrap">{provider.clientId}</span>
               </MetadataListItem>
             )}
             {hasSecret ? (
-              <MetadataListItem label={directory ? text.directoryPasswordLabel : text.clientSecretLabel}>
-                {directory ? text.directoryPasswordSet : text.clientSecretSet}
+              <MetadataListItem
+                label={directory ? text.directoryPasswordLabel : apple ? text.appleKeyLabel : text.clientSecretLabel}
+              >
+                {directory ? text.directoryPasswordSet : apple ? text.appleKeySet : text.clientSecretSet}
               </MetadataListItem>
             ) : null}
             {directory || saml ? null : (
@@ -256,7 +316,47 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
         />
       ) : null}
 
-      {open === "secret" ? (
+      {open === "secret" && apple ? (
+        <Confirm
+          action="replaceClientSecret"
+          title={text.replaceAppleKeyTitle(provider.displayName)}
+          confirmLabel={text.replaceAppleKey}
+          ready={secret !== "" && keyId.trim() !== ""}
+          isDestructive={false}
+          text={text}
+          onClose={close}
+          onConfirm={async () => {
+            // The key and its identifier go together, in one request.
+            await client.replaceClientSecret(provider.id, secret, keyId);
+            close();
+            say(text.appleKeyReplaced);
+            again();
+          }}
+        >
+          <Text>{text.replaceAppleKeyLead}</Text>
+          <TextInput
+            label={text.appleKeyIdLabel}
+            description={text.appleKeyIdHint}
+            value={keyId}
+            onChange={setKeyId}
+            autoComplete="off"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+            hasAutoFocus
+            width="100%"
+          />
+          <FileInput
+            label={text.newAppleKeyLabel}
+            description={text.appleKeyHint}
+            accept=".p8"
+            value={keyFile}
+            onChange={chooseKeyFile}
+            width="100%"
+          />
+        </Confirm>
+      ) : null}
+
+      {open === "secret" && !apple ? (
         <Confirm
           action="replaceClientSecret"
           title={

@@ -7,12 +7,17 @@ export const enProviders = {
   providerKindNames: {
     openid_connect: "OpenID Connect",
     github: "GitHub",
+    apple: "Apple",
+    microsoft: "Microsoft",
     ldap: "Directory",
     saml: "SAML",
   } as Record<string, string>,
   providerKindHints: {
     openid_connect: "A provider that signs people in with OpenID Connect, such as Google, Microsoft Entra ID or Okta.",
     github: "GitHub, or a GitHub Enterprise Server, through a GitHub application of yours.",
+    apple: "Sign in with Apple, through a Services ID and a key of your Apple developer account.",
+    microsoft:
+      "Microsoft work and school accounts of the organizations you choose, or of any organization, and personal accounts if you want them.",
     ldap: "Your organization's directory, reached over LDAP: people type their username and password on Hodor's page.",
     saml: "An identity provider that signs people in with SAML 2.0, such as Active Directory Federation Services.",
   } as Record<string, string>,
@@ -21,6 +26,33 @@ export const enProviders = {
   githubIssuerHint: "Leave empty for github.com. For a GitHub Enterprise Server, its address, such as https://github.example.com.",
   githubClientIdHint: "The client identifier of your GitHub application.",
   githubScopesHint: "Separated by spaces: read:user user:email unless you change them.",
+  appleServicesIdLabel: "Services ID",
+  appleServicesIdHint: "The identifier of the Services ID you made at Apple, such as com.example.signin. It is the client identifier.",
+  appleTeamIdLabel: "Team identifier",
+  appleTeamIdHint: "10 uppercase letters and digits, shown in your Apple developer account.",
+  appleKeyIdLabel: "Key identifier",
+  appleKeyIdHint: "10 uppercase letters and digits, given with the key Apple made for Sign in with Apple.",
+  appleKeyLabel: "Private key",
+  appleKeyHint:
+    "The .p8 file Apple let you download once. It is sent once, handed to the key provider, and never shown again, here or anywhere else.",
+  appleKeySet: "Held by the key provider, and never shown",
+  appleScopesHint: "Separated by spaces: name email unless you change them. Apple gives the name only the first time a person signs in.",
+  replaceAppleKey: "Replace the key",
+  replaceAppleKeyTitle: (name: string) => `Replace the key ${name} signs with at Apple`,
+  replaceAppleKeyLead:
+    "The key and its identifier change together. Sign-ins through this provider use the new key at once. The old one stops being used.",
+  newAppleKeyLabel: "New private key",
+  appleKeyReplaced: "Key replaced",
+  microsoftClientIdHint: "The application's client identifier, from its registration in Microsoft Entra ID.",
+  microsoftIssuerHint:
+    "Leave empty for work and school accounts, https://login.microsoftonline.com/organizations/v2.0. https://login.microsoftonline.com/common/v2.0 lets personal accounts in too.",
+  microsoftTenantsLabel: "Organizations let in",
+  microsoftTenantsHint:
+    "The tenant identifier of each organization at Microsoft, one a line, from 1 to 100, such as 72f988bf-86f1-41af-91ab-2d7cd011db47.",
+  microsoftAnyTenantSwitch: "Let in any organization",
+  microsoftAnyTenant: "Any organization",
+  microsoftAnyTenantWarning:
+    "Anyone can create an organization at Microsoft and sign in through this provider. The addresses it gives cannot be trusted, so taking them as verified is turned off.",
   directoryAddressLabel: "Directory address",
   directoryAddressHint: "ldaps://host or ldaps://host:port, nothing after the host. Its host and port must be on the installation's list of directories.",
   directoryBindLabel: "Name Hodor binds with",
@@ -100,6 +132,9 @@ export const enProvidersInvalid: Record<string, string> = {
   "federation.custom_attributes_invalid":
     "The custom attributes break their rules: at most 50, each of the tenant's attributes named once, each from a name of the provider.",
   "federation.kind_invalid": "Choose one of the kinds of provider.",
+  "federation.apple_invalid": "Apple's team identifier and key identifier are each 10 uppercase letters and digits.",
+  "federation.microsoft_invalid":
+    "The organizations break their rule: 1 to 100 tenant identifiers or any organization, never both; any organization never with addresses taken as verified; and the issuer of organizations never with the tenant of personal accounts.",
   "credential.api_key_overlap_invalid": "The days the current key keeps working are from 0 to 30.",
   "webhooks.overlap_invalid": "The hours the current secret keeps signing are from 0 to 168.",
 };

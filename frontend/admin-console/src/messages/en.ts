@@ -1040,7 +1040,8 @@ export const en = {
     "federation.display_name_invalid": "The name must be 1 to 64 characters.",
     "federation.issuer_invalid": "The issuer must be an HTTPS address without a query or a fragment.",
     "federation.client_id_invalid": "The client identifier must be 1 to 255 characters.",
-    "federation.client_secret_invalid": "The server does not accept this client secret.",
+    "federation.client_secret_invalid":
+      "The server does not accept this client secret. For Apple, the file must be the .p8 file Apple gave, with a P-256 key.",
     "federation.scopes_invalid": "The scopes must be at most 16 words, without spaces inside.",
     "oauth.application_name_invalid": "The name must be 1 to 100 characters, without control characters.",
     "oauth.client_name_invalid": "The name must be 1 to 100 characters, without control characters.",

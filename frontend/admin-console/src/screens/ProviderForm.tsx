@@ -1,5 +1,6 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { FileInput } from "@astryxdesign/core/FileInput";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -34,9 +35,19 @@ export function scopesOf(typed: string): string[] {
 const DEFAULT_SCOPES: Record<ProviderKind, string> = {
   openid_connect: "openid email profile",
   github: "read:user user:email",
+  apple: "name email",
+  microsoft: "openid email profile",
   ldap: "",
   saml: "",
 };
+
+/** The Microsoft tenant identifiers as typed: one a line, spaces and commas allowed between them. */
+export function tenantsOf(typed: string): string[] {
+  return typed
+    .split(/[\s,]+/)
+    .map((tenant) => tenant.trim().toLowerCase())
+    .filter((tenant) => tenant !== "");
+}
 
 /** A list of pairs as a form edits it: each a name of the tenant's and a name of the provider's. */
 export type Pairs = [string, string][];
@@ -164,12 +175,13 @@ type Props = {
 );
 
 /**
- * The form of an identity provider of any kind: OpenID Connect, GitHub, a
- * directory or SAML, each with the fields its kind takes (docs/architecture/
+ * The form of an identity provider of any kind: OpenID Connect, GitHub,
+ * Apple, Microsoft, a directory or SAML, each with the fields its kind takes (docs/architecture/
  * admin-console.md, "Identity providers of every kind"). Adding asks for
  * the kind first; changing keeps the alias, the kind and the secret, which
  * have their own ways. A secret or a directory's password is typed into a
- * field that hides it, sent once, and forgotten. Before its button it says
+ * field that hides it, or for Apple read from the `.p8` file chosen, sent
+ * once, and forgotten. Before its button it says
  * who will be able to sign in, which puts both actions on level 1.
  */
 export function ProviderForm(props: Props) {
@@ -199,6 +211,29 @@ export function ProviderForm(props: Props) {
     pairsOf(current?.directory?.claimAttributes ?? current?.saml?.claimAttributes ?? {}),
   );
   const [customPairs, setCustomPairs] = useState<Pairs>(pairsOf(current?.customAttributes ?? {}));
+  const [teamId, setTeamId] = useState(current?.apple?.teamId ?? "");
+  const [keyId, setKeyId] = useState("");
+  const [keyFile, setKeyFile] = useState<File | null>(null);
+  const [tenants, setTenants] = useState(current?.microsoft?.allowedTenants.join("\n") ?? "");
+  const [anyTenant, setAnyTenant] = useState(current?.microsoft?.anyTenant ?? false);
+
+  /** Apple's key is read from the file chosen into the field the secret is kept in, and nowhere else. */
+  function chooseKeyFile(chosen: File | File[] | null) {
+    const file = Array.isArray(chosen) ? (chosen[0] ?? null) : chosen;
+    setKeyFile(file);
+    setSecret("");
+    if (file !== null) {
+      void file.text().then(setSecret);
+    }
+  }
+
+  /** A provider that lets in any organization at Microsoft cannot vouch for an address. */
+  function chooseAnyTenant(any: boolean) {
+    setAnyTenant(any);
+    if (any) {
+      setTrustsEmail(false);
+    }
+  }
 
   // The tenant's custom attributes, to choose among; typed when they cannot be read.
   const [attributes] = useLoaded<string[] | null>(
@@ -223,6 +258,9 @@ export function ProviderForm(props: Props) {
 
   const directory = kind === "ldap";
   const saml = kind === "saml";
+  const apple = kind === "apple";
+  const microsoft = kind === "microsoft";
+  const microsoftSettings = { allowedTenants: anyTenant ? [] : tenantsOf(tenants), anyTenant };
   const takesClaims = directory || saml;
   const directorySettings = {
     base,
@@ -270,6 +308,16 @@ export function ProviderForm(props: Props) {
       if (!sameMapping(mappingOf(claimPairs), was.claimAttributes)) changed.claimAttributes = mappingOf(claimPairs);
       if (Object.keys(changed).length > 0) change.saml = changed;
     }
+    if (apple && current.apple !== null && teamId.trim() !== current.apple.teamId) change.apple = { teamId };
+    if (
+      microsoft &&
+      current.microsoft !== null &&
+      (anyTenant !== current.microsoft.anyTenant ||
+        microsoftSettings.allowedTenants.join(" ") !== current.microsoft.allowedTenants.join(" "))
+    ) {
+      // The list is replaced whole.
+      change.microsoft = microsoftSettings;
+    }
   }
 
   const given = (...values: string[]) => values.every((value) => value.trim() !== "");
@@ -279,7 +327,11 @@ export function ProviderForm(props: Props) {
         ? given(issuer, clientId, secret)
         : kind === "github"
           ? given(clientId, secret)
-          : directory
+          : apple
+            ? given(clientId, teamId, keyId, secret)
+            : microsoft
+              ? given(clientId, secret) && (anyTenant || microsoftSettings.allowedTenants.length > 0)
+              : directory
             ? given(issuer, clientId, secret, base, filter)
             : given(issuer, signOn, certificate))
     : Object.keys(change).length > 0;
@@ -300,9 +352,12 @@ export function ProviderForm(props: Props) {
       };
       if (directory) added.directory = directorySettings;
       if (saml) added.saml = samlSettings;
+      if (apple) added.apple = { teamId, keyId };
+      if (microsoft) added.microsoft = microsoftSettings;
       const done = await client.addProvider(added);
-      // The secret is not kept a moment longer than needed.
+      // The secret, or Apple's key, is not kept a moment longer than needed.
       setSecret("");
+      setKeyFile(null);
       onDone(done);
     } else {
       onDone(await client.changeProvider(props.current.id, change));
@@ -387,6 +442,47 @@ export function ProviderForm(props: Props) {
           {field(text.scopesLabel, scopes, setScopes, text.githubScopesHint)}
         </>
       ) : null}
+      {apple ? (
+        <>
+          {field(text.appleServicesIdLabel, clientId, setClientId, text.appleServicesIdHint)}
+          {field(text.appleTeamIdLabel, teamId, setTeamId, text.appleTeamIdHint)}
+          {props.adding ? (
+            <>
+              {field(text.appleKeyIdLabel, keyId, setKeyId, text.appleKeyIdHint)}
+              <FileInput
+                label={text.appleKeyLabel}
+                description={text.appleKeyHint}
+                accept=".p8"
+                value={keyFile}
+                onChange={chooseKeyFile}
+                width="100%"
+              />
+            </>
+          ) : null}
+          {field(text.scopesLabel, scopes, setScopes, text.appleScopesHint)}
+        </>
+      ) : null}
+      {microsoft ? (
+        <>
+          {field(text.clientIdLabel, clientId, setClientId, text.microsoftClientIdHint)}
+          {props.adding ? hidden(text.clientSecretLabel, text.clientSecretHint) : null}
+          {field(text.issuerLabel, issuer, setIssuer, text.microsoftIssuerHint)}
+          {field(text.scopesLabel, scopes, setScopes, text.scopesHint)}
+          <Switch label={text.microsoftAnyTenantSwitch} value={anyTenant} onChange={chooseAnyTenant} />
+          {anyTenant ? (
+            <Banner status="warning" title={text.microsoftAnyTenantWarning} />
+          ) : (
+            <TextArea
+              label={text.microsoftTenantsLabel}
+              description={text.microsoftTenantsHint}
+              value={tenants}
+              onChange={setTenants}
+              rows={4}
+              width="100%"
+            />
+          )}
+        </>
+      ) : null}
       {directory ? (
         <>
           {field(text.directoryAddressLabel, issuer, setIssuer, text.directoryAddressHint)}
@@ -417,7 +513,12 @@ export function ProviderForm(props: Props) {
       ) : null}
 
       <Switch label={text.createsUsersLabel} value={createsUsers} onChange={setCreatesUsers} />
-      <Switch label={text.trustsEmailSwitch} value={trustsEmail} onChange={setTrustsEmail} />
+      <Switch
+        label={text.trustsEmailSwitch}
+        value={trustsEmail}
+        onChange={setTrustsEmail}
+        isDisabled={microsoft && anyTenant}
+      />
       <Text type="supporting" color="secondary">
         {text.trustsEmailHint}
       </Text>

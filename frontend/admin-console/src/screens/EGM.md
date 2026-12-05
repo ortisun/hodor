@@ -318,12 +318,20 @@ change sends the tag of what the person saw (Decision 0118).
 - `ProviderScreen.tsx:ProviderScreen` - one provider, loaded with
   `client.getProvider(id)`. All its buttons are gated by `changeProvider`:
   change settings (`client.changeProvider`), replace the client secret
-  (`Confirm` with `replaceClientSecret`, `client.replaceClientSecret`), disable
+  (`Confirm` with `replaceClientSecret`, `client.replaceClientSecret`; for
+  Apple, "Replace the key" takes the key identifier and the `.p8` file
+  together), disable
   (`Confirm` with `disableProvider`, `client.disableProvider`) and enable
   (`Confirm` with `enableProvider`, `client.enableProvider`).
 - `ProviderForm.tsx:ProviderForm` - the dialog to add a provider or change one;
-  `ProviderForm.tsx:scopesOf` splits typed scopes on whitespace, and
-  `DEFAULT_SCOPES` is `"openid email profile"`.
+  `ProviderForm.tsx:scopesOf` splits typed scopes on whitespace,
+  `ProviderForm.tsx:tenantsOf` splits typed Microsoft tenant identifiers on
+  whitespace and commas, in lowercase, and `DEFAULT_SCOPES` gives each kind
+  the server's own default scopes. For Apple it asks the Services ID, the
+  team and key identifiers and the `.p8` file, read with `File.text()` into
+  the secret's state; for Microsoft the organizations let in, one a line, or
+  "Let in any organization", which shows a warning and turns trusting
+  addresses off and disables it.
 - `ApplicationsScreen.tsx:ApplicationsScreen` - the application table, loaded
   with `client.listApplications()`; "Register application" (`addApplication`)
   opens `ApplicationForm`, which calls `client.addApplication(settings)`, then
@@ -512,8 +520,11 @@ change sends the tag of what the person saw (Decision 0118).
   elements of each `use` its bundle holds.
 - `ProviderForm.tsx:ProviderForm` sends, when changing, only the fields that
   differ and is disabled until one does; when adding, alias, display name,
-  issuer, client identifier and secret must all be non-empty. The secret field
-  is cleared after a successful submit and never shown again.
+  issuer, client identifier and secret must all be non-empty; for Apple the
+  Services ID, team and key identifiers and the key file, for Microsoft the
+  client identifier, the secret and at least one organization or any. The
+  secret field, and Apple's chosen file, are cleared after a successful submit
+  and never shown again.
 - `UsersScreen.tsx:CreateUser` is a level 0 form, its own confirmation; the
   codes `identity.identifier_taken` and `identity.email_invalid` show on the
   email field.
@@ -536,7 +547,8 @@ change sends the tag of what the person saw (Decision 0118).
   a secret reloads the provider.
 - `UserScreen.tsx` downloads a file through the browser when the person's
   data is exported.
-- `ProviderScreen.tsx` clears the typed secret whenever a dialog closes.
+- `ProviderScreen.tsx` clears the typed secret, and Apple's chosen file and
+  key identifier, whenever a dialog closes.
 
 ## Verification
 

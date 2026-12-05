@@ -537,6 +537,10 @@ export interface Provider {
   directory: ProviderDirectory | null;
   /** A SAML identity provider's settings; `null` for every other kind. */
   saml: ProviderSaml | null;
+  /** Sign in with Apple's team and key identifiers; `null` for every other kind. The key itself is never given back. */
+  apple: ProviderApple | null;
+  /** The Microsoft organizations a provider lets in; `null` for every other kind. */
+  microsoft: ProviderMicrosoft | null;
   /** What to give a SAML identity provider: Hodor's entity identifier and where responses are posted. */
   metadataAddress: string | null;
   /** Which claim or attribute of the provider gives which of the tenant's custom attributes. */
@@ -545,7 +549,7 @@ export interface Provider {
   updatedAt: string;
 }
 
-export const PROVIDER_KINDS = ["openid_connect", "github", "ldap", "saml"] as const;
+export const PROVIDER_KINDS = ["openid_connect", "github", "apple", "microsoft", "ldap", "saml"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** How a directory is searched, and which attribute gives the subject, the address, the name and each standard claim. */
@@ -567,6 +571,18 @@ export interface ProviderSaml {
   claimAttributes: Record<string, string>;
 }
 
+/** Sign in with Apple: the team and the key at Apple, each 10 uppercase letters and digits. */
+export interface ProviderApple {
+  teamId: string;
+  keyId: string;
+}
+
+/** The Microsoft organizations let in: those listed by their tenant identifiers, or any. */
+export interface ProviderMicrosoft {
+  allowedTenants: string[];
+  anyTenant: boolean;
+}
+
 /** What an administrator gives to add a provider. */
 export interface NewProvider {
   /** `openid_connect` when left out. */
@@ -584,6 +600,9 @@ export interface NewProvider {
   trustsEmail?: boolean;
   directory?: ProviderDirectory;
   saml?: ProviderSaml;
+  /** For Apple, whose private key, the `.p8` file, is the client secret. */
+  apple?: ProviderApple;
+  microsoft?: ProviderMicrosoft;
   customAttributes?: Record<string, string>;
 }
 
@@ -597,6 +616,10 @@ export interface ProviderChange {
   trustsEmail?: boolean;
   directory?: Partial<ProviderDirectory>;
   saml?: Partial<ProviderSaml>;
+  /** Apple's key identifier changes only with its key. */
+  apple?: { teamId: string };
+  /** Replaced whole. */
+  microsoft?: ProviderMicrosoft;
   customAttributes?: Record<string, string>;
 }
 
@@ -1776,6 +1799,28 @@ function samlOf(value: unknown): ProviderSaml | null {
   };
 }
 
+function appleOf(value: unknown): ProviderApple | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found = fields(value);
+  return { teamId: required(found["team_id"]), keyId: required(found["key_id"]) };
+}
+
+function microsoftOf(value: unknown): ProviderMicrosoft | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found = fields(value);
+  return { allowedTenants: strings(found["allowed_tenants"]), anyTenant: found["any_tenant"] === true };
+}
+
+function microsoftBody(microsoft: ProviderMicrosoft): Fields {
+  return microsoft.anyTenant
+    ? { any_tenant: true }
+    : { allowed_tenants: microsoft.allowedTenants.map((tenant) => tenant.trim()).filter((tenant) => tenant !== "") };
+}
+
 /** An object of names to names, such as a provider's mapping of attributes. */
 function pairsOf(value: unknown): Record<string, string> {
   const found: Record<string, string> = {};
@@ -1837,6 +1882,8 @@ function provider(body: Fields): Provider {
     callbackAddress: text(body["callback_address"]),
     directory: directoryOf(body["directory"]),
     saml: samlOf(body["saml"]),
+    apple: appleOf(body["apple"]),
+    microsoft: microsoftOf(body["microsoft"]),
     metadataAddress: text(body["metadata_address"]),
     customAttributes: pairsOf(body["custom_attributes"]),
     createdAt: required(body["created_at"]),
@@ -2631,7 +2678,8 @@ export class Client {
       scopes: added.scopes,
       creates_users: added.createsUsers,
     };
-    if (kind !== "github" || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
+    // GitHub, Apple and Microsoft have an issuer of their own when none is given.
+    if (!["github", "apple", "microsoft"].includes(kind) || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
     if (kind !== "saml") {
       body["client_id"] = added.clientId.trim();
       body["client_secret"] = added.clientSecret;
@@ -2639,6 +2687,9 @@ export class Client {
     if (added.trustsEmail !== undefined) body["trusts_email"] = added.trustsEmail;
     if (kind === "ldap" && added.directory !== undefined) body["directory"] = directoryBody(added.directory);
     if (kind === "saml" && added.saml !== undefined) body["saml"] = samlBody(added.saml);
+    if (kind === "apple" && added.apple !== undefined)
+      body["apple"] = { team_id: added.apple.teamId.trim(), key_id: added.apple.keyId.trim() };
+    if (kind === "microsoft" && added.microsoft !== undefined) body["microsoft"] = microsoftBody(added.microsoft);
     if (added.customAttributes !== undefined) body["custom_attributes"] = added.customAttributes;
     return provider(await this.#send("POST", "/identity-providers", body));
   }
@@ -2653,14 +2704,20 @@ export class Client {
     if (change.trustsEmail !== undefined) body["trusts_email"] = change.trustsEmail;
     if (change.directory !== undefined) body["directory"] = directoryBody(change.directory);
     if (change.saml !== undefined) body["saml"] = samlBody(change.saml);
+    if (change.apple !== undefined) body["apple"] = { team_id: change.apple.teamId.trim() };
+    if (change.microsoft !== undefined) body["microsoft"] = microsoftBody(change.microsoft);
     if (change.customAttributes !== undefined) body["custom_attributes"] = change.customAttributes;
     return provider(await this.#send("PATCH", `/identity-providers/${encodeURIComponent(id)}`, body));
   }
 
-  /** Sends a new client secret, once. The page keeps no copy of it. */
-  async replaceClientSecret(id: string, clientSecret: string): Promise<void> {
+  /**
+   * Sends a new client secret, once. The page keeps no copy of it. For
+   * Apple, the new private key and its key identifier, together.
+   */
+  async replaceClientSecret(id: string, clientSecret: string, keyId?: string): Promise<void> {
     await this.#send("PUT", `/identity-providers/${encodeURIComponent(id)}/client-secret`, {
       client_secret: clientSecret,
+      ...(keyId === undefined ? {} : { key_id: keyId.trim() }),
     });
   }
 

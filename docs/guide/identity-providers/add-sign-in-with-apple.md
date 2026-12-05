@@ -26,6 +26,14 @@ At [Apple's developer site](https://developer.apple.com/account/resources/identi
 
 The private key is given as the client secret. Hodor hands it to the installation's key provider at once and keeps nowhere the file you gave: with the local key provider it is sealed under the root keys, with OpenBao it is imported into OpenBao and Hodor never holds it again ([Apple's private key](../../architecture/contexts/federation.md#apples-private-key)).
 
+#### With the administration console
+
+1. Under **Access**, choose **Identity providers**, then **Add provider**.
+2. For **Kind of provider**, choose **Apple**.
+3. Type the alias, the display name, the **Services ID**, the **Team identifier** and the **Key identifier**.
+4. Under **Private key**, choose the `.p8` file. The console reads it and sends it once, with the rest; it never shows it, and the provider's page says only that the key provider holds it.
+5. Choose **Add provider**. The provider's page shows the form post address to register at Apple.
+
 #### With hodor-cli
 
 The key is read from `HODOR_PROVIDER_CLIENT_SECRET`, never from an argument, so that it shows neither in the list of processes nor in the shell's history.
@@ -84,6 +92,14 @@ There is no field for the key: it is never written out. A file that is not a pri
 ## To replace the key
 
 Apple lets a team revoke a key and make another. Replace it in Hodor with the new file and its identifier together, in one request: the key and its identifier are never replaced one without the other.
+
+#### With the administration console
+
+1. On the provider's page, choose **Replace the key**.
+2. Type the new **Key identifier**, and under **New private key** choose the new `.p8` file.
+3. Choose **Replace the key**.
+
+#### With the administration interface
 
 ```bash
 curl -s -X PUT https://auth.example.com/t/acme/api/v1/admin/identity-providers/0193f1e4-2b7a-7c51-8d0e-5a4b3c2d1e0f/client-secret \
