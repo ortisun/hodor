@@ -1,6 +1,6 @@
 # Decision 0136: Types of `authorization_details` belong to a resource server and are checked by Hodor's own reading of a closed profile of JSON Schema 2020-12; a person is asked for every detail, worded by the administrator, with the client's values shown only as values; details are kept on the grant, carried in the access token filtered by audience, and narrowed but never widened
 
-Status: Proposed (written for the project owner's coordinator on 2026-12-05). It specifies Issue-197 of [Milestone 27](../product/epics.md#milestone-27-devices-assertions-and-detailed-requests), the last part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), before it is built.
+Status: Accepted (by the project owner's coordinator on 2026-12-05: details refused with `client_credentials`; a request with details always asks the person, who allows or denies it whole; one rule of narrowing for every type; pushed or signed requests recommended, not required; a type's identifier any printable ASCII without spaces; a removed type dropped from later refreshes and exchanges; introspection of a refresh token gives the client its details). It specifies Issue-197 of [Milestone 27](../product/epics.md#milestone-27-devices-assertions-and-detailed-requests), the last part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)), before it is built.
 
 ## Context
 
