@@ -712,6 +712,8 @@ enum ProviderKindArg {
     Saml,
     Apple,
     Microsoft,
+    Facebook,
+    Linkedin,
 }
 
 #[allow(
@@ -741,7 +743,8 @@ enum ProviderCommand {
         #[arg(long, value_enum, default_value = "openid-connect")]
         kind: ProviderKindArg,
         /// The address that identifies the provider. May be left out for
-        /// GitHub. For a SAML provider, its entity identifier.
+        /// GitHub, Apple, Microsoft, Facebook and LinkedIn. For a SAML
+        /// provider, its entity identifier.
         #[arg(long)]
         issuer: Option<String>,
         /// Who Hodor is to the provider. None for a SAML provider.
@@ -751,7 +754,8 @@ enum ProviderCommand {
         /// `openid email profile` unless given.
         #[arg(long = "scope")]
         scopes: Vec<String>,
-        /// Do not create a person nobody knows yet on first sign-in.
+        /// Do not create a person nobody knows yet on first sign-in. A
+        /// Facebook provider creates nobody in any case.
         #[arg(long)]
         no_create_users: bool,
         /// For a directory: where people are searched for.
@@ -2360,9 +2364,11 @@ fn provider_line(provider: &IdentityProvider, public_url: &str, slug: &str) -> S
         ProviderKind::Saml => saml_metadata_address(public_url, slug, state.alias.as_str()),
         // Apple posts its answer to an address of its own.
         ProviderKind::Apple => form_post_address(public_url, slug, state.alias.as_str()),
-        ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
-            callback_address(public_url, slug, state.alias.as_str())
-        }
+        ProviderKind::OpenIdConnect
+        | ProviderKind::GitHub
+        | ProviderKind::Microsoft
+        | ProviderKind::Facebook
+        | ProviderKind::LinkedIn => callback_address(public_url, slug, state.alias.as_str()),
     };
     format!(
         "{} {} {} {back}",
@@ -2470,6 +2476,8 @@ async fn run_provider(
                 ProviderKindArg::Saml => ProviderKind::Saml,
                 ProviderKindArg::Apple => ProviderKind::Apple,
                 ProviderKindArg::Microsoft => ProviderKind::Microsoft,
+                ProviderKindArg::Facebook => ProviderKind::Facebook,
+                ProviderKindArg::Linkedin => ProviderKind::LinkedIn,
             };
             // Apple's and Microsoft's settings, given for their kinds; any
             // other kind that is given them is refused by the federation
@@ -2554,7 +2562,8 @@ async fn run_provider(
                             } else {
                                 scopes
                             },
-                            creates_users: !no_create_users,
+                            creates_users: !no_create_users
+                                && ProviderSettings::creates_users_by_default(kind),
                             trusts_email: trust_email,
                             directory,
                             apple,
@@ -2578,12 +2587,14 @@ async fn run_provider(
                     "{created}\nregister this address at the provider: {}",
                     form_post_address(public_url, &slug, alias)
                 ),
-                ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
-                    format!(
-                        "{created}\nregister this address at the provider: {}",
-                        callback_address(public_url, &slug, alias)
-                    )
-                }
+                ProviderKind::OpenIdConnect
+                | ProviderKind::GitHub
+                | ProviderKind::Microsoft
+                | ProviderKind::Facebook
+                | ProviderKind::LinkedIn => format!(
+                    "{created}\nregister this address at the provider: {}",
+                    callback_address(public_url, &slug, alias)
+                ),
             })
         }
         ProviderCommand::List { list, .. } => Ok(lists::every(

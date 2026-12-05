@@ -82,7 +82,7 @@ The adapters and the apps use the crates of the lower layers. This table is the 
 |---|---|
 | `adapters-postgres` | `tenant`, `identity`, `credential`, `session`, `keys`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `notification`, `webhooks` |
 | `adapters-redis` | `session`, `authentication`, `oauth`, `authorization` |
-| `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks` |
+| `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks`, `federation`, whose port `HmacSha256` it implements for Facebook's proof ([Decision 0126](../decisions/0126-facebook-linkedin-and-gitlab.md)) |
 | `adapters-kms` | `keys` |
 | `adapters-http` | `webhooks`, whose port `SyslogSender` it implements ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)) |
 | `adapters-dns` | `tenant` |

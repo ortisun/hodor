@@ -201,7 +201,7 @@ A list is read in the tenant's unit of work, under row-level security. A filter,
 | Service accounts | `GET /service-accounts` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
 | Agents | `GET /agents` | `status` (`active`, `disabled`) | `created_at`, `updated_at`, `name` | The name |
 | Custom attributes | `GET /custom-attributes` | `type` (`text`, `integer`, `boolean`, `date`), `editable_by` (`person`, `administrators`), `required` | `created_at`, `updated_at`, `name` | The name or the display name |
-| Identity providers | `GET /identity-providers` | `kind` (`openid_connect`, `github`, `apple`, `microsoft`, `ldap`, `saml`), `status` (`enabled`, `disabled`) | `created_at`, `updated_at`, `display_name`, `alias` | The display name or the alias |
+| Identity providers | `GET /identity-providers` | `kind` (`openid_connect`, `github`, `apple`, `microsoft`, `facebook`, `linkedin`, `ldap`, `saml`), `status` (`enabled`, `disabled`) | `created_at`, `updated_at`, `display_name`, `alias` | The display name or the alias |
 
 `email`, `username` and `name` filter on the whole value, without regard to case: `filter[email]=Ana@Example.com` finds the person whose address is `ana@example.com`. [The audit log](admin-api.md#the-audit-log) takes the same grammar with fields of its own, `actor`, `action`, `target`, `client`, `address`, `since` and `until`, ordered by `sequence` and with no search, since its records have no names. The other lists of the interface, such as sessions, roles or webhook deliveries, are read a page at a time in their own order and take none of these parameters.
 

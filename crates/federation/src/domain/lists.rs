@@ -15,6 +15,8 @@ pub const PROVIDER_KINDS: &[&str] = &[
     "github",
     "apple",
     "microsoft",
+    "facebook",
+    "linkedin",
     "ldap",
     "saml",
 ];
@@ -83,6 +85,10 @@ mod tests {
         for kind in [
             ProviderKind::OpenIdConnect,
             ProviderKind::GitHub,
+            ProviderKind::Apple,
+            ProviderKind::Microsoft,
+            ProviderKind::Facebook,
+            ProviderKind::LinkedIn,
             ProviderKind::Ldap,
             ProviderKind::Saml,
         ] {

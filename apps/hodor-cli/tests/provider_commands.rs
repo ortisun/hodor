@@ -496,3 +496,83 @@ async fn an_operator_adds_apple_and_microsoft() {
         "{refused:?}"
     );
 }
+
+#[tokio::test]
+async fn an_operator_adds_facebook_and_linkedin_which_trust_no_address() {
+    let database = TestDatabase::start().await;
+    let tool = Tool {
+        database: &database,
+        keys: format!("test:{}", SecretKeys::generate(&OsRandom).expose()),
+    };
+    tool.run(
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+        None,
+    );
+    let add = |alias: &'static str, kind: &'static str, client_id: &'static str| {
+        vec![
+            "provider",
+            "add",
+            "--tenant",
+            "acme",
+            "--alias",
+            alias,
+            "--kind",
+            kind,
+            "--name",
+            alias,
+            "--client-id",
+            client_id,
+        ]
+    };
+    for (alias, kind, client_id, issuer) in [
+        (
+            "facebook",
+            "facebook",
+            "1234567890123456",
+            "https://www.facebook.com",
+        ),
+        (
+            "linkedin",
+            "linkedin",
+            "86abcdefghij12",
+            "https://www.linkedin.com/oauth",
+        ),
+    ] {
+        let added = tool.run(&add(alias, kind, client_id), Some(CLIENT_SECRET));
+        assert!(added.status.success(), "{added:?}");
+        let callback = format!("https://auth.example/t/acme/account/providers/{alias}/callback");
+        assert_eq!(
+            text(&added.stdout),
+            format!(
+                "created {alias} enabled {issuer} {callback}\n\
+                 register this address at the provider: {callback}"
+            )
+        );
+    }
+    // Facebook creates nobody without being told; LinkedIn may.
+    let stored: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT kind, creates_users, trusts_email FROM federation.identity_provider ORDER BY kind",
+    )
+    .fetch_all(database.owner())
+    .await
+    .expect("providers");
+    assert_eq!(
+        stored,
+        [
+            ("facebook".to_owned(), false, false),
+            ("linkedin".to_owned(), true, false)
+        ]
+    );
+
+    // Neither is trusted with addresses.
+    for (kind, code) in [
+        ("facebook", "federation.facebook_invalid"),
+        ("linkedin", "federation.linkedin_invalid"),
+    ] {
+        let mut arguments = add("trusting", kind, "1234567890123456");
+        arguments.push("--trust-email");
+        let refused = tool.run(&arguments, Some(CLIENT_SECRET));
+        assert!(!refused.status.success());
+        assert!(text(&refused.stderr).contains(code), "{refused:?}");
+    }
+}

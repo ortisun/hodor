@@ -709,3 +709,57 @@ async fn apples_key_is_held_by_the_key_provider_and_nowhere_in_the_database() {
 fn command_settings_of(provider: &hodor_federation::api::IdentityProvider) -> ProviderSettings {
     provider.snapshot().settings.clone()
 }
+
+#[tokio::test]
+async fn facebook_and_linkedin_come_back_and_the_database_holds_them_to_their_word() {
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let tenant = TenantContext::assume(TenantId::generate());
+    for (alias, kind, issuer) in [
+        (
+            "facebook",
+            ProviderKind::Facebook,
+            "https://www.facebook.com",
+        ),
+        (
+            "linkedin",
+            ProviderKind::LinkedIn,
+            "https://www.linkedin.com/oauth",
+        ),
+    ] {
+        let mut command = create(alias);
+        command.kind = kind;
+        command.settings.issuer = issuer.to_owned();
+        command.settings.scopes = ProviderSettings::default_scopes_for(kind);
+        command.settings.creates_users = ProviderSettings::creates_users_by_default(kind);
+        if kind == ProviderKind::Facebook {
+            command.settings.custom_attributes =
+                [("birthday".to_owned(), "birthday".to_owned())].into();
+        }
+        let created = service
+            .create_provider(&tenant, command, Caller::system())
+            .await
+            .expect("create");
+        let read = service.provider(&tenant, created.id()).await.expect("read");
+        assert_eq!(read.snapshot().kind, kind);
+        assert_eq!(read.snapshot().settings, created.snapshot().settings);
+    }
+
+    // What the rules forbid, the database refuses too.
+    for statement in [
+        "UPDATE federation.identity_provider SET creates_users = true WHERE kind = 'facebook'",
+        "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'facebook'",
+        "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'linkedin'",
+        "UPDATE federation.identity_provider SET kind = 'instagram' WHERE kind = 'facebook'",
+    ] {
+        let refused = sqlx::query(statement).execute(database.owner()).await;
+        assert!(refused.is_err(), "{statement}");
+    }
+    // An OpenID Connect provider may still be trusted with addresses.
+    let trusted = sqlx::query(
+        "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'openid_connect'",
+    )
+    .execute(database.owner())
+    .await;
+    assert!(trusted.is_ok(), "{trusted:?}");
+}

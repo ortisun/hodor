@@ -1,0 +1,25 @@
+# How a person signs in with Facebook, which issues no ID token to a site:
+# Hodor asks Facebook's Graph interface who the person is. Shown in
+# docs/architecture/contexts/federation.md, section "Signing in with
+# Facebook".
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+browser: Browser {class: [actor; participant]; icon: ../../site/diagrams/icons/browser.svg}
+hodor: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+dialog: "Facebook\nlogin dialog" {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+graph: "Facebook\nGraph interface" {class: [actor; participant]; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+browser -> hodor: "① choose Facebook" {class: flow}
+hodor -> browser: "① the address of the\nlogin dialog, with the state" {class: reply}
+browser -> dialog: "② go there, sign in, approve" {class: flow}
+dialog -> browser: "③ to Hodor's callback page,\nwith a code and the state" {class: reply}
+browser -> hodor: "④ finish, with the\ncode and the state" {class: flow}
+hodor."⑤ take the pending authorization\nonce, check the state" {class: note}
+hodor -> graph: "⑤ exchange the code,\nwith the client secret" {class: flow}
+graph -> hodor: "⑤ an access token" {class: reply}
+hodor -> graph: "⑥ GET /me?fields=id,name,email,\nwith the token and its proof" {class: flow}
+graph -> hodor: "⑥ id, name, email" {class: reply}
+hodor."⑦ find the person by the\napplication-scoped identifier;\nthe address is never vouched for" {class: note}
+hodor -> browser: "⑦ signed in, or\n\"that did not work\"" {class: reply}
