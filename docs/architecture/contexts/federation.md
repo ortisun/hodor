@@ -15,6 +15,9 @@ It is built in steps ([Milestone 2](../../product/epics.md#milestone-2-signing-i
 | Route | What the rules decide for one sign-in: the providers to offer, and whether Hodor's own ways are allowed |
 | Hodor's own ways | Every way in that Hodor itself proves: a password, a passkey, and a code or a link by email. Not a provider |
 | Home realm discovery | Finding a person's own provider from the domain of the address they type |
+| Precedence | Which of the provider and the person wins a field of the person, at the sign-ins after the first: `provider`, `person` or `once`. See [keeping a person up to date](#keeping-a-person-up-to-date) |
+| Group mapping | A provider's rule that a person whose claim holds an exact value is a member of a group of the tenant. See [groups from a provider](#groups-from-a-provider) |
+| Disable policy | What happens to the people linked to a provider when it is disabled: `keep`, `end_sessions` or `unlink`. See [disabling a provider](#disabling-a-provider) |
 
 ## Identity providers
 
@@ -33,8 +36,12 @@ A tenant has its own identity providers. Nothing about a provider is shared betw
 | Creates users | Whether a person nobody knows yet is created on their first sign-in through this provider. Yes unless said otherwise. Never for `facebook`, which [vouches for no address](#what-hodor-takes-from-facebook) |
 | Trusts email | Whether every email address this provider gives is taken as vouched for, even when the provider does not say so. No unless said otherwise. Never for `facebook` and `linkedin`, where anybody registers any address. See [below](#when-a-provider-does-not-say-whether-it-vouches) |
 | Automatic linking domains | The domains for which this provider links an identity to an existing account by itself, without asking the person to prove it. At most 20 domain names, each once, written as [the names of verified domains](tenant.md#names-of-domains) are. None unless said. Refused for a Microsoft provider that lets in any organization, and for `facebook` and `linkedin`, where anybody registers any address. See [automatic linking](#automatic-linking) |
-| Custom attributes | Which claim or attribute of the provider gives which of the tenant's [custom attributes](identity.md#custom-attributes) to a person it creates. None unless said. See [custom attributes from a provider](#custom-attributes-from-a-provider) |
-| Status | Enabled or disabled. A disabled provider is not offered and signs nobody in; its links are kept |
+| Custom attributes | Which claim or attribute of the provider gives which of the tenant's [custom attributes](identity.md#custom-attributes) to a person. None unless said. See [custom attributes from a provider](#custom-attributes-from-a-provider) |
+| Precedence | For each field of a person the provider gives, whether a later sign-in brings it up to date: `provider`, `person` or `once`. `once` for every field unless said. See [keeping a person up to date](#keeping-a-person-up-to-date) |
+| Group mappings | Which exact value of which claim makes a person a member of which group of the tenant. At most 50. None unless said. See [groups from a provider](#groups-from-a-provider) |
+| Disable policy | `on_disable`: what happens to the people linked to the provider when it is disabled, `keep`, `end_sessions` or `unlink`. `keep` unless said. See [disabling a provider](#disabling-a-provider) |
+| Status | Enabled or disabled. A disabled provider is not offered and signs nobody in; what happens to its people is its disable policy's |
+| Run of a policy | While a disable policy is being applied: the policy, when it started, and how many people it has reached. None otherwise. Read only |
 
 A tenant has at most 20 identity providers.
 
@@ -49,15 +56,47 @@ Every provider gets its own address for answers, built from its alias. An answer
 | Operation | What it does |
 |---|---|
 | Create | Adds a provider, enabled. The secret is sealed before anything is stored |
-| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created, whether it trusts email, its automatic linking domains, the custom attributes, and the settings of its kind. Not the alias, not the kind, and not Apple's key identifier, which changes with its key |
+| Change | Changes the display name, the issuer, the client identifier, the scopes, whether users are created, whether it trusts email, its automatic linking domains, the custom attributes, the precedence, the group mappings, the disable policy, and the settings of its kind. Not the alias, not the kind, and not Apple's key identifier, which changes with its key. Group mappings are changed only by a caller who may also change groups (`groups:write`) |
 | Change the secret | Replaces the client secret. For Apple, replaces its key and the key's identifier together |
-| Disable, enable | Changes the status |
+| Disable | Disables it, with a policy for this time, its disable policy unless another is given, as [disabling a provider](#disabling-a-provider) says |
+| Enable | Enables it, and stops a run of a policy in progress |
 | Get, find by alias, list | Read providers, without their secrets |
 | Find | A page of [the list](../../api/admin-conventions.md#lists) `PROVIDERS`, read with a `ListQuery`: its filters, its search and its order, without their secrets |
 
 A change is refused if the provider was changed by someone else in the meantime (`federation.provider_modified_concurrently`).
 
 There is no operation that deletes a provider. Deleting one would delete the only record of how its users were let in; disabling it is what stops it.
+
+### Disabling a provider
+
+Disabling a provider stops every new sign-in through it at once. What happens to the people already linked to it is its **disable policy**, `on_disable`, or the policy given to the disable operation for this time (Requirement-Federation-09, Issue-184, [Decision 0130](../../decisions/0130-providers-lifecycle-and-what-they-say.md)):
+
+| Policy | Sessions and grants of its people | Its links | The groups it gave |
+|---|---|---|---|
+| `keep`, unless said otherwise | Kept | Kept | Kept |
+| `end_sessions` | Every session of each person linked to it ends, and every grant is revoked, with the refresh token families and the access tokens issued from them, with the reason `provider_disabled` | Kept: enabled again, it signs them in again | Kept |
+| `unlink` | As `end_sessions` | Removed | [Taken away](#what-takes-a-mapped-group-away) |
+
+**"Its people" are the people linked to it, and every session of each one ends**, however it was proved. A session records that a provider proved it, `external`, and not which; a session started with a password can have been raised through the provider and used since. A person linked to the provider who also has a password signs in again with it; under `unlink`, a person who had no other way in keeps the account, and sets a password through recovery when the tenant offers it, or is given one by an administrator.
+
+![Applying a provider's disable policy, between an administrator, Hodor's server and worker, and the tenant's provider, links, sessions and audit log: the administrator disables the provider with a policy; the server stores the status and the run of the policy; the worker finds the run, takes the next people linked to the provider, ends their sessions and grants, and records the end of the run](../../images/diagrams/federation-disable-policy.svg)
+
+1. An administrator disables the provider, `POST /identity-providers/{provider_id}:disable`, with `{ "policy": "end_sessions" }`, or with no body for the provider's own disable policy.
+2. In one unit of work the server sets the provider disabled, records on it the **run** of its policy, `end_sessions` or `unlink` with no person done yet, and records `federation.provider_disabled` with the policy. Nobody signs in through it from then on. Under `keep` there is no run.
+3. `hodor-worker`'s job `provider_policies`, every ten seconds, finds the providers with a run through its connection as a member of `hodor_platform`, and works in each tenant as the application role, as the [cleanup jobs](../multi-tenancy.md#cross-tenant-operations) do. A run is taken with `FOR UPDATE SKIP LOCKED`, so two workers never apply the same batch.
+4. It takes the next 100 people linked to the provider, by their identifier, after the last one done.
+5. In one unit of work it ends their sessions and revokes their grants, through the port `PersonSessions`, with the reason `provider_disabled`; under `unlink` it also removes their links to the provider, each recorded as `federation.identity_unlinked` with `through` `provider_disabled` and `proof` `administrator`, and takes away the groups the provider gave them; then it moves the run past them.
+6. When no person is left, the run is removed and `federation.provider_policy_applied` records the policy and how many people it reached.
+
+| Rule | Why |
+|---|---|
+| The run is kept on the provider and moved in the unit of work of each batch | A worker stopped halfway leaves the run where its last batch put it; nobody's sessions are ended twice by one run |
+| Not an outbox handler | An outbox handler handles one event in one unit of work, and a provider's people are unbounded |
+| Enabling the provider stops a run, and `federation.provider_policy_applied` records how far it went, with `complete` `false` | What was ended stays ended and what was unlinked stays unlinked; the people not reached keep their sessions |
+| Disabling a disabled provider again with `end_sessions` or `unlink` starts that run, replacing one in progress from its first person; with `keep`, or the policy of a run in progress, it changes nothing | An administrator who disabled with `keep` and learns the provider was compromised ends its people's sessions without enabling it first |
+| The applications of each ended session are told, by [back-channel logout](oauth.md#back-channel-logout), as for any session that ends | An application that keeps its own session hears that Hodor's ended |
+
+Until the worker reaches a person, they keep their sessions: ten seconds at most for the run to start, then 100 people a batch.
 
 ## Links
 
@@ -83,7 +122,7 @@ A link says that one external identity belongs to one user.
 | Link | Records that an external identity belongs to a user, with how it was proved. Refused if it already belongs to anyone (`federation.identity_already_linked`), the same user included |
 | Mark as used | Records that the link just signed its user in |
 | List | The external identities of a user, oldest first |
-| Unlink one's own | For the person: removes their link by its identifier, unless it is their last way in, as [the next section](#linking-from-the-account-page) says. A link of someone else, or none, is `federation.link_not_found`. The only way a link is removed, besides [erasing the person](identity.md#erasure) |
+| Unlink one's own | For the person: removes their link by its identifier, unless it is their last way in, as [the next section](#linking-from-the-account-page) says. A link of someone else, or none, is `federation.link_not_found`. The groups the provider gave the person are [taken away](#what-takes-a-mapped-group-away) in the same unit of work. With the `unlink` policy of [disabling a provider](#disabling-a-provider) and [erasing the person](identity.md#erasure), the only ways a link is removed |
 
 The federation context does not check that the user exists: users belong to the identity context, and whoever asks for a link has just read or created the user in the same unit of work.
 
@@ -168,12 +207,13 @@ A token refused by any check signs nobody in, and the reason is recorded for the
 |---|---|
 | `sub` | The subject of the external identity. The only thing a link is found by |
 | `email`, and `email_verified` when it is exactly `true` | An email address, and whether the provider vouches for it. Anything but the JSON value `true` means it does not |
-| `name`, `locale` | Suggestions for the profile of a user created on first sign-in |
-| `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `address` | The [standard claims](identity.md#standard-claims) of a user created on first sign-in. Each is text, and `address` an object of text parts; any other type, or a value that breaks the claim's rule, is left out, and the others are kept |
+| `name`, `locale` | Suggestions for the profile of a user created on first sign-in, and at later sign-ins as the provider's [precedence](#keeping-a-person-up-to-date) says |
+| `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `address` | The [standard claims](identity.md#standard-claims) of a user created on first sign-in, and at later sign-ins as the precedence says. Each is text, and `address` an object of text parts; any other type, or a value that breaks the claim's rule, is left out, and the others are kept |
 | `phone_number_verified`, when it is exactly `true` | Whether the provider vouches for the telephone number. Anything else means it does not |
-| The claims the provider's [custom attributes](#custom-attributes-from-a-provider) name | The tenant's custom attributes of a user created on first sign-in |
+| The claims the provider's [custom attributes](#custom-attributes-from-a-provider) name | The tenant's custom attributes, as for the standard claims |
+| The claims the provider's [group mappings](#groups-from-a-provider) name | The groups of the tenant the person is a member of through the provider |
 
-Nothing else in the token is used. In particular no group, role or permission is ever taken from it, and a claim gives a custom attribute only when an administrator named it (Threat-Federation-07).
+Nothing else in the token is used. A claim gives a custom attribute or a group only when an administrator named it, and a group only for an exact value an administrator wrote; no role or permission is ever taken from a token (Threat-Federation-07).
 
 ### When a provider does not say whether it vouches
 
@@ -418,7 +458,7 @@ GitLab is an OpenID Connect provider with nothing Hodor must work around, so it 
 | `email`: with the scope `email`, the person's primary address | The address |
 | `email_verified`: with the scope `email`, whether the primary address was confirmed at the instance | The address is vouched for only when it is the JSON value `true` |
 | `name`, `nickname`, `preferred_username`, `given_name`, `family_name`, `website`, `profile`, `picture` | The name and the [standard claims](identity.md#standard-claims) of a person created by the first sign-in, as for any provider |
-| `groups_direct` in the ID token, the groups the person belongs to directly; `groups` and `https://gitlab.org/claims/groups/owner`, `maintainer` and `developer`, only from GitLab's UserInfo endpoint | **Not used.** No group, role or permission is taken from a provider (Threat-Federation-07); mapping groups from what a provider says is [Issue-184](../../product/epics.md#milestone-24-every-provider-and-the-way-to-the-right-one). Hodor does not call the UserInfo endpoint |
+| `groups_direct` in the ID token, the groups the person belongs to directly; `groups` and `https://gitlab.org/claims/groups/owner`, `maintainer` and `developer`, only from GitLab's UserInfo endpoint | `groups_direct` gives groups only through the provider's [group mappings](#groups-from-a-provider), each naming a group's full path, such as `example/finance`: a path at GitLab.com belongs to whoever owns its top-level group, so a mapping never names a path its owner does not control. The other two are not read: Hodor does not call the UserInfo endpoint. No role or permission is taken from a provider (Threat-Federation-07) |
 
 GitLab accepts PKCE with `S256`, puts the nonce in its tokens, signs them with `RS256`, and accepts the client secret in the header or in the body; Hodor uses the header.
 
@@ -601,11 +641,114 @@ Every provider, of every kind, may give a person it creates some of the tenant's
 
 - **At most 50**, each custom attribute once. A custom attribute's name follows [its rule](identity.md#the-schema); two may name the same claim.
 - **Names are not checked against the tenant's schema** when the provider is saved: the schema can change after. One the schema does not have gives nothing.
-- **Taken leniently, at the first sign-in only**, with the standard claims: a value that breaks the attribute's definition, a claim that is missing, empty, an object or a list, is left out, and the others are kept. A required attribute the provider does not give is not asked for. A later sign-in changes none of them; keeping them up to date is Milestone 24's.
+- **Taken leniently, at the first sign-in**, with the standard claims: a value that breaks the attribute's definition, a claim that is missing, empty, an object or a list, is left out, and the others are kept. A required attribute the provider does not give is not asked for. A later sign-in changes them only as the provider's [precedence](#keeping-a-person-up-to-date) says.
 - **Text of at most 1024 characters** is read from a provider: past it, no definition could hold it.
 - Anything else refuses the provider with `federation.custom_attributes_invalid`, naming the rule.
 
 A directory is asked for these attributes too. A SAML response's custom attributes are read when the response is checked, and kept with its claims until the sign-in finishes.
+
+## Keeping a person up to date
+
+A provider gives a person's fields at the first sign-in, which creates the person. Whether a later sign-in through it brings them up to date is the provider's **precedence**: for each field, who wins between the provider and the person (Requirement-Federation-10, Issue-184, [Decision 0130](../../decisions/0130-providers-lifecycle-and-what-they-say.md)).
+
+```json
+"precedence": {
+  "given_name": "provider",
+  "family_name": "provider",
+  "nickname": "person",
+  "custom_attributes.department": "provider"
+}
+```
+
+| Precedence | At the first sign-in | At every later sign-in through this provider |
+|---|---|---|
+| `once`, for every field the precedence does not name | Set from what the provider gives | Nothing: what Hodor did before Issue-184 |
+| `person` | Set | Set only when the person has no value of it. A value the person has, whoever set it, the person, an administrator, SCIM or another provider, is never replaced nor removed |
+| `provider` | Set | Replaced by what the provider gives. A field the provider gives no value of is removed. A value that breaks the field's rule is left out, the person's value is kept, and the record counts it |
+
+**The fields** a precedence may name are those the provider's kind can give:
+
+| Kind | Fields |
+|---|---|
+| `openid_connect`, `microsoft`, `linkedin` | `name`, `locale`, and every [standard claim](identity.md#standard-claims) by its name |
+| `github` | `name`, `picture` and `website` |
+| `facebook` | `name` |
+| `ldap`, `saml` | `name`, and the standard claims its [claim attributes](#claim-attributes) give; the parts of the address together as `address` |
+| `apple` | None: Apple gives the name only at the first authorization, so a precedence would remove it at the second |
+| Every kind but `apple` | `custom_attributes.<name>` for each of the provider's [custom attributes](#custom-attributes-from-a-provider) |
+
+- **`address` is one field**, its parts together, and **`phone_number` carries whether the provider vouches for it**: a number the provider replaces is verified only on its word, as at the first sign-in.
+- **The email address is never brought up to date.** It is a login identifier, which changes only through [its confirmation](identity.md#changing-a-persons-email-address). An address a provider gives at a later sign-in is not read.
+- **A field the kind cannot give, a custom attribute that is not among the provider's, a value other than the three, or a name given twice**, is refused with `federation.precedence_invalid`, naming the field. The precedence is checked against the provider's settings as they are after the change, so a `PATCH` that removes a custom attribute removes it from the precedence too, or is refused.
+
+![Keeping a person up to date at a sign-in, between the browser, Hodor's server, the identity provider and the tenant's link, person, mapped groups and audit log: the browser comes back from the provider; Hodor checks the provider's answer; it finds the link; it writes each field the precedence lets it; it gives and takes away the mapped groups; it records what changed](../../images/diagrams/federation-keeping-up-to-date.svg)
+
+1. The browser comes back from the provider and [finishes](#finishing).
+2. Hodor checks the provider's answer as for any sign-in: the code, the token, or the SAML response, or the directory's bind.
+3. Hodor finds the link of the provider and the subject, to a person who may sign in.
+4. In the unit of work that marks the link used, before the session is answered, it writes each field the precedence lets it, through the identity context's use cases, leniently. The identity context records `identity.profile_changed` and `identity.attributes_changed` when something changed.
+5. In the same unit of work it gives and takes away the [mapped groups](#groups-from-a-provider).
+6. `federation.profile_synchronized` records how many fields changed and how many values were left out, never a name or a value, when something changed; `federation.groups_synchronized` the groups given and taken away. The person is signed in.
+
+| Rule | Why |
+|---|---|
+| A sign-in that creates the person sets every field the provider gives, whatever the precedence | There is nothing of the person's to win over |
+| An [automatic link](#automatic-linking) brings the fields up to date, as a later sign-in does | The provider's answer is at hand, in the same unit of work |
+| A link made on the account page, or at a sign-in after the person proves the account, changes no field; the next sign-in through the provider does | The answer of the provider is not kept with a pending link, and linking never changed the person's profile |
+| Two providers of one person each apply their own precedence; between two that both say `provider` for a field, the last sign-in wins | Each provider's word is about what it knows |
+| Under `provider`, a person who changes the field on the account page sees it replaced at their next sign-in | The tenant said the provider is the truth for it. The account page does not yet say which fields a provider keeps |
+
+## Groups from a provider
+
+A provider's **group mappings** make a person a member of a group of the tenant for as long as a claim of the provider holds an exact value (Requirement-Federation-04, Issue-184, [Decision 0130](../../decisions/0130-providers-lifecycle-and-what-they-say.md)). What the group is given, roles of the tenant's resource servers through [assignments](authorization.md#assignments), entries of access control lists, claims in tokens, follows from the membership as for any member.
+
+```json
+"group_mappings": [
+  { "claim": "groups", "value": "5f0c1e5a-1d2b-4a8e-9a43-0c1d2e3f4a5b", "group_id": "0193f2a8-…" },
+  { "claim": "memberOf", "value": "cn=finance,ou=groups,dc=example,dc=com", "group_id": "0193f2a9-…" }
+]
+```
+
+| Part | Rules |
+|---|---|
+| Claim | Named as the provider's names of [custom attributes](#custom-attributes-from-a-provider) are, by the rule of its kind: a claim of the ID token at its top level for `openid_connect` and `microsoft`, an attribute of the person's entry for `ldap`, an attribute of the assertion for `saml` |
+| Value | 1 to 1024 characters, compared exactly with each value of the claim: no trimming, no change of case. Entra ID's `groups` are the groups' object identifiers; a directory's `memberOf` is a distinguished name written as the directory answers it |
+| Group | A group of the tenant, by its identifier. It must exist when the mappings are saved |
+
+- **At most 50 mappings**, and a claim, a value and a group appear together once. Several values may give one group, and one value several groups.
+- **Only providers that can vouch for a group map them**: `openid_connect`, `microsoft` when it lists its organizations, `ldap` and `saml`. GitHub, Facebook, LinkedIn and Apple give nothing an organization controls: every field they give is typed by the person. A Microsoft provider that lets in any organization takes none, since any organization at Microsoft assigns its own people any role of the application (Threat-Federation-23).
+- **Changing them needs `groups:write`** beside `identity-providers:write`: a mapping gives groups, and an administrator who may not change a group's members must not change them through a provider. A `POST` or a `PATCH` that gives `group_mappings` without it is refused with `403`.
+- Anything else refuses the provider with `federation.group_mappings_invalid`, naming the mapping by its place in the list and the rule.
+
+**The values of a claim** are every value it carries: a text, or a list of texts, of an ID token, anything else in the list skipped; every value of a directory's attribute; every `AttributeValue` of a SAML attribute. A value longer than 1024 characters matches nothing. A directory is asked for the attributes the mappings name. A SAML response's are read when the response is checked, and kept with its claims until the sign-in finishes.
+
+### Giving and taking away
+
+At every sign-in through the provider, the first included, and at an automatic link, Hodor works out from the claims the mapped groups the person belongs in, then, in the unit of work that signs them in:
+
+- **gives** each of those groups the person is not a direct member of, through the identity context's use case for members, and records that this provider gave it, in `federation.mapped_membership`;
+- **takes away** each group this provider gave the person that they no longer belong in: the record is removed, and the membership too, unless another provider's record holds it.
+
+| Rule | Why |
+|---|---|
+| A membership the provider did not give is never taken away by it. A person already a direct member when the claim first names the group, because an administrator or SCIM made them one, is not recorded, and stays a member when the claim goes | Two sources of one group never fight: each takes away only what it gave |
+| A claim that is absent is a person in none of its values, and the groups it gave are taken away | That is how a group is taken away with the claim |
+| A claim Hodor cannot read changes nothing: a token that says the claim is elsewhere, as Entra ID does with `_claim_names` when a person is in more groups than a token holds; more than 1000 values; a value that is neither a text nor a list. Its mappings neither give nor take away, and the record counts it as unknown | A provider that cannot send a large claim must not take away every group of the people it is large for |
+| An administrator who takes out a member the provider gave sees them given it again at their next sign-in through it | A mapping is the provider's word. The way to take that group from that person is the claim at the provider, or the mapping |
+| Only direct membership is given; the [rules of groups](identity.md#groups-inside-groups) hold, and a group the mapping gives may be inside others | A mapped group is a group like any |
+
+### What takes a mapped group away
+
+| What | When |
+|---|---|
+| A sign-in through the provider whose claim no longer holds the value | In its unit of work |
+| The person unlinks the provider, on the account page | In the unit of work of the unlink |
+| The `unlink` policy of [disabling the provider](#disabling-a-provider) | In the unit of work of each batch |
+| A mapping removed or changed so that it no longer gives the group | Through `hodor-worker`'s job `mapped_groups`, every minute: it finds the records of each provider whose group none of the provider's mappings gives any more, and takes those memberships away, 100 people at a time in their tenant's unit of work, recording `federation.groups_synchronized` with `through` `mapping_changed` |
+| The group is deleted | The identity context takes every member out; the records that named it are removed at the person's next sign-in through the provider, or by the job `mapped_groups` |
+| The person is [erased](identity.md#erasure) | Their records are removed with them |
+
+The policies `keep` and `end_sessions` leave the groups a disabled provider gave: its people are still linked to it, and the groups are worked out again at their next sign-in if it is enabled again.
 
 ## Recipes
 
@@ -678,10 +821,10 @@ The link is looked up by the provider and the token's subject, and by nothing el
 
 | Situation | What happens |
 |---|---|
-| The external identity is linked to a user who may sign in | That user is signed in |
+| The external identity is linked to a user who may sign in | That user is signed in, after the provider brings their fields up to date as its [precedence](#keeping-a-person-up-to-date) says and gives and takes away its [mapped groups](#groups-from-a-provider) |
 | It is linked to a user who may not sign in: suspended, deactivated, pending | Refused |
 | It is not linked, the provider vouches for an email address (or gives one and is set to trust email), and a user of the tenant has that address | **A collision.** The provider links the identity by itself only under [automatic linking](#automatic-linking); otherwise the step is refused and the person is asked to prove the account in the same sign-in, as [linking at a sign-in](#linking-at-a-sign-in) says. Whether or not the provider creates users |
-| It is not linked, the provider creates users, and the provider vouches for an email address that no user of the tenant has (or gives one and the provider is set to trust email) | A user is created with that address, already verified, and the name, language, [standard claims](identity.md#standard-claims) and [custom attributes](#custom-attributes-from-a-provider) the provider gave; the external identity is linked to it. Both in one unit of work: a user without its link, or a link without its user, is never stored. A later sign-in changes none of them |
+| It is not linked, the provider creates users, and the provider vouches for an email address that no user of the tenant has (or gives one and the provider is set to trust email) | A user is created with that address, already verified, and the name, language, [standard claims](identity.md#standard-claims) and [custom attributes](#custom-attributes-from-a-provider) the provider gave, and the [mapped groups](#groups-from-a-provider) its claims name; the external identity is linked to it. All in one unit of work: a user without its link, or a link without its user, is never stored. A later sign-in changes them only as the provider's [precedence](#keeping-a-person-up-to-date) says |
 | It is not linked, and the provider does not create users | Refused, unless it is a collision |
 | It is not linked, and the provider gives no email address or does not vouch for it | Refused. A user needs a login identifier, and an address nobody vouches for is not one |
 
@@ -854,14 +997,20 @@ The commands act as Hodor itself and record the same events as the administratio
 | Event | When | Carries |
 |---|---|---|
 | `federation.provider_created` | A provider was added | Its identifier, alias and kind |
-| `federation.provider_changed` | Its settings were changed | Its identifier and alias |
+| `federation.provider_changed` | Its settings were changed | Its identifier and alias, and `settings`, the names of the settings changed, such as `group_mappings`, `precedence` or `on_disable`, never their values |
 | `federation.provider_secret_changed` | Its secret was replaced | Its identifier and alias |
-| `federation.provider_disabled`, `federation.provider_enabled` | Its status changed | Its identifier and alias |
+| `federation.provider_disabled` | It was disabled, or disabled again with another policy | Its identifier and alias, and `policy`, the [disable policy](#disabling-a-provider) of this time |
+| `federation.provider_enabled` | It was enabled | Its identifier and alias |
+| `federation.provider_policy_applied` | A run of `end_sessions` or `unlink` reached the last person, or was stopped by enabling the provider | Its identifier and alias, `policy`, `people`, how many people it reached, and `complete`, `false` when it was stopped |
 | `federation.identity_linked` | A link was made | The provider, the user, `through`, where: `sign_in` or `account_page`, and `proof`, how the account was proved: `new_person` when the sign-in created the person, `password`, `passkey` or `another_provider` when the person proved it [at a sign-in](#linking-at-a-sign-in), `trusted_domain` for [automatic linking](#automatic-linking), `recent_sign_in` on the account page. Not the subject |
-| `federation.identity_unlinked` | A link was removed | The provider, the user, `through`: `account_page`, and `proof`: `recent_sign_in` |
+| `federation.identity_unlinked` | A link was removed | The provider, the user, `through`: `account_page`, with `proof` `recent_sign_in`, or `provider_disabled`, with `proof` `administrator`, for a link the `unlink` policy removed |
+| `federation.profile_synchronized` | A sign-in after the first changed a field of the person, as the provider's [precedence](#keeping-a-person-up-to-date) says | The provider, the user, `changed` and `left_out`, how many fields changed and how many values were left out. Never a name or a value |
+| `federation.groups_synchronized` | A sign-in, an unlink, a policy or a changed mapping gave or took away a [mapped group](#groups-from-a-provider) | The provider, the user, `added` and `removed`, group identifiers, `unknown_claims`, how many claims could not be read, and `through`: `sign_in`, `unlink` or `mapping_changed` |
 | `federation.link_refused` | Linking from the account page, or a link waiting at a sign-in, was refused | The provider, the user who tried, and the reason as a fixed name such as `state_mismatch`, `another_person`, `already_linked`, `not_proved` or `expired` |
 | `federation.sign_in_refused` | A sign-in through a provider was refused | The provider, the reason as a fixed name such as `state_mismatch` or `email_belongs_to_a_user`, and what the check of the provider's answer said when that is the reason |
 | `federation.routing_rule_created`, `federation.routing_rule_changed`, `federation.routing_rule_removed` | A [routing rule](#a-routing-rule) was added, replaced or removed | Its identifier and name |
+
+Sessions a disable policy ends record `session.revoked` with the reason `provider_disabled`, and the OAuth context records its revocations with the same reason. A mapped group given or taken away is also recorded by the identity context, as `identity.group_member_added` or `identity.group_member_removed`.
 
 No event carries a secret. No event carries a subject either: it identifies a person at another organization, and events are kept for a long time and read by many.
 
@@ -883,6 +1032,9 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.directory_invalid` | Invalid | A directory's base, filter or attribute name breaks its rule |
 | `federation.saml_invalid` | Invalid | A SAML provider's single sign-on address, certificate or attribute name breaks its rule; the certificate's reason, such as `key_too_short`, is in the detail |
 | `federation.custom_attributes_invalid` | Invalid | A provider's [custom attributes](#custom-attributes-from-a-provider) break their rules |
+| `federation.precedence_invalid` | Invalid | A provider's [precedence](#keeping-a-person-up-to-date) names a field its kind cannot give or a custom attribute it does not give, gives a value other than `provider`, `person` and `once`, or is given for Apple; the detail names the field |
+| `federation.group_mappings_invalid` | Invalid | A provider's [group mappings](#groups-from-a-provider) break a rule, name a group the tenant does not have, or are given for a kind that cannot map groups; the detail names the mapping by its place and the rule |
+| `federation.disable_policy_invalid` | Invalid | A disable policy, the provider's or the one given to disable it, is not `keep`, `end_sessions` or `unlink` |
 | `federation.apple_invalid` | Invalid | An Apple provider's team identifier or key identifier breaks its rule, a key identifier is given without a key, or Apple's settings are given for another kind |
 | `federation.facebook_invalid` | Invalid | A Facebook provider is set to create users or to trust email, or a custom attribute names something that is not a field of the Graph interface |
 | `federation.linkedin_invalid` | Invalid | A LinkedIn provider is set to trust email |
@@ -909,11 +1061,15 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `DirectoryClient` | Searches a directory and binds to it. Implemented by `hodor-adapters-ldap` |
 | `LockoutPolicy` | The tenant's rules for counting attempts, which belong to the tenant context |
 | `RoutingRuleStore` | Stores routing rules |
+| `PersonSessions` | Ends every session of a person and revokes every grant, with the refresh token families and access tokens issued from them, with a reason, in the caller's unit of work. Filled by the composition roots with the object that answers the identity context's `PersonAccess`; the federation context depends on neither the session nor the OAuth context |
+| `MappedMembershipStore` | Stores which groups a provider gave which person, finds those of a person and those no mapping backs any more, and removes them |
 | `VerifiedDomains` | Whether this tenant holds a domain verified, which belongs to the tenant context: read from `platform.verified_domain` under the tenant's own identifier |
 
 The federation context answers the authentication context's port `SignInRouting`, through which every way in that reads an address [asks the route](#how-the-server-holds-the-route), and its port `SignInCompletion`, through which a sign-in that completes [makes the link](#linking-at-a-sign-in) that waited for it.
 
 The checks of a SAML response are not behind a port: they are computation on text, with no input or output, in the crate `hodor-saml`, the only crate allowed to depend on an XML library.
+
+Members are given and taken away through the identity context's use cases for groups, which the federation context already depends on for users, in the caller's unit of work.
 
 Each store has an implementation in memory, behind the crate's `testing` feature, and one on PostgreSQL. Both pass the same contract suite, which includes the tenant isolation cases.
 
@@ -943,6 +1099,10 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `apple_team_id`, `apple_key_id` | `text` | Both present for `apple`, both absent otherwise. Added by migration 0180 |
 | `apple_key_version`, `apple_key_provider`, `apple_key_material`, `apple_key_public` | `uuid`, `text`, `bytea`, `jsonb` | [Apple's private key](#apples-private-key) as the key provider answered it: the identifier it was imported for, the provider's name, the material only that provider can use, and the public key as a JSON Web Key. All present for `apple`, all absent otherwise; the client secret of an Apple provider is an empty one sealed. Added by migration 0180 |
 | `microsoft_allowed_tenants`, `microsoft_any_tenant` | `text[]`, `boolean` | Both present for `microsoft`, both absent otherwise: 1 to 100 lowercase UUIDs and `false`, or none and `true`. Added by migration 0180 |
+| `on_disable` | `text` | `keep`, `end_sessions` or `unlink`; `keep` for every provider made before. Added by migration 0190 |
+| `precedence` | `jsonb` | The [precedence](#keeping-a-person-up-to-date), an object of at most 64 members, each `provider`, `person` or `once`; `{}` when none. Added by migration 0190 |
+| `group_mappings` | `jsonb` | The [group mappings](#groups-from-a-provider), an array of at most 50 objects of `claim`, `value` and `group_id`; `[]` when none, and always for `github`, `facebook`, `linkedin` and `apple`. Added by migration 0190 |
+| `policy_run`, `policy_run_after`, `policy_run_people`, `policy_run_started_at` | `text`, `uuid`, `integer`, `timestamptz` | The run of a [disable policy](#disabling-a-provider) in progress: `end_sessions` or `unlink`, the last person done, or absent before the first batch, how many people were reached, and when it started. The policy, the count and the start all present or all absent, and present only while the provider is disabled. Added by migration 0190 |
 
 ### `federation.external_identity`
 
@@ -966,7 +1126,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `expires_at` | `timestamptz` | |
 | `answer_subject`, `answer_email`, `answer_name` | `text` | The answer of a SAML response, or of an answer Apple posted, that passed every check: who the person is. Set once. Named `saml_` until migration 0179 |
 | `answer_email_verified` | `boolean` | Whether the provider vouched for that address: never for SAML, Apple's word for Apple. Set with the subject, absent otherwise. Added by migration 0179 |
-| `answer_claims` | `jsonb` | The standard claims the answer gave: for SAML through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`; for Apple the posted `given_name` and `family_name`. An object of members of text. Set with the subject, absent otherwise. Added by migration 0099 |
+| `answer_claims` | `jsonb` | The standard claims the answer gave: for SAML through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`; for Apple the posted `given_name` and `family_name`. An object of members of text, but for the values of the attributes a SAML provider's [group mappings](#groups-from-a-provider) name, each a list of texts under `group_claims.<attribute>`. Set with the subject, absent otherwise. Added by migration 0099 |
 | `answer_refusal` | `text` | Or the reason the answer was refused, such as `signature`. Set once, in place of the five above |
 | `receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response or the answer. Set when it claims the pending authorization; the answer follows once it is checked |
 
@@ -981,6 +1141,17 @@ Added by migration 0185.
 | `subject` | `text` | The provider's subject for the person |
 | `user_id` | `uuid` | The account the person is to prove. A user of the identity context; deliberately not a foreign key |
 | `expires_at` | `timestamptz` | Ten minutes after it was kept. The worker's cleanup job `pending_links` removes it once passed |
+
+### `federation.mapped_membership`
+
+Added by migration 0191. One row for each group a provider [gave](#giving-and-taking-away) a person.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `provider_id`, `user_id`, `group_id` | `uuid` | Primary key. The provider is a foreign key within the tenant. The user and the group belong to the identity context; deliberately not foreign keys |
+| `given_at` | `timestamptz` | When the provider gave the group |
+
+An index on `tenant_id`, `user_id` finds a person's rows when they sign in, unlink or are erased. The table is in the purge's catalog, and erasing a person removes their rows.
 
 ### `federation.routing_rule`
 
@@ -1018,10 +1189,10 @@ A check holds that a rule offers a provider or Hodor's own ways.
 | Signed requests, encrypted assertions, single logout, responses nobody asked for, several certificates for one provider during a change of keys | When an identity provider that needs them is to be supported |
 | Signature algorithms beyond `RS256`, `PS256` and `ES256`; encrypted ID tokens; the UserInfo endpoint | When a provider that needs them is to be supported |
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
-| What happens to the sessions of a provider's users when it is disabled (Threat-Federation-10). Today disabling stops new sign-ins only | With the consoles |
-| Mapping what a provider says about a person to the user's groups or roles, such as GitLab's `groups_direct` | Issue-184 |
 | Routing conditions on the flow itself, such as the assurance an application asks for, beside the network | Flow editing, Milestone 26 |
 | Limiting the providers a person may choose to those a rule offers | When it is asked for |
 | Linking through a directory from the account page | When it is asked for |
-| Automatic linking domains on the console's screen of a provider. They are set through the administration interface and the command-line tool | With the provider's other settings, Issue-184 |
-| Bringing the name, the language, the standard claims and the custom attributes up to date on later sign-ins, as a setting of the provider | Milestone 24 ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md), [Decision 0113](../../decisions/0113-custom-attributes.md)) |
+| Telling the person, on the account page, which fields a provider keeps up to date under `provider`, and refusing their change of one | When it is asked for |
+| Naming, for an OpenID Connect provider, the claim that gives a standard claim when the provider does not use the standard's name, as claim attributes do for a directory and a SAML provider | When a provider that needs it is to be supported |
+| Mapping a group by a pattern or a prefix of a claim's value, and creating the group a mapping names | Not planned: exact values are an allow-list ([Decision 0130](../../decisions/0130-providers-lifecycle-and-what-they-say.md)) |
+| Ending only the sessions a provider proved, rather than every session of its people | Not planned: sessions do not record the provider ([Decision 0130](../../decisions/0130-providers-lifecycle-and-what-they-say.md)) |

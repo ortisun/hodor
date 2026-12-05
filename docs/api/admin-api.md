@@ -879,6 +879,13 @@ An identity provider:
   "creates_users": true,
   "trusts_email": false,
   "custom_attributes": { "department": "dept" },
+  "automatic_linking_domains": [],
+  "precedence": { "given_name": "provider", "custom_attributes.department": "provider" },
+  "group_mappings": [
+    { "claim": "groups", "value": "finance-staff", "group_id": "0193f2a8-…" }
+  ],
+  "on_disable": "keep",
+  "policy_run": null,
   "status": "enabled",
   "callback_address": "https://auth.example.com/t/acme/account/providers/google/callback",
   "created_at": "2026-11-21T14:03:11Z",
@@ -960,11 +967,33 @@ A provider of the kind `linkedin`, [Signing in with LinkedIn](../architecture/co
 
 `automatic_linking_domains`, of a provider of any kind, names the domains for which the provider links an identity to an existing account of the same address by itself, without asking the person to prove the account: at most 20 domain names, each once, lowercased and written without a final dot. It is `[]` unless given, and a `PATCH` that gives it replaces it whole. A domain links only while the tenant holds it [verified](#domains), and only into an account whose address is verified and that holds no link of a provider not trusted for that domain ([automatic linking](../architecture/contexts/federation.md#automatic-linking), [Decision 0127](../decisions/0127-linking-with-proof-of-control.md)). A name that breaks its rule, a name given twice, more than 20, or any for a Microsoft provider that lets in any organization is refused with `422` and `federation.automatic_linking_invalid`. Every answer that holds a provider holds `automatic_linking_domains`.
 
-`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `automatic_linking_domains`, `custom_attributes`, for a directory `directory` with any of its fields, for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys, for Apple `apple` with `team_id`, and for Microsoft `microsoft`, replaced whole; what is left out stays as it is. Apple's `key_id` changes only with its key. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
+`precedence`, `group_mappings` and `on_disable` say what the provider does after the first sign-in and when it is disabled ([Decision 0130](../decisions/0130-providers-lifecycle-and-what-they-say.md)). Each is optional when a provider is added, and a `PATCH` that gives one replaces it whole:
+
+| Field | What it is | Unless given | Refused with `422` and |
+|---|---|---|---|
+| `precedence` | An object from a field of the person to `provider`, `person` or `once`: whether a later sign-in [brings it up to date](../architecture/contexts/federation.md#keeping-a-person-up-to-date). The fields are `name`, `locale`, the standard claims by their names, `address` whole, and `custom_attributes.<name>` for each of the provider's custom attributes, as far as the provider's kind gives them | `{}`: every field `once` | `federation.precedence_invalid`, naming the field: one its kind cannot give, a custom attribute it does not give, another value, or any for Apple |
+| `group_mappings` | At most 50 objects of `claim`, the provider's name of a claim or attribute, `value`, 1 to 1024 characters compared exactly, and `group_id`, a group of the tenant: a person whose claim holds the value is a member of the group ([groups from a provider](../architecture/contexts/federation.md#groups-from-a-provider)). For `openid_connect`, `microsoft` that lists its organizations, `ldap` and `saml` only | `[]` | `federation.group_mappings_invalid`, naming the mapping by its place and the rule: a broken claim name or value, a group the tenant does not have, the same mapping twice, more than 50, or a kind that cannot map groups |
+| `on_disable` | The [disable policy](../architecture/contexts/federation.md#disabling-a-provider): `keep`, `end_sessions` or `unlink` | `keep` | `federation.disable_policy_invalid` |
+
+**Giving `group_mappings` needs `groups:write`** beside `identity-providers:write`: a mapping gives the people of a provider groups, and with them whatever the groups hold. A `POST` or a `PATCH` that gives the field without it is refused with `403` and `admin.forbidden`, and changes nothing. The tenant administrator holds both.
+
+`policy_run` is read only: `null`, or while a disable policy is being applied, `{ "policy": "unlink", "started_at": "2026-12-06T09:00:00Z", "people": 300 }`, how many people it has reached.
+
+`PATCH /identity-providers/{provider_id}` takes any of `display_name`, `issuer`, `client_id`, `scopes`, `creates_users`, `trusts_email`, `automatic_linking_domains`, `custom_attributes`, `precedence`, `group_mappings`, `on_disable`, for a directory `directory` with any of its fields, for a SAML provider `saml` with any of its fields, such as a new `certificate` when the identity provider changes its keys, for Apple `apple` with `team_id`, and for Microsoft `microsoft`, replaced whole; what is left out stays as it is. Apple's `key_id` changes only with its key. Neither the alias nor the kind can be changed: the alias is part of the callback address, and another kind is another provider. The answer is `200` with the provider.
 
 `PUT /identity-providers/{provider_id}/client-secret` with `{ "client_secret": "…" }` answers `204`. A SAML provider has no secret: `422` with `federation.client_secret_invalid`. For Apple it takes the new key and its identifier together, `{ "client_secret": "<the .p8 file>", "key_id": "NEWKEY7890" }`, and `key_id` is refused, `422` with `federation.apple_invalid`, for any other kind and when missing for Apple.
 
-`POST /identity-providers/{provider_id}:disable` and `:enable` take no body and answer `200` with the provider. A disabled provider is not offered on the sign-in page and signs nobody in; the people it let in keep their accounts and their links.
+`POST /identity-providers/{provider_id}:disable` takes an optional body, `{ "policy": "end_sessions" }`, the [disable policy](../architecture/contexts/federation.md#disabling-a-provider) of this time, and answers `200` with the provider. Without a body, or without `policy`, the provider's `on_disable` applies. A disabled provider is not offered on the sign-in page and signs nobody in from that answer on; the people it let in keep their accounts.
+
+| Policy | What `hodor-worker` then does to each person linked to the provider, 100 at a time |
+|---|---|
+| `keep` | Nothing: they keep their sessions, their grants, their links and the groups it gave |
+| `end_sessions` | Ends every session of theirs and revokes every grant, with the refresh tokens and access tokens issued from them |
+| `unlink` | As `end_sessions`, then removes their links to the provider and takes away the groups it gave |
+
+While it works, the provider's `policy_run` says how far it is. Disabling a disabled provider again with `end_sessions` or `unlink` starts that policy's run, and with `keep` changes nothing. A policy other than the three is refused with `422` and `federation.disable_policy_invalid`. Through the console, disabling needs a [recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in), as before.
+
+`POST /identity-providers/{provider_id}:enable` takes no body and answers `200` with the provider. It stops a run in progress: what was ended stays ended, and what was unlinked stays unlinked.
 
 `GET /identity-providers` answers `{ "items": [ … ] }`, ordered by alias. A tenant has at most 20, so the list has no pages.
 
@@ -975,6 +1004,7 @@ A provider of the kind `linkedin`, [Signing in with LinkedIn](../architecture/co
 | The tenant already has 20 providers | `409` | `federation.too_many_providers` |
 | No such provider in this tenant | `404` | `federation.provider_not_found` |
 | Someone else changed the provider at the same moment | `409` | `federation.provider_modified_concurrently` |
+| `group_mappings` given by a caller without `groups:write` | `403` | `admin.forbidden` |
 | The server has no keys to keep secrets with (`HODOR_SECRET_KEYS`) | `503` | `federation.not_configured` |
 
 ### Routing rules

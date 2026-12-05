@@ -237,7 +237,7 @@ Rules:
 | The person | [The account page](../hosted-pages.md), `/account/profile`, over [`GET` and `PUT /interaction/profile`](../../api/interaction-api.md#the-persons-profile) | Their display name and every standard claim. Never `phone_number_verified` |
 | An administrator | [`PUT /users/{user_id}/claims`](../../api/admin-api.md#a-users-standard-claims) of the administration interface | Every standard claim |
 | An operator | [`hodor-cli user claims`](#command-line-tool) | Every standard claim, one at a time |
-| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is) | What it says of the person, through [the claims it gives](federation.md#what-hodor-takes-from-the-token) |
+| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is), and later sign-ins as its [precedence](federation.md#keeping-a-person-up-to-date) says | What it says of the person, through [the claims it gives](federation.md#what-hodor-takes-from-the-token). Never the email address |
 | SCIM | [The attributes it maps](provisioning.md#what-each-attribute-is) | Names, nickname, profile page, time zone, the primary telephone number and the primary postal address |
 
 ### Who vouches for a telephone number
@@ -300,7 +300,7 @@ Values are given as JSON by the administration interface and the account page, w
 | An administrator | [`PUT /users/{user_id}/attributes`](../../api/admin-api.md#a-users-custom-attributes) of the administration interface | Every attribute, replaced together |
 | An operator | [`hodor-cli user attributes`](#command-line-tool) | Every attribute, one at a time, the others kept |
 | SCIM | [The enterprise extension](provisioning.md#custom-attributes-through-the-enterprise-extension) | Each attribute whose SCIM attribute a request sets or clears, checked as strictly as an administrator's value. A value that breaks its definition refuses the request |
-| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is) | What the provider gives through [its custom attributes](federation.md#custom-attributes-from-a-provider), leniently: a value that breaks its definition, or names an attribute the schema does not have, is left out and the others are kept |
+| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is), and later sign-ins as its [precedence](federation.md#keeping-a-person-up-to-date) says | What the provider gives through [its custom attributes](federation.md#custom-attributes-from-a-provider), leniently: a value that breaks its definition, or names an attribute the schema does not have, is left out and the others are kept |
 
 ### Changing the schema
 
@@ -364,6 +364,7 @@ Effective groups are worked out when they are asked for, from the memberships th
 | A user of any status can be a member, except a Deleted one | A suspended person is still in the groups they were in, and is back in them when reactivated; what a membership grants is the business of whoever reads it, and a suspended user cannot sign in anyway |
 | Deleting a group takes it out of every group it was in, and takes every member out of it | Nothing refers to a group that does not exist |
 | Renaming a group keeps its identifier | Whatever was given to the group stays given |
+| An identity provider adds and takes out the members its [group mappings](federation.md#groups-from-a-provider) name, through the same use cases, and takes out only the members it added | A group can have members from an administrator, SCIM and providers at once; each source takes away only what it gave |
 
 ## Organizations
 

@@ -10,6 +10,8 @@ An identity provider is somewhere else a person already has an account: Google, 
 - [Add GitLab, on GitLab.com or your own instance](add-gitlab.md)
 - [Add LinkedIn](add-linkedin.md)
 - [Link people's existing accounts to a provider](link-existing-accounts.md)
+- [Keep people's profiles and groups up to date from a provider](keep-people-up-to-date.md)
+- [Disable a provider](disable-a-provider.md)
 
 The other pages of this guide, how signing in through a provider works, its concepts, getting started, the other providers, security, limits and troubleshooting, are not written yet. Until they are, [the federation context](../../architecture/contexts/federation.md) specifies all of it, its [recipes](../../architecture/contexts/federation.md#recipes) say what to enter for each provider, and [signing in through identity providers](../../examples/signing-in-through-identity-providers.md) adds an OpenID Connect provider, a directory, a SAML identity provider and GitHub to the development stack.
 
@@ -32,6 +34,12 @@ The other pages of this guide, how signing in through a provider works, its conc
 
 **An address is believed only when the provider vouches for it**
 :   Facebook never says that it checked an address, so a Facebook provider creates nobody, and neither Facebook nor LinkedIn can be told to trust its addresses. [When a provider does not say whether it vouches](../../architecture/contexts/federation.md#when-a-provider-does-not-say-whether-it-vouches)
+
+**Profiles and groups that follow the provider**
+:   Each sign-in brings the fields you choose up to date, the provider's word or the person's winning as you say, and puts people in your groups, or takes them out, by the exact values of a claim. [Keep people up to date](keep-people-up-to-date.md)
+
+**A provider you stop trusting takes its sessions with it**
+:   Disabling a provider stops its sign-ins at once and, as you choose, ends its people's sessions and tokens or unlinks them. [Disable a provider](disable-a-provider.md)
 
 ## Common uses
 

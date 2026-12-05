@@ -178,6 +178,8 @@ nav:
           - guide/identity-providers/add-gitlab.md
           - guide/identity-providers/add-linkedin.md
           - guide/identity-providers/link-existing-accounts.md
+          - guide/identity-providers/keep-people-up-to-date.md
+          - guide/identity-providers/disable-a-provider.md
       - The audit log:
           - guide/audit/README.md
           - guide/audit/how-it-works.md
@@ -392,6 +394,7 @@ nav:
       - decisions/0127-linking-with-proof-of-control.md
       - decisions/0128-the-device-authorization-grant.md
       - decisions/0129-a-tenants-brand.md
+      - decisions/0130-providers-lifecycle-and-what-they-say.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md
