@@ -1,0 +1,33 @@
+# How a tenant's brand reaches its pages: an administrator replaces the
+# brand, whose theme Hodor checks for contrast, and sets the logo, which
+# Hodor decodes and writes again; both are kept with the tenant's data;
+# the hosted pages read the tenant's description, then load the logo and
+# the theme's style sheet from Hodor. The numbers are the steps of the
+# numbered list under the diagram. Shown in docs/architecture/hosted-pages.md,
+# section "The tenant's brand", and docs/guide/tenants/brand-a-tenant.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+administrator: Acme's administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  direction: down
+  interface: Administration interface {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  tenant: Acme {
+    class: tenant-area
+    database: Brand and logos {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  }
+  served: Acme's addresses {class: hodor; icon: ../../site/diagrams/icons/static-files.svg}
+}
+
+person: Person's browser {
+  class: outside-area
+  pages: Hosted pages {class: hodor; icon: ../../site/diagrams/icons/hosted-pages.svg}
+}
+
+administrator -> hodor.interface: ① ② {class: step}
+hodor.interface -> hodor.tenant.database: ③ {class: step}
+person.pages -> hodor.served: ④ ⑤ {class: step}
+hodor.served -> hodor.tenant.database: {class: flow}

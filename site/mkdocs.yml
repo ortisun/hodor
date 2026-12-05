@@ -156,6 +156,7 @@ nav:
           - guide/tenants/README.md
           - guide/tenants/verify-a-domain.md
           - guide/tenants/route-people-to-their-provider.md
+          - guide/tenants/brand-a-tenant.md
           - guide/tenants/delete-a-tenant.md
       - People:
           - guide/people/README.md
@@ -390,6 +391,7 @@ nav:
       - decisions/0126-facebook-linkedin-and-gitlab.md
       - decisions/0127-linking-with-proof-of-control.md
       - decisions/0128-the-device-authorization-grant.md
+      - decisions/0129-a-tenants-brand.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

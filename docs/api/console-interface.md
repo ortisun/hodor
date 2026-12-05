@@ -170,6 +170,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /organizations/{organization_id}` | `organizations:read` |
 | `PATCH /organizations/{organization_id}` | `organizations:write` |
 | `DELETE /organizations/{organization_id}` | `organizations:write` |
+| `PUT /organizations/{organization_id}/logo` | `organizations:write` |
+| `DELETE /organizations/{organization_id}/logo` | `organizations:write` |
 | `GET /organizations/{organization_id}/units` | `organizations:read` |
 | `POST /organizations/{organization_id}/units` | `organizations:write` |
 | `PUT /organizations/{organization_id}/units/{unit_id}` | `organizations:write` |
@@ -243,6 +245,10 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /domains/{domain_id}` | `domains:read` |
 | `POST /domains/{domain_id}:verify` | `domains:write` |
 | `DELETE /domains/{domain_id}` | `domains:write` |
+| `GET /branding` | `branding:read` |
+| `PUT /branding` | `branding:write` |
+| `PUT /branding/logo` | `branding:write` |
+| `DELETE /branding/logo` | `branding:write` |
 | `GET /routing-rules` | `identity-providers:read` |
 | `POST /routing-rules` | `identity-providers:write` |
 | `GET /routing-rules/{rule_id}` | `identity-providers:read` |

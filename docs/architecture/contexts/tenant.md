@@ -10,9 +10,10 @@ How isolation is enforced in every layer is described in [multi-tenancy](../mult
 |---|---|
 | Identifier | A `TenantId`, assigned at creation and never changed |
 | Slug | The name used in addresses: `https://host/t/{slug}` |
-| Display name | A human-readable name, 1 to 100 characters |
+| Display name | A human-readable name, 1 to 100 characters: the name of its [brand](#the-brand), which its pages show |
 | Status | Where the tenant is in its life; see [lifecycle](#lifecycle) |
 | Settings | The policies that apply inside the tenant; see [settings](#settings) |
+| Brand | How its pages show it: name, logo, theme, a message on the sign-in page and a default language; see [the brand](#the-brand) |
 | Deletion date | Set while deletion is pending: the moment after which the tenant's data may be purged |
 | Deletion requested by | Who scheduled the deletion: an administrator of the system tenant, or the system for `hodor-cli`. Kept until the tenant is purged, and copied into [the purge's report](#the-report) |
 
@@ -310,7 +311,66 @@ The levels are names inside one tenant only. A request that names a level anothe
 
 The levels are set with `hodor-cli tenant assurance-levels --slug <slug> --level <name>=<requirement> …`, or through the [administration interface](../../api/admin-api.md#assurance-levels).
 
-Settings outside the allowed ranges are rejected as a whole; a tenant never holds a partly valid policy. Branding and quotas are added by later phases.
+Settings outside the allowed ranges are rejected as a whole; a tenant never holds a partly valid policy. Quotas are added by a later phase.
+
+## The brand
+
+A tenant's **brand** is how its [hosted pages](../hosted-pages.md#the-tenants-brand) show it: its name, its logo, the colors of its theme, a message on the sign-in page and the language its pages fall back to. Why it is made this way is [Decision 0129](../../decisions/0129-a-tenants-brand.md); how an administrator does it is [brand a tenant](../../guide/tenants/brand-a-tenant.md).
+
+| Part | Default | Allowed |
+|---|---|---|
+| Name | The display name given at creation | The [display name](#what-a-tenant-is), 1 to 100 characters, without control characters and without a space at either end |
+| Default language | `en` | `en` or `pt-BR` |
+| Message on the sign-in page | None | At most one per language of the pages, `en` and `pt-BR`, each 1 to 300 characters without control characters and without a space at either end |
+| Theme | None: Hodor's own colors | Six colors, see [the theme](#the-theme) |
+| Logo | None | A PNG image, see [logos](#logos) |
+
+The name, the default language, the message and the theme are replaced together, by `PUT /branding` of [the administration interface](../../api/admin-api.md#the-brand) or `hodor-cli tenant branding`, and recorded as `tenant.branding_changed`. A brand that breaks a rule is refused as a whole: the tenant keeps the one it had. The name is the tenant's display name, the one `tenant.created` carried; the default language, the message and the theme are kept in the tenant's settings, and settings stored before the brand existed read as the default. The logo is set and removed on its own.
+
+**The default language** is the last the pages fall back to: they show the language the person chose, then the first an application asked for with `ui_locales` that they have, then the first of the browser's that they have, then the tenant's default ([language](../hosted-pages.md#language)). It does not change the language of a person's messages.
+
+### The theme
+
+A theme is six colors, each written `#rrggbb` in hexadecimal and kept lowercase: three for each appearance of the pages, `light` and `dark`.
+
+| Color | What it paints | Contrast it must reach |
+|---|---|---|
+| `accent` | Primary buttons and the focus ring | 3 to 1 against each background of its appearance |
+| `text_on_accent` | The text of a primary button | 4.5 to 1 against `accent` of its appearance |
+| `accent_text` | Links and words in the accent | 4.5 to 1 against each background of its appearance |
+
+The backgrounds are those of the Hodor theme: `#ffffff` and `#eff1f2` in the light appearance, `#181c20` and `#22262b` in the dark one. The contrast is the ratio of the Web Content Accessibility Guidelines 2.2, from the relative luminance of each color, and the levels are those of level AA: 4.5 to 1 for text (success criterion 1.4.3) and 3 to 1 for the parts of a control and the focus ring (success criteria 1.4.11 and 2.4.13).
+
+- **Checked when it is saved.** The pairs are checked in the order of the table, light first, and the first that fails refuses the theme with `tenant.theme_contrast_too_low`. Its message names the pair: "in the light appearance, accent_text #7fb2c0 on the background #ffffff has a contrast of 2.27 to 1, below 4.5 to 1". The ratio is written with two decimals, rounded down, so that a ratio said to be below a level is below it.
+- **Only colors.** A color written another way, with three digits, an alpha, a name or a function, is refused with `tenant.theme_invalid`, and so is a theme that lacks a color or names one more.
+- **Hodor writes the style sheet.** From a saved theme, the server writes a style sheet of five custom properties of the Hodor theme, `--color-accent`, `--focus-outline-color`, `--color-on-accent`, `--color-text-accent` and `--color-icon-accent`, each as `light-dark(<light>, <dark>)`, on the element the theme is drawn on, and nothing else. Its address carries a tag, the first 16 hexadecimal digits of the SHA-256 of the sheet, so that a new theme has a new address.
+
+### Logos
+
+A **logo** is a PNG image of the tenant, or of one of its [organizations](identity.md#organizations), that Hodor shows on the pages: the tenant's above its name on every page, and an organization's on the consent page of a sign-in for it.
+
+- **What is taken.** The PNG file itself, at most 262,144 bytes (256 kibibytes). It must start with the PNG signature, decode whole, every chunk's checksum included, and be 1 to 1024 pixels wide and 1 to 1024 high. Anything else is refused with `tenant.logo_invalid`, saying which rule; a larger file with `tenant.logo_too_large`. The size is read from the image's header before any pixel is decoded, so an image that claims to be larger is refused before it costs memory.
+- **What is kept.** Hodor decodes the image, takes the first frame of an animation, and writes the pixels again as a PNG of 8-bit red, green, blue and alpha that holds its header, its data and its end, nothing more. What was given beside the pixels, text, metadata, a color profile, other frames or bytes after the end, is gone. The logo is named by the SHA-256 of the PNG Hodor wrote, in lowercase hexadecimal.
+- **One at a time.** The tenant has at most one logo, and each organization at most one. Setting a logo replaces the one before, which is no longer served.
+- **Served by Hodor.** A logo is served at `/t/{slug}/branding/logos/{sha256}.png`, to anyone, as the pages are, and only while it is the tenant's or one of its organizations' logo. The answer is `image/png`, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: public, max-age=31536000, immutable`. A name that is not one of this tenant's logos is answered `404`, the same whether another tenant has it or not.
+- **An organization's logo goes with it.** Removing an organization removes its logo, through the foreign key of [`tenant.logo`](#tenantlogo).
+
+The tenant's logo is set with `PUT /branding/logo` and removed with `DELETE /branding/logo`; an organization's with `PUT` and `DELETE /organizations/{organization_id}/logo`; both with `hodor-cli tenant logo`. Setting one records `tenant.logo_changed`, removing one `tenant.logo_removed`.
+
+### The public description
+
+The pages learn the brand from `GET /t/{slug}/interaction/tenant`, which answers anyone, without a session ([the interaction interface](../../api/interaction-api.md#the-tenants-description)):
+
+| Field | What it says |
+|---|---|
+| `name` | The tenant's name |
+| `registration` | `open` or `closed`, from the [registration policy](#registration-policy) |
+| `default_language` | `en` or `pt-BR` |
+| `sign_in_message` | The message of each language that has one |
+| `logo` | The address of the tenant's logo, or `null` |
+| `theme` | The address of the theme's style sheet, or `null` |
+
+It holds nothing else of the tenant's settings: no policy, no limit, no domain, no person. A closed tenant's pages use it to offer no registration.
 
 ## Limits on requests
 
@@ -581,6 +641,9 @@ Keeping a day's score compares it with the latest score kept before: the day's o
 | `tenant.deleted` | Marked Deleted by the purge. Recorded in the **system tenant's** audit log, not the tenant's own: carries the tenant's identifier and slug, and who asked for the deletion |
 | `tenant.purged` | The purge finished. Recorded in the system tenant's audit log, with the tenant's identifier and slug, the rows removed, and the SHA-256 of the signed report |
 | `tenant.settings_changed` | Settings replaced |
+| `tenant.branding_changed` | The [brand](#the-brand) was replaced; carries the name, the default language, the messages on the sign-in page and the theme |
+| `tenant.logo_changed` | A [logo](#logos) was set; carries `organization_id`, `null` for the tenant's own, and the logo's `sha256`, `width` and `height` |
+| `tenant.logo_removed` | A logo was removed; carries `organization_id` and the logo's `sha256`. Removing an organization removes its logo without this event: the organization's removal is recorded |
 | `tenant.support_grant_requested` | A platform administrator asked for a [support grant](#support-grants); carries the grant, who asked with their address, the reason, the scope and the minutes. Its actor is the platform administrator, by their identifier in the system tenant |
 | `tenant.support_grant_approved` | The tenant approved it; carries the grant and when it expires |
 | `tenant.support_grant_denied` | The tenant denied it; carries the grant |
@@ -615,6 +678,7 @@ Keeping a day's score compares it with the latest score kept before: the day's o
 | Claim, list, read, verify and release the tenant's domains (`DomainService`) | In the tenant's unit of work: [verified domains](#verified-domains); claiming and verifying first ask `DomainHolders` whether another tenant holds the name; verifying looks the record up through `DomainResolver` before the unit of work begins; listing gives every domain, ordered by name |
 | Check the domains that are due (`DomainChecker`) | Run by the worker: [checking again](#checking-again) |
 | Change settings | Validates and replaces the settings |
+| Read and replace the brand, set and remove a logo, read a logo by its name, describe the tenant to the pages, write the theme's style sheet (`BrandingService`) | In the tenant's unit of work: [the brand](#the-brand). Replacing checks every rule and the theme's contrast before anything is stored; setting a logo decodes and writes it again before the unit of work begins |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
 | List tenants | Returns slug, identifier and status of every tenant; used by the command-line tool |
 | Guard a request of the administration interface (`InterfaceGuards`) | Claims an [idempotency key](#idempotency-keys), keeps its answer sealed or gives it back; takes and gives back the [lock of a resource](#locks-of-a-resource); computes the tag of a read |
@@ -636,6 +700,7 @@ Keeping a day's score compares it with the latest score kept before: the day's o
 | `DomainHolders` | Say which tenant holds a name, if any | Across tenants: reads `platform.verified_domain` |
 | `DueDomainChecks` | Find the domains whose check is due, of tenants not deleted | Across tenants, through the platform connection |
 | `DomainResolver` | Look up the `TXT` records of a name, and say whether the name has none or the lookup failed | Not bound to a tenant; filled by the DNS adapter |
+| `LogoStore` | Store, replace, read, find by name and remove the logo of the tenant or of one of its organizations | One tenant: takes a unit of work |
 | `ReportSigner` | Sign a report with the system tenant's ES256 key, made on demand, and give the public key of a version to check one. Filled by the keys context | The system tenant |
 
 ## Storage
@@ -652,7 +717,7 @@ One row per tenant, under the same row-level security as every tenant table. Its
 | `display_name` | `text` | |
 | `status` | `text` | `provisioning`, `active`, `suspended`, `pending_deletion`, `deleted` |
 | `status_reason` | `text` | Why the tenant was last suspended |
-| `settings` | `jsonb` | Validated by the typed settings before it is written |
+| `settings` | `jsonb` | Validated by the typed settings before it is written; holds the default language, the messages on the sign-in page and the theme of [the brand](#the-brand) |
 | `deletion_scheduled_for` | `timestamptz` | Set only while deletion is pending |
 | `created_at`, `updated_at` | `timestamptz` | |
 | `deletion_requested_by` | `jsonb` | Who scheduled the deletion, as an audit record writes an actor; set exactly while deletion is pending or the tenant is deleted (migration 0151) |
@@ -797,6 +862,20 @@ The tenant's [domains](#verified-domains), one row each, under row-level securit
 
 The worker finds the domains due by a partial index on `next_check_at` of the rows that have one. A trigger keeps [`platform.verified_domain`](#platformverified_domain) in step after every insert, change of `status` and removal.
 
+### `tenant.logo`
+
+The [logos](#logos) of the tenant and of its organizations, one row each, under row-level security (migration 0188).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `organization_id` | `uuid` | The organization whose logo it is, or null for the tenant's own. With `tenant_id`, a foreign key to `identity.organization` that removes the logo with the organization. Unique with `tenant_id`, nulls not distinct: one logo for the tenant, one for each organization |
+| `sha256` | `text` | 64 lowercase hexadecimal digits of the SHA-256 of `png`; indexed with `tenant_id` |
+| `png` | `bytea` | The PNG Hodor wrote |
+| `width`, `height` | `integer` | 1 to 1024 |
+| `changed_by` | `jsonb` | An actor, as an audit record writes it |
+| `changed_at` | `timestamptz` | |
+
 ### `platform.tenant_directory`
 
 Resolving a request starts from a slug, before any tenant is known, so it cannot go through a table that row-level security hides. The directory is the answer: a small table that is deliberately **not** under row-level security and holds only what routing needs.
@@ -845,6 +924,8 @@ Which tenant holds each name that is verified, read before any tenant is known: 
 | `hodor-cli tenant claim-domain --slug <slug> --domain <name>` | Claims a domain | `<id> <name> unverified`, then the record to publish: `_hodor-challenge.<name> TXT hodor-domain-verification=<token>` |
 | `hodor-cli tenant verify-domain --slug <slug> --domain <name>` | Looks the domain's record up now, through `HODOR_DNS_RESOLVERS`, and records the check | `<name> <status> <outcome>`; exits with a non-zero status unless the record was found |
 | `hodor-cli tenant release-domain --slug <slug> --domain <name>` | Releases a domain, as Hodor itself | `<name> released` |
+| `hodor-cli tenant branding --slug <slug> [--name <name>] [--default-language <en\|pt-BR>] [--sign-in-message <language>=<text> …] [--no-sign-in-message] [--theme <file>] [--no-theme]` | Replaces the [brand](#the-brand) with what is given, keeping what is not; `--sign-in-message` replaces every message with those given, `--no-sign-in-message` removes them; `--theme` reads a JSON file shaped as the theme of `PUT /branding`, `--no-theme` goes back to Hodor's colors; with none of them, prints it | `<slug> branding name <name> default-language <language> sign-in-messages <languages, separated by commas, or none> theme <custom\|none> logo <sha256\|none>` |
+| `hodor-cli tenant logo --slug <slug> [--organization <id>] (--png <file> \| --remove)` | Sets the tenant's logo, or an organization's, from a PNG file, or removes it | `<slug> logo <sha256> <width>x<height>`, or `<slug> logo removed` |
 | `hodor-cli tenant second-factor --slug <slug> --policy <required\|not-required>` | Sets the [authentication policy](#authentication-policy) | The policy now in force |
 | `hodor-cli tenant breached-passwords --slug <slug> [--reject <on\|off>] [--when-unreachable <allow\|refuse>]` | Sets the [password policy](#password-policy) on breached passwords; what is not given stays as it was | The policy now in force: `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant password-policy --slug <slug> [--min-length <8 to 128>] [--max-length <length>] [--history-depth <0 to 24>]` | Sets the length and history of the [password policy](#password-policy); what is not given stays as it was | The policy now in force: `<slug> password-policy min-length <n> max-length <n> history-depth <n>` |
@@ -877,7 +958,9 @@ For every request under `/t/{slug}`, `hodor-server` looks the slug up in the dir
 | A tenant's own host on a verified domain, and its issuer there | Issue-186 |
 | Checking unverified claims without being asked | Not scheduled: an administrator asks once the record is published ([Decision 0123](../../decisions/0123-verified-domains.md)) |
 | Validating DNSSEC in Hodor | Not planned: the operator names a validating resolver |
-| Branding and quotas | Phases 4 and 7 |
+| Quotas | Phase 7 |
+| A style sheet, a font or a template of a tenant's own on the pages | Not planned ([Decision 0129](../../decisions/0129-a-tenants-brand.md)); a tenant's messages are Issue-188 |
+| More tokens of the theme than the accent | Not scheduled: each is one more pair to check ([Decision 0129](../../decisions/0129-a-tenants-brand.md)) |
 | Cancelling a deletion and listing tenants through the administration interface, and the console's screens for them | Not scheduled: `hodor-cli` does both |
 | Deleting a tenant's keys in OpenBao | Not planned: Hodor's policy refuses it on purpose; the report names them |
 | Caching of the slug lookup in the server | When measurements call for it |

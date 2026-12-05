@@ -11,7 +11,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`.
 | Path | What the person does there | Requests it makes |
 |---|---|---|
 | `/account/sign-in` | Signs in, one step at a time | The [sign-in routes](../api/interaction-api.md#signing-in) |
-| `/account/register` | Asks to register by giving an email address | `POST /interaction/registration` |
+| `/account/register` | Asks to register by giving an email address, in a tenant open to registration | `POST /interaction/registration` |
 | `/account/complete-registration` | Arrives from the link in the message, chooses a password, and is signed in | [`POST /interaction/registration/complete`](../api/interaction-api.md#registering-and-recovering-a-password) |
 | `/account/recover` | Asks for a link to choose a new password | `POST /interaction/recovery` |
 | `/account/reset-password` | Arrives from the link in the message, chooses a new password, and is signed in | [`POST /interaction/recovery/complete`](../api/interaction-api.md#registering-and-recovering-a-password) |
@@ -51,6 +51,8 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`.
 
 Any other path under `/account` is answered with `404` by the server.
 
+Every page first reads [the tenant's description](../api/interaction-api.md#the-tenants-description), `GET /interaction/tenant`, before it shows anything: the tenant's [brand](#the-tenants-brand) and whether it accepts registrations.
+
 ### Signing in
 
 ![The states of the sign-in page. When the page opens it is Asking. If a session exists it goes to Signed in. If a sign-in is in progress, or one is started, it shows a Step; a pending or rejected answer shows the form for the step named again. From a Step, a failed sign-in goes to Ended, a completed one to Signed in, and an expired one back to Asking. From Ended, the person starting again goes back to Asking. From Signed in, the page goes to the account page](../images/diagrams/sign-in-page-states.svg)
@@ -70,6 +72,8 @@ The page is a renderer for the answer of the interaction interface:
 - The `enrollment` step, for a person whose tenant requires a second factor and who has none, sets one up, as [its own section](#enrolling-a-second-factor-during-a-sign-in) says.
 - The `new_password` step, for a person who signed in with a temporary password, asks for a new one, as [its own section](#choosing-a-new-password-at-a-sign-in) says.
 - A sign-in that expired while the person was typing is started again, and the page says so.
+- Under the heading, the page shows the tenant's message on the sign-in page in the language it is shown in, when the tenant wrote one in that language, as text.
+- At its end, "No account yet? Register" links to the registration page, only when the tenant accepts registrations. A closed tenant's sign-in page offers no registration ([Decision 0129](../decisions/0129-a-tenants-brand.md)).
 
 ### Signing in with a code or a link by email
 
@@ -150,6 +154,7 @@ When a third-party application asks for access the person has not agreed to, the
 
 - reads what the request asks for. Without a request waiting for this browser, it says there is nothing to answer and offers the account page;
 - names the application, in the heading: "Billing wants to access your account";
+- when the application's request names an [organization](contexts/oauth.md#the-organization-of-a-sign-in), names it under the heading, "For Acme Corporation", beside the organization's logo when it has one. The logo is the one the tenant gave the organization, served by Hodor ([logos](contexts/tenant.md#logos)); its name is shown as text;
 - for an application that [registered itself](contexts/oauth.md#a-registered-client), names it by the name it gave itself, shows its logo beside the heading, says below it that the application named itself and the tenant has not checked who it is, and links to its home page, privacy policy and terms of service when it named them. The logo is an image of the application's choosing at an HTTPS address, loaded without a referrer, and the links open in a new tab without one. The pages' content security policy lets images come from any HTTPS address for this;
 - lists what it asks for, one line per scope. The scopes of OpenID Connect are worded by the page in the person's language: `openid` "know who you are", `profile` "see your name and username", `email` "see your email address", `address` and `phone` likewise. A scope of a resource server shows the description its administrator wrote, with the resource server's name; that text is shown as text, never as markup;
 - says so plainly when the application asks for offline access: "keep this access when you are not using it";
@@ -174,6 +179,8 @@ A device without a keyboard, a television or a command-line tool, shows the pers
 The page's words are its own, in English and Brazilian Portuguese, kept apart from the other pages' messages in `frontend/auth-ui/src/pages/device-messages.ts`.
 
 ### Registering and recovering
+
+In a tenant that does not accept registrations, as [its description](../api/interaction-api.md#the-tenants-description) says, the registration page asks for nothing: it says that the tenant creates its accounts itself and that an administrator can invite the person, and links to the sign-in page. The server refuses a registration of a closed tenant anyway, with `authentication.registration_closed`; the page only stops offering it.
 
 Asking shows the same message whatever the address: "if this address can be used, a message is on its way". The page sends the language it is being shown in as `locale`, so the message arrives in that language.
 
@@ -312,7 +319,7 @@ The pages show their own words, chosen by the `code` of the [problem document](.
 
 ## Language
 
-The pages exist in English (`en`) and Brazilian Portuguese (`pt-BR`). The language is the one the person chose on the pages in this browser, when they chose one; then the first of the languages an application asked for with `ui_locales` that the pages have; then the first of the browser's preferred languages that they have; anything else falls back to English. All copy lives in one file per language, and a test fails if one language has a message the other lacks.
+The pages exist in English (`en`) and Brazilian Portuguese (`pt-BR`). The language is the one the person chose on the pages in this browser, when they chose one; then the first of the languages an application asked for with `ui_locales` that the pages have; then the first of the browser's preferred languages that they have; anything else falls back to the tenant's [default language](contexts/tenant.md#the-brand), English unless the tenant chose Brazilian Portuguese. All copy lives in one file per language, and a test fails if one language has a message the other lacks.
 
 **Choosing.** Every page ends with a select field of the browser's own, "Language", offering "English" and "Português (Brasil)", each written in its own language. Choosing one shows the page in it at once, without loading it again, and remembers it in the browser's local storage under `hodor-pages-language`, for every tenant on this host ([Decision 0119](../decisions/0119-the-account-pages-completed.md)). Nothing is sent to the server: the language of a person's messages stays the one they registered with, and the pages send the language they show as `locale` where they ask for a message, as before. A browser that refuses local storage keeps the choice for the page it was made on.
 
@@ -325,6 +332,25 @@ The pages are built from the components of the [design system](../design/design-
 The styles are compiled files: Astryx's two style sheets, the compiled Hodor theme, and one small style sheet of the pages for the layout of a page. The pages' own code writes no inline style, and no theme is defined in the browser ([design system, section 10](../design/design-system.md#10-how-it-is-built)).
 
 The fonts are IBM Plex Sans, bundled with the application and served by `hodor-server`. Nothing is loaded from another origin.
+
+## The tenant's brand
+
+Every page shows the tenant as its [brand](contexts/tenant.md#the-brand) says, read once from [its description](../api/interaction-api.md#the-tenants-description) when the page opens ([Decision 0129](../decisions/0129-a-tenants-brand.md)):
+
+![How a tenant's brand reaches its pages: an administrator sets the brand through the administration interface, which checks the theme's contrast and writes the logo again, and stores both in the tenant; the hosted pages in the person's browser read the tenant's description, then load the logo and the theme's style sheet, both served by Hodor from the tenant's own addresses](../images/diagrams/tenant-brand.svg)
+
+1. An administrator replaces the brand, through the console, the administration interface or `hodor-cli`. Hodor checks every pair of the theme's colors against level AA and refuses a theme that breaks one.
+2. The administrator sets the logo as a PNG file. Hodor decodes it and writes its pixels again as a new PNG, which it stores.
+3. The brand and the logo are kept with the tenant's data, in PostgreSQL, under the tenant's row-level security.
+4. A page opens in the person's browser and reads the tenant's description: its name, whether it accepts registrations, its default language, its message on the sign-in page, and the addresses of its logo and its theme.
+5. The page loads the logo and the theme's style sheet from those addresses, which are Hodor's, under the tenant. Nothing is fetched from another site.
+
+- **The name** replaces the slug above every heading, "Organization: Acme", and in the title of the browser's tab. Until the description is read, and when it cannot be, the pages show the slug, as before.
+- **The logo** is shown above the name, at most 48 pixels high and 160 wide, with an empty text alternative, since the name beside it says the same.
+- **The theme's style sheet** is added to the page with a link element, before the page is shown. It sets the accent of the Hodor theme in both appearances, so the person's choice of light or dark still applies. Nothing else of the pages changes: their layout, their font and their other colors are Hodor's.
+- **The message on the sign-in page** is shown under the sign-in heading, in the language of the page, as text.
+
+The pages never build a style, a script or markup from what the tenant gave: the name and the message are text, the logo is an image Hodor wrote, and the theme is a style sheet Hodor wrote. The [Content Security Policy](#content-security-policy) is the same for every tenant.
 
 Astryx made the pages heavier, because it ships one style sheet for all of its components and its components bring their shared machinery with them:
 
@@ -352,13 +378,15 @@ The application is built into a directory of static files: one `index.html` and 
 |---|---|
 | `GET /t/{slug}/account` and the pages listed above, the one a provider sends people back to included, whatever its alias | `index.html`, the same for every tenant and every page. The application reads the tenant and the page from the address |
 | `GET /auth-ui/assets/{file}` | A file of the application: a script, a style sheet, a font or an image |
+| `GET /t/{slug}/branding/logos/{sha256}.png` | A [logo](contexts/tenant.md#logos) of the tenant or of one of its organizations, as Hodor wrote it |
+| `GET /t/{slug}/branding/theme/{tag}.css` | The style sheet Hodor wrote from the tenant's [theme](contexts/tenant.md#the-theme), while the tag is the current theme's |
 
 - The tenant is resolved as for every route under `/t/{slug}`: a tenant that does not exist or is suspended gets the same answer as on any other route, not a page.
 - `index.html` is read once, when the server starts. A directory without it stops the server at startup with a message naming the directory.
 - `index.html` is sent with `Cache-Control: no-cache`, so a browser always asks whether it changed. The other files are sent with `Cache-Control: public, max-age=31536000, immutable`: a changed file has another name.
 - Without `HODOR_PAGES_DIRECTORY` the server serves no pages and both kinds of request are answered with `404`. The container image sets it; a server run from source serves pages only when the application was built and the setting points at the result.
 
-The files of the application are the same for all tenants and contain nothing secret, so they are served outside `/t/{slug}`.
+The files of the application are the same for all tenants and contain nothing secret, so they are served outside `/t/{slug}`. A tenant's logo and theme are the tenant's own, so they are served under `/t/{slug}`, resolved as every route of the tenant is, and each address names its content: they are cached for a year, `public, max-age=31536000, immutable`, and a new logo or a new theme has a new address. An address that is not the tenant's current logo, one of its organizations', or its current theme is answered `404`.
 
 ### Content Security Policy
 
@@ -382,6 +410,8 @@ The files of the application are the same for all tenants and contain nothing se
 The other headers every response carries stay as they are: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy: no-referrer` and `Strict-Transport-Security`.
 
 The browser tests fail if a page reports a violation of this policy.
+
+A tenant's [brand](#the-tenants-brand) changes nothing of it: the logo and the theme's style sheet are files of the tenant served by Hodor itself, which `img-src 'self'` and `style-src 'self'` allow, and the page adds the style sheet with a link element, never with an inline style.
 
 ## Where the code is
 
@@ -425,10 +455,10 @@ npm run browser-tests
 
 | Layer | What it shows | Where it runs |
 |---|---|---|
-| Unit tests of the application | The client turns answers and problem documents into what the pages show; both languages have the same messages; each page renders the step it is given; the registration page an application opened says it goes back to the application, in both languages, and links to sign in for the application; the sign-in page follows a route: the route's providers in place of the tenant's, no password where the route allows none, the route of a typed address asked before the identifier, one provider chosen at once, a choice of several, a route that offers nothing, and the hints | `npm test` in `frontend/auth-ui`, with no server |
-| Tests of the HTTP layer | The listed pages get `index.html` with the policy above, other paths get `404`, files get the right caching, and a path cannot climb out of the directory | `cargo test`, with a directory made by the test; Node.js is not needed |
+| Unit tests of the application | The client turns answers and problem documents into what the pages show; both languages have the same messages; each page renders the step it is given; the registration page an application opened says it goes back to the application, in both languages, and links to sign in for the application; the sign-in page follows a route: the route's providers in place of the tenant's, no password where the route allows none, the route of a typed address asked before the identifier, one provider chosen at once, a choice of several, a route that offers nothing, and the hints; the pages show the tenant's name, logo and message from its description, offer no registration when it is closed, add the theme's style sheet with a link element and never a style, and fall back to the tenant's default language; the consent page names the organization of the request with its logo; the backgrounds the server checks a theme against are those of the compiled Hodor theme | `npm test` in `frontend/auth-ui`, with no server |
+| Tests of the HTTP layer | The listed pages get `index.html` with the policy above, other paths get `404`, files get the right caching, and a path cannot climb out of the directory; a tenant's logo and theme are served with their type, policy and caching, only under their own tenant and only while current, and the theme's sheet holds nothing but the five properties | `cargo test`, with a directory made by the test; Node.js is not needed |
 | Tests of the server binary | The real `hodor-server` serves the pages of the directory it is given, serves none without the setting, and refuses to start with a directory that has no application | `cargo test`, with a directory made by the test |
-| Browser tests | A person registers, reads the message, chooses a password, signs in and signs out; recovers a password; is refused with a wrong password; signs in with the keyboard alone; registers a security key and signs in with it, and registers a passkey and signs in with it alone, through virtual authenticators of Chromium; on the security page, as a person made through the development identity provider, sets up an authenticator application with a code computed by the test and keeps the recovery codes, is asked for its code at the next sign-in, is offered a new sign-in by `continue=security`, adds a passkey, generates new codes, renames and removes the passkey, and does all of it with the keyboard alone; signs in with a code sent by email, which a new sign-in rejects, and with a link sent by email, which signs nothing in when opened in another browser and is refused the second time; and, under a tenant's second factor policy, sets up an authenticator application from the secret beside its QR code, or a security key, while signing in, keeps the recovery codes, and is asked for it at the next sign-in; and, as a person an application asked for through the backchannel, reads the request's binding message and scopes on the account page, approves it, after which the application's poll gets the tokens, and denies another, after which the poll gets `access_denied`, the message by email naming the application and never the hint; and, on the account pages, sees two sessions with their devices and the applications signed in with each, signs one application out of one session while the other application stays signed in, ends the other session, reads the history of their agreements, links an identity of the development identity provider after signing in again and unlinks it, is refused unlinking the last way in of a person the provider created, chooses Brazilian Portuguese and the dark appearance and finds them again on the next page, receives a message when a second factor is added, and is signed in at the end of registration and of recovery, asked for their second factor after recovery when they have one; and, on the data page, downloads their data, whose file holds their address and attributes and nothing of another person, asks for their account's deletion, is signed out of every session, receives the message saying when it is due, and keeps the account by signing in again; and, under a rule of the tenant that sends a domain to the development identity provider, types an address of that domain and lands at the provider, types an address of another domain and is asked for the password, and does it with the keyboard alone. No page reports a Content Security Policy violation, a script error or an accessibility violation | Playwright with Chromium against the Compose stack, in continuous integration |
+| Browser tests | A person registers, reads the message, chooses a password, signs in and signs out; recovers a password; is refused with a wrong password; signs in with the keyboard alone; registers a security key and signs in with it, and registers a passkey and signs in with it alone, through virtual authenticators of Chromium; on the security page, as a person made through the development identity provider, sets up an authenticator application with a code computed by the test and keeps the recovery codes, is asked for its code at the next sign-in, is offered a new sign-in by `continue=security`, adds a passkey, generates new codes, renames and removes the passkey, and does all of it with the keyboard alone; signs in with a code sent by email, which a new sign-in rejects, and with a link sent by email, which signs nothing in when opened in another browser and is refused the second time; and, under a tenant's second factor policy, sets up an authenticator application from the secret beside its QR code, or a security key, while signing in, keeps the recovery codes, and is asked for it at the next sign-in; and, as a person an application asked for through the backchannel, reads the request's binding message and scopes on the account page, approves it, after which the application's poll gets the tokens, and denies another, after which the poll gets `access_denied`, the message by email naming the application and never the hint; and, on the account pages, sees two sessions with their devices and the applications signed in with each, signs one application out of one session while the other application stays signed in, ends the other session, reads the history of their agreements, links an identity of the development identity provider after signing in again and unlinks it, is refused unlinking the last way in of a person the provider created, chooses Brazilian Portuguese and the dark appearance and finds them again on the next page, receives a message when a second factor is added, and is signed in at the end of registration and of recovery, asked for their second factor after recovery when they have one; and, on the data page, downloads their data, whose file holds their address and attributes and nothing of another person, asks for their account's deletion, is signed out of every session, receives the message saying when it is due, and keeps the account by signing in again; and, under a rule of the tenant that sends a domain to the development identity provider, types an address of that domain and lands at the provider, types an address of another domain and is asked for the password, and does it with the keyboard alone; and, in a tenant with a brand, sees its name, logo and message on the sign-in page in the theme's accent, finds no link to register while the tenant is closed and a page that offers none, and, asked to consent for an application on behalf of an organization, sees the organization's name and logo. No page reports a Content Security Policy violation, a script error or an accessibility violation | Playwright with Chromium against the Compose stack, in continuous integration |
 
 The browser tests read the messages from the development mail server of the Compose stack, as a person would read their mailbox, and sign in through [the development identity provider](../development/local-setup.md#the-development-identity-provider) of the same stack: created on the first visit, recognized on the second, refused when the address belongs to an account that exists, and told so when the person cancels.
 
@@ -436,8 +466,6 @@ The browser tests read the messages from the development mail server of the Comp
 
 | Item | Planned in |
 |---|---|
-| The tenant's name, logo and colors on the pages. The pages show the tenant's slug | With tenant branding, Phase 3 |
-| Hiding the link to register when the tenant does not accept registrations. The page says so after the person asks | With a public description of the tenant, Phase 2 |
 | Browsers other than Chromium in the browser tests | Hardening pass |
 | Enrolling a second factor during a sign-in in the browser tests. Today the pages are checked by their unit tests, and the whole sign-in against the real server by the tests of the server binary | Issue-104 |
 | The approximate place of a session, recognizing a device again, and the history of sign-ins | Issue-193 |

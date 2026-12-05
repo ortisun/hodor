@@ -9354,6 +9354,293 @@
         ]
       }
     },
+    "/branding": {
+      "get": {
+        "operationId": "readBranding",
+        "summary": "Read the tenant's brand",
+        "x-hodor-permission": "branding:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The brand.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "replaceBranding",
+        "summary": "Replace the tenant's name, default language, message on the sign-in page and theme",
+        "x-hodor-permission": "branding:write",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The brand as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "A name of no character or more than 100 (`tenant.display_name_invalid`); a language other than `en` and `pt-BR`, or a message empty, longer than 300 characters or with a control character (`tenant.branding_invalid`); a color not written `#rrggbb`, or a theme that lacks a color or names one more (`tenant.theme_invalid`); a pair of colors below level AA, named in the message (`tenant.theme_contrast_too_low`); or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandingChange"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      }
+    },
+    "/branding/logo": {
+      "put": {
+        "operationId": "setBrandingLogo",
+        "summary": "Set the tenant's logo from a PNG file, which Hodor decodes and writes again",
+        "x-hodor-permission": "branding:write",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The logo Hodor keeps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Logo"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A file larger than 262,144 bytes (`request.body_too_large`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a PNG, a PNG that does not decode whole, or one wider or higher than 1024 pixels (`tenant.logo_invalid`); the message says which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "The PNG file itself, at most 262,144 bytes and 1024 pixels on each side.",
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 262144
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "removeBrandingLogo",
+        "summary": "Remove the tenant's logo",
+        "x-hodor-permission": "branding:write",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The logo is removed."
+          },
+          "404": {
+            "description": "The tenant has no logo (`tenant.logo_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      }
+    },
     "/decisions": {
       "get": {
         "operationId": "listDecisions",
@@ -13067,6 +13354,182 @@
             "$ref": "#/components/responses/Conflict"
           }
         }
+      }
+    },
+    "/organizations/{organization_id}/logo": {
+      "put": {
+        "operationId": "setOrganizationLogo",
+        "summary": "Set an organization's logo from a PNG file, which Hodor decodes and writes again",
+        "x-hodor-permission": "organizations:write",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The logo Hodor keeps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Logo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No organization of that identifier (`identity.organization_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A file larger than 262,144 bytes (`request.body_too_large`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a PNG, a PNG that does not decode whole, or one wider or higher than 1024 pixels (`tenant.logo_invalid`); the message says which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "description": "The PNG file itself, at most 262,144 bytes and 1024 pixels on each side.",
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 262144
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "removeOrganizationLogo",
+        "summary": "Remove an organization's logo",
+        "x-hodor-permission": "organizations:write",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The logo is removed."
+          },
+          "404": {
+            "description": "No organization of that identifier (`identity.organization_not_found`), or it has no logo (`tenant.logo_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "name": "organization_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
       }
     },
     "/organizations/{organization_id}/units": {
@@ -25723,6 +26186,17 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "logo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Logo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The organization's logo, or `null`. Only in the read of one organization."
           }
         }
       },
@@ -30346,6 +30820,205 @@
           "any_tenant": {
             "type": "boolean",
             "default": false
+          }
+        }
+      },
+      "ThemeColors": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accent",
+          "text_on_accent",
+          "accent_text"
+        ],
+        "properties": {
+          "accent": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Primary buttons and the focus ring: at least 3 to 1 against each background of its appearance."
+          },
+          "text_on_accent": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "The text of a primary button: at least 4.5 to 1 against `accent`."
+          },
+          "accent_text": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Links and words in the accent: at least 4.5 to 1 against each background of its appearance."
+          }
+        }
+      },
+      "Theme": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "light",
+          "dark"
+        ],
+        "description": "Six colors checked against level AA of the Web Content Accessibility Guidelines 2.2 when saved, against the backgrounds `#ffffff` and `#eff1f2` of the light appearance and `#181c20` and `#22262b` of the dark one.",
+        "properties": {
+          "light": {
+            "$ref": "#/components/schemas/ThemeColors"
+          },
+          "dark": {
+            "$ref": "#/components/schemas/ThemeColors"
+          }
+        }
+      },
+      "BrandingChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "default_language",
+          "sign_in_message",
+          "theme"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The tenant's display name, shown on its pages."
+          },
+          "default_language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "pt-BR"
+            ],
+            "description": "The language of the pages for a person whose browser asks for neither."
+          },
+          "sign_in_message": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One message per language of the pages, each 1 to 300 characters without control characters; `{}` for none.",
+            "properties": {
+              "en": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "pt-BR": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          },
+          "theme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Theme"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme, or `null` for Hodor's own colors."
+          }
+        }
+      },
+      "Logo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sha256",
+          "width",
+          "height",
+          "address",
+          "changed_at"
+        ],
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The SHA-256 of the PNG Hodor wrote, not of the file sent."
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1024
+          },
+          "address": {
+            "type": "string",
+            "description": "Where Hodor serves it: `/t/{slug}/branding/logos/{sha256}.png`."
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Branding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "default_language",
+          "sign_in_message",
+          "theme",
+          "logo"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The tenant's display name, shown on its pages."
+          },
+          "default_language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "pt-BR"
+            ],
+            "description": "The language of the pages for a person whose browser asks for neither."
+          },
+          "sign_in_message": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One message per language of the pages, each 1 to 300 characters without control characters; `{}` for none.",
+            "properties": {
+              "en": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "pt-BR": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          },
+          "theme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Theme"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The theme, or `null` for Hodor's own colors."
+          },
+          "logo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Logo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tenant's logo, or `null`."
           }
         }
       }
