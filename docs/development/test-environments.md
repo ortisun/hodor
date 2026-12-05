@@ -54,6 +54,10 @@ cd frontend/auth-ui && HODOR_URL=http://localhost:38080 HODOR_MAIL_URL=http://lo
 ```
 
 ```bash
+cd frontend/admin-console && COMPOSE_PROJECT_NAME=hodor-test HODOR_URL=http://localhost:38080 HODOR_MAIL_URL=http://localhost:38025 npm run browser-tests
+```
+
+```bash
 deploy/test-environment/docker.sh demonstrate
 ```
 

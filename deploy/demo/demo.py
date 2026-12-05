@@ -114,8 +114,8 @@ class Browser:
         self.cookies = {}
         self.csrf_token = None
 
-    def call(self, method, path, body=None):
-        headers = {}
+    def call(self, method, path, body=None, headers=None):
+        headers = dict(headers or {})
         if self.cookies:
             headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         if self.csrf_token and method != "GET":

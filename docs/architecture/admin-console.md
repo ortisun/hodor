@@ -576,6 +576,8 @@ English and Brazilian Portuguese, chosen as on the hosted pages. All copy lives 
 
 As the hosted pages are: one `index.html` answers for every screen of every tenant, with the same Content Security Policy, and the other files are served outside any tenant, at `/admin-console/assets`, with names that carry a hash of their content.
 
+The server answers with `index.html` only at the addresses of the console's screens, its list `CONSOLE_PATHS` in `crates/protocol-http/src/pages.rs`; any other address under `/t/{slug}/console` is not found. A test of the server holds that list to the console's own, `src/address.ts`, so a new screen is the console when reloaded or opened from a link.
+
 One thing differs from the hosted pages. Astryx places a menu, a tooltip or a toast with rules it writes into the page as a style element, which the policy refuses. The build writes those rules into the console's compiled style sheet instead (`src/layer-rules.css`, filled by `vite.config.ts`), and `index.html` carries the mark that tells Astryx they are in place. A change of Astryx's version is followed by a look at the browser's console for a refused style.
 
 `hodor-server` is told where the built console is with `HODOR_CONSOLE_DIRECTORY`. Without it the server serves no console page; the console interface is still answered. The image builds the console and sets the variable.
@@ -586,6 +588,7 @@ One thing differs from the hosted pages. Astryx places a menu, a tooltip or a to
 |---|---|
 | `frontend/admin-console/src/` | The application: the frame, with the end of the console session and the warning before the idle limit, the screens and their registry, the client of the console interface, which sends a refused request again after a step-up with the same tag and key, the action catalog and the operations, the copy in both languages |
 | `frontend/admin-console/src/parts/` | Hodor's own components the console needs: the confirmation dialogs of the ladder, the dialog of a form, the identifier, the step-up dialog, the secret shown once |
+| `frontend/admin-console/browser-tests/` | The tests that drive a real browser against a running stack, and what they share in `support.ts` |
 | `frontend/admin-console/src/webauthn.ts` | Turning the options of the WebAuthn step into what the browser takes, and its answer back |
 | `crates/protocol-http/src/admin.rs` | The handlers shared by the administration interface and the console interface, how each knows who is asking, the administrator session the console interface keeps, and the tables of operations, of conditional changes and of operations that need a recent sign-in |
 | `crates/session/src/domain/administrator.rs` | The administrator session and its rules |
@@ -601,7 +604,22 @@ npm ci
 npm run lint && npm run typecheck && npm test && npm run build
 ```
 
-The console has unit tests only: browser tests against a running stack, the keyboard alone included, come with Issue-178.
+Each screen has unit tests, which render it against answers written as the server writes them; the three tests of [how a screen is built](#how-a-screen-is-built) hold the catalog to the server; and browser tests drive the console against a running stack.
+
+### The browser tests
+
+The browser tests drive Chromium with Playwright against the console as the image serves it, with the whole [development stack](../development/local-setup.md#running-the-development-stack) behind it, as the [hosted pages' tests](hosted-pages.md#how-the-pages-are-tested) do. Each test makes a tenant of its own and its first administrator with `hodor-cli admin bootstrap`, who chooses a password through a recovery link; then it signs in through the console's real sign-in: the console sends the browser to the tenant's sign-in page, the administrator signs in there, and opens the console again ([signing in](#signing-in)).
+
+| Test file | What it shows |
+|---|---|
+| `sign-in.spec.ts` | Nobody signed in is sent to the sign-in page; signed in, the console opens on the security posture; a person without a role is told they have no access; signing out returns to the sign-in page |
+| `clients-and-applications.spec.ts` | Issue-174: an application registered, not the tenant's own, and a confidential client made with its secret shown once, never on the client's page, even reloaded, and taken when the client proves who it is, where a wrong one is refused; a public client, which has no secret; a resource server of the application, listed by the authorization screen; the record of decisions; a policy version drafted in the editor, checked and tested on the worker's next pass, and the command that publishes it shown |
+| `security-directory-and-tenant.spec.ts` | Issue-175: the signing keys rotated, with the tenant's slug typed; a person's standard claims edited; a custom attribute defined; a setting of the tenant changed; the security alerts given a contact; an audit stream of JSON lines made, its secret shown once |
+| `posture.spec.ts` | The security posture: its score, its findings, and a finding accepted for a week |
+| `confirmations.spec.ts` | An action that needs a recent sign-in: with the sign-in moved six minutes into the past in the stack's database, suspending a person opens the step-up dialog, and after the password the person is suspended. An action that needs a typed confirmation: its button stays disabled until the name is typed in full. A change refused with `412` because another administrator changed the same thing through the administration interface: the form says so, and **Show the latest** shows what is there now |
+| `keyboard.spec.ts` | The keyboard alone: the first stop of Tab the link that skips to the screen, the navigation walked with Tab, a screen opened with Enter, its form opened, filled and submitted, and the result shown, without the mouse; and a screen opened from the search with its shortcut |
+
+Every test fails when the page breaks the Content Security Policy, throws an error or writes one to the browser's console; and on each screen it opens, an automatic accessibility check, axe, finds no violation of the Web Content Accessibility Guidelines 2.2 at level AA it can test. Long values are pasted into a field, never typed key by key. How to run them is in [local setup](../development/local-setup.md#the-consoles-browser-tests); continuous integration runs them against the image, after the hosted pages' browser tests.
 
 `npm run dev` serves the console at `http://localhost:4175/t/acme/console/` and passes `/t/…/console/api`, `/t/…/interaction` and `/t/…/account` on to a server at `http://localhost:8080`, so that the console in development works against the [development stack](../development/local-setup.md#running-the-development-stack).
 
@@ -623,4 +641,3 @@ The console is used in production with these known gaps. Each is a requirement o
 | Listing a workload's clients, or the workloads a person owns | The administration interface has no such listing; a client's page names its principal | Next |
 | Publishing and rolling back a policy version from the console | The key that signs bundles is not on the server; the page of a tested version shows the command ([Decision 0118](../decisions/0118-the-console-catalog-of-operations.md)) | Not planned |
 | Syntax colors and completion in the policy editor | The editor is a text area per file; the server's check reports each error with its place | Later |
-| Browser tests against a running stack, the keyboard alone included | The console is covered by unit tests and by the tests of the console interface | Issue-178 |
