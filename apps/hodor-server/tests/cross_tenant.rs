@@ -526,6 +526,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{acceptance_id}", &globex.ana.to_string())
                 .replace("{audit_stream_id}", &globex.ana.to_string())
                 .replace("{domain_id}", &globex.ana.to_string())
+                .replace("{rule_id}", &globex.ana.to_string())
                 .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
@@ -545,7 +546,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 244, "every documented operation was tried");
+    assert_eq!(tried, 249, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -13722,4 +13723,170 @@ async fn an_apple_key_and_a_microsoft_list_of_one_tenant_serve_no_other() {
     .await
     .expect("count");
     assert_eq!(claimed, 0);
+}
+
+/// Where a sign-in of `tenant` for [`EMAIL`] goes: the route of the
+/// address, and the answer of the identifier step.
+async fn sign_in_route(
+    world: &World,
+    tenant: &Tenant,
+) -> (serde_json::Value, StatusCode, serde_json::Value) {
+    let mut browser = Browser::new(&world.server);
+    let (status, _) = browser
+        .send(
+            Method::POST,
+            &format!("/t/{}/interaction/sign-in", tenant.slug),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, route) = browser
+        .send(
+            Method::POST,
+            &format!("/t/{}/interaction/sign-in/route", tenant.slug),
+            Some(serde_json::json!({ "address": EMAIL })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{route}");
+    let (status, identified) = browser
+        .send(
+            Method::POST,
+            &format!("/t/{}/interaction/sign-in/steps/identifier", tenant.slug),
+            Some(serde_json::json!({ "identifier": EMAIL })),
+        )
+        .await;
+    (route, status, identified)
+}
+
+/// `tenant` holds example.com verified, as a check that found its record
+/// leaves it. Answers the domain's identifier.
+async fn verified_example_com(world: &World, tenant: &Tenant) -> String {
+    let (status, claimed) = call(
+        world,
+        tenant,
+        Method::POST,
+        "/domains".to_owned(),
+        Some(serde_json::json!({ "name": "example.com" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{claimed}");
+    let id = claimed["id"].as_str().expect("id").to_owned();
+    sqlx::query(
+        "UPDATE tenant.domain
+         SET status = 'verified', verified_at = now(), checked_at = now(),
+             check_outcome = 'found', next_check_at = now() + interval '1 day'
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(world.database.owner())
+    .await
+    .expect("verified");
+    id
+}
+
+#[tokio::test]
+async fn one_tenants_routing_rules_are_out_of_reach_of_another_and_route_its_own_sign_ins_alone() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    for tenant in [acme, globex] {
+        let (status, provider) = call(
+            &world,
+            tenant,
+            Method::POST,
+            "/identity-providers".to_owned(),
+            Some(serde_json::json!({
+                "alias": "corporate", "display_name": "Corporate",
+                "issuer": "https://accounts.example.com",
+                "client_id": "hodor", "client_secret": "a secret of the provider"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{provider}");
+    }
+    let (status, rule) = call(
+        &world,
+        acme,
+        Method::POST,
+        "/routing-rules".to_owned(),
+        Some(serde_json::json!({
+            "name": "Example's people",
+            "domains": ["example.com"],
+            "providers": ["corporate"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{rule}");
+    let id = rule["id"].as_str().expect("id").to_owned();
+
+    // Globex neither reads, replaces nor removes Acme's rule by naming it.
+    for (method, body) in [
+        (Method::GET, None),
+        (
+            Method::PUT,
+            Some(serde_json::json!({ "name": "Mine", "own_ways": true })),
+        ),
+        (Method::DELETE, None),
+    ] {
+        let (status, answer) = call(
+            &world,
+            globex,
+            method.clone(),
+            format!("/routing-rules/{id}"),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}");
+        assert_eq!(
+            answer["code"], "federation.routing_rule_not_found",
+            "{method}"
+        );
+    }
+    let (_, listed) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/routing-rules".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(listed["items"], serde_json::json!([]));
+    let (status, unchanged) = call(
+        &world,
+        acme,
+        Method::GET,
+        format!("/routing-rules/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unchanged, rule);
+
+    // A domain Globex holds verified is not routed in Acme.
+    let globex_domain = verified_example_com(&world, globex).await;
+    let (route, status, identified) = sign_in_route(&world, acme).await;
+    assert_eq!(route["routed"], false, "{route}");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(identified["step"], "password");
+
+    // Once Acme holds it, Acme's sign-ins of the domain are routed, and
+    // Globex's are not: its rules are its own.
+    let (status, _) = call(
+        &world,
+        globex,
+        Method::DELETE,
+        format!("/domains/{globex_domain}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    verified_example_com(&world, acme).await;
+    let (route, status, refused) = sign_in_route(&world, acme).await;
+    assert_eq!(route["routed"], true, "{route}");
+    assert_eq!(route["own_ways"], false);
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refused["code"], "authentication.method_not_offered");
+    let (route, status, identified) = sign_in_route(&world, globex).await;
+    assert_eq!(route["routed"], false, "{route}");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(identified["step"], "password");
 }

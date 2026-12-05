@@ -32,6 +32,7 @@ import {
   FileText,
   Fingerprint,
   Gauge,
+  Globe,
   Handshake,
   KeyRound,
   LifeBuoy,
@@ -44,6 +45,7 @@ import {
   Search,
   ServerCog,
   ShieldCheck,
+  Signpost,
   SlidersHorizontal,
   Sun,
   Tags,
@@ -126,6 +128,12 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         screen: { name: "providers" },
         label: (text) => text.providers,
         icon: Link2,
+        needs: "identity-providers:read",
+      },
+      {
+        screen: { name: "routingRules" },
+        label: (text) => text.routingRules,
+        icon: Signpost,
         needs: "identity-providers:read",
       },
       {
@@ -215,6 +223,7 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         icon: SlidersHorizontal,
         needs: SETTINGS_READS,
       },
+      { screen: { name: "domains" }, label: (text) => text.domains, icon: Globe, needs: "domains:read" },
     ],
   },
 ];

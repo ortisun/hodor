@@ -40,6 +40,7 @@ mod data;
 pub(crate) mod factors;
 mod links;
 mod profile;
+mod route;
 
 const SIGN_IN_COOKIE: &str = "__Secure-hodor_signin";
 pub(crate) const SESSION_COOKIE: &str = "__Secure-hodor_session";
@@ -78,6 +79,16 @@ pub struct InteractionState {
     pub consents: Option<ConsentService>,
     /// The export of the person's data, which every installation makes.
     pub personal_data: crate::personal_data::PersonalData,
+    /// The tenant's routing rules, which choose the providers a sign-in is
+    /// offered and whether Hodor's own ways are allowed. `None` when this
+    /// installation keeps none: every enabled provider is offered then,
+    /// with Hodor's own ways.
+    pub routing: Option<hodor_federation::api::RoutingService>,
+    /// The pending authorization requests, read without taking one for the
+    /// application a sign-in is made for. `None` when this installation
+    /// answers no authorization request: no sign-in has an application
+    /// then.
+    pub authorizations: Option<hodor_oauth::api::AuthorizationCodeService>,
 }
 
 impl std::fmt::Debug for InteractionState {
@@ -115,6 +126,10 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route(
             "/sign-in/steps/new_password",
             post(account::submit_new_password),
+        )
+        .route(
+            "/sign-in/route",
+            get(route::route_before_an_address).post(route::route_of_what_was_given),
         )
         .route("/sign-in/providers", get(offered_providers))
         .route("/sign-in/providers/{alias}", post(choose_provider))
@@ -603,7 +618,17 @@ async fn start_sign_in(
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned),
     };
-    let started = match state.authentication.start(&tenant, client).await {
+    // A sign-in started while the browser holds an application's request
+    // is made for that application, whose routing rules it is tried for.
+    let application = match route::pending_application(&state, &tenant, &headers).await {
+        Ok(application) => application,
+        Err(error) => return Problem::from(error).into_response(),
+    };
+    let started = match state
+        .authentication
+        .start_for(&tenant, client, application)
+        .await
+    {
         Ok(started) => started,
         Err(error) => return Problem::from(error).into_response(),
     };

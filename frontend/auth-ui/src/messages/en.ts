@@ -304,6 +304,11 @@ export const en = {
   comingBackTitle: "Signing you in",
   directoryIdentifierLabel: (directory: string) => `Username at ${directory}`,
   otherWays: "Other ways to sign in",
+  takingYouTo: (provider: string) => `Taking you to ${provider}`,
+  organizationSignsYouInWith: "Your organization signs you in with:",
+  continueWithPassword: "Continue with a password",
+  organizationSignInUnavailable: "Your organization's sign-in is not available right now. Ask your administrator.",
+  organizationOwnProvider: "Your organization signs you in with its own provider",
 
   pageNotFoundTitle: "Page not found",
   pageNotFound: "There is nothing at this address.",

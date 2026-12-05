@@ -173,6 +173,11 @@ export function describe(failure: Failure, text: Messages): string {
       return text.postureAcceptanceNotFound;
     case "tenant.posture_acceptances_too_many":
       return text.postureAcceptancesTooMany;
+    case "federation.routing_rule_invalid":
+      // The server names the part or the alias; without it, the sentence of every rule of a part.
+      return failure.detail === null
+        ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
+        : text.routingRuleRefused(failure.detail);
     case "oauth.client_security_profile_unkept":
       // The server names the rule; without it, the sentence that says one is broken.
       return failure.detail === null

@@ -24,32 +24,35 @@ export const PASSWORD = `browser-tests-${randomUUID()}`;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 /**
- * Runs `hodor-cli` in the development stack, as an operator does, and
- * answers what it printed. `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, when
- * set, name a stack started another way.
+ * Runs `docker compose` on the development stack and answers what it
+ * printed. `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, when set, name a
+ * stack started another way.
  */
+export function compose(...arguments_: string[]): string {
+  return execFileSync("docker", ["compose", ...arguments_], {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    env: { ...process.env, COMPOSE_FILE: process.env["COMPOSE_FILE"] ?? "deploy/docker/compose.yaml" },
+  }).trim();
+}
+
+/**
+ * Runs `hodor-cli` in the development stack, as an operator does, with
+ * these settings of its environment besides the database's, and answers
+ * what it printed.
+ */
+export function operatorWith(environment: Record<string, string>, ...arguments_: string[]): string {
+  const settings = Object.entries({
+    HODOR_DATABASE_URL: "postgres://hodor_server:dev-server@postgres:5432/hodor",
+    ...environment,
+  }).flatMap(([name, value]) => ["-e", `${name}=${value}`]);
+  return compose("run", "--rm", "--no-deps", "--entrypoint", "/usr/local/bin/hodor-cli", ...settings, "server", ...arguments_);
+}
+
+/** Runs `hodor-cli` in the development stack, as an operator does, and answers what it printed. */
 export function operator(...arguments_: string[]): string {
-  return execFileSync(
-    "docker",
-    [
-      "compose",
-      "run",
-      "--rm",
-      "--no-deps",
-      "--entrypoint",
-      "/usr/local/bin/hodor-cli",
-      "-e",
-      "HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor",
-      "server",
-      ...arguments_,
-    ],
-    {
-      cwd: ROOT,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-      env: { ...process.env, COMPOSE_FILE: process.env["COMPOSE_FILE"] ?? "deploy/docker/compose.yaml" },
-    },
-  ).trim();
+  return operatorWith({}, ...arguments_);
 }
 
 /** Base32 of RFC 4648, as a secret is printed or shown, ignoring the spaces between groups. */

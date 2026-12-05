@@ -786,7 +786,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 | `prompt` holds a value other than `none`, `login`, `consent`, `select_account` and `create`, or `none` with another | `invalid_request` |
 | `display` is not `page`, `popup` or `touch` | `invalid_request` |
 | `max_age` is not a whole number of seconds from 0 to 31 536 000 | `invalid_request` |
-| `login_hint`, `ui_locales`, `claims_locales` or `acr_values` is longer than 255 characters | `invalid_request` |
+| `login_hint`, `domain_hint`, `ui_locales`, `claims_locales` or `acr_values` is longer than 255 characters | `invalid_request` |
 | `claims` is longer than 4096 bytes, names more than 64 claims, or is not written as [the `claims` parameter](#the-claims-parameter) says | `invalid_request` |
 | `claims` asks for `acr` with a value or values, and `acr_values` is given too | `invalid_request` |
 | `organization` is not the identifier of an organization, a UUID | `invalid_request` |
@@ -801,7 +801,7 @@ A client of another tenant is unknown here: the client is looked up only in the 
 
 A type without a code, `id_token`, `token`, `id_token token` or `none`, has nothing to redeem: `code_challenge`, `code_challenge_method` and `dpop_jkt` are not read for it, as any parameter the endpoint does not use. The response type and the response mode are kept with the request, so that a request that waits for a sign-in or a consent is answered as it asked.
 
-`nonce`, `login_hint` and `ui_locales` are kept with the request for the [ID token and the pages](#what-a-request-may-ask-of-the-sign-in); `acr_values` and `max_age` decide [the assurance and the step-up](#assurance-and-step-up), and a request that leaves either out takes the client's [default](#defaults-for-a-sign-in) for it, if the client has one; `organization` names [the organization of the sign-in](#the-organization-of-a-sign-in); the `sub` of `id_token_hint` is kept to [compare with the person](#whether-the-person-must-sign-in); `claims` and `claims_locales` are kept for [the `claims` parameter](#the-claims-parameter), and an `acr` asked through `claims` as essential becomes the request's `acr_values`, so the client's default assurance levels apply only to a request that names levels in neither. Parameters the endpoint does not know are ignored, as RFC 6749 requires.
+`nonce`, `login_hint`, `domain_hint` and `ui_locales` are kept with the request for the [ID token and the pages](#what-a-request-may-ask-of-the-sign-in); `acr_values` and `max_age` decide [the assurance and the step-up](#assurance-and-step-up), and a request that leaves either out takes the client's [default](#defaults-for-a-sign-in) for it, if the client has one; `organization` names [the organization of the sign-in](#the-organization-of-a-sign-in); the `sub` of `id_token_hint` is kept to [compare with the person](#whether-the-person-must-sign-in); `claims` and `claims_locales` are kept for [the `claims` parameter](#the-claims-parameter), and an `acr` asked through `claims` as essential becomes the request's `acr_values`, so the client's default assurance levels apply only to a request that names levels in neither. Parameters the endpoint does not know are ignored, as RFC 6749 requires.
 
 **The last two checks read the tenant**, its registration policy and its published keys, so they are made once everything else has passed. The hint is checked as the end-session endpoint checks its own: an ID token of this tenant, signed by a key the tenant publishes, with the tenant's issuer, whose expiry is not checked, since OpenID Connect sends an ID token that may have expired long ago as a hint ([section 3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)). Its `aud` must be the client of the request: it says who that client believes is signed in, and only that client knows the person by that `sub`, which for a [pairwise client](#pairwise-subject-identifiers) is no user identifier. A hint is a hint, never a credential: it decides nothing but whether the browser's session answers the request.
 
@@ -2049,12 +2049,13 @@ The authorization endpoint already checks and keeps these parameters ([checking 
 | `acr_values` | The weakest of the tenant's levels named here is what the person must reach; the session is [stepped up](#assurance-and-step-up) to it, or the answer is `unmet_authentication_requirements`. Without it, the client's default assurance levels, if it has any |
 | `id_token_hint` | The browser's session answers the request only when its person is the one the hint names. Otherwise the person signs in again, or with `prompt=none` the answer is `login_required`; a person who then signs in as someone else gets `login_required` too |
 | `display` | `page`, `popup` or `touch`. The pages are one layout that fits a whole window, a small one opened for them and a touch screen alike, so each value shows the same pages. `wap`, pages for telephones without a modern browser, is not offered |
-| `login_hint` | The sign-in page starts with the identifier filled in. The person can change it; it is a hint, never a claim |
+| `login_hint` | The sign-in page starts with the identifier filled in. The person can change it; it is a hint, never a claim. When the tenant [routes by domain](federation.md#how-the-sign-in-page-follows-the-route), the page asks for the route of the address at once |
+| `domain_hint` | Not of OpenID Connect: the domain of the person's organization, as Microsoft's identity platform reads it. The sign-in page asks for the [route](federation.md#how-the-sign-in-page-follows-the-route) of that domain at once, and goes to the organization's provider when a rule sends the domain to one provider alone. A hint, never a claim: the route is what the tenant's rules say of the domain |
 | `ui_locales` | The pages use the first of these languages they have, before the browser's own |
 | `claims` | Asks for the person's claims one by one, in the ID token, at UserInfo or both; an essential `acr` is a level to reach, and a `sub` with a value names the person expected ([the `claims` parameter](#the-claims-parameter)) |
 | `claims_locales` | Kept. Every claim of a person has one language, which answers whatever is asked ([the `claims` parameter](#the-claims-parameter)) |
 
-`login_hint` and `ui_locales` reach the pages in the address of the sign-in page, as `login_hint` and `ui_locales`.
+`login_hint`, `domain_hint` and `ui_locales` reach the pages in the address of the sign-in page, as `login_hint`, `domain_hint` and `ui_locales`.
 
 ### Discovery
 

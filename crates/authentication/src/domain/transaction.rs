@@ -5,6 +5,7 @@ use crate::domain::flow::AuthFlow;
 use hodor_kernel::{DomainError, Timestamp, UserId};
 use hodor_session::api::{Assurance, ClientInfo, SessionId};
 use time::Duration;
+use uuid::Uuid;
 
 hodor_kernel::define_id!(
     /// Refers to a sign-in in progress. Useless once the sign-in ends.
@@ -119,6 +120,11 @@ pub struct TransactionSnapshot {
     pub expires_at: Timestamp,
     /// Where the sign-in comes from; passed on to the session.
     pub client: ClientInfo,
+    /// The application of the client whose pending authorization request
+    /// the browser held when the sign-in started, if any: what the
+    /// routing rules read. See `docs/architecture/contexts/
+    /// authentication.md`, "A sign-in in progress".
+    pub application: Option<Uuid>,
     /// The SHA-256 hash of the secret held by the browser that started the
     /// sign-in.
     pub binding: [u8; 32],
@@ -171,10 +177,26 @@ impl AuthTransaction {
                 started_at: now,
                 expires_at: now + Self::LIFETIME,
                 client,
+                application: None,
                 binding,
                 version: 0,
             },
         }
+    }
+
+    /// The same sign-in, made for `application`: the application of the
+    /// client whose pending authorization request the browser holds, read
+    /// on the server when the sign-in starts.
+    #[must_use]
+    pub const fn for_application(mut self, application: Option<Uuid>) -> Self {
+        self.state.application = application;
+        self
+    }
+
+    /// The application the sign-in is made for, if any.
+    #[must_use]
+    pub const fn application(&self) -> Option<Uuid> {
+        self.state.application
     }
 
     /// Starts a step-up of `session`, for its user: the identifier is known

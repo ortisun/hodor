@@ -4,7 +4,8 @@ use crate::domain::attempt::{AttemptCounter, AttemptSubject};
 use crate::domain::email::{EmailMethod, EmailSecretHash, EmailSignIn, EmailUse};
 use crate::domain::transaction::{AuthTransaction, TransactionId};
 use crate::domain::verification::{TokenPurpose, VerificationToken, VerificationTokenHash};
-use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::{DomainError, TenantContext, Timestamp, UnitOfWork, UserId};
+use uuid::Uuid;
 
 /// Keeps the attempt counters of a tenant. Every method works inside the
 /// tenant the unit of work is bound to.
@@ -214,4 +215,39 @@ pub trait EmailSignInStore: Send + Sync {
         presented: &EmailSecretHash,
         now: Timestamp,
     ) -> Result<EmailUse, DomainError>;
+}
+
+/// What a way in asks the routing rules about one sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RoutingQuestion<'a> {
+    /// The address the person gave, or what they typed, of which only the
+    /// domain after its last `@` counts. `None` before an address is given.
+    pub address: Option<&'a str>,
+    /// The application the sign-in is made for, if any.
+    pub application: Option<Uuid>,
+    /// The address the request comes from, if known.
+    pub client_address: Option<&'a str>,
+}
+
+/// Whether Hodor's own ways, a password, a passkey, a code or a link by
+/// email, are allowed for an address, or for none, in a sign-in of an
+/// application from an address. Answered by the federation context's
+/// routing rules: see `docs/architecture/contexts/federation.md`, "How the
+/// server holds the route".
+///
+/// An answer depends only on the domain of the address, the application,
+/// the client address and the tenant's rules, never on whether anyone has
+/// the address.
+#[async_trait::async_trait]
+pub trait SignInRouting: Send + Sync {
+    /// Whether the route of `question` allows Hodor's own ways.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the rules cannot be read.
+    async fn own_ways_allowed(
+        &self,
+        tenant: &TenantContext,
+        question: RoutingQuestion<'_>,
+    ) -> Result<bool, DomainError>;
 }

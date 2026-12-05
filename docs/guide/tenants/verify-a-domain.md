@@ -1,6 +1,6 @@
 # Verify a domain
 
-A tenant proves that it controls a domain, such as `example.com`, by publishing a DNS `TXT` record that Hodor gives it. Once the domain is verified, Hodor can send the people of `example.com` to their organization's identity provider (Issue-182) and, later, answer the tenant on a host of that domain (Issue-186). Hodor looks the record up again every day, and takes the domain away if the record is gone for three days ([verified domains](../../architecture/contexts/tenant.md#verified-domains), [Decision 0123](../../decisions/0123-verified-domains.md)).
+A tenant proves that it controls a domain, such as `example.com`, by publishing a DNS `TXT` record that Hodor gives it. Once the domain is verified, Hodor can send the people of `example.com` to their organization's identity provider, as [route people to their provider](route-people-to-their-provider.md) says, and, later, answer the tenant on a host of that domain (Issue-186). Hodor looks the record up again every day, and takes the domain away if the record is gone for three days ([verified domains](../../architecture/contexts/tenant.md#verified-domains), [Decision 0123](../../decisions/0123-verified-domains.md)).
 
 ![How a tenant proves a domain: the administrator claims it at the administration interface, publishes the TXT record at the DNS provider, asks Hodor to verify it, Hodor looks the record up through the operator's resolver, and the worker looks it up again every day](../../images/diagrams/domain-verification.svg)
 
@@ -35,6 +35,8 @@ The answer is the domain, `unverified`, with its `id` and the record to publish:
 ```
 
 The name is lowercased and written as DNS writes it: an internationalized name is given in its form that starts `xn--`. A domain covers its own name only; claim `eu.example.com` apart if people sign in with addresses of it.
+
+In the console, **Domains** claims a domain and shows the record to publish on the domain's page, with a button that copies each part; the same page verifies and releases it.
 
 ## To publish the record
 
@@ -108,5 +110,6 @@ The answer is `204`. Routing on the domain stops at once, and another tenant can
 
 - [The tenant context: verified domains](../../architecture/contexts/tenant.md#verified-domains)
 - [The administration interface: domains](../../api/admin-api.md#domains)
+- [Route people to their organization's provider](route-people-to-their-provider.md)
 - [Read the security posture](../administration/read-the-security-posture.md)
 - [Decision 0123](../../decisions/0123-verified-domains.md)

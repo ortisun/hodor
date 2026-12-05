@@ -195,6 +195,11 @@ and on one pushed in `push`.
 - `resume(tenant, id, secret)`: `None` unless the secret is the browser's;
   removes the request (once, even when expired) and returns it while it
   lives.
+- `pending_application(tenant, id, secret) -> Option<ApplicationId>`: the
+  application of the client of the browser's pending request, read without
+  taking it; `None` without one, for a wrong secret, once its ten minutes
+  are over, or when the tenant no longer has the client. The interaction
+  interface starts a sign-in for it and asks its route with it.
 - `admits(tenant, request, user)`: true when the request names no
   organization, or `PersonMemberships::is_member` says the person is in
   it; the endpoint answers `access_denied` otherwise, before consent.

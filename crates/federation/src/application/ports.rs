@@ -3,6 +3,7 @@
 use crate::domain::link::{ExternalIdentity, LinkId, Subject};
 use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
 use crate::domain::provider::{Alias, HeldKey, IdentityProvider, ProviderId};
+use crate::domain::routing::{RoutingRule, RoutingRuleId};
 use hodor_authentication::api::{LockoutRules, TransactionId};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_kernel::{Secret, TenantContext};
@@ -348,4 +349,72 @@ pub trait LockoutPolicy: Send + Sync {
     ///
     /// Returns an error if they cannot be read.
     async fn rules(&self, tenant: &TenantContext) -> Result<LockoutRules, DomainError>;
+}
+
+/// Stores routing rules. Every method works inside the tenant the unit of
+/// work is bound to.
+#[async_trait::async_trait]
+pub trait RoutingRuleStore: Send + Sync {
+    /// Stores a new rule.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn insert(&self, uow: &mut dyn UnitOfWork, rule: &RoutingRule)
+    -> Result<(), DomainError>;
+
+    /// Stores a replaced rule, if nobody changed it since it was read: its
+    /// stored version must be the one it was read with. The stored version
+    /// becomes one more.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.routing_rule_modified_concurrently` otherwise.
+    async fn update(&self, uow: &mut dyn UnitOfWork, rule: &RoutingRule)
+    -> Result<(), DomainError>;
+
+    /// Removes a rule. Returns whether the tenant had it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: RoutingRuleId,
+    ) -> Result<bool, DomainError>;
+
+    /// The rule with this identifier, if the tenant has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: RoutingRuleId,
+    ) -> Result<Option<RoutingRule>, DomainError>;
+
+    /// Every rule of the tenant, by priority, lowest first, then oldest
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<RoutingRule>, DomainError>;
+}
+
+/// Whether the tenant holds a domain verified, `verified` or `failing`.
+/// The domains belong to the tenant context; an implementation reads
+/// `platform.verified_domain` under the tenant's own identifier, so that a
+/// domain another tenant holds is answered as one nobody holds.
+#[async_trait::async_trait]
+pub trait VerifiedDomains: Send + Sync {
+    /// Whether the tenant of the unit of work holds `name`, written as
+    /// verified domains are, verified.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn holds(&self, uow: &mut dyn UnitOfWork, name: &str) -> Result<bool, DomainError>;
 }

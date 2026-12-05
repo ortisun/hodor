@@ -1,10 +1,11 @@
 # Tenants
 
-A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators, for the platform's administrators, the administrators of the system tenant, and for the administrators of a tenant who prove its domains.
+A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators, for the platform's administrators, the administrators of the system tenant, and for the administrators of a tenant who prove its domains and route its people.
 
 **Topics**
 
 - [Verify a domain](verify-a-domain.md)
+- [Route people to their organization's provider](route-people-to-their-provider.md)
 - [Delete a tenant](delete-a-tenant.md)
 
 The other pages of this guide, how tenants work, their concepts, getting started, creating and suspending a tenant, their settings, security, limits and troubleshooting, are not written yet. Until they are, [the tenant context](../../architecture/contexts/tenant.md) specifies all of it, and [your first tenant and administrator](../../examples/first-tenant-and-administrator.md) creates one.
@@ -22,6 +23,9 @@ The other pages of this guide, how tenants work, their concepts, getting started
 
 **Domains it proves**
 :   A tenant proves it controls a domain with a DNS `TXT` record, which Hodor checks again every day; one tenant holds a domain at a time. [Verify a domain](verify-a-domain.md)
+
+**People sent to their own provider**
+:   Routing rules send the people of a verified domain, of one application or of a network to their organization's identity provider, and can keep them from passwords. [Route people to their provider](route-people-to-their-provider.md)
 
 **Policies of its own**
 :   Each tenant sets its password, session, second factor, registration and other policies. [Settings](../../architecture/contexts/tenant.md#settings)

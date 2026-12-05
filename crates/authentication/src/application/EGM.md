@@ -45,6 +45,21 @@ the tenant the unit of work is bound to.
   - `use_up(uow, hash, purpose, now) -> Option<VerificationToken>`: uses the
     token up if it is good at `now`, and returns it.
 
+- `SignInRouting` (`ports.rs:SignInRouting`), implemented by the federation
+  context's `RoutingService`, and by `StubRouting` in `../testing.rs`:
+  `own_ways_allowed(tenant, RoutingQuestion { address, application,
+  client_address }) -> bool`, whether the route of a sign-in allows Hodor's
+  own ways. The address is what the person typed, or their own primary
+  address; something that is not an address has no domain.
+
+### Routing (`routing.rs`)
+
+- `Routing` is `Option<Arc<dyn SignInRouting>>`: each way in that reads an
+  address has a `with_routing(Arc<dyn SignInRouting>)`, and asks nothing
+  without one. `own_ways_allowed(routing, tenant, question)` is `true`
+  without routing; `own_address(user)` is a person's primary email address,
+  normalized, the address a password or a passkey is routed by.
+
 ### Service entry points (`service.rs`)
 
 - `AuthenticationService` (`service.rs:AuthenticationService`), `Clone`; its
@@ -70,7 +85,18 @@ the tenant the unit of work is bound to.
     (`service.rs:start_step_up`, `complete`). `assurance_of(methods)` asks the
     engine.
   - `start(tenant, client) -> StartedSignIn`: starts a sign-in and returns its
-    identifier, the browser secret and the first step.
+    identifier, the browser secret and the first step. `start_for(tenant,
+    client, application: Option<Uuid>)` starts one made for an application,
+    which the transaction keeps and every question of its route carries.
+  - `with_routing(Arc<dyn SignInRouting>)`: before the engine runs the
+    `identifier` step of a sign-in in progress, the route of what was typed
+    is asked; when it does not allow Hodor's own ways the step is refused
+    with `Forbidden` `authentication.method_not_offered` and the sign-in is
+    left as it was. `start_proven` answers `Unreachable` when the route of
+    the person's own address does not allow them.
+  - `origin(tenant, id, secret) -> SignInOrigin { application,
+    client_address }`: where a sign-in in progress comes from, which the
+    interaction interface asks its route with.
   - `start_proven(tenant, client, user_id, proven: Vec<String>) -> ProvenSignIn`:
     starts a sign-in for a person who just proved the methods `proven`
     outside a sign-in, such as the password set at the end of a registration
@@ -128,6 +154,12 @@ the tenant the unit of work is bound to.
     user who may sign in.
   - `reset_password -> UserId`: sets the password, ends every session of the
     user and tells the owner of the address.
+  - `with_routing(Arc<dyn SignInRouting>)`: `request_registration` and
+    `request_recovery` ask, after admitting the request, the route of the
+    address, without an application and with the request's address; when it
+    does not allow Hodor's own ways they are refused with `Forbidden`
+    `authentication.method_not_offered` and nothing is sent, whoever the
+    address belongs to.
   - `has_password(tenant, user) -> bool`: whether the signed-in person has a
     password, which the account pages ask before the person unlinks their
     last identity of a provider.
@@ -208,7 +240,10 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
 - `PasswordAuthenticator` (`authenticators.rs:PasswordAuthenticator`):
   `kind()` is `"password"`; traits `identifies: false`,
   `factor: Some(Factor::Knowledge)`, `method: Some("password")`.
-  `new(credentials, identity, tenants, guard)`.
+  `new(credentials, identity, tenants, guard)`; `with_routing` asks, after
+  the password is checked, the route of the candidate's own address, for
+  everyone, nobody included; a person whose route refuses Hodor's own ways
+  is rejected as for a wrong password, and the attempt counted.
 - `TotpAuthenticator` (`authenticators.rs:TotpAuthenticator`): `kind()` is
   `TotpAuthenticator::KIND`, `"totp"`; traits `identifies: false`,
   `factor: Some(Factor::Possession)`, `method: Some("totp")`.
@@ -230,6 +265,8 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   `WebAuthnService::verify_passkey` names, and rejects without a challenge,
   for an answer that is refused, and for a user who may not sign in;
   `challenge` asks for a passkey challenge, which names no credential.
+  `with_routing` rejects, as an answer that is refused, a passkey of a
+  person whose own address is routed away from Hodor's own ways.
 - `FactorService` (`factors.rs`): `new(identity, tenants, webauthn,
   recovery_codes)` and `with_totp(totp)`; without it no authenticator
   application is offered (`NotFound` `credential.totp_unavailable`).
@@ -273,13 +310,17 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   stores the transaction. `alternatives(tenant) -> Vec<String>`: the offered
   alternatives, for the pages.
 - `EmailAuthenticator` (`email.rs:EmailAuthenticator`), built with
-  `EmailAuthenticator::code(ports)` or `::link(ports)` over `EmailSignInPorts
+  `EmailAuthenticator::code(ports)` or `::link(ports)`, and `with_routing`,
+  over `EmailSignInPorts
   { units_of_work, sent: EmailSignInStore, identity, tenants, notifier,
   guard, digest, random, clock, public_url }`: kinds `CODE_KIND`
   (`"email_code"`) and `LINK_KIND` (`"email_link"`), traits `identifies:
   true`, `factor: Some(Factor::Knowledge)`, the method its kind. `offered`
   reads `authentication.email_sign_in` of the tenant. `challenge` admits the
-  asking against `email_sign_in:<address>` and the client address, then
+  asking against `email_sign_in:<address>` and the client address; with
+  routing, an address whose route does not allow Hodor's own ways is
+  refused with `authentication.method_not_offered`, nothing kept or sent;
+  then it
   replaces the row of the transaction whoever the address belongs to, and
   for a person who may sign in queues `sign_in_code` or `sign_in_link`
   (`{public_url}/t/{slug}/account/sign-in-link#token=…`) and records

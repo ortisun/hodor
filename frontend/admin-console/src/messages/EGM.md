@@ -40,8 +40,8 @@ read it from a `Messages` object.
   `postureSignals` by signal, and `recordNotFound` of the audit record its
   changes open; its "Read again" is the policies' `readAgain`); and each
   file's refusals, `enClientsInvalid`, `enOAuthInvalid`,
-  `enAuthorizationInvalid`, `enPoliciesInvalid` and `enPostureInvalid`, into
-  `valueInvalid`. Issue-175 adds `en-directory.ts:enDirectory` (a person's
+  `enAuthorizationInvalid`, `enPoliciesInvalid`, `enPostureInvalid` and
+  `enRoutingInvalid`, into `valueInvalid`. Issue-175 adds `en-directory.ts:enDirectory` (a person's
   page, the schema of custom attributes, break-glass accounts),
   `en-security.ts:enSecurity` (signing keys, the certificate authority and
   its intermediates, authorities for client certificates),
@@ -49,7 +49,12 @@ read it from a `Messages` object.
   log's chain and export) and `en-providers.ts:enProviders` (identity
   providers of every kind, choosing members, owners and principals by name,
   rotating API keys and an endpoint's secret) and `en-alerts.ts:enAlerts`
-  (security alerts and audit streams), with their `…Invalid` tables; and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
+  (security alerts and audit streams), with their `…Invalid` tables. Issue-182
+  adds `en-routing.ts:enRouting` (routing rules and domains, with
+  `routingSends(parts)`, the sentence of whom a rule sends where from its
+  `RoutingSentenceParts`, `routingOwnWaysOff` and `routingOwnWaysOn`, and
+  the lookup tables `domainStatuses`, `checkOutcomes` and
+  `domainStateLeads`); and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
   `chooseGroupHint`, `chooseNothingFound`) and `serverReason`.
 - `en.ts:en` groups - plain keys (`locale`, `product`, `console`, `loading`,
   `scope`, `navigation`, `tenant`), then comment-marked groups for who may be
@@ -71,7 +76,7 @@ read it from a `Messages` object.
   as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
   `pt-BR-authorization.ts`, `pt-BR-policies.ts`, `pt-BR-posture.ts`,
   `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts`,
-  `pt-BR-providers.ts` and `pt-BR-alerts.ts` as `en.ts` spreads its
+  `pt-BR-providers.ts`, `pt-BR-alerts.ts` and `pt-BR-routing.ts` as `en.ts` spreads its
   area files; each is typed `typeof` its English one.
 - A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
   them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other
@@ -107,7 +112,9 @@ read it from a `Messages` object.
   `keys.too_many_trust_domains`, `keys.trust_domain_changed`,
   `oauth.client_spiffe_id_taken`, `oauth.client_linkerd_identity_taken`,
   `tenant.posture_finding_not_found`, `tenant.posture_acceptance_not_found`
-  and `tenant.posture_acceptances_too_many`) to their text, then tries
+  and `tenant.posture_acceptances_too_many`) to their text, and
+  `federation.routing_rule_invalid` with a `detail` to
+  `routingRuleRefused(detail)`, then tries
   `text.valueInvalid[code]`, and falls back to `somethingWrong` followed by
   `requestIdentifier(requestId)` when the failure carries a request identifier.
   No HTTP status other than `0` is looked at.

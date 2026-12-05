@@ -21,6 +21,8 @@ import { ClientRegistrationScreen } from "./ClientRegistrationScreen";
 import { ClientScreen } from "./ClientScreen";
 import { CustomAttributesScreen } from "./CustomAttributesScreen";
 import { DecisionsScreen } from "./DecisionsScreen";
+import { DomainScreen } from "./DomainScreen";
+import { DomainsScreen } from "./DomainsScreen";
 import { GroupScreen } from "./GroupScreen";
 import { GroupsScreen } from "./GroupsScreen";
 import { KeysScreen } from "./KeysScreen";
@@ -33,6 +35,8 @@ import { PostureScreen } from "./PostureScreen";
 import { ProviderScreen } from "./ProviderScreen";
 import { ProvidersScreen } from "./ProvidersScreen";
 import { ResourceServerScreen } from "./ResourceServerScreen";
+import { RoutingRuleScreen } from "./RoutingRuleScreen";
+import { RoutingRulesScreen } from "./RoutingRulesScreen";
 import { SETTINGS_READS, SettingsScreen } from "./SettingsScreen";
 import type { ScreenProps } from "./shared";
 import { SupportGrantsScreen } from "./SupportGrantsScreen";
@@ -214,6 +218,22 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
   },
   // One card for each document of the tenant's settings the person may read (Decision 0120).
   settings: { needs: SETTINGS_READS, under: "settings", show: (_, props) => <SettingsScreen {...props} /> },
+  routingRules: {
+    needs: "identity-providers:read",
+    under: "routingRules",
+    show: (_, props) => <RoutingRulesScreen {...props} />,
+  },
+  routingRule: {
+    needs: "identity-providers:read",
+    under: "routingRules",
+    show: (screen, props) => <RoutingRuleScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  domains: { needs: "domains:read", under: "domains", show: (_, props) => <DomainsScreen {...props} /> },
+  domain: {
+    needs: "domains:read",
+    under: "domains",
+    show: (screen, props) => <DomainScreen key={screen.id} id={screen.id} {...props} />,
+  },
 };
 
 /** What a screen needs; `null` for the start. */

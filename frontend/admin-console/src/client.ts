@@ -85,7 +85,9 @@ export type Permission =
   | "assurance-levels:read"
   | "assurance-levels:write"
   | "support-grants:read"
-  | "support-grants:write";
+  | "support-grants:write"
+  | "domains:read"
+  | "domains:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -1340,6 +1342,29 @@ export interface AttributeDefinition {
   updatedAt: string;
 }
 
+/**
+ * A routing rule of the tenant: which sign-ins it matches, by the domain
+ * of the address given, the application and the network, and what it
+ * chooses for them. See docs/api/admin-api.md, "Routing rules".
+ */
+export interface RoutingRule {
+  id: string;
+  name: string;
+  /** 1 to 1000; lower is tried first. */
+  priority: number;
+  /** The application whose sign-ins it applies to; `null` for every sign-in of the tenant. */
+  applicationId: string | null;
+  domains: string[];
+  /** Ranges of addresses, as CIDR. */
+  networks: string[];
+  /** The aliases of the providers the sign-in page offers, in order. */
+  providers: string[];
+  /** Whether a person it routes may sign in with a password, a passkey, or a code or a link by email. */
+  ownWays: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** What a form of an attribute sends: the whole definition but its name. */
 export type AttributeSettings = Omit<AttributeDefinition, "name" | "createdAt" | "updatedAt">;
 
@@ -1623,6 +1648,36 @@ export interface Found {
   name: string;
   /** A user's primary address, when it is not the name. */
   detail: string | null;
+}
+
+/** Everything of a routing rule an administrator gives: a change replaces the whole rule. */
+export type RoutingRuleSettings = Omit<RoutingRule, "id" | "createdAt" | "updatedAt">;
+
+/** The state of a domain: only a `verified` or `failing` one is held, and routes. */
+export type DomainStatus = "unverified" | "verified" | "failing";
+
+/** What a check of a domain's record found. */
+export type CheckOutcome = "found" | "record_missing" | "record_mismatch" | "lookup_failed";
+
+/**
+ * A domain the tenant claims and proves with a DNS `TXT` record. See
+ * docs/api/admin-api.md, "Domains".
+ */
+export interface Domain {
+  id: string;
+  name: string;
+  status: DomainStatus;
+  /** What to publish at the domain's DNS provider; the same for as long as the domain is claimed. */
+  record: { type: string; name: string; value: string };
+  claimedAt: string;
+  verifiedAt: string | null;
+  /** `null` before the first check. */
+  lastCheck: { at: string; outcome: CheckOutcome } | null;
+  failingSince: string | null;
+  lookupFailingSince: string | null;
+  lostAt: string | null;
+  /** `null` while it is unverified: the worker checks only a domain it holds. */
+  nextCheckAt: string | null;
 }
 
 type Fetch = typeof globalThis.fetch;
@@ -2358,6 +2413,59 @@ function delivery(body: Fields): WebhookDelivery {
     lastError: text(body["last_error"]),
     createdAt: required(body["created_at"]),
     finishedAt: text(body["finished_at"]),
+  };
+}
+
+function routingRule(body: Fields): RoutingRule {
+  return {
+    id: required(body["id"]),
+    name: required(body["name"]),
+    priority: number(body["priority"]),
+    applicationId: text(body["application_id"]),
+    domains: strings(body["domains"]),
+    networks: strings(body["networks"]),
+    providers: strings(body["providers"]),
+    ownWays: body["own_ways"] === true,
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+function routingRuleBody(settings: RoutingRuleSettings): Fields {
+  return {
+    name: settings.name.trim(),
+    priority: settings.priority,
+    application_id: settings.applicationId,
+    domains: settings.domains,
+    networks: settings.networks,
+    providers: settings.providers,
+    own_ways: settings.ownWays,
+  };
+}
+
+const DOMAIN_STATUSES: readonly DomainStatus[] = ["unverified", "verified", "failing"];
+const CHECK_OUTCOMES: readonly CheckOutcome[] = ["found", "record_missing", "record_mismatch", "lookup_failed"];
+
+function domain(body: Fields): Domain {
+  const record = fields(body["record"]);
+  const check = body["last_check"];
+  const outcome = CHECK_OUTCOMES.find((known) => typeof check === "object" && check !== null && fields(check)["outcome"] === known);
+  return {
+    id: required(body["id"]),
+    name: required(body["name"]),
+    // A state the console does not know holds nothing, as an unverified domain does not.
+    status: DOMAIN_STATUSES.find((known) => known === body["status"]) ?? "unverified",
+    record: { type: required(record["type"]), name: required(record["name"]), value: required(record["value"]) },
+    claimedAt: required(body["claimed_at"]),
+    verifiedAt: text(body["verified_at"]),
+    lastCheck:
+      typeof check === "object" && check !== null && outcome !== undefined
+        ? { at: required(fields(check)["at"]), outcome }
+        : null,
+    failingSince: text(body["failing_since"]),
+    lookupFailingSince: text(body["lookup_failing_since"]),
+    lostAt: text(body["lost_at"]),
+    nextCheckAt: text(body["next_check_at"]),
   };
 }
 
@@ -4130,6 +4238,52 @@ export class Client {
       records: whole(end["records"]),
       next: next === null || next === undefined ? null : sequenceText(next),
     };
+  }
+
+  /** The tenant's routing rules, at most 50, by priority, then oldest first. */
+  async listRoutingRules(): Promise<RoutingRule[]> {
+    return list((await this.#send("GET", "/routing-rules"))["items"]).map(routingRule);
+  }
+
+  async getRoutingRule(id: string): Promise<RoutingRule> {
+    return routingRule(await this.#send("GET", `/routing-rules/${encodeURIComponent(id)}`));
+  }
+
+  async addRoutingRule(settings: RoutingRuleSettings): Promise<RoutingRule> {
+    return routingRule(await this.#send("POST", "/routing-rules", routingRuleBody(settings)));
+  }
+
+  /** Replaces every part of the rule but its identifier. */
+  async replaceRoutingRule(id: string, settings: RoutingRuleSettings): Promise<RoutingRule> {
+    return routingRule(await this.#send("PUT", `/routing-rules/${encodeURIComponent(id)}`, routingRuleBody(settings)));
+  }
+
+  async removeRoutingRule(id: string): Promise<void> {
+    await this.#send("DELETE", `/routing-rules/${encodeURIComponent(id)}`);
+  }
+
+  /** The tenant's domains, at most 50, by name. */
+  async listDomains(): Promise<Domain[]> {
+    return list((await this.#send("GET", "/domains"))["items"]).map(domain);
+  }
+
+  async getDomain(id: string): Promise<Domain> {
+    return domain(await this.#send("GET", `/domains/${encodeURIComponent(id)}`));
+  }
+
+  /** Claims a domain: it is unverified until its record is found. */
+  async claimDomain(name: string): Promise<Domain> {
+    return domain(await this.#send("POST", "/domains", { name: name.trim() }));
+  }
+
+  /** Looks the domain's record up now, and answers the domain as the check left it. */
+  async verifyDomain(id: string): Promise<Domain> {
+    return domain(await this.#send("POST", `/domains/${encodeURIComponent(id)}:verify`));
+  }
+
+  /** Releases the domain: routing on it stops at once, and another tenant can hold its name. */
+  async releaseDomain(id: string): Promise<void> {
+    await this.#send("DELETE", `/domains/${encodeURIComponent(id)}`);
   }
 }
 

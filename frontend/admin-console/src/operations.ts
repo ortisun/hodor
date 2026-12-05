@@ -107,6 +107,10 @@ export const READS = [
   "GET /client-certificate-authorities/{authority_id}",
   "GET /support-grants",
   "GET /support-grants/{grant_id}",
+  "GET /routing-rules",
+  "GET /routing-rules/{rule_id}",
+  "GET /domains",
+  "GET /domains/{domain_id}",
 ] as const;
 
 /**
@@ -201,9 +205,12 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /audit-streams/{audit_stream_id}": "/audit-streams/{audit_stream_id}",
   "POST /audit-streams/{audit_stream_id}:retry": "/audit-streams/{audit_stream_id}",
   "POST /audit-streams/{audit_stream_id}:rotate-secret": "/audit-streams/{audit_stream_id}",
+  "PUT /routing-rules/{rule_id}": "/routing-rules/{rule_id}",
+  "DELETE /routing-rules/{rule_id}": "/routing-rules/{rule_id}",
+  "POST /domains/{domain_id}:verify": "/domains/{domain_id}",
+  "DELETE /domains/{domain_id}": "/domains/{domain_id}",
 };
 
-const ISSUE_182 = "Issue-182: the domains screen comes with the routing rules that choose providers by verified domain";
 const PLATFORM =
   "Not a tenant console's: an operation of the system tenant on another tenant; the platform's screens are not scheduled";
 const DEVICE =
@@ -211,11 +218,6 @@ const DEVICE =
 
 /** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the later issue that brings it. */
 export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
-  "GET /domains": ISSUE_182,
-  "POST /domains": ISSUE_182,
-  "GET /domains/{domain_id}": ISSUE_182,
-  "DELETE /domains/{domain_id}": ISSUE_182,
-  "POST /domains/{domain_id}:verify": ISSUE_182,
   "GET /users/{user_id}/backchannel-authentication-requests": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:approve": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:deny": DEVICE,

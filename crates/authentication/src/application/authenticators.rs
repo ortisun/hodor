@@ -2,6 +2,8 @@
 //! application, WebAuthn, recovery code and passkeys.
 
 use crate::application::guard::AttemptGuard;
+use crate::application::ports::{RoutingQuestion, SignInRouting};
+use crate::application::routing::{Routing, own_address, own_ways_allowed};
 use crate::domain::attempt::LockoutRules;
 use crate::domain::authenticator::{
     Authenticator, AuthenticatorTraits, ExternalInput, Factor, StepChallenge, StepInput,
@@ -126,6 +128,7 @@ pub struct PasswordAuthenticator {
     identity: IdentityService,
     tenants: TenantService,
     guard: AttemptGuard,
+    routing: Routing,
 }
 
 impl std::fmt::Debug for PasswordAuthenticator {
@@ -149,7 +152,17 @@ impl PasswordAuthenticator {
             identity,
             tenants,
             guard,
+            routing: None,
         }
+    }
+
+    /// Rejects the password of a person whose own address the tenant's
+    /// routing rules keep from Hodor's own ways, as a wrong password is,
+    /// after the same work. Without it, nothing is routed.
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
+        self.routing = Some(routing);
+        self
     }
 }
 
@@ -194,18 +207,30 @@ impl Authenticator for PasswordAuthenticator {
         // same hashing are done for a user that does not exist, so that
         // neither the answer nor the time taken tells the cases apart.
         let user_id = transaction.candidate().unwrap_or_else(UserId::generate);
-        let may_sign_in = match self.identity.get(tenant, user_id).await {
-            Ok(user) => user.may_sign_in(),
-            Err(error) if error.kind() == ErrorKind::NotFound => false,
+        let user = match self.identity.get(tenant, user_id).await {
+            Ok(user) => Some(user),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
+        let may_sign_in = user.as_ref().is_some_and(|user| user.may_sign_in());
         let check = self
             .credentials
             .verify_password(tenant, Some(user_id), password)
             .await?;
+        // The route of the person's own address, whatever was typed, asked
+        // for everyone alike: a right password of a person kept from
+        // Hodor's own ways is rejected as a wrong one.
+        let own = user.as_ref().and_then(own_address);
+        let question = RoutingQuestion {
+            address: own.as_deref(),
+            application: transaction.application(),
+            client_address: address,
+        };
+        let allowed = own_ways_allowed(&self.routing, tenant, question).await?;
 
         if let PasswordCheck::Verified { must_change } = check
             && may_sign_in
+            && allowed
             && transaction.candidate().is_some()
         {
             self.guard.succeeded(tenant, identifier_key).await?;
@@ -449,6 +474,7 @@ pub struct PasskeyAuthenticator {
     identity: IdentityService,
     tenants: TenantService,
     guard: AttemptGuard,
+    routing: Routing,
 }
 
 impl std::fmt::Debug for PasskeyAuthenticator {
@@ -476,7 +502,17 @@ impl PasskeyAuthenticator {
             identity,
             tenants,
             guard,
+            routing: None,
         }
+    }
+
+    /// Rejects the passkey of a person whose own address the tenant's
+    /// routing rules keep from Hodor's own ways, as a wrong answer is.
+    /// Without it, nothing is routed.
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
+        self.routing = Some(routing);
+        self
     }
 }
 
@@ -523,12 +559,20 @@ impl Authenticator for PasskeyAuthenticator {
         else {
             return Ok(StepOutcome::Rejected);
         };
-        let may_sign_in = match self.identity.get(tenant, user).await {
-            Ok(found) => found.may_sign_in(),
-            Err(error) if error.kind() == ErrorKind::NotFound => false,
+        let found = match self.identity.get(tenant, user).await {
+            Ok(found) => Some(found),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        Ok(if may_sign_in {
+        let may_sign_in = found.as_ref().is_some_and(|found| found.may_sign_in());
+        let own = found.as_ref().and_then(own_address);
+        let question = RoutingQuestion {
+            address: own.as_deref(),
+            application: transaction.application(),
+            client_address: address,
+        };
+        let allowed = own_ways_allowed(&self.routing, tenant, question).await?;
+        Ok(if may_sign_in && allowed {
             StepOutcome::Authenticated { user }
         } else {
             StepOutcome::Rejected

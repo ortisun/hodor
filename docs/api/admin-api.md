@@ -114,6 +114,11 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /identity-providers/{provider_id}/client-secret` | `identity-providers:write` | Replace its client secret |
 | `POST /identity-providers/{provider_id}:disable` | `identity-providers:write` | Stop it from signing people in |
 | `POST /identity-providers/{provider_id}:enable` | `identity-providers:write` | Let it sign people in again |
+| `GET /routing-rules` | `identity-providers:read` | List the tenant's [routing rules](#routing-rules), in the order they are tried |
+| `POST /routing-rules` | `identity-providers:write` | Add a routing rule |
+| `GET /routing-rules/{rule_id}` | `identity-providers:read` | Read one routing rule |
+| `PUT /routing-rules/{rule_id}` | `identity-providers:write` | Replace a routing rule |
+| `DELETE /routing-rules/{rule_id}` | `identity-providers:write` | Remove a routing rule |
 | `GET /keys/{key_set}` | `keys:read` | List the versions of a key set: `sig`, `enc` or `data` |
 | `POST /keys/{key_set}:rotate` | `keys:write` | Activate a new signing or encryption version at once |
 | `POST /keys/{key_set}/versions/{version_id}:revoke` | `keys:write` | Revoke a version, with a reason |
@@ -959,6 +964,45 @@ A provider of the kind `microsoft`, [Microsoft accounts of any organization](../
 | No such provider in this tenant | `404` | `federation.provider_not_found` |
 | Someone else changed the provider at the same moment | `409` | `federation.provider_modified_concurrently` |
 | The server has no keys to keep secrets with (`HODOR_SECRET_KEYS`) | `503` | `federation.not_configured` |
+
+### Routing rules
+
+The rules that send each person to the right way in, by the domain of their address, the application and the network, specified in [routing and home realm discovery](../architecture/contexts/federation.md#routing-and-home-realm-discovery) ([Decision 0125](../decisions/0125-routing-and-home-realm-discovery.md)). They are read and changed with the providers' permissions. A routing rule:
+
+```json
+{
+  "id": "0193f7a1-…",
+  "name": "Example's people",
+  "priority": 100,
+  "application_id": null,
+  "domains": ["example.com"],
+  "networks": [],
+  "providers": ["corporate"],
+  "own_ways": false,
+  "created_at": "2026-12-04T18:00:00Z",
+  "updated_at": "2026-12-04T18:00:00Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `priority` | 1 to 1000. Among the rules of one application, and among the tenant's, the lowest is tried first, then the oldest |
+| `application_id` | The application whose sign-ins the rule applies to, or `null` for every sign-in of the tenant. The rules of the sign-in's application are tried before the tenant's |
+| `domains` | The domains of the addresses it routes. A domain routes only while the tenant holds it [verified](#domains); one claimed and not proved routes nothing |
+| `networks` | The ranges of addresses, as CIDR, the sign-ins it applies to come from |
+| `providers` | The aliases of the providers the sign-in page offers, in order. A disabled one is left out of the route |
+| `own_ways` | Whether a person it routes may sign in with a password, a passkey, or a code or a link by email. When `false`, the server refuses them all, whatever the page shows |
+
+`POST /routing-rules` takes `name` and any of the other fields but `id` and the times; what is left out is `100`, `null`, `[]` and `false`. It answers `201` with the rule, recorded as `federation.routing_rule_created`. `PUT /routing-rules/{rule_id}` takes the same body and replaces the whole rule, what is left out included; it answers `200` with the rule, recorded as `federation.routing_rule_changed`. `DELETE /routing-rules/{rule_id}` answers `204`, recorded as `federation.routing_rule_removed`. `GET /routing-rules` answers `{ "items": [ … ] }`, at most 50, ordered by priority, then oldest first; the list has no pages.
+
+A rule takes effect at the next request of a sign-in: a page already open asks for the route again when the person types their address.
+
+| Situation | Status | Code |
+|---|---|---|
+| A field breaks its rule, the rule offers no provider and not Hodor's own ways, or it names a provider the tenant does not have | `422` | `federation.routing_rule_invalid`, the problem's `detail` naming the field or the alias |
+| A fifty-first rule | `409` | `federation.too_many_routing_rules` |
+| No such rule in this tenant | `404` | `federation.routing_rule_not_found` |
+| Someone else changed the rule at the same moment | `409` | `federation.routing_rule_modified_concurrently` |
 
 ### Keys
 

@@ -14,6 +14,13 @@ use hodor_kernel::{
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+mod routing;
+
+pub use routing::{
+    DomainHolding, InMemoryRoutingRules, InMemoryVerifiedDomains, RoutingStorePorts,
+    run_routing_contract, run_verified_domains_contract,
+};
+
 type ProviderRows = BTreeMap<(TenantId, ProviderId), ProviderSnapshot>;
 type LinkRows = BTreeMap<(TenantId, ProviderId, Subject), ExternalIdentity>;
 type PendingRows = BTreeMap<(TenantId, TransactionId), PendingAuthorization>;

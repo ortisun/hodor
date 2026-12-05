@@ -210,6 +210,7 @@ fn to_transaction(row: &PgRow) -> Result<AuthTransaction, DomainError> {
             address: row.try_get("client_address").map_err(get)?,
             description: row.try_get("client_description").map_err(get)?,
         },
+        application: row.try_get("application_id").map_err(get)?,
         binding: bytes_32(binding, "binding is not 32 bytes")?,
         version: unsigned(version, "negative version")?,
     }))
@@ -230,9 +231,9 @@ impl TransactionStore for PgTransactionStore {
                   identifier_key, satisfied_methods, rejections, status, started_at, expires_at,
                   client_address, client_description, binding, version, challenge, carried_methods,
                   demanded_assurance, raised_session_id, enrollment_kind, enrollment_id,
-                  new_password_required)
+                  new_password_required, application_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19, $20, $21, $22, $23, $24)",
+                     $18, $19, $20, $21, $22, $23, $24, $25)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -258,6 +259,7 @@ impl TransactionStore for PgTransactionStore {
         .bind(state.enrollment.map(|begun| begun.kind().as_str()))
         .bind(state.enrollment.map(enrollment_uuid))
         .bind(state.new_password_required)
+        .bind(state.application)
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -275,7 +277,7 @@ impl TransactionStore for PgTransactionStore {
                     identifier_key, satisfied_methods, challenge, rejections, status, started_at,
                     expires_at, client_address, client_description, binding, version,
                     carried_methods, demanded_assurance, raised_session_id, enrollment_kind,
-                    enrollment_id, new_password_required
+                    enrollment_id, new_password_required, application_id
              FROM authentication.transaction
              WHERE tenant_id = $1 AND id = $2",
         )

@@ -1009,6 +1009,9 @@ fn sign_in_address(slug: &str, request: &AuthorizationRequest) -> String {
     if let Some(hint) = &request.login_hint {
         query.append_pair("login_hint", hint);
     }
+    if let Some(hint) = &request.domain_hint {
+        query.append_pair("domain_hint", hint);
+    }
     if let Some(locales) = &request.ui_locales {
         query.append_pair("ui_locales", locales);
     }

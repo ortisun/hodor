@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as one hundred and twenty-nine numbered SQL files. A number is
+The PostgreSQL schema, as one hundred and thirty-one numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -139,6 +139,8 @@ Tables created, by file:
 | `0178_platform_verified_domain.sql` | `platform.verified_domain`, which tenant holds each verified name, outside row-level security, read by `hodor_app` and `hodor_platform`; function `platform.sync_verified_domain()`, run with the owner's rights, with trigger `verified_domain_sync` after an insert, a change of `status` or a removal of `tenant.domain`, refusing a name another tenant holds as a violation of uniqueness under the name `verified_domain_taken` |
 | `0179_federation_kept_answer.sql` | renames the kept answer of `federation.pending_authorization` from `saml_` to `answer_` (`answer_subject`, `answer_email`, `answer_name`, `answer_claims`, `answer_refusal`) and `saml_receipt_hash` to `receipt_hash`, with their constraints, and adds `answer_email_verified`, set with the subject and only then (`pending_authorization_answer_email_verified`) |
 | `0180_federation_apple_and_microsoft.sql` | admits the kinds `apple` and `microsoft` to `federation.identity_provider`, with Apple's team and key identifiers and the key as the key provider answered it (`apple_team_id`, `apple_key_id`, `apple_key_version`, `apple_key_provider`, `apple_key_material`, `apple_key_public`, all present for `apple` only: `identity_provider_apple_settings`), and the Microsoft tenants a provider lets in (`microsoft_allowed_tenants`, `microsoft_any_tenant`, present for `microsoft` only, one way or the other: `identity_provider_microsoft_settings`) |
+| `0181_federation_routing_rule.sql` | `federation.routing_rule`, the [routing rules](../docs/architecture/contexts/federation.md#routing-and-home-realm-discovery) of a tenant: the name of 1 to 64 characters (`routing_rule_name_length`), the priority from 1 to 1000 (`routing_rule_priority_range`), the application, absent for a rule of the tenant and deliberately not a foreign key, at most 20 domains, 20 networks and 10 provider identifiers as arrays (`routing_rule_domains_counted`, `routing_rule_networks_counted`, `routing_rule_providers_counted`), whether Hodor's own ways are allowed, a provider or Hodor's own ways offered (`routing_rule_offers_something`), the times and the version; row-level security |
+| `0182_authentication_transaction_application.sql` | `authentication.transaction.application_id`, the application a sign-in is made for, which its routing rules are tried for; null when there is none, and deliberately not a foreign key |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.

@@ -19,7 +19,10 @@ pub mod api {
     pub use crate::application::openid::{AuthorizationRequest, OpenIdClient, VerifiedIdentity};
     pub use crate::application::ports::{
         DirectoryAnswer, DirectoryClient, DirectoryEntry, DirectoryQuery, HeldKeys, LinkStore,
-        LockoutPolicy, PendingAuthorizationStore, ProviderStore,
+        LockoutPolicy, PendingAuthorizationStore, ProviderStore, RoutingRuleStore, VerifiedDomains,
+    };
+    pub use crate::application::routing::{
+        Given, NamedRoutingRule, Route, RouteQuestion, RoutingPorts, RoutingService,
     };
     pub use crate::application::saml::{
         MAX_SAML_POSTED_BYTES, SamlClient, saml_assertion_consumer_address, saml_metadata_address,
@@ -47,5 +50,14 @@ pub mod api {
         MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings, PERSONAL_ACCOUNTS_TENANT, ProviderId,
         ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, SamlSettings,
         claims_from, custom_values_from, directory_host, is_tenant_identifier,
+    };
+    pub use crate::domain::routing::{
+        CheckedRuleInput, DEFAULT_PRIORITY, LONGEST_RULE_NAME, MOST_ROUTING_RULES,
+        MOST_RULE_DOMAINS, MOST_RULE_NETWORKS, MOST_RULE_PROVIDERS, NetworkRange, PRIORITIES,
+        RoutedDomain, RoutingRule, RoutingRuleId, RoutingRuleInput, RoutingRuleParts,
+        RoutingRuleSnapshot, SignInFacts, deciding_rule, domain_given, domain_is_named,
+        domain_of_address, routes_by_address, routing_rule_invalid,
+        routing_rule_modified_concurrently, routing_rule_not_found, too_many_routing_rules,
+        tried_for, unknown_provider,
     };
 }

@@ -1,8 +1,9 @@
 //! The use cases of the authentication context: running a sign-in.
 
-use crate::application::ports::TransactionStore;
+use crate::application::ports::{RoutingQuestion, SignInRouting, TransactionStore};
+use crate::application::routing::{Routing, own_address, own_ways_allowed};
 use crate::domain::authenticator::{ExternalInput, StepInput};
-use crate::domain::engine::{FlowEngine, Progress, Submitted};
+use crate::domain::engine::{FlowEngine, Progress, Submitted, method_not_offered};
 use crate::domain::enrollment::Enrolled;
 use crate::domain::event::AuthenticationEvent;
 use crate::domain::flow::AuthFlow;
@@ -19,6 +20,7 @@ use hodor_session::api::{
 use hodor_tenant::api::{SecondFactorPolicy, TenantService};
 use std::sync::Arc;
 use time::Duration;
+use uuid::Uuid;
 
 /// The key a sign-in waits for once every step is satisfied when its
 /// password step proved a temporary password: the person chooses a new one
@@ -134,6 +136,7 @@ pub struct AuthenticationService {
     random: Arc<dyn RandomSource>,
     clock: Arc<dyn Clock>,
     break_glass: Option<BreakGlassService>,
+    routing: Routing,
 }
 
 impl std::fmt::Debug for AuthenticationService {
@@ -160,6 +163,16 @@ fn counted_identifier(user: &hodor_identity::api::User) -> String {
                 )
             },
         )
+}
+
+/// Where a sign-in comes from, as [`AuthenticationService::origin`]
+/// answers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInOrigin {
+    /// The application the sign-in is made for, if any.
+    pub application: Option<uuid::Uuid>,
+    /// The address the sign-in started from, if known.
+    pub client_address: Option<String>,
 }
 
 fn not_found() -> DomainError {
@@ -202,6 +215,7 @@ impl AuthenticationService {
             random,
             clock,
             break_glass: None,
+            routing: None,
         })
     }
 
@@ -211,6 +225,18 @@ impl AuthenticationService {
     #[must_use]
     pub fn with_break_glass(mut self, break_glass: BreakGlassService) -> Self {
         self.break_glass = Some(break_glass);
+        self
+    }
+
+    /// Holds every way in to the tenant's routing rules: the identifier
+    /// step asks the route of what was typed, and a sign-in at the end of a
+    /// registration or a recovery the route of the person's address.
+    /// Without it, nothing is routed. See
+    /// `docs/architecture/contexts/federation.md`, "How the server holds
+    /// the route".
+    #[must_use]
+    pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
+        self.routing = Some(routing);
         self
     }
 
@@ -225,12 +251,31 @@ impl AuthenticationService {
         tenant: &TenantContext,
         client: ClientInfo,
     ) -> Result<StartedSignIn, DomainError> {
+        self.start_for(tenant, client, None).await
+    }
+
+    /// Starts a sign-in made for `application`, the application of the
+    /// client whose pending authorization request the browser holds, read
+    /// on the server; `None` for a sign-in started without one, as on the
+    /// account page. The routing rules of that application are tried for
+    /// it before the tenant's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn start_for(
+        &self,
+        tenant: &TenantContext,
+        client: ClientInfo,
+        application: Option<Uuid>,
+    ) -> Result<StartedSignIn, DomainError> {
         let mut bytes = [0_u8; 32];
         self.random.fill(&mut bytes);
         let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let binding = self.digest.sha256(secret.as_bytes());
 
-        let transaction = AuthTransaction::start(&self.flow, client, binding, self.clock.now());
+        let transaction = AuthTransaction::start(&self.flow, client, binding, self.clock.now())
+            .for_application(application);
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.transactions.insert(uow.as_mut(), &transaction).await?;
         uow.commit().await?;
@@ -331,6 +376,18 @@ impl AuthenticationService {
             }
             Err(error) => return Err(error),
         };
+        // A person whose route does not allow Hodor's own ways is not
+        // signed in with the password just set; a registration or a
+        // recovery has no application.
+        let address = own_address(&user);
+        let question = RoutingQuestion {
+            address: address.as_deref(),
+            application: None,
+            client_address: client.address.as_deref(),
+        };
+        if !own_ways_allowed(&self.routing, tenant, question).await? {
+            return Ok(ProvenSignIn::Unreachable);
+        }
         let counted = counted_identifier(&user);
         let mut bytes = [0_u8; 32];
         self.random.fill(&mut bytes);
@@ -408,6 +465,27 @@ impl AuthenticationService {
         self.pending(&transaction)
     }
 
+    /// Where a sign-in in progress comes from: the application it is made
+    /// for and the address it started from, which its route is asked with.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` if there is no such sign-in, and `Conflict` if it
+    /// is no longer in progress.
+    pub async fn origin(
+        &self,
+        tenant: &TenantContext,
+        id: TransactionId,
+        secret: &str,
+    ) -> Result<SignInOrigin, DomainError> {
+        let transaction = self.load(tenant, id, secret).await?;
+        transaction.require_in_progress(self.clock.now())?;
+        Ok(SignInOrigin {
+            application: transaction.application(),
+            client_address: transaction.snapshot().client.address.clone(),
+        })
+    }
+
     /// Asks the current step of a sign-in, or an alternative while no step
     /// has been satisfied, for a challenge, with what the person gave in
     /// `asked`, and returns what the browser needs to answer it. For the
@@ -473,6 +551,8 @@ impl AuthenticationService {
         let now = self.clock.now();
         let step = input.step_key().to_owned();
         let step = step.as_str();
+        self.hold_identifier_to_route(tenant, &transaction, &input, now)
+            .await?;
         let demanded = self.demanded(tenant, &transaction).await?;
         let Submitted { progress, enrolled } = self
             .engine
@@ -531,6 +611,38 @@ impl AuthenticationService {
                 }),
                 other => Ok(other),
             },
+        }
+    }
+
+    /// Refuses the identifier the sign-in waits for when the route of what
+    /// was typed does not allow Hodor's own ways, before the engine runs:
+    /// the sign-in does not move. Every identifier of one domain is
+    /// refused alike, whether or not anyone has it.
+    async fn hold_identifier_to_route(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+        input: &StepInput,
+        now: hodor_kernel::Timestamp,
+    ) -> Result<(), DomainError> {
+        let StepInput::Identifier(typed) = input else {
+            return Ok(());
+        };
+        if self.routing.is_none()
+            || transaction.state_at(now) != TransactionState::InProgress
+            || self.pending_step(transaction).ok().as_deref() != Some(input.step_key())
+        {
+            return Ok(());
+        }
+        let question = RoutingQuestion {
+            address: Some(typed.as_str()),
+            application: transaction.application(),
+            client_address: transaction.snapshot().client.address.as_deref(),
+        };
+        if own_ways_allowed(&self.routing, tenant, question).await? {
+            Ok(())
+        } else {
+            Err(method_not_offered())
         }
     }
 

@@ -3,7 +3,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { NoticeName, PageName } from "../address";
-import type { Client, Enrollment, EnrollmentKind, Failure, OfferedProvider, SignInAnswer } from "../client";
+import type { Client, Enrollment, EnrollmentKind, Failure, OfferedProvider, Route, SignInAnswer } from "../client";
 import { describe, fieldProblem, type Messages } from "../messages";
 import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
@@ -47,6 +47,64 @@ async function sendIdentifier(client: Client, identifier: string): Promise<SignI
       return client.submitIdentifier(identifier);
     }
     throw thrown;
+  }
+}
+
+/** The refusal of a way in that the tenant's routing rules do not allow for the address given. */
+const NOT_OFFERED = "authentication.method_not_offered";
+
+/** What the route of an address asks the page to do instead of, or before, submitting it. */
+type Following = "submit" | "one" | "choice" | "nothing";
+
+/**
+ * What the route of an address decides, as "Being sent to one's
+ * organization's provider" says: a route no rule decided, or one that
+ * allows Hodor's own ways and offers no provider, goes on to the password;
+ * one provider without Hodor's own ways is chosen at once; several, or one
+ * with Hodor's own ways, are shown; nothing at all is said.
+ */
+function following(route: Route): Following {
+  if (!route.routed) {
+    return "submit";
+  }
+  if (route.providers.length === 0) {
+    return route.ownWays ? "submit" : "nothing";
+  }
+  return route.providers.length === 1 && !route.ownWays ? "one" : "choice";
+}
+
+/** The provider a route sends the person to at once, if it is that kind of route. */
+function soleProvider(route: Route | null): OfferedProvider | null {
+  return route !== null && following(route) === "one" ? (route.providers[0] ?? null) : null;
+}
+
+/** The answer that leaves the sign-in at its first step, for a page that shows something else there. */
+const STAY: SignInAnswer = { status: "pending", step: "identifier", attemptsLeft: null };
+
+/**
+ * The route of an application's hint, asked once the sign-in waits for its
+ * first step: of the `login_hint` when it is an address and the tenant
+ * routes by address, which is what typing it would ask; otherwise of the
+ * `domain_hint`. `null` when there is no hint to ask about, or no answer.
+ */
+async function hintedRoute(
+  client: Client,
+  opening: Promise<Route | null>,
+  loginHint: string | null,
+  domainHint: string | null,
+): Promise<Route | null> {
+  if (loginHint === null && domainHint === null) {
+    return null;
+  }
+  try {
+    const byAddress = (await opening)?.byAddress === true;
+    if (loginHint !== null && byAddress && loginHint.includes("@")) {
+      return await client.routeOf({ address: loginHint.trim() });
+    }
+    return domainHint === null ? null : await client.routeOf({ domain: domainHint });
+  } catch {
+    // A hint is a convenience: the page shows its form.
+    return null;
   }
 }
 
@@ -106,6 +164,8 @@ interface SignInPageProps extends PageProps {
   signInAgain?: boolean;
   /** The identifier an application suggested: the field starts with it. */
   loginHint?: string | null;
+  /** The domain of the person's organization an application named: the page asks for its route when it opens. */
+  domainHint?: string | null;
   /** Where a completed sign-in goes when the answer names nowhere else. */
   afterSignIn?: PageName;
 }
@@ -142,6 +202,7 @@ export function SignInPage({
   notice,
   signInAgain = false,
   loginHint = null,
+  domainHint = null,
   afterSignIn = "account",
 }: SignInPageProps) {
   const [view, setView] = useState<View>({ kind: "loading" });
@@ -172,6 +233,14 @@ export function SignInPage({
     setSwitches((count) => count + 1);
   };
   const [providers, setProviders] = useState<OfferedProvider[]>([]);
+  /** The route of the sign-in before an address, once the server said; `null` without an answer, as without rules. */
+  const [route, setRoute] = useState<Route | null>(null);
+  /** What the route of the address typed shows in place of the field: a choice of providers, or nothing to offer. */
+  const [addressed, setAddressed] = useState<{ kind: "choice"; route: Route } | { kind: "nothing" } | null>(null);
+  /** The provider the route sends the person to at once, while the page leaves for it. */
+  const [taking, setTaking] = useState<OfferedProvider | null>(null);
+  /** A code or a link by email was refused because the person's organization signs them in with its own provider. */
+  const [ownProvider, setOwnProvider] = useState(false);
   /** The directory the person chose to sign in through, if any. */
   const [directory, setDirectory] = useState<OfferedProvider | null>(null);
   /** The security key gave no answer the last time it was asked. */
@@ -262,23 +331,58 @@ export function SignInPage({
       },
       () => undefined,
     );
-    client.providers().then(
-      (offered) => {
+    // The route's providers are offered in place of the tenant's; a route that cannot be had is no rule at all.
+    const opening = client.route().then(
+      (found): Route | null => {
         if (current) {
-          setProviders(offered);
+          setRoute(found);
+          setProviders(found.providers);
         }
+        return found;
       },
-      () => undefined,
+      () => {
+        client.providers().then(
+          (offered) => {
+            if (current) {
+              setProviders(offered);
+            }
+          },
+          () => undefined,
+        );
+        return null;
+      },
     );
-    void findOut(client, false, signInAgain).then((found) => {
-      if (current) {
-        apply(found);
+    void findOut(client, false, signInAgain).then(async (found) => {
+      const atFirstStep =
+        found.kind === "answer" && found.answer.status === "pending" && found.answer.step === "identifier";
+      const hinted = atFirstStep ? await hintedRoute(client, opening, loginHint, domainHint) : null;
+      if (!current) {
+        return;
+      }
+      apply(found);
+      // A hint is followed at once only to one provider without Hodor's own ways.
+      const only = soleProvider(hinted);
+      if (only === null) {
+        return;
+      }
+      if (only.isDirectory) {
+        setDirectory(only);
+        return;
+      }
+      setTaking(only);
+      try {
+        leave(await client.chooseProvider(only.alias));
+      } catch (thrown) {
+        if (current) {
+          setTaking(null);
+          setFailure(asFailure(thrown));
+        }
       }
     });
     return () => {
       current = false;
     };
-  }, [client, apply, signInAgain]);
+  }, [client, apply, signInAgain, loginHint, domainHint, leave]);
 
   const open = async (afresh: boolean) => {
     if (afresh) {
@@ -366,6 +470,9 @@ export function SignInPage({
     setRecovering(false);
     setByEmail(null);
     setNeedAddress(false);
+    setAddressed(null);
+    setTaking(null);
+    setOwnProvider(false);
     try {
       await client.abandonSignIn();
       await open(true);
@@ -377,23 +484,26 @@ export function SignInPage({
     }
   }
 
-  async function leaveFor(provider: OfferedProvider) {
+  /** Chooses a provider, as its button does. Answers whether the page is leaving for it. */
+  async function leaveFor(provider: OfferedProvider): Promise<boolean> {
     if (busy) {
-      return;
+      return false;
     }
     // Nobody leaves for a directory: its form is shown here.
     if (provider.isDirectory) {
       setFailure(null);
       setPassword("");
       setCode("");
+      setAddressed(null);
       setDirectory(provider);
-      return;
+      return false;
     }
     setBusy(true);
     setFailure(null);
     setExpired(false);
     try {
       leave(await client.chooseProvider(provider.alias));
+      return true;
     } catch (thrown) {
       const failed = asFailure(thrown);
       if (GONE.includes(failed.code ?? "")) {
@@ -402,9 +512,94 @@ export function SignInPage({
       } else {
         setFailure(failed);
       }
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * Follows the route of an address: to its one provider at once, saying
+   * so, or to its form when it is a directory, the address filled in as the
+   * username; to the choice of its providers; or to the words that say
+   * there is nothing to offer.
+   */
+  async function follow(found: Route) {
+    switch (following(found)) {
+      case "one": {
+        const only = found.providers[0];
+        if (only === undefined) {
+          return;
+        }
+        if (!only.isDirectory) {
+          setTaking(only);
+        }
+        if (!(await leaveFor(only))) {
+          setTaking(null);
+        }
+        return;
+      }
+      case "choice":
+        setAddressed({ kind: "choice", route: found });
+        return;
+      case "nothing":
+        setAddressed({ kind: "nothing" });
+        return;
+      default:
+        return;
+    }
+  }
+
+  /**
+   * Submits the identifier. A refusal because the tenant's rules do not
+   * allow Hodor's own ways for it, which the page meets only when the
+   * rules changed while it was open, asks for the route again: the route
+   * found is kept in `asked` and the sign-in stays at its first step.
+   */
+  async function submitOrRoute(typed: string, asked: { route: Route | null }): Promise<SignInAnswer> {
+    try {
+      return await sendIdentifier(client, typed);
+    } catch (thrown) {
+      if (asFailure(thrown).code !== NOT_OFFERED) {
+        throw thrown;
+      }
+      const found = await client.routeOf({ address: typed.trim() });
+      if (following(found) === "submit") {
+        throw thrown;
+      }
+      asked.route = found;
+      return STAY;
+    }
+  }
+
+  /**
+   * Goes on from the first step with what was typed. When the tenant
+   * routes by address, its route is asked first, and the identifier is
+   * submitted only when the route goes on to the password.
+   */
+  async function continueFrom(typed: string, askFirst: boolean) {
+    stopOffering();
+    const asked: { route: Route | null } = { route: null };
+    await send(async () => {
+      if (askFirst) {
+        const found = await client.routeOf({ address: typed.trim() });
+        if (following(found) !== "submit") {
+          asked.route = found;
+          return STAY;
+        }
+      }
+      return submitOrRoute(typed, asked);
+    });
+    if (asked.route !== null) {
+      await follow(asked.route);
+    }
+  }
+
+  /** Back to the field, from a choice of providers or a route that offers nothing. */
+  function backToField() {
+    setAddressed(null);
+    setOwnProvider(false);
+    setFailure(null);
   }
 
   /**
@@ -482,12 +677,35 @@ export function SignInPage({
         await open(true);
       } else if (OUT_OF_STEP.includes(code)) {
         await open(false);
+      } else if (code === NOT_OFFERED) {
+        await routeRefused(address, failed);
       } else {
         setFailure(failed);
       }
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * A code or a link by email was refused for the address: when its route
+   * sends it to the organization's provider, the page says so and follows
+   * the route; otherwise it says that this way is not offered.
+   */
+  async function routeRefused(address: string, failed: Failure) {
+    let found: Route;
+    try {
+      found = await client.routeOf({ address });
+    } catch {
+      setFailure(failed);
+      return;
+    }
+    if (following(found) === "submit") {
+      setFailure(failed);
+      return;
+    }
+    setOwnProvider(true);
+    await follow(found);
   }
 
   const enrolling = view.kind === "step" && view.step === ENROLLMENT;
@@ -514,9 +732,16 @@ export function SignInPage({
     };
   }, [enrolling, client]);
 
-  const waitsByEmail = view.kind === "step" && view.step === "identifier" && byEmail !== null;
-  const asksIdentifier =
-    view.kind === "step" && view.step === "identifier" && directory === null && byEmail === null;
+  const ownWays = route?.ownWays ?? true;
+  const byAddress = route?.byAddress ?? false;
+  const atFirstStep = view.kind === "step" && view.step === "identifier";
+  const waitsByEmail = atFirstStep && byEmail !== null;
+  /** The first step shows its field and the route's providers: nothing else stands in their place. */
+  const plainFirstStep = atFirstStep && directory === null && byEmail === null && addressed === null && taking === null;
+  /** Hodor's own ways are offered: a field for an identifier or a username, a passkey, a code or a link by email. */
+  const asksIdentifier = plainFirstStep && ownWays;
+  /** The field is shown: for the identifier, or, when the route allows no own way, for the address whose route is asked. */
+  const showsField = plainFirstStep && (ownWays || byAddress);
   const shownAt = view.kind === "step" ? view.shown : -1;
 
   // Where the browser can, the passkeys it holds are offered in the
@@ -695,19 +920,69 @@ export function SignInPage({
         </>
       ) : null}
 
-      {view.kind === "step" && view.step === "identifier" && directory === null && byEmail === null ? (
+      {ownProvider && atFirstStep ? <Notice kind="info">{text.organizationOwnProvider}</Notice> : null}
+
+      {atFirstStep && taking !== null ? (
+        <Words announced>{text.takingYouTo(taking.displayName)}</Words>
+      ) : null}
+
+      {atFirstStep && taking === null && addressed?.kind === "choice" ? (
+        <>
+          <Words>{text.organizationSignsYouInWith}</Words>
+          <Ways>
+            {addressed.route.providers.map((provider) => (
+              <li key={provider.alias}>
+                <Action
+                  label={text.continueWith(provider.displayName)}
+                  busy={busy}
+                  onClick={() => void leaveFor(provider)}
+                />
+              </li>
+            ))}
+            {addressed.route.ownWays ? (
+              <li>
+                <Action
+                  label={text.continueWithPassword}
+                  busy={busy}
+                  onClick={() => {
+                    setAddressed(null);
+                    setOwnProvider(false);
+                    void continueFrom(identifier, false);
+                  }}
+                />
+              </li>
+            ) : null}
+            <li>
+              <Action variant="ghost" label={text.useAnotherIdentifier} onClick={backToField} />
+            </li>
+          </Ways>
+        </>
+      ) : null}
+
+      {atFirstStep && taking === null && addressed?.kind === "nothing" ? (
+        <>
+          <Notice kind="danger">{text.organizationSignInUnavailable}</Notice>
+          <Action variant="ghost" label={text.useAnotherIdentifier} onClick={backToField} />
+        </>
+      ) : null}
+
+      {plainFirstStep && !ownWays && !byAddress && providers.length === 0 ? (
+        <Notice kind="danger">{text.organizationSignInUnavailable}</Notice>
+      ) : null}
+
+      {view.kind === "step" && showsField ? (
         <Form
           key={view.shown}
           onSubmit={(event) => {
-            stopOffering();
-            submit(event, () => sendIdentifier(client, identifier));
+            event.preventDefault();
+            void continueFrom(identifier, byAddress);
           }}
         >
-          {passkeyNoAnswer ? <Notice kind="danger">{text.passkeyNoAnswer}</Notice> : null}
+          {passkeyNoAnswer && ownWays ? <Notice kind="danger">{text.passkeyNoAnswer}</Notice> : null}
           <Field
-            label={text.identifierLabel}
+            label={ownWays ? text.identifierLabel : text.emailLabel}
             name="identifier"
-            autoComplete="username webauthn"
+            autoComplete={ownWays ? "username webauthn" : "email"}
             verbatim
             autoFocus
             value={identifier}
@@ -715,25 +990,21 @@ export function SignInPage({
           />
           {needAddress ? <Notice kind="danger">{text.typeAddressFirst}</Notice> : null}
           <Submit label={text.continue} busy={busy} text={text} />
-          {webAuthnAvailable() ? (
+          {ownWays && webAuthnAvailable() ? (
             <Action label={text.signInWithPasskey} busy={busy} onClick={() => void askPasskey()} />
           ) : null}
-          {byEmailOffered.code ? (
+          {ownWays && byEmailOffered.code ? (
             <Action label={text.emailMeACode} busy={busy} onClick={() => void askByEmail("code")} />
           ) : null}
-          {byEmailOffered.link ? (
+          {ownWays && byEmailOffered.link ? (
             <Action label={text.emailMeALink} busy={busy} onClick={() => void askByEmail("link")} />
           ) : null}
         </Form>
       ) : null}
 
-      {view.kind === "step" &&
-      view.step === "identifier" &&
-      directory === null &&
-      byEmail === null &&
-      providers.length > 0 ? (
+      {plainFirstStep && providers.length > 0 ? (
         <>
-          <p className="auth-divider">{text.or}</p>
+          {showsField ? <p className="auth-divider">{text.or}</p> : null}
           <Ways>
             {providers.map((provider) => (
               <li key={provider.alias}>

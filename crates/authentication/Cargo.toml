@@ -23,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 hodor-session.workspace = true
 time.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 hodor-authentication = { path = ".", features = ["testing"] }
