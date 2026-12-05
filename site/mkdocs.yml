@@ -140,6 +140,7 @@ nav:
           - guide/applications/add-claims-to-tokens.md
           - guide/applications/sign-in-on-a-device.md
           - guide/applications/trade-an-assertion-for-a-token.md
+          - guide/applications/ask-for-authorization-details.md
           - guide/applications/let-clients-register-themselves.md
           - guide/applications/set-the-oauth-settings.md
           - guide/applications/trust-authorities-for-client-certificates.md
@@ -401,6 +402,7 @@ nav:
       - decisions/0131-a-tenants-own-host.md
       - decisions/0133-the-jwt-bearer-grant.md
       - decisions/0134-hotp-text-messages-and-phone-numbers.md
+      - decisions/0136-rich-authorization-requests.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

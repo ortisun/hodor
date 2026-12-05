@@ -1067,6 +1067,42 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 - `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name;
 - `organization` is there when the request named [an organization](../architecture/contexts/oauth.md#the-organization-of-a-sign-in): its name, and the path of [its logo](../architecture/contexts/tenant.md#logos), or `null` when it has none. A request that names none carries no `organization`.
 
+**Authorization details.** From Issue-197, not built yet, a request with [rich authorization requests](../architecture/contexts/oauth.md#what-the-person-is-asked) also carries `authorization_details`, one entry per detail, in the order the client sent them:
+
+```json
+"authorization_details": [
+  {
+    "type": "payment_initiation",
+    "resource_server": "Payments",
+    "display": {
+      "en": {
+        "name": "Payment",
+        "summary": [
+          { "text": "Pay " }, { "value": "45.00" }, { "text": " " }, { "value": "EUR" },
+          { "text": " to " }, { "value": "Merchant A" }
+        ]
+      },
+      "pt-BR": {
+        "name": "Pagamento",
+        "summary": [
+          { "text": "Pagar " }, { "value": "45.00" }, { "text": " " }, { "value": "EUR" },
+          { "text": " a " }, { "value": "Merchant A" }
+        ]
+      }
+    },
+    "members": [
+      { "pointer": "/instructedAmount/currency", "value": "EUR" },
+      { "pointer": "/instructedAmount/amount", "value": "45.00" },
+      { "pointer": "/creditorName", "value": "Merchant A" }
+    ]
+  }
+]
+```
+
+- `display` holds each language of the type, English always; the page shows the one it speaks, otherwise English. `name` and every `text` part are the tenant administrator's words; every `value` part is the client's, a string, a number, a boolean or `null`, or a list of those, which the page shows as a value and never as markup. A placeholder whose member the detail does not hold is `{ "value": null, "missing": true }`, which the page words as "not given".
+- `members` lists every scalar the client sent, by its JSON pointer, `type` apart, for the page to show folded.
+- A request without details carries no `authorization_details`.
+
 Without the cookie, with a request that does not wait for consent, that is another browser's, another session's or already answered, the answer is `404` with `oauth.consent_request_not_found`, in the same way for every reason.
 
 ### The answer
@@ -1240,7 +1276,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 }
 ```
 
-`application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart; `binding_message` is left out when the request has none. Only the person's own requests are listed, and only those of the tenant of the address.
+`application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart, and so is `authorization_details` from Issue-197, left out when the request has none; `binding_message` is left out when the request has none. Only the person's own requests are listed, and only those of the tenant of the address.
 
 ### The answer
 
@@ -1288,7 +1324,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 }
 ```
 
-`user_code` is the code as the device shows it, for the page to show back; `application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart. Nothing is changed.
+`user_code` is the code as the device shows it, for the page to show back; `application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart, and so is `authorization_details` from Issue-197, left out when the request has none. Nothing is changed.
 
 ### The answer to a code
 

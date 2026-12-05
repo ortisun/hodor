@@ -19,6 +19,7 @@ An application is a web site, a single-page application, a mobile application or
 - [Add claims to a client's tokens](add-claims-to-tokens.md)
 - [Sign a person in on a device without a keyboard](sign-in-on-a-device.md)
 - [Trade an assertion for an access token](trade-an-assertion-for-a-token.md)
+- [Ask for exactly what an application needs](ask-for-authorization-details.md)
 - [Let clients register themselves](let-clients-register-themselves.md)
 - [Set the tenant's OAuth settings](set-the-oauth-settings.md)
 - [Trust authorities for client certificates](trust-authorities-for-client-certificates.md)
@@ -57,6 +58,9 @@ This guide has no monitoring page yet: the audit events of applications are list
 **Assertions of issuers the tenant trusts**
 :   A client trades a JSON Web Token signed by a partner's token service, a system of the tenant or a platform of continuous integration for an access token for the person or the workload it names. [Trade an assertion for an access token](trade-an-assertion-for-a-token.md)
 
+**Rich authorization requests**
+:   An application asks for exactly one payment, one file or one tool with `authorization_details`, which the person reads in the tenant's words before allowing it and the resource server reads in the token. Specified, built in Issue-197. [Ask for exactly what an application needs](ask-for-authorization-details.md)
+
 **Revocation and introspection**
 :   An application ends a token before it expires, and a resource server asks whether a token is still good. [Checking a token](how-it-works.md#a-service-calling-another-service)
 
@@ -73,10 +77,12 @@ This guide has no monitoring page yet: the audit events of applications are list
 - Let a service call another service's interface with a token of its own.
 - Let your interface accept only tokens that were issued for it, with the scopes it defines.
 - Give a partner's application access to some of a person's data, once the person agrees.
+- Let a person allow one payment of a given amount to a given merchant, and nothing more.
 
 ## What is not built yet
 
 - Removing a client: an administrator disables it; only a client that registered itself removes itself. Not scheduled.
+- Rich authorization requests: specified, built in Issue-197 of Milestone 27 ([ask for exactly what an application needs](ask-for-authorization-details.md)).
 
 ## How to start
 
