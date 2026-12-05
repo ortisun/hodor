@@ -416,9 +416,13 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
     second_id = second.call("GET", f"/t/{tenant}/interaction/session").json()["session_id"]
     listed = first.call("GET", f"/t/{tenant}/interaction/sessions").json()["sessions"]
     applications = {one["session_id"]: sorted(app["application"] for app in one["applications"]) for one in listed}
-    shown(f"her sessions and their applications: {applications}; the first {first_id}, the second {second_id}")
-    check(applications == {first_id: ["Payroll", "Travel"], second_id: []},
-          "she sees her two sessions: Travel and Payroll signed in with the first, none with the second")
+    shown(f"her sessions and their applications: {applications}")
+    # She has a third session: the one choosing her password signed her in to.
+    others = [names for session, names in applications.items() if session not in (first_id, second_id)]
+    check(applications.get(first_id) == ["Payroll", "Travel"] and applications.get(second_id) == []
+          and all(names == [] for names in others),
+          "she sees her sessions: Travel and Payroll signed in with the first, none with the second "
+          "or the one choosing her password began")
 
     step("One application signed out, the other session ended")
     before = len(received(f"/{tenant}/travel"))
