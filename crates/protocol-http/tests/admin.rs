@@ -15397,6 +15397,72 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
 }
 
 #[tokio::test]
+async fn an_auditor_reads_the_brand_and_changes_none_of_it() {
+    let world = world().await;
+    let organization = world
+        .as_administrator(
+            Method::POST,
+            "/organizations",
+            Some(serde_json::json!({ "name": "Initech" })),
+        )
+        .await
+        .body["id"]
+        .as_str()
+        .expect("an organization")
+        .to_owned();
+    let acme = world.acme.clone();
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let base = "/t/acme/api/v1/admin";
+    let read = world
+        .send(
+            Method::GET,
+            &format!("{base}/branding"),
+            Some(&format!("Bearer {auditor}")),
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+
+    let replaced = world
+        .send(
+            Method::PUT,
+            &format!("{base}/branding"),
+            Some(&format!("Bearer {auditor}")),
+            Some(a_brand()),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::FORBIDDEN);
+    for path in [
+        format!("{base}/branding/logo"),
+        format!("{base}/organizations/{organization}/logo"),
+    ] {
+        let set = send_file(
+            &world,
+            Method::PUT,
+            &path,
+            &auditor,
+            "image/png",
+            hodor_tenant::testing::png_file(4, 2, 7),
+        )
+        .await;
+        assert_eq!(set.status, StatusCode::FORBIDDEN, "{path}");
+        let removed = world
+            .send(
+                Method::DELETE,
+                &path,
+                Some(&format!("Bearer {auditor}")),
+                None,
+            )
+            .await;
+        assert_eq!(removed.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let unchanged = world.as_administrator(Method::GET, "/branding", None).await;
+    assert_eq!(unchanged.body, read.body);
+}
+
+#[tokio::test]
 async fn an_organization_has_a_logo_of_its_own_shown_in_its_read() {
     let world = world().await;
     let token = world.administrator_token.clone();
@@ -15514,12 +15580,13 @@ async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_c
         "Use a sua conta da Acme."
     );
     assert_eq!(described.body["logo"], set.body["address"]);
-    let keys: Vec<&String> = described
+    let mut keys: Vec<&String> = described
         .body
         .as_object()
         .expect("an object")
         .keys()
         .collect();
+    keys.sort();
     assert_eq!(
         keys,
         [
