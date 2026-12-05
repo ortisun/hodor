@@ -43,6 +43,7 @@ All tables below have `tenant_id`, `created_at` and, where they are aggregates, 
 | `tenant` | `id`, `slug` (unique), `display_name`, `status`, `status_reason`, `settings jsonb`, `deletion_scheduled_for`, `version` | `tenant_id = id`. Settings live in this row as validated JSON, not in a separate table |
 | `domain` | `id`, `name` (unique in the tenant), `token`, `status`, `verified_at`, `check_outcome`, `failing_since`, `lost_at`, `next_check_at` | The [verified domains](contexts/tenant.md#verified-domains) |
 | `request_counter` | `tenant_id`, `endpoint`, `bound`, `key`, `window_start` | The counters of limits on requests |
+| `logo` | `id`; `tenant_id`, `organization_id` (null for the tenant's own; one logo for each owner), `sha256`, `png` (the PNG file Hodor wrote, not sealed: it is public), `width`, `height`, `changed_by`, `changed_at` | The [logos](contexts/tenant.md#logos) of the tenant and of its organizations, removed with the organization (migration 0188) |
 | `idempotency_key` | `id`; `tenant_id`, `caller_id`, `key` (unique), `fingerprint`, `sealed_answer`, `claimed_until`, `expires_at` | The keys of the administration interface, kept a day per tenant and caller |
 | `resource_lock` | `tenant_id`, `resource`, `holder`, `expires_at` | The lock of a resource while the administration interface changes it |
 
