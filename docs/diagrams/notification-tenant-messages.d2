@@ -1,0 +1,41 @@
+# How a tenant's message is written and sent: an administrator previews
+# and saves a version of a template and the tenant's sender, which Hodor
+# checks and keeps with the tenant's data; hodor-worker writes each message
+# from the version chosen for its language and sends it, from the tenant's
+# address, to the installation's mail relay, which signs it for the
+# tenant's domain and delivers it; the person's mail server checks the
+# records the tenant published. The numbers are the steps of the numbered
+# list under the diagram. Shown in docs/architecture/contexts/notification.md,
+# section "A tenant's messages", and
+# docs/guide/tenants/write-a-tenants-messages.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+administrator: Acme's administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  direction: down
+  interface: Administration interface {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  tenant: Acme {
+    class: tenant-area
+    database: Templates, sender and messages {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  }
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+}
+
+outside: Outside Hodor {
+  class: outside-area
+  direction: down
+  relay: Installation's mail relay {class: actor; icon: ../../site/diagrams/icons/email.svg}
+  mailbox: Person's mail server {class: actor; icon: ../../site/diagrams/icons/person.svg}
+  dns: Acme's DNS records {class: actor; icon: ../../site/diagrams/icons/cloud.svg}
+}
+
+administrator -> hodor.interface: ① ② {class: step}
+hodor.interface -> hodor.tenant.database: ③ {class: step}
+hodor.worker -> hodor.tenant.database: ④ {class: step}
+hodor.worker -> outside.relay: ⑤ {class: step}
+outside.relay -> outside.mailbox: ⑥ {class: step}
+outside.dns -> outside.mailbox: ⑦ {class: step}

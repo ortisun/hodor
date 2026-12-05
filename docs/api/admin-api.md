@@ -234,6 +234,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /branding` | `branding:write` | Replace its name, default language, message on the sign-in page and theme |
 | `PUT /branding/logo` | `branding:write` | Set the tenant's logo, from a PNG file |
 | `DELETE /branding/logo` | `branding:write` | Remove it |
+| `GET /message-templates` | `messages:read` | List the [message templates](#messages), each with its variables and the languages written. Issue-188, not built yet |
+| `GET /message-templates/{template}/{language}` | `messages:read` | Read the tenant's version of a template in a language, or Hodor's own. Issue-188, not built yet |
+| `PUT /message-templates/{template}/{language}` | `messages:write` | Save the tenant's version. Issue-188, not built yet |
+| `DELETE /message-templates/{template}/{language}` | `messages:write` | Remove it, going back to Hodor's own. Issue-188, not built yet |
+| `POST /message-templates/{template}/{language}:preview` | `messages:write` | Write a version that is not saved with sample values: its subject, HTML and text. Issue-188, not built yet |
+| `GET /message-sender` | `messages:read` | Read the tenant's sender, and whether it is in use. Issue-188, not built yet |
+| `PUT /message-sender` | `messages:write` | Set it, on a domain the tenant holds verified. Issue-188, not built yet |
+| `DELETE /message-sender` | `messages:write` | Remove it. Issue-188, not built yet |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -2510,6 +2518,87 @@ How the tenant's [hosted pages](../architecture/hosted-pages.md#the-tenants-bran
 | A logo larger than 262,144 bytes | `413` | `request.body_too_large`; `tenant.logo_too_large` when it reached Hodor another way, through `hodor-cli` |
 | No logo to remove | `404` | `tenant.logo_not_found` |
 | No organization of that identifier | `404` | `identity.organization_not_found` |
+
+### Messages
+
+> [!NOTE]
+> Specified for Issue-188 and not built yet ([Decision 0132](../decisions/0132-a-tenants-messages.md)).
+
+A tenant's versions of the message templates and its sender, specified in [the notification context](../architecture/contexts/notification.md#a-tenants-messages). Reading them needs `messages:read`, which the tenant auditor holds; changing and previewing them need `messages:write`. `{template}` is a template's name, such as `email_verification`, and `{language}` a tag, such as `pt-BR`.
+
+`GET /message-templates` answers every template, with the variables it may use, the one it must use, and the languages of the tenant's versions and of Hodor's own:
+
+```json
+{
+  "items": [
+    {
+      "template": "email_verification",
+      "variables": ["link", "tenant_name", "expires_at"],
+      "required": ["link"],
+      "languages": ["pt-BR"],
+      "built_in_languages": ["en", "pt-BR"]
+    }
+  ]
+}
+```
+
+`GET /message-templates/{template}/{language}` answers the tenant's version, or Hodor's own in that language when the tenant has none, so that an administrator starts from what is sent:
+
+```json
+{
+  "template": "email_verification",
+  "language": "pt-BR",
+  "source": "tenant",
+  "subject": "Confirme seu endereço em {{tenant_name}}",
+  "body": "Olá,\n\nPara confirmar que este endereço é seu:\n\n[Confirmar o endereço]({{link}})\n\nO link deixa de funcionar em {{expires_at}}.\n",
+  "changed_at": "2026-12-06T10:00:00Z"
+}
+```
+
+- `source` is `tenant` or `built_in`; `changed_at` is `null` for Hodor's own. A language in which neither exists answers `404`.
+- `PUT /message-templates/{template}/{language}` takes `subject` and `body`, both required, checks them as [the template language](../architecture/contexts/notification.md#the-template-language) says, and answers the version as above. It replaces the version before, and is recorded as `notification.template_changed`.
+- `DELETE /message-templates/{template}/{language}` removes the tenant's version, answers `204`, and is recorded as `notification.template_removed`: the template is sent in that language as Hodor writes it.
+- `POST /message-templates/{template}/{language}:preview` takes `subject` and `body` as `PUT` does, saves nothing, records nothing, and answers what would be sent, written with [sample values](../architecture/contexts/notification.md#the-preview):
+
+```json
+{
+  "subject": "Confirme seu endereço em Acme",
+  "text": "Olá,\n\nPara confirmar que este endereço é seu:\n\nConfirmar o endereço\nhttps://login.example.com/t/acme/account/verify#token=preview\n\nO link deixa de funcionar em 2026-12-06 11:00 UTC.\n",
+  "html": "<!DOCTYPE html><html lang=\"pt-BR\">…</html>"
+}
+```
+
+The console's own preview also answers `html_address`, where [the console](console-interface.md) shows the HTML in a frame for five minutes.
+
+`GET /message-sender` answers the tenant's sender:
+
+```json
+{
+  "display_name": "Acme",
+  "address": "no-reply@acme.example",
+  "domain": "acme.example",
+  "in_use": true,
+  "not_in_use_because": null,
+  "changed_at": "2026-12-06T10:00:00Z"
+}
+```
+
+- `in_use` says whether the worker sends from it now. When it is `false`, `not_in_use_because` is `domain_not_verified`, when the tenant no longer holds the domain verified, or `not_allowed`, when `HODOR_MAIL_TENANT_SENDERS` is not `on`; messages then come from the installation's address.
+- `PUT /message-sender` takes `display_name` and `address`, both required, answers the sender, and is recorded as `notification.sender_changed`. `DELETE /message-sender` answers `204`, and is recorded as `notification.sender_removed`.
+
+| Situation | Status | Code |
+|---|---|---|
+| No template of that name | `404` | `notification.unknown_template` |
+| No version of the tenant, nor of Hodor, in that language; or no version of the tenant to remove | `404` | `notification.template_not_found` |
+| No sender, when reading or removing it | `404` | `notification.sender_not_found` |
+| A language that is not a tag of the form `en` or `pt-BR` | `422` | `notification.language_invalid` |
+| An eleventh language | `409` | `notification.too_many_languages` |
+| A subject or a body that is empty, too long, or breaks the template language. The detail names the line and what was found | `422` | `notification.template_invalid` |
+| A placeholder of a variable the template does not have. The detail names it | `422` | `notification.template_variable_unknown` |
+| A version without the variable its template must use, `link` outside a link's destination, or `link` or `code` in the subject. The detail names it | `422` | `notification.template_variable_required` |
+| A display name or an address that breaks its rule | `422` | `notification.sender_invalid` |
+| An address on a domain the tenant does not hold verified | `422` | `notification.sender_domain_not_verified` |
+| The installation does not let tenants send from their own address | `409` | `notification.tenant_senders_not_allowed` |
 
 ### Domains
 
