@@ -490,6 +490,12 @@ async fn world() -> World {
             verified: Arc::new(hodor_federation::testing::InMemoryVerifiedDomains::default()),
             clock: clock.clone(),
         }),
+        branding: hodor_tenant::testing::in_memory_branding(
+            units(),
+            tenant_rows.clone(),
+            hodor_tenant::testing::InMemoryLogos::default(),
+            clock.clone(),
+        ),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),

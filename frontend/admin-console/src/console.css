@@ -306,3 +306,20 @@ body {
   padding: 0;
   list-style: none;
 }
+
+/* A sample of a color of a tenant's theme, beside where it is written. */
+.console-swatch {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+/* A logo of the tenant or of an organization, at most as large as the
+   hosted pages show it, in its own proportions (Decision 0129). */
+.console-logo {
+  display: block;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: min(10rem, 100%);
+  max-block-size: 3rem;
+  object-fit: contain;
+}

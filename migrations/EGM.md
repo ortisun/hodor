@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as one hundred and thirty-one numbered SQL files. A number is
+The PostgreSQL schema, as one hundred and thirty-nine numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -146,6 +146,7 @@ Tables created, by file:
 | `0185_federation_pending_link.sql` | `federation.pending_link`, the link that waits at a sign-in for the person to prove the account whose address the provider vouched for (key `(tenant_id, transaction_id)`): the provider, a foreign key within the tenant (`pending_link_provider_fk`), the subject of 1 to 255 characters (`pending_link_subject_length`), the account, deliberately not a foreign key, and the expiry, with indexes on the expiry (`pending_link_expiry_idx`) and on the account (`pending_link_user_idx`); row-level security |
 | `0186_oauth_device_authorization.sql` | `oauth.device_authorization`, the requests of the [device authorization grant](../docs/architecture/contexts/oauth.md#the-device-authorization-grant): the SHA-256 of the device code and of the user code, each unique in the tenant, the client, scopes and audiences, the status, the interval and last poll, a life of at most 600 seconds, the person who answered, the approving sign-in and the grant of the redemption, under row-level security |
 | `0187_tenant_request_counter_device_endpoints.sql` | admits the limited endpoints `device_authorization` and `device_verification` to `tenant.request_counter` (`request_counter_endpoint_known`) |
+| `0188_tenant_logo.sql` | `tenant.logo`, the [logos](../docs/architecture/contexts/tenant.md#logos) of the tenant and of its organizations: the organization, null for the tenant's own, one logo for each owner (`logo_owner_unique`, nulls not distinct), a foreign key with `tenant_id` to `identity.organization` that removes the logo with it (`logo_organization_exists`), the SHA-256 of the PNG as 64 lowercase hexadecimal digits (`logo_sha256_written`), the PNG Hodor wrote, starting with PNG's signature (`logo_png_written`), its sides of 1 to 1024 pixels (`logo_size_bounded`), who set it and when; index `logo_sha256_idx` on `(tenant_id, sha256)`; row-level security |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.

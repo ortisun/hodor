@@ -179,6 +179,35 @@ export interface SelfDescription {
   tosUri: string | null;
 }
 
+/**
+ * The organization an application's request signs a person in for: its
+ * name, and the path of its logo on this host when it has one.
+ */
+export interface ConsentOrganization {
+  name: string;
+  logo: string | null;
+}
+
+/**
+ * What the pages show of the tenant before anything else: its brand and
+ * whether it accepts registrations. See docs/api/interaction-api.md, "The
+ * tenant's description".
+ */
+export interface TenantDescription {
+  /** The tenant's name, shown in place of its slug. */
+  name: string;
+  /** Whether the pages offer to register. */
+  registrationOpen: boolean;
+  /** The language of the pages for a person whose browser asks for none of theirs. */
+  defaultLanguage: string;
+  /** The message under the sign-in heading, by language. */
+  signInMessage: Record<string, string>;
+  /** The path of the tenant's logo on this host, or `null`. */
+  logo: string | null;
+  /** The path of the style sheet of the tenant's theme on this host, or `null`. */
+  theme: string | null;
+}
+
 /** What an application's request asks the person to agree to. */
 export interface ConsentQuestion {
   /** The application's name; for one that registered itself, the name it gave itself. */
@@ -188,6 +217,8 @@ export interface ConsentQuestion {
   offlineAccess: boolean;
   /** For an application that registered itself, what it says of itself. */
   registered: SelfDescription | null;
+  /** The organization the request signs the person in for, when it names one. */
+  organization: ConsentOrganization | null;
 }
 
 /** An address the server gave, only when it is HTTPS: nothing else is loaded or linked to. */
@@ -585,13 +616,60 @@ export class Client {
   readonly #continues: string;
   /** The only address an answer to a backchannel request may send the person to. */
   readonly #stepUp: string;
+  /** Where this tenant's logos and theme are served: nothing else is loaded from a description. */
+  readonly #branding: string;
   readonly #fetch: Fetch;
 
   constructor(tenant: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
     this.#base = `/t/${tenant}/interaction`;
     this.#continues = `/t/${tenant}/oauth2/`;
     this.#stepUp = `/t/${tenant}/account/sign-in?continue=account`;
+    this.#branding = `/t/${tenant}/branding/`;
     this.#fetch = fetch;
+  }
+
+  /**
+   * `path` when it is an address where Hodor serves this tenant's logos or
+   * theme, on this origin; `null` for anything else.
+   */
+  #brandingAddress(value: unknown): string | null {
+    const path = text(value);
+    return path !== null &&
+      path.startsWith(this.#branding) &&
+      /^[A-Za-z0-9/._-]+$/.test(path) &&
+      !path.includes("//") &&
+      !path.includes("..")
+      ? path
+      : null;
+  }
+
+  /**
+   * The tenant's description: its brand and whether it accepts
+   * registrations. A member that cannot be read is left as the pages
+   * would show it without a brand.
+   */
+  async tenantDescription(): Promise<TenantDescription> {
+    const reply = await this.#send("GET", "/tenant");
+    const name = text(reply.body["name"]);
+    if (name === null || name.trim() === "") {
+      throw new Failure(null, reply.status);
+    }
+    const messages = fieldsOf(reply.body["sign_in_message"]);
+    const signInMessage: Record<string, string> = {};
+    for (const [language, message] of Object.entries(messages)) {
+      if (typeof message === "string" && message !== "") {
+        signInMessage[language] = message;
+      }
+    }
+    return {
+      name,
+      // Only a tenant that says it is closed hides registration; the server refuses one anyway.
+      registrationOpen: reply.body["registration"] !== "closed",
+      defaultLanguage: text(reply.body["default_language"]) ?? "en",
+      signInMessage,
+      logo: this.#brandingAddress(reply.body["logo"]),
+      theme: this.#brandingAddress(reply.body["theme"]),
+    };
   }
 
   async #send(method: string, path: string, body?: unknown): Promise<Reply> {
@@ -945,7 +1023,19 @@ export class Client {
             tosUri: httpsAddress(reply.body["tos_uri"]),
           }
         : null;
-    return { application, scopes, offlineAccess: reply.body["offline_access"] === true, registered };
+    const named = fieldsOf(reply.body["organization"]);
+    const organizationName = text(named["name"]);
+    const organization: ConsentOrganization | null =
+      organizationName === null
+        ? null
+        : { name: organizationName, logo: this.#brandingAddress(named["logo"]) };
+    return {
+      application,
+      scopes,
+      offlineAccess: reply.body["offline_access"] === true,
+      registered,
+      organization,
+    };
   }
 
   /**

@@ -13,9 +13,11 @@ kernel traits.
 - Source and public surface: [src](./src/EGM.md).
 - Ports implemented elsewhere: `TenantRepository` by `PgTenantRepository`
   and `TenantDirectory` by `PgTenantDirectory`, both in
-  `crates/adapters-postgres/src/tenant.rs`.
+  `crates/adapters-postgres/src/tenant.rs`; `LogoStore` by `PgLogoStore` in
+  `crates/adapters-postgres/src/tenant_logo.rs`.
 - Workspace dependencies: `hodor-kernel` (`crates/kernel`), plus
-  `async-trait`, `serde` and `time`.
+  `async-trait`, `serde`, `time`, and `png`, which decodes and writes
+  logos again (Decision 0129).
 - Feature `testing`: enables the public `testing` module and
   `hodor-kernel/testing`.
 - Dev dependencies: `hodor-kernel` with `testing`, the crate itself with

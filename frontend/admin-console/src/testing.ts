@@ -7,7 +7,10 @@ export interface Sent {
   method: string;
   /** The path under the tenant, such as `/console/api/users?limit=50`. */
   path: string;
+  /** The JSON it sent, read; the bytes of a file as they were sent; `null` for none. */
   body: unknown;
+  /** Its `Content-Type`. */
+  contentType: string | null;
   csrfToken: string | null;
   /** The tag the request was sent with, in `If-Match`. */
   ifMatch: string | null;
@@ -53,7 +56,8 @@ export function scripted(script: Record<string, Answer[]>) {
     sent.push({
       method,
       path,
-      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : (init?.body ?? null),
+      contentType: headers.get("Content-Type"),
       csrfToken: headers.get("X-CSRF-Token"),
       ifMatch: headers.get("If-Match"),
       idempotencyKey: headers.get("Idempotency-Key"),

@@ -212,6 +212,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
 | `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
 | `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
+| `GET /branding` | `branding:read` | Read the tenant's [brand](#the-brand): its name, default language, message on the sign-in page, theme and logo |
+| `PUT /branding` | `branding:write` | Replace its name, default language, message on the sign-in page and theme |
+| `PUT /branding/logo` | `branding:write` | Set the tenant's logo, from a PNG file |
+| `DELETE /branding/logo` | `branding:write` | Remove it |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -261,7 +265,9 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /organizations` | `organizations:write` | Create an organization |
 | `GET /organizations/{organization_id}` | `organizations:read` | Read one organization |
 | `PATCH /organizations/{organization_id}` | `organizations:write` | Change its name or description |
-| `DELETE /organizations/{organization_id}` | `organizations:write` | Delete it, with its units, members and invitations |
+| `DELETE /organizations/{organization_id}` | `organizations:write` | Delete it, with its units, members, invitations and logo |
+| `PUT /organizations/{organization_id}/logo` | `organizations:write` | Set the organization's [logo](#the-brand), from a PNG file |
+| `DELETE /organizations/{organization_id}/logo` | `organizations:write` | Remove it |
 | `GET /organizations/{organization_id}/units` | `organizations:read` | List its units, each with its parent |
 | `POST /organizations/{organization_id}/units` | `organizations:write` | Create a unit |
 | `PUT /organizations/{organization_id}/units/{unit_id}` | `organizations:write` | Rename a unit, change its kind, or move it |
@@ -1700,7 +1706,7 @@ From the system tenant, a platform administrator who holds `support-grants:write
 | Member | Rule |
 |---|---|
 | `reason` | 1 to 1000 characters, what the tenant reads before answering |
-| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read` and `domains:read`. Answered sorted, each once |
+| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `domains:read` and `branding:read`. Answered sorted, each once |
 | `minutes` | 15 to 480: how long the grant lasts once approved |
 
 The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
@@ -2045,7 +2051,7 @@ Specified in [groups](../architecture/contexts/identity.md#groups). A group is a
 
 ### Organizations
 
-Specified in [organizations](../architecture/contexts/identity.md#organizations). An organization is answered as a group is. A unit:
+Specified in [organizations](../architecture/contexts/identity.md#organizations). An organization is answered as a group is; the read of one organization also carries its `logo`, `null` or as [the brand's](#the-brand). A unit:
 
 ```json
 { "id": "0193f2b1-…", "parent_id": null, "name": "Engineering", "kind": "department", "created_at": "…", "updated_at": "…" }
@@ -2257,6 +2263,45 @@ The two answers with a secret are the only places it is ever shown, and they car
 | An address that leads somewhere that may not be called, or resolves to nothing | `422` | `webhooks.audit_stream_address_forbidden`, `webhooks.audit_stream_address_unresolvable` |
 | A certificate authority that is not 1 to 4 certificates in PEM, or one given to a `json_lines` stream | `422` | `webhooks.audit_stream_certificate_authority_invalid` |
 | The installation has no keys to seal secrets with, for a `json_lines` stream | `503` | `webhooks.not_configured` |
+
+### The brand
+
+How the tenant's [hosted pages](../architecture/hosted-pages.md#the-tenants-brand) show it, specified in [the tenant context](../architecture/contexts/tenant.md#the-brand) ([Decision 0129](../decisions/0129-a-tenants-brand.md)). Reading it needs `branding:read`, which the tenant auditor holds; changing it needs `branding:write`. `GET /branding` answers:
+
+```json
+{
+  "name": "Acme",
+  "default_language": "en",
+  "sign_in_message": { "en": "Use your Acme account.", "pt-BR": "Use a sua conta da Acme." },
+  "theme": {
+    "light": { "accent": "#0b5cad", "text_on_accent": "#ffffff", "accent_text": "#0b5cad" },
+    "dark": { "accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2" }
+  },
+  "logo": {
+    "sha256": "4b1c…e09a",
+    "width": 256,
+    "height": 64,
+    "address": "/t/acme/branding/logos/4b1c…e09a.png",
+    "changed_at": "2026-12-05T10:00:00Z"
+  }
+}
+```
+
+- `theme` is `null` while the tenant uses Hodor's colors, and `logo` while it has none.
+- `PUT /branding` takes `name`, `default_language`, `sign_in_message` and `theme`, every member required, `theme` as `null` to go back to Hodor's colors and `sign_in_message` as `{}` to show none; it answers the brand as it is now, and is recorded as `tenant.branding_changed`. The logo is not part of it.
+- `PUT /branding/logo` takes the PNG file itself as its body, `Content-Type: image/png`, at most 262,144 bytes, and answers `200` with `logo` as above: Hodor decoded it and wrote it again, so its `sha256` is that of what Hodor wrote, not of the file sent. It replaces any logo before, and is recorded as `tenant.logo_changed`. `DELETE /branding/logo` answers `204`, and is recorded as `tenant.logo_removed`.
+- `PUT /organizations/{organization_id}/logo` and `DELETE /organizations/{organization_id}/logo` do the same for an organization, under `organizations:write`; `GET /organizations/{organization_id}` shows its `logo` in the same shape, or `null`. The consent page of a sign-in for the organization shows it.
+
+| Situation | Status | Code |
+|---|---|---|
+| A name that is empty or longer than 100 characters | `422` | `tenant.display_name_invalid` |
+| A default language other than `en` and `pt-BR`; a message in another language, empty, longer than 300 characters, or with a control character | `422` | `tenant.branding_invalid` |
+| A color not written `#rrggbb`, or a theme that lacks a color or names one more | `422` | `tenant.theme_invalid` |
+| A pair of the theme's colors below level AA. The message names the appearance, the two colors and their contrast | `422` | `tenant.theme_contrast_too_low` |
+| A logo that is not a PNG, does not decode whole, or is wider or higher than 1024 pixels. The message says which | `422` | `tenant.logo_invalid` |
+| A logo larger than 262,144 bytes | `413` | `request.body_too_large`; `tenant.logo_too_large` when it reached Hodor another way, through `hodor-cli` |
+| No logo to remove | `404` | `tenant.logo_not_found` |
+| No organization of that identifier | `404` | `identity.organization_not_found` |
 
 ### Domains
 

@@ -137,7 +137,10 @@ component. `App.tsx` decides what a person sees from who they are
   `exportAuditLog` (2, `audit:read`), the one action that names a `GET`,
   `GET /audit-records/export` (Decision 0120); `changeAlerts`,
   `makeAuditStream`, `rotateAuditStreamSecret`, `removeAuditStream` (2) and
-  `retryAuditStream` (1), all `webhooks:write`.
+  `retryAuditStream` (1), all `webhooks:write`; `changeBranding`,
+  `setLogo` and `removeLogo` (1, `branding:write`), and
+  `setOrganizationLogo` and `removeOrganizationLogo` (1,
+  `organizations:write`), Decision 0129.
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
@@ -226,7 +229,9 @@ component. `App.tsx` decides what a person sees from who they are
   | `addGroupMember(id, member)`, `removeGroupMember(id, member)` | `POST /groups/{id}/members`, `POST /groups/{id}/members:remove` with `{ kind, id }` |
   | `groupsOfUser(userId)` | `GET /users/{id}/groups` |
   | `listOrganizations(cursor)` | `GET /organizations?limit=50[&cursor=]` |
-  | `getOrganization(id)`, `createOrganization(settings)`, `changeOrganization(id, settings)`, `deleteOrganization(id)` | `GET /organizations/{id}`, `POST /organizations`, `PATCH /organizations/{id}`, `DELETE /organizations/{id}` |
+  | `getOrganization(id)`, `createOrganization(settings)`, `changeOrganization(id, settings)`, `deleteOrganization(id)` | `GET /organizations/{id}` (an `OrganizationRead`, with its `logo` or `null`), `POST /organizations`, `PATCH /organizations/{id}`, `DELETE /organizations/{id}` |
+  | `setOrganizationLogo(id, png)`, `removeOrganizationLogo(id)` | `PUT /organizations/{id}/logo` with the bytes of the PNG file as `image/png`, answering the `Logo`; `DELETE /organizations/{id}/logo` |
+  | `getBranding()`, `changeBranding(brand)`, `setLogo(png)`, `removeLogo()` | `GET` and `PUT /branding` (the brand sent whole: `name`, `default_language`, `sign_in_message` with only the languages written, `theme` or `null`; the logo is not sent), `PUT /branding/logo` with the bytes of the PNG file as `image/png`, answering the `Logo`, and `DELETE /branding/logo` (Decision 0129) |
   | `listUnits(id)`, `createUnit(id, settings)`, `changeUnit(id, unitId, settings)`, `deleteUnit(id, unitId)` | `GET` and `POST /organizations/{id}/units`, `PUT` and `DELETE /organizations/{id}/units/{unitId}` |
   | `listOrganizationMembers(id, cursor)` | `GET /organizations/{id}/members?limit=50[&cursor=]` |
   | `putOrganizationMember(id, userId, unitIds)`, `removeOrganizationMember(id, userId)` | `PUT` and `DELETE /organizations/{id}/members/{userId}` |
@@ -271,7 +276,10 @@ component. `App.tsx` decides what a person sees from who they are
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
   `needsStepUp` for `401` with `console.step_up_required` or
   `console.reauthentication_required`, `stale` for `412`), `Permission`
-  (with `users:export`, `domains:read` and `domains:write`), `Identifier`,
+  (with `users:export`, `domains:read`, `domains:write`, `branding:read` and
+  `branding:write`), `Logo` (`sha256`, `width`, `height`, `address`,
+  `changedAt`), `OrganizationRead`, `Branding`, `Theme`, `ThemeColors`,
+  `BRAND_LANGUAGES` (`en`, `pt-BR`), `Identifier`,
   `User` (with `deletionDueAt`),
   `Me` (with `consoleSession`), `ConsoleSession` (`active` with `startedAt`,
   `until` and `idleSeconds`; `reauthenticationRequired` with
@@ -367,8 +375,9 @@ component. `App.tsx` decides what a person sees from who they are
   challenge (`requestOptions`, `answerOf`, `askAuthenticator`, which answers
   `null` when the person cancels), for the step-up dialog.
 - `testing.ts`, `setup.ts` - test support only: a scripted `fetch` behind a
-  `Client` for tenant `acme`, answer builders, and a `HTMLDialogElement` stand-in
-  for the test environment.
+  `Client` for tenant `acme`, which keeps what each request sent (its JSON
+  read, or the bytes of a file, its `Content-Type`, tag and key), answer
+  builders, and a `HTMLDialogElement` stand-in for the test environment.
 - `console.css` styles what the console draws beyond Astryx using theme tokens
   only; `layer-rules.css` receives Astryx's layer placement rules from the
   `hodor-layer-rules` plugin of `../vite.config.ts`.
@@ -407,6 +416,8 @@ component. `App.tsx` decides what a person sees from who they are
   `Idempotency-Key` (a UUID); the request sent again after a step-up sends
   the same key and tag. A change refused with `412` is not sent again: the
   screen offers to show the latest.
+- `Client` sends JSON, except the bytes of a logo (a `Uint8Array`), sent as
+  they are with `Content-Type: image/png`; the console sends no other file.
 - `client.ts:Client.#exchange` is `#send` giving the whole answer, its text
   and the file name of its `Content-Disposition`; `exportAuditLog` uses it,
   and its `GET` is in the catalog as the action `exportAuditLog`, so a

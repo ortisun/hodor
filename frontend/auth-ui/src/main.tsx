@@ -33,8 +33,10 @@ import {
 } from "./address";
 import { App } from "./App";
 import { defaultThemeSlug, themes } from "./astryx-themes";
-import { Client } from "./client";
+import { describeTenant, loadTheme } from "./brand";
+import { Client, type TenantDescription } from "./client";
 import { chooseMessages, LANGUAGES } from "./messages";
+import { BrandContext } from "./parts/Brand";
 import { PreferencesContext, type PreferencesValue } from "./parts/Preferences";
 import {
   type Appearance,
@@ -71,6 +73,9 @@ function storage(): Remembered | null {
 
 interface PagesProps {
   place: Place;
+  client: Client;
+  /** The tenant's description, when it could be read. */
+  brand: TenantDescription | null;
   notice: NoticeName | null;
   token: string | null;
   providerAnswer: ProviderAnswer;
@@ -81,10 +86,10 @@ interface PagesProps {
 /**
  * The pages, in the language and the appearance chosen in this browser.
  * A chosen language comes before an application's `ui_locales` and the
- * browser's own languages; until one is chosen, the appearance follows
- * the device.
+ * browser's own languages, then the tenant's default language; until one
+ * is chosen, the appearance follows the device.
  */
-function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
+function Pages({ place, client, brand, notice, token, providerAnswer, search }: PagesProps) {
   const [chosenLanguage, setChosenLanguage] = useState(() =>
     rememberedLanguage(
       storage(),
@@ -94,14 +99,12 @@ function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
   const [appearance, setAppearance] = useState<Appearance>(() => rememberedAppearance(storage()));
   const text = useMemo(
     () =>
-      chooseMessages([
-        ...(chosenLanguage === null ? [] : [chosenLanguage]),
-        ...uiLocalesOf(search),
-        ...navigator.languages,
-      ]),
-    [chosenLanguage, search],
+      chooseMessages(
+        [...(chosenLanguage === null ? [] : [chosenLanguage]), ...uiLocalesOf(search), ...navigator.languages],
+        brand?.defaultLanguage,
+      ),
+    [chosenLanguage, search, brand],
   );
-  const client = useMemo(() => new Client(place.tenant), [place.tenant]);
 
   useEffect(() => {
     document.documentElement.lang = text.locale;
@@ -134,36 +137,38 @@ function Pages({ place, notice, token, providerAnswer, search }: PagesProps) {
   const signedOutGoesTo = signedOutContinuation(search);
   return (
     <Theme theme={themes[defaultThemeSlug]} mode={modeOf(appearance)}>
-      <PreferencesContext.Provider value={preferences}>
-        <App
-          place={place}
-          client={client}
-          text={text}
-          notice={notice}
-          token={token}
-          go={go}
-          leave={leave}
-          providerAnswer={providerAnswer}
-          signInAgain={continuationOf(search) !== null}
-          forApplication={continuesAuthorization(search)}
-          loginHint={loginHintOf(search)}
-          domainHint={domainHintOf(search)}
-          afterSignIn={afterSignInOf(continuationOf(search), search)}
-          reauthenticate={() =>
-            window.location.assign(
-              signInAgainPath(
-                place.tenant,
-                place.page === "profile" || place.page === "identities" || place.page === "data"
-                  ? place.page
-                  : "security",
-              ),
-            )
-          }
-          continuesLogout={signedOutGoesTo === "logout"}
-          continuesSessions={signedOutGoesTo === "sessions"}
-          userCode={place.page === "device" ? userCodeOf(search) : null}
-        />
-      </PreferencesContext.Provider>
+      <BrandContext.Provider value={brand}>
+        <PreferencesContext.Provider value={preferences}>
+          <App
+            place={place}
+            client={client}
+            text={text}
+            notice={notice}
+            token={token}
+            go={go}
+            leave={leave}
+            providerAnswer={providerAnswer}
+            signInAgain={continuationOf(search) !== null}
+            forApplication={continuesAuthorization(search)}
+            loginHint={loginHintOf(search)}
+            domainHint={domainHintOf(search)}
+            afterSignIn={afterSignInOf(continuationOf(search), search)}
+            reauthenticate={() =>
+              window.location.assign(
+                signInAgainPath(
+                  place.tenant,
+                  place.page === "profile" || place.page === "identities" || place.page === "data"
+                    ? place.page
+                    : "security",
+                ),
+              )
+            }
+            continuesLogout={signedOutGoesTo === "logout"}
+            continuesSessions={signedOutGoesTo === "sessions"}
+            userCode={place.page === "device" ? userCodeOf(search) : null}
+          />
+        </PreferencesContext.Provider>
+      </BrandContext.Provider>
     </Theme>
   );
 }
@@ -193,5 +198,23 @@ if (root !== null && place !== null) {
     window.history.replaceState(null, "", window.location.pathname + window.location.hash);
   }
 
-  createRoot(root).render(<Pages place={place} notice={notice} token={token} providerAnswer={providerAnswer} search={search} />);
+  // The tenant's description comes first: the page shows the tenant as
+  // its brand says from the start, in its theme's colors.
+  const client = new Client(place.tenant);
+  void describeTenant(client).then(async (brand) => {
+    if (brand?.theme) {
+      await loadTheme(brand.theme);
+    }
+    createRoot(root).render(
+      <Pages
+        place={place}
+        client={client}
+        brand={brand}
+        notice={notice}
+        token={token}
+        providerAnswer={providerAnswer}
+        search={search}
+      />,
+    );
+  });
 }

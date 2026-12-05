@@ -14,6 +14,8 @@ import {
   type AdministratorSessions,
   type AssuranceLevel,
   BOUNDS,
+  BRAND_LANGUAGES,
+  type Branding,
   type BreachedPasswords,
   type Client,
   type EmailSignIn,
@@ -25,9 +27,12 @@ import {
   REQUIREMENTS,
   type Retention,
   type SessionPolicy,
+  type Theme,
+  type ThemeColors,
 } from "../client";
 import { lifetime, named, type Messages } from "../messages";
 import { useLoaded } from "../parts/Loaded";
+import { ChooseLogo, LogoShown, RemoveLogo, Swatch, WRITTEN_COLOR } from "../parts/Logo";
 import { SettingsForm, wholeIn } from "../parts/SettingsForm";
 import { SettingCard, within, yesOrNo } from "./OAuthSettingsScreen";
 import { Page, type ScreenProps } from "./shared";
@@ -36,7 +41,13 @@ import { Page, type ScreenProps } from "./shared";
  * The permissions that read a card of the screen: any one of them opens
  * it, and it shows the cards the person may read.
  */
-export const SETTINGS_READS: readonly Permission[] = ["users:read", "assurance-levels:read", "applications:read", "audit:read"];
+export const SETTINGS_READS: readonly Permission[] = [
+  "users:read",
+  "assurance-levels:read",
+  "applications:read",
+  "audit:read",
+  "branding:read",
+];
 
 /** The limited endpoints that have no bound per client. */
 const WITHOUT_CLIENT_BOUND = new Set([
@@ -313,6 +324,7 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
           Form={LimitsForm}
         />
       ) : null}
+      {holds("branding:read") ? <BrandSetting {...common} /> : null}
       {holds("audit:read") ? (
         <Setting<Retention>
           {...common}
@@ -819,6 +831,292 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
         description={text.oauthBetween(0, 30)}
       />
       {cuts ? <Banner status="warning" title={text.retentionShorterWarning} /> : null}
+    </SettingsForm>
+  );
+}
+
+/** The colors of the Hodor theme, which a tenant's own colors start from (`../hodor-theme`). */
+const HODOR_THEME: Theme = {
+  light: { accent: "#007b92", textOnAccent: "#ffffff", accentText: "#005f71" },
+  dark: { accent: "#007b92", textOnAccent: "#ffffff", accentText: "#6fc8df" },
+};
+
+/** The longest message of the sign-in page, in characters. */
+const LONGEST_MESSAGE = 300;
+
+/** Whether a message is one the server takes: at most 300 characters, on one line; empty for none. */
+function messageReady(message: string): boolean {
+  return [...message.trim()].length <= LONGEST_MESSAGE && !/[\n\r]/.test(message);
+}
+
+/** Whether every color of a theme is written `#rrggbb`. */
+export function themeWritten(theme: Theme): boolean {
+  return [theme.light, theme.dark].every((colors) =>
+    [colors.accent, colors.textOnAccent, colors.accentText].every((color) => WRITTEN_COLOR.test(color.trim())),
+  );
+}
+
+/** A theme as typed, each color without the spaces around it and in lowercase. */
+function themeAsTyped(theme: Theme): Theme {
+  const clean = (colors: ThemeColors): ThemeColors => ({
+    accent: colors.accent.trim().toLowerCase(),
+    textOnAccent: colors.textOnAccent.trim().toLowerCase(),
+    accentText: colors.accentText.trim().toLowerCase(),
+  });
+  return { light: clean(theme.light), dark: clean(theme.dark) };
+}
+
+/** The six colors of a theme, each beside its sample. */
+function ThemeShown({ theme, text }: { theme: Theme; text: Messages }) {
+  return (
+    <MetadataList>
+      {(["light", "dark"] as const).map((appearance) =>
+        (
+          [
+            ["accent", text.brandAccentLabel],
+            ["textOnAccent", text.brandTextOnAccentLabel],
+            ["accentText", text.brandAccentTextLabel],
+          ] as const
+        ).map(([key, label]) => (
+          <MetadataListItem
+            key={`${appearance}/${key}`}
+            label={`${appearance === "light" ? text.brandLight : text.brandDark} · ${label}`}
+          >
+            <HStack gap={2} vAlign="center">
+              <Swatch color={theme[appearance][key]} />
+              <span className="console-mono">{theme[appearance][key]}</span>
+            </HStack>
+          </MetadataListItem>
+        )),
+      )}
+    </MetadataList>
+  );
+}
+
+type BrandOpen = "change" | "chooseLogo" | "removeLogo" | null;
+
+/**
+ * The tenant's brand: its card, read with its tag, the form that replaces
+ * it whole, and the logo, chosen and removed from the card (Decision 0129).
+ */
+function BrandSetting({ client, me, tenant, text, say }: Omit<SettingProps<Branding>, "title" | "lead" | "read" | "save" | "action" | "shown" | "Form">) {
+  const [loading, again, replace] = useLoaded<Branding>(useCallback(() => client.getBranding(), [client]));
+  const [open, setOpen] = useState<BrandOpen>(null);
+  const close = () => setOpen(null);
+  return (
+    <>
+      <SettingCard
+        title={text.brandTitle}
+        lead={text.brandLead}
+        loading={loading}
+        again={again}
+        onChange={may(me.permissions, "changeBranding") ? () => setOpen("change") : undefined}
+        shown={(brand) => (
+          <VStack gap={3}>
+            <MetadataList>
+              <MetadataListItem label={text.brandNameLabel}>{brand.name}</MetadataListItem>
+              <MetadataListItem label={text.brandLanguageLabel}>
+                {named(text.brandLanguages, brand.defaultLanguage)}
+              </MetadataListItem>
+              {BRAND_LANGUAGES.map((language) => (
+                <MetadataListItem key={language} label={text.brandMessageLabel(named(text.brandLanguages, language))}>
+                  {brand.signInMessage[language] ?? text.brandNoMessage}
+                </MetadataListItem>
+              ))}
+              <MetadataListItem label={text.brandColorsLabel}>
+                {brand.theme === null ? text.brandHodorColors : text.brandOwnColors}
+              </MetadataListItem>
+              <MetadataListItem label={text.logoLabel}>
+                <LogoShown logo={brand.logo} owner={brand.name} text={text} />
+              </MetadataListItem>
+            </MetadataList>
+            {brand.theme === null ? null : <ThemeShown theme={brand.theme} text={text} />}
+            {may(me.permissions, "setLogo") ? (
+              <HStack gap={2} wrap="wrap">
+                <Button label={text.chooseLogo} onClick={() => setOpen("chooseLogo")} />
+                {brand.logo !== null && may(me.permissions, "removeLogo") ? (
+                  <Button label={text.removeLogo} onClick={() => setOpen("removeLogo")} />
+                ) : null}
+              </HStack>
+            ) : null}
+          </VStack>
+        )}
+        text={text}
+      />
+      {open === "change" && loading.state === "loaded" ? (
+        <BrandForm
+          current={loading.value}
+          tenant={tenant}
+          submit={async (value) => {
+            replace(await client.changeBranding(value));
+            close();
+            say(text.brandSaved);
+          }}
+          onLatest={() => {
+            again();
+            close();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+      {open === "chooseLogo" ? (
+        <ChooseLogo
+          action="setLogo"
+          title={text.chooseLogoTitle}
+          send={async (png) => {
+            await client.setLogo(png);
+            close();
+            say(text.logoSet);
+            again();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+      {open === "removeLogo" ? (
+        <RemoveLogo
+          action="removeLogo"
+          title={text.removeLogoTitle}
+          remove={async () => {
+            await client.removeLogo();
+            close();
+            say(text.logoRemoved);
+            again();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** One appearance's three colors, each a field beside its sample. */
+function ColorFields({
+  title,
+  colors,
+  onChange,
+  text,
+}: {
+  title: string;
+  colors: ThemeColors;
+  onChange: (colors: ThemeColors) => void;
+  text: Messages;
+}) {
+  const fields = [
+    ["accent", text.brandAccentLabel],
+    ["textOnAccent", text.brandTextOnAccentLabel],
+    ["accentText", text.brandAccentTextLabel],
+  ] as const;
+  return (
+    <VStack gap={2}>
+      <Text type="label">{title}</Text>
+      {fields.map(([key, label]) => (
+        <HStack key={key} gap={2} vAlign="end">
+          <TextInput
+            label={label}
+            value={colors[key]}
+            onChange={(value) => onChange({ ...colors, [key]: value })}
+            autoComplete="off"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+            width="50%"
+          />
+          <Swatch color={colors[key].trim()} />
+        </HStack>
+      ))}
+    </VStack>
+  );
+}
+
+function BrandForm({ current, submit, onLatest, onClose, text }: FormProps<Branding>) {
+  const [name, setName] = useState(current.name);
+  const [defaultLanguage, setDefaultLanguage] = useState(current.defaultLanguage);
+  const [messages, setMessages] = useState<Record<string, string>>(() =>
+    Object.fromEntries(BRAND_LANGUAGES.map((language) => [language, current.signInMessage[language] ?? ""])),
+  );
+  const [own, setOwn] = useState(current.theme !== null);
+  const [theme, setTheme] = useState<Theme>(current.theme ?? HODOR_THEME);
+  const nameLength = [...name.trim()].length;
+  const messagesReady = Object.values(messages).every(messageReady);
+  const colorsReady = !own || themeWritten(theme);
+  const ready = nameLength >= 1 && nameLength <= 100 && messagesReady && colorsReady;
+  return (
+    <SettingsForm
+      action="changeBranding"
+      title={text.brandTitle}
+      lead={text.brandNextPage}
+      submitLabel={text.saveBrand}
+      ready={ready}
+      onSubmit={() =>
+        submit({
+          name: name.trim(),
+          defaultLanguage,
+          signInMessage: Object.fromEntries(
+            Object.entries(messages)
+              .map(([language, message]) => [language, message.trim()] as const)
+              .filter(([, message]) => message !== ""),
+          ),
+          theme: own ? themeAsTyped(theme) : null,
+          logo: current.logo,
+        })
+      }
+      onLatest={onLatest}
+      onClose={onClose}
+      text={text}
+      width={720}
+    >
+      <TextInput label={text.brandNameLabel} description={text.brandNameHint} value={name} onChange={setName} width="100%" />
+      <Selector
+        label={text.brandLanguageLabel}
+        description={text.brandLanguageHint}
+        value={defaultLanguage}
+        onChange={setDefaultLanguage}
+        options={BRAND_LANGUAGES.map((value) => ({ value, label: named(text.brandLanguages, value) }))}
+      />
+      {BRAND_LANGUAGES.map((language) => (
+        <TextInput
+          key={language}
+          label={text.brandMessageLabel(named(text.brandLanguages, language))}
+          description={text.brandMessageHint}
+          value={messages[language] ?? ""}
+          onChange={(message) => setMessages((all) => ({ ...all, [language]: message }))}
+          width="100%"
+        />
+      ))}
+      {messagesReady ? null : (
+        <Text type="supporting" color="secondary">
+          {text.brandMessageTooLong}
+        </Text>
+      )}
+      <Switch label={text.brandUseOwnColors} value={own} onChange={setOwn} />
+      {own ? (
+        <>
+          <Text type="supporting" color="secondary">
+            {text.brandColorsHint}
+          </Text>
+          <HStack gap={4} wrap="wrap" vAlign="start">
+            <ColorFields
+              title={text.brandLight}
+              colors={theme.light}
+              onChange={(light) => setTheme((all) => ({ ...all, light }))}
+              text={text}
+            />
+            <ColorFields
+              title={text.brandDark}
+              colors={theme.dark}
+              onChange={(dark) => setTheme((all) => ({ ...all, dark }))}
+              text={text}
+            />
+          </HStack>
+          {colorsReady ? null : (
+            <Text type="supporting" color="secondary">
+              {text.brandColorsWritten}
+            </Text>
+          )}
+        </>
+      ) : null}
     </SettingsForm>
   );
 }

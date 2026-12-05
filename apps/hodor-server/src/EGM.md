@@ -55,7 +55,13 @@ Routers, as assembled in `run`:
   `InteractionState` built by `interaction`, merged with
   `hodor_protocol_http::consent_routes`, whose `ConsentState` shares the
   `ConsentService` and `SessionService` of the authorization endpoint, and
-  takes `HODOR_PUBLIC_URL` for the issuer a sign-in link carries.
+  takes `HODOR_PUBLIC_URL` for the issuer a sign-in link carries,
+  `organization_service` and `branding` for the organization a request
+  names; and with `hodor_protocol_http::tenant_description_routes`, the
+  tenant's description, on `branding` (`BrandingService` over
+  `PgTenantRepository`, `PgLogoStore` and `Sha256Digest`, Decision 0129).
+  `hodor_protocol_http::branding_routes`, on the same, is merged under the
+  tenant for its logos and its theme's sheet.
   That endpoint's `AuthorizationCodeService` checks an `id_token_hint`
   with `with_id_token_hints` when `keys` built a `KeyService`, and compares
   a pairwise client's hint through `with_pairwise_subjects` when
@@ -295,7 +301,8 @@ send to a provider is refused every way of Hodor's own), `routing_service`
 `PgSupportGrantStore` and `PgTenantDirectory`), both given to
 `administration`, `domains` (`DomainService` over `PgDomainStore`,
 `PgDomainHolders` and `hodor_adapters_dns::DnsResolver` on the servers of
-`HODOR_DNS_RESOLVERS`, given to `administration`), `posture` (`PostureService` over `PgPostureStore` and
+`HODOR_DNS_RESOLVERS`, given to `administration`), `branding` (given to
+`administration` as `AdminState.branding`), `posture` (`PostureService` over `PgPostureStore` and
 `PgTenantDirectory`, given to `administration`; a third
 `AdminState` is handed to `record_postures`, spawned at start, which every
 `POSTURE_PASS` = one hour computes and keeps the posture of each active

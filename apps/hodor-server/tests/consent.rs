@@ -8,11 +8,14 @@ use hodor_adapters_crypto::{
 };
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    PgApplicationStore, PgClientStore, PgKeyStore, PgPasswordStore, PgResourceServerStore,
-    PgTenantDirectory, PgTenantRepository, PgUserRepository,
+    PgApplicationStore, PgClientStore, PgInvitationRepository, PgKeyStore, PgLogoStore,
+    PgOrganizationRepository, PgPasswordStore, PgResourceServerStore, PgTenantDirectory,
+    PgTenantRepository, PgUserRepository,
 };
 use hodor_credential::api::{CredentialService, NewPassword, PasswordRules};
-use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
+use hodor_identity::api::{
+    CreateUser, IdentifierKind, IdentityService, OrganizationService, Profile, UserKind,
+};
 use hodor_kernel::{Caller, Secret, SystemClock, TenantContext};
 use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
@@ -20,7 +23,7 @@ use hodor_oauth::api::{
     ClientType, CreateClient, CreateResourceServer, GrantType, ResourceServerSettings,
     ScopeDefinition, s256_challenge,
 };
-use hodor_tenant::api::{CreateTenant, TenantService};
+use hodor_tenant::api::{BrandingService, CreateTenant, LogoOwner, TenantService};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1105,4 +1108,120 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
         .send(Method::GET, "/t/acme/interaction/consents", None)
         .await;
     assert_eq!(consents["consents"], json!([]));
+}
+
+#[tokio::test]
+async fn the_consent_page_names_the_organization_a_person_signs_in_for_with_its_logo() {
+    let database = TestDatabase::start().await;
+    let client_id = tenant(&database, "acme").await;
+    let acme = TenantContext::assume(
+        hodor_tenant::api::TenantDirectory::find_by_slug(
+            &PgTenantDirectory::new(database.app().clone()),
+            "acme",
+        )
+        .await
+        .expect("the directory")
+        .expect("acme")
+        .tenant_id,
+    );
+    let units = || Arc::new(database.app().clone());
+    let clock = Arc::new(SystemClock);
+    let organizations = OrganizationService::new(
+        units(),
+        Arc::new(PgOrganizationRepository),
+        Arc::new(PgInvitationRepository),
+        Arc::new(PgUserRepository),
+        clock.clone(),
+    );
+    let initech = organizations
+        .create(&acme, "Initech", None, Caller::system())
+        .await
+        .expect("organization")
+        .id();
+    let ana = IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+        .find_by_login(&acme, "ana@example.com")
+        .await
+        .expect("a lookup")
+        .expect("Ana")
+        .id();
+    organizations
+        .add_member(
+            &acme,
+            initech,
+            ana,
+            std::collections::BTreeSet::new(),
+            Caller::system(),
+        )
+        .await
+        .expect("member");
+    let branding = BrandingService::new(
+        units(),
+        Arc::new(PgTenantRepository),
+        Arc::new(PgLogoStore),
+        Arc::new(Sha256Digest),
+        clock,
+    );
+    let server = server(&database).await;
+    let mut browser = signed_in(&server, "ana@example.com").await;
+    let named = initech.to_string();
+
+    // Without a logo, the organization is named and its logo is null.
+    let (_, location, _) = browser
+        .navigate(
+            Method::GET,
+            &authorize("acme", client_id, "openid", &[("organization", &named)]),
+            None,
+        )
+        .await;
+    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    let (status, question) = browser
+        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{question}");
+    assert_eq!(
+        question["organization"],
+        json!({ "name": "Initech", "logo": null })
+    );
+
+    let logo = branding
+        .set_logo(
+            &acme,
+            LogoOwner::Organization(initech),
+            &hodor_tenant::testing::png_file(8, 4, 3),
+            Caller::system(),
+        )
+        .await
+        .expect("a logo");
+    let (status, question) = browser
+        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{question}");
+    let address = format!("/t/acme/branding/logos/{}.png", logo.sha256);
+    assert_eq!(
+        question["organization"],
+        json!({ "name": "Initech", "logo": address })
+    );
+    let served = reqwest::get(format!("{}{address}", server.base))
+        .await
+        .expect("the logo");
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.headers()["content-type"], "image/png");
+    assert_eq!(
+        served.headers()["content-security-policy"],
+        "default-src 'none'; sandbox"
+    );
+
+    // A request that names no organization carries none.
+    let (_, location, _) = browser
+        .navigate(
+            Method::GET,
+            &authorize("acme", client_id, "openid email", &[]),
+            None,
+        )
+        .await;
+    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    let (_, question) = browser
+        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .await;
+    assert!(question.get("organization").is_none(), "{question}");
 }

@@ -15,6 +15,7 @@ mod authorization_api;
 mod authorize;
 mod backchannel_requests;
 mod bearer;
+mod branding;
 mod check_session;
 mod claims;
 mod client_address;
@@ -54,6 +55,10 @@ pub use authorization_api::{
 };
 pub use authorize::{AuthorizationState, authorization_routes};
 pub use backchannel_requests::{BackchannelRequestsState, backchannel_request_routes};
+pub use branding::{
+    BRANDING_CACHE_CONTROL, BrandingState, LOGO_CONTENT_SECURITY_POLICY, branding_routes,
+    logo_address, tenant_description_routes, theme_address,
+};
 pub use check_session::{BROWSER_STATE_COOKIE, CHECK_SESSION_CONTENT_SECURITY_POLICY};
 pub use client_address::{
     AddressRange, ForwardedHeader, Ignored, InvalidGateway, InvalidRange, MAX_FORWARDED_HOPS,

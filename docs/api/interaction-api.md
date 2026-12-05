@@ -4,6 +4,30 @@ The interaction interface is how a browser signs in. It is what [the hosted page
 
 All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and responses are JSON. Errors are problem documents, as everywhere ([conventions](api-spec.md#conventions-for-the-json-apis)).
 
+## The tenant's description
+
+`GET /interaction/tenant` says what the pages need to show the tenant before anything else: its [brand](../architecture/contexts/tenant.md#the-brand) and whether it accepts registrations ([Decision 0129](../decisions/0129-a-tenants-brand.md)). It needs no cookie and answers anyone, as the pages themselves do:
+
+```json
+{
+  "name": "Acme",
+  "registration": "closed",
+  "default_language": "pt-BR",
+  "sign_in_message": {
+    "en": "Use your Acme account.",
+    "pt-BR": "Use a sua conta da Acme."
+  },
+  "logo": "/t/acme/branding/logos/4b1c…e09a.png",
+  "theme": "/t/acme/branding/theme/9f2a61c0d4b7e318.css"
+}
+```
+
+- `registration` is `open` or `closed`, the tenant's [registration policy](../architecture/contexts/tenant.md#registration-policy). The pages offer no registration when it is `closed`.
+- `sign_in_message` holds a message only for the languages the tenant wrote one in, and is `{}` when there is none.
+- `logo` and `theme` are paths of this host, or `null` when the tenant has no logo or uses Hodor's colors. Both are served by Hodor: [a logo](../architecture/contexts/tenant.md#logos) as `image/png`, [the theme](../architecture/contexts/tenant.md#the-theme) as `text/css`.
+
+It is sent with `Cache-Control: no-cache`, so a changed brand is seen at the next page. It holds nothing else of the tenant: no policy, no limit, no domain and nothing about a person.
+
 ## Signing in
 
 | Method and path | Purpose |
@@ -929,6 +953,10 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
   ],
   "offline_access": false,
   "registered": false,
+  "organization": {
+    "name": "Acme Corporation",
+    "logo": "/t/acme/branding/logos/7d0e…41fb.png"
+  },
   "csrf_token": "5b1e…"
 }
 ```
@@ -936,7 +964,8 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 - `kind` `openid` is a scope of OpenID Connect, which the page words in the person's language by its name;
 - `kind` `resource` is a scope of a resource server, with the description and the resource server's name as the tenant's administrator wrote them;
 - `offline_access` says the application asks to keep access when the person is not there. It is not repeated in `scopes`;
-- `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name.
+- `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name;
+- `organization` is there when the request named [an organization](../architecture/contexts/oauth.md#the-organization-of-a-sign-in): its name, and the path of [its logo](../architecture/contexts/tenant.md#logos), or `null` when it has none. A request that names none carries no `organization`.
 
 Without the cookie, with a request that does not wait for consent, that is another browser's, another session's or already answered, the answer is `404` with `oauth.consent_request_not_found`, in the same way for every reason.
 

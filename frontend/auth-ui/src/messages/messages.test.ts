@@ -35,6 +35,14 @@ group("chooseMessages", () => {
     expect(chooseMessages(["ja"]).locale).toBe("en");
     expect(chooseMessages([]).locale).toBe("en");
   });
+
+  it("falls back to the tenant's default language when the browser asks for none the pages have", () => {
+    expect(chooseMessages(["ja", "fr-FR"], "pt-BR").locale).toBe("pt-BR");
+    expect(chooseMessages([], "pt-BR").locale).toBe("pt-BR");
+    // The browser's own language still comes first.
+    expect(chooseMessages(["en-US"], "pt-BR").locale).toBe("en");
+    expect(chooseMessages(["ja"], "de").locale).toBe("en");
+  });
 });
 
 group("describe", () => {

@@ -1174,3 +1174,232 @@ async fn an_operator_claims_verifies_lists_and_releases_a_tenants_domains() {
         stderr(&invalid)
     );
 }
+
+/// A directory of this test's own for the files it gives the tool.
+fn files(name: &str) -> std::path::PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("hodor-cli-branding-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("a directory");
+    directory
+}
+
+#[tokio::test]
+async fn a_brand_is_printed_changed_in_parts_and_a_theme_below_level_aa_refused() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let shown = cli(&database, &["branding", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme branding name Acme default-language en sign-in-messages none theme none logo none"
+    );
+
+    let directory = files("brand");
+    let theme = directory.join("acme-theme.json");
+    std::fs::write(
+        &theme,
+        r##"{
+          "light": { "accent": "#0b5cad", "text_on_accent": "#ffffff", "accent_text": "#0b5cad" },
+          "dark": { "accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2" }
+        }"##,
+    )
+    .expect("the theme");
+    let changed = cli(
+        &database,
+        &[
+            "branding",
+            "--slug",
+            "acme",
+            "--name",
+            "Acme Corporation",
+            "--default-language",
+            "pt-BR",
+            "--sign-in-message",
+            "en=Use your Acme account.",
+            "--sign-in-message",
+            "pt-BR=Use a sua conta da Acme.",
+            "--theme",
+            theme.to_str().expect("a path"),
+        ],
+    );
+    assert!(changed.status.success(), "{}", stderr(&changed));
+    assert_eq!(
+        stdout(&changed),
+        "acme branding name Acme Corporation default-language pt-BR sign-in-messages en,pt-BR \
+         theme custom logo none"
+    );
+    // What is not given stays.
+    let renamed = cli(&database, &["branding", "--slug", "acme", "--name", "Acme"]);
+    assert_eq!(
+        stdout(&renamed),
+        "acme branding name Acme default-language pt-BR sign-in-messages en,pt-BR theme custom \
+         logo none"
+    );
+
+    let pale = directory.join("pale-theme.json");
+    std::fs::write(
+        &pale,
+        r##"{
+          "light": { "accent": "#0b5cad", "text_on_accent": "#ffffff", "accent_text": "#7fb2c0" },
+          "dark": { "accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2" }
+        }"##,
+    )
+    .expect("the theme");
+    let refused = cli(
+        &database,
+        &[
+            "branding",
+            "--slug",
+            "acme",
+            "--theme",
+            pale.to_str().expect("a path"),
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains(
+            "in the light appearance, accent_text #7fb2c0 on the background #ffffff has a \
+             contrast of 2.32 to 1, below 4.5 to 1"
+        ),
+        "{}",
+        stderr(&refused)
+    );
+    let refused = cli(
+        &database,
+        &["branding", "--slug", "acme", "--default-language", "fr"],
+    );
+    assert!(!refused.status.success());
+
+    let back = cli(
+        &database,
+        &[
+            "branding",
+            "--slug",
+            "acme",
+            "--no-theme",
+            "--no-sign-in-message",
+        ],
+    );
+    assert_eq!(
+        stdout(&back),
+        "acme branding name Acme default-language pt-BR sign-in-messages none theme none logo none"
+    );
+    let (name,): (String,) = sqlx::query_as("SELECT display_name FROM tenant.tenant")
+        .fetch_one(database.owner())
+        .await
+        .expect("the name");
+    assert_eq!(name, "Acme");
+    std::fs::remove_dir_all(directory).expect("removed");
+}
+
+#[tokio::test]
+async fn a_logo_is_set_from_a_png_file_written_again_and_removed() {
+    let database = TestDatabase::start().await;
+    cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    let directory = files("logo");
+    let png = directory.join("acme-logo.png");
+    std::fs::write(
+        &png,
+        hodor_tenant::testing::png_file_with_text("<script>alert(1)</script>"),
+    )
+    .expect("the file");
+
+    let set = cli(
+        &database,
+        &[
+            "logo",
+            "--slug",
+            "acme",
+            "--png",
+            png.to_str().expect("a path"),
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    let printed = stdout(&set);
+    let parts: Vec<&str> = printed.split(' ').collect();
+    assert_eq!(parts.len(), 4, "{printed}");
+    assert_eq!((parts[0], parts[1], parts[3]), ("acme", "logo", "2x2"));
+    let (sha256, stored): (String, Vec<u8>) =
+        sqlx::query_as("SELECT sha256, png FROM tenant.logo WHERE organization_id IS NULL")
+            .fetch_one(database.owner())
+            .await
+            .expect("the logo");
+    assert_eq!(sha256, parts[2]);
+    assert!(!String::from_utf8_lossy(&stored).contains("script"));
+    let shown = cli(&database, &["branding", "--slug", "acme"]);
+    assert!(
+        stdout(&shown).ends_with(&format!("logo {sha256}")),
+        "{}",
+        stdout(&shown)
+    );
+
+    // Not a PNG, too large, an unknown organization, or neither option.
+    let svg = directory.join("logo.svg");
+    std::fs::write(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").expect("the file");
+    let refused = cli(
+        &database,
+        &[
+            "logo",
+            "--slug",
+            "acme",
+            "--png",
+            svg.to_str().expect("a path"),
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("tenant.logo_invalid"),
+        "{}",
+        stderr(&refused)
+    );
+    let large = directory.join("large.png");
+    std::fs::write(&large, hodor_tenant::testing::png_file_of_noise(300)).expect("the file");
+    let refused = cli(
+        &database,
+        &[
+            "logo",
+            "--slug",
+            "acme",
+            "--png",
+            large.to_str().expect("a path"),
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("tenant.logo_too_large"),
+        "{}",
+        stderr(&refused)
+    );
+    let refused = cli(
+        &database,
+        &[
+            "logo",
+            "--slug",
+            "acme",
+            "--organization",
+            "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f",
+            "--png",
+            png.to_str().expect("a path"),
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("identity.organization_not_found"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(!cli(&database, &["logo", "--slug", "acme"]).status.success());
+
+    let removed = cli(&database, &["logo", "--slug", "acme", "--remove"]);
+    assert!(removed.status.success(), "{}", stderr(&removed));
+    assert_eq!(stdout(&removed), "acme logo removed");
+    let again = cli(&database, &["logo", "--slug", "acme", "--remove"]);
+    assert!(!again.status.success());
+    assert!(
+        stderr(&again).contains("tenant.logo_not_found"),
+        "{}",
+        stderr(&again)
+    );
+    std::fs::remove_dir_all(directory).expect("removed");
+}

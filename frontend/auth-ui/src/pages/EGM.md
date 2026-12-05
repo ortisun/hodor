@@ -135,8 +135,15 @@ address.
   - It shows the notices `registered`, `password-changed`, `signed-out`
     (success) and `provider-refused`, `provider-cancelled` (danger), and links
     to `recover` and `register`.
+  The brand (`useBrand()`, Decision 0129): under the heading, the tenant's
+  `signInMessage` in `text.locale` as text when it wrote one; and the link
+  `noAccountYet` / `register` only while `registrationOpen`, or without a
+  description.
 - `AskPage.tsx:AskPage({ ...PageProps, purpose, forApplication? })` - `purpose`
-  `"registration" | "recovery"`; one email field that calls
+  `"registration" | "recovery"`. A registration page of a tenant whose
+  description says it is closed (`useRegistrationOpen()`) asks for nothing:
+  `registrationClosedTitle`, `registrationClosedLead` and a link
+  `text.goToSignIn` (Decision 0129). Otherwise one email field that calls
   `client.askToRegister(email, text.locale)` or `client.askToRecover(email,
   text.locale)`, then shows `checkMailboxTitle` with "ask again" and a link
   back to sign-in. With `forApplication` (an application's `prompt=create`,
@@ -308,7 +315,10 @@ address.
   Connect scopes worded by the page, a resource server's scope by its
   description and name, as text), `consentOffline` when offline access is
   asked, and the two `Action`s "allow" (primary, first) and "deny". For a
-  client that registered itself, `SelfDescribed` comes first: its logo
+  request that names an organization, `ForOrganization` comes first:
+  `consentForOrganization(name)` as text, beside its logo
+  (`auth-brand-logo`, `alt=""`) when it has one. For a
+  client that registered itself, `SelfDescribed` comes next: its logo
   (`auth-consent-logo`, `alt=""`, `referrerPolicy="no-referrer"`),
   `consentSelfNamed`, and external links to its home page, privacy policy
   and terms of service, each when it named one.

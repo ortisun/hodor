@@ -62,6 +62,8 @@ export const ptBR: Messages = {
   nothingToSetUp: "Este navegador não consegue configurar um segundo fator aqui. Entre por outro navegador.",
   enrollmentNotNeeded: "Agora você tem um segundo fator. Entre de novo para usá-lo.",
 
+  registrationClosedTitle: "Cadastro fechado",
+  registrationClosedLead: "Esta organização cria as suas próprias contas. Um administrador pode convidar você.",
   registerTitle: "Criar uma conta",
   registerLead: "Informe seu endereço de email. Uma mensagem vai levar um link para você terminar.",
   emailLabel: "Endereço de email",
@@ -125,6 +127,7 @@ export const ptBR: Messages = {
   backchannelGone: "Este pedido já foi respondido ou expirou.",
 
   consentTitle: (application: string) => `${application} quer acessar a sua conta`,
+  consentForOrganization: (organization: string) => `Para ${organization}`,
   consentLead: "Se você permitir, ele vai poder:",
   consentOffline: "Manter este acesso quando você não estiver usando",
   consentScopeOpenid: "Saber quem você é",

@@ -593,6 +593,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "fingerprint",
         "the SHA-256 of the method, path and body of a request to the administration interface",
     ),
+    (
+        "tenant.logo",
+        "png",
+        "a logo of a tenant or of an organization, a public image Hodor wrote again and serves to anyone",
+    ),
 ];
 
 #[tokio::test]

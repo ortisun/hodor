@@ -29,6 +29,13 @@ surface through `pub mod api`.
     `PostureAcceptanceId`, `PostureAcceptanceSnapshot`, `PostureEvent`,
     `posture_score`, `posture_acceptance_not_found`, `TREND_DAYS` and the
     bounds of an acceptance.
+  - The brand (Decision 0129): `BrandingService`, `BrandingRead`,
+    `TenantDescription`, the port `LogoStore`, `Branding`, `Color`,
+    `Language`, `Theme`, `ThemeColors`, `contrast`, `TEXT_CONTRAST`,
+    `CONTROL_CONTRAST`, `LIGHT_BACKGROUNDS`, `DARK_BACKGROUNDS`,
+    `LONGEST_SIGN_IN_MESSAGE`, `Logo`, `LogoId`, `LogoImage`, `LogoOwner`,
+    `LogoSummary`, `LARGEST_LOGO_BYTES`, `LONGEST_LOGO_SIDE`,
+    `is_logo_name`, `logo_not_found` and `logo_too_large`.
   - Verified domains (Decision 0123): `DomainService`, `DomainPorts`,
     `DomainChecker`, `DomainCheckLease`, `LookupFailures`, `CHECK_SKIPPED`, the ports
     `DomainStore`, `DomainHolders`, `DueDomainChecks` and `DomainResolver`,
@@ -73,6 +80,12 @@ surface through `pub mod api`.
     contract both stores run, other tenants included;
     `in_memory_domains(units_of_work, store, resolver, clock)` builds the
     service on them (`testing/domains.rs`).
+  - Logos: `InMemoryLogos` (`len`, `is_empty`), `LogoStorePorts { units_of_work,
+    store, tenant, organization, other_tenant }`, `run_logo_contract(ports)`,
+    `sample_logo(owner, seed)`, `in_memory_branding(units_of_work, tenants,
+    logos, clock)`, and the PNG files `png_file(width, height,
+    seed)`, `png_file_of_noise(side)` and `png_file_with_text(text)` for tests of other crates
+    (`testing/logos.rs`).
 - Subdirectories:
   - [application](./application/EGM.md): `TenantRepository` and
     `TenantDirectory` ports and `TenantService` use cases.

@@ -19,6 +19,8 @@ import { SecurityPage } from "./SecurityPage";
 import { SessionsPage } from "./SessionsPage";
 import { DataPage } from "./DataPage";
 import { IdentitiesPage } from "./IdentitiesPage";
+import type { TenantDescription } from "../client";
+import { BrandContext } from "../parts/Brand";
 import { Frame } from "../parts/Frame";
 import { PreferencesContext } from "../parts/Preferences";
 import { SignInLinkPage } from "./SignInLinkPage";
@@ -3225,5 +3227,189 @@ describe("the language and the appearance", () => {
       </Frame>,
     );
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
+describe("the tenant's brand", () => {
+  const acme = (changed: Partial<TenantDescription> = {}): TenantDescription => ({
+    name: "Acme",
+    registrationOpen: true,
+    defaultLanguage: "en",
+    signInMessage: { en: "Use your Acme account.", "pt-BR": "Use a sua conta da Acme." },
+    logo: "/t/acme/branding/logos/4b1c.png",
+    theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+    ...changed,
+  });
+  const signingIn = () => ({
+    "GET /session": [nobody],
+    "GET /sign-in": [noSignIn],
+    "POST /sign-in": [pending("identifier")],
+  });
+  const logo = () => document.querySelector<HTMLImageElement>("img.auth-brand-logo");
+
+  it("shows the tenant's name and logo in place of its slug, and in the tab's title", () => {
+    render(
+      <BrandContext.Provider value={acme()}>
+        <Frame tenant="acme" title="A page" text={en}>
+          <p>What the page is about</p>
+        </Frame>
+      </BrandContext.Provider>,
+    );
+    expect(screen.getByText(`${en.organization}: Acme`)).toBeTruthy();
+    expect(screen.queryByText(`${en.organization}: acme`)).toBeNull();
+    expect(logo()?.getAttribute("src")).toBe("/t/acme/branding/logos/4b1c.png");
+    // The name beside it says the same.
+    expect(logo()?.getAttribute("alt")).toBe("");
+    expect(document.title).toBe("A page · Acme");
+  });
+
+  it("shows the slug and no logo without a description, or with no logo in it", () => {
+    const { unmount } = render(
+      <Frame tenant="acme" title="A page" text={en}>
+        <p>What the page is about</p>
+      </Frame>,
+    );
+    expect(screen.getByText(`${en.organization}: acme`)).toBeTruthy();
+    expect(logo()).toBeNull();
+    unmount();
+    render(
+      <BrandContext.Provider value={acme({ logo: null })}>
+        <Frame tenant="acme" title="A page" text={en}>
+          <p>What the page is about</p>
+        </Frame>
+      </BrandContext.Provider>,
+    );
+    expect(screen.getByText(`${en.organization}: Acme`)).toBeTruthy();
+    expect(logo()).toBeNull();
+  });
+
+  it("shows the message of the sign-in page in the language of the page, and none in a language without one", async () => {
+    const first = page(signingIn());
+    const { unmount } = render(
+      <BrandContext.Provider value={acme()}>
+        <SignInPage {...first.props} text={ptBR} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(ptBR.identifierLabel);
+    expect(screen.getByText("Use a sua conta da Acme.")).toBeTruthy();
+    expect(screen.queryByText("Use your Acme account.")).toBeNull();
+    unmount();
+    render(
+      <BrandContext.Provider value={acme({ signInMessage: { "pt-BR": "Use a sua conta da Acme." } })}>
+        <SignInPage {...page(signingIn()).props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.queryByText("Use a sua conta da Acme.")).toBeNull();
+  });
+
+  it("shows what the tenant wrote as text, never as markup or a style", async () => {
+    const { props } = page(signingIn());
+    const written = acme({
+      name: '<img src="x" onerror="alert(1)">Acme',
+      signInMessage: { en: "<style>main{display:none}</style><script>alert(1)</script>Welcome" },
+    });
+    const { container } = render(
+      <BrandContext.Provider value={written}>
+        <SignInPage {...props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.getByText(`${en.organization}: <img src="x" onerror="alert(1)">Acme`)).toBeTruthy();
+    expect(screen.getByText("<style>main{display:none}</style><script>alert(1)</script>Welcome")).toBeTruthy();
+    expect(container.querySelectorAll("style, script, [onerror]")).toHaveLength(0);
+    expect(container.querySelectorAll("img")).toHaveLength(1);
+    expect(document.querySelectorAll("[style*='display:none'], [style*='display: none']")).toHaveLength(0);
+  });
+
+  it("offers to register only while the tenant accepts registrations", async () => {
+    const open = page(signingIn());
+    const { unmount } = render(
+      <BrandContext.Provider value={acme()}>
+        <SignInPage {...open.props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.getByRole("link", { name: en.register }).getAttribute("href")).toBe(pathOf("acme", "register"));
+    unmount();
+
+    const closed = page(signingIn());
+    render(
+      <BrandContext.Provider value={acme({ registrationOpen: false })}>
+        <SignInPage {...closed.props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.queryByRole("link", { name: en.register })).toBeNull();
+    expect(screen.queryByText(en.noAccountYet, { exact: false })).toBeNull();
+    expect(screen.getByRole("link", { name: en.forgotPassword })).toBeTruthy();
+  });
+
+  it("asks for nothing on the registration page of a closed tenant, in both languages", () => {
+    for (const text of [en, ptBR]) {
+      const { props, sent } = page({});
+      const { unmount } = render(
+        <BrandContext.Provider value={acme({ registrationOpen: false })}>
+          <AskPage {...props} text={text} purpose="registration" />
+        </BrandContext.Provider>,
+      );
+      expect(screen.getByRole("heading", { name: text.registrationClosedTitle })).toBeTruthy();
+      expect(screen.getByText(text.registrationClosedLead)).toBeTruthy();
+      expect(screen.queryByLabelText(text.emailLabel)).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByRole("link", { name: text.goToSignIn }).getAttribute("href")).toBe(pathOf("acme", "sign-in"));
+      expect(sent).toEqual([]);
+      unmount();
+    }
+  });
+
+  it("still lets a closed tenant's people recover their password", () => {
+    const { props } = page({});
+    render(
+      <BrandContext.Provider value={acme({ registrationOpen: false })}>
+        <AskPage {...props} purpose="recovery" />
+      </BrandContext.Provider>,
+    );
+    expect(screen.getByLabelText(en.emailLabel)).toBeTruthy();
+  });
+
+  it("names on the consent page the organization a person signs in for, beside its logo", async () => {
+    const session = () =>
+      json(200, {
+        user_id: "u",
+        session_id: "s",
+        signed_in_at: "2026-11-20T14:03:11Z",
+        expires_at: "2026-11-20T15:03:11Z",
+        csrf_token: "of-the-session",
+      });
+    const asking = (organization: unknown) =>
+      json(200, {
+        application: "Billing",
+        scopes: [{ scope: "openid", kind: "openid" }],
+        organization,
+        csrf_token: "of-the-session",
+      });
+    const named = page({
+      "GET /session": [session],
+      "GET /consent": [asking({ name: "Acme Corporation", logo: "/t/acme/branding/logos/7d0e.png" })],
+    });
+    const { unmount } = render(<ConsentPage {...named.props} text={ptBR} />);
+    expect(await screen.findByText(ptBR.consentForOrganization("Acme Corporation"))).toBeTruthy();
+    expect(logo()?.getAttribute("src")).toBe("/t/acme/branding/logos/7d0e.png");
+    unmount();
+
+    const noLogo = page({
+      "GET /session": [session],
+      "GET /consent": [asking({ name: "Acme Corporation", logo: null })],
+    });
+    const second = render(<ConsentPage {...noLogo.props} />);
+    expect(await screen.findByText(en.consentForOrganization("Acme Corporation"))).toBeTruthy();
+    expect(logo()).toBeNull();
+    second.unmount();
+
+    const none = page({ "GET /session": [session], "GET /consent": [asking(undefined)] });
+    render(<ConsentPage {...none.props} />);
+    await screen.findByRole("heading", { name: en.consentTitle("Billing") });
+    expect(screen.queryByText(en.consentForOrganization("Acme Corporation"))).toBeNull();
   });
 });

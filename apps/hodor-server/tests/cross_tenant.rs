@@ -546,7 +546,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 249, "every documented operation was tried");
+    assert_eq!(tried, 255, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -14627,4 +14627,153 @@ async fn a_device_s_codes_mean_nothing_in_another_tenant() {
     .await
     .expect("rows");
     assert_eq!(rows, [("acme".to_owned(),)]);
+}
+
+/// Puts a PNG file as a tenant's or an organization's logo through the
+/// administration interface.
+async fn put_logo(
+    world: &World,
+    tenant: &Tenant,
+    token: &str,
+    path: &str,
+    file: Vec<u8>,
+) -> (StatusCode, serde_json::Value) {
+    let response = Client::new()
+        .put(format!(
+            "{}/t/{}/api/v1/admin{path}",
+            world.server.base, tenant.slug
+        ))
+        .bearer_auth(token)
+        .header("content-type", "image/png")
+        .body(file)
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn one_tenants_brand_logos_and_theme_are_never_served_or_changed_through_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let (status, set) = put_logo(
+        &world,
+        acme,
+        &acme.administrator_token,
+        "/branding/logo",
+        hodor_tenant::testing::png_file(6, 3, 1),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let sha256 = set["sha256"].as_str().expect("a name").to_owned();
+    let (status, _) = world
+        .replace(
+            acme,
+            &acme.administrator_token,
+            "/branding",
+            serde_json::json!({
+                "name": "Acme",
+                "default_language": "en",
+                "sign_in_message": { "en": "Acme only." },
+                "theme": {
+                    "light": { "accent": "#0b5cad", "text_on_accent": "#ffffff", "accent_text": "#0b5cad" },
+                    "dark": { "accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2" }
+                }
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let get = |path: String| fetch_anonymously(&world.server.base, path);
+    let (status, acme_described) = get("/t/acme/interaction/tenant".to_owned()).await;
+    assert_eq!(status, StatusCode::OK);
+    let theme = acme_described["theme"]
+        .as_str()
+        .expect("a theme")
+        .to_owned();
+    assert_eq!(
+        get(format!("/t/acme/branding/logos/{sha256}.png")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(get(theme.clone()).await.0, StatusCode::OK);
+
+    // Globex's addresses do not serve Acme's logo or sheet, and its
+    // description is its own.
+    assert_eq!(
+        get(format!("/t/globex/branding/logos/{sha256}.png"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(theme.replace("/t/acme/", "/t/globex/")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, globex_described) = get("/t/globex/interaction/tenant".to_owned()).await;
+    assert_eq!(globex_described["name"], "globex");
+    assert_eq!(globex_described["logo"], serde_json::Value::Null);
+    assert_eq!(globex_described["sign_in_message"], serde_json::json!({}));
+
+    // Acme's administrator cannot reach Globex's brand, and Globex's
+    // administrator cannot give Acme's organization a logo.
+    let (status, _) = world
+        .admin(
+            globex,
+            &acme.administrator_token,
+            Method::GET,
+            "/branding",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, organization) = world
+        .admin(
+            acme,
+            &acme.administrator_token,
+            Method::POST,
+            "/organizations",
+            Some(serde_json::json!({ "name": "Initech" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{organization}");
+    let organization = organization["id"].as_str().expect("an id").to_owned();
+    let (status, refused) = put_logo(
+        &world,
+        globex,
+        &globex.administrator_token,
+        &format!("/organizations/{organization}/logo"),
+        hodor_tenant::testing::png_file(6, 3, 2),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(refused["code"], "identity.organization_not_found");
+    let (_, brand) = world
+        .admin(
+            globex,
+            &globex.administrator_token,
+            Method::GET,
+            "/branding",
+            None,
+        )
+        .await;
+    assert_eq!(brand["logo"], serde_json::Value::Null);
+    assert_eq!(brand["theme"], serde_json::Value::Null);
+}
+
+/// What anyone gets at a path of the server, without a token.
+async fn fetch_anonymously(base: &str, path: String) -> (StatusCode, serde_json::Value) {
+    let response = reqwest::get(format!("{base}{path}"))
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response
+            .json::<serde_json::Value>()
+            .await
+            .unwrap_or_default(),
+    )
 }

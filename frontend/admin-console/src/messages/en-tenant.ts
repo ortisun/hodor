@@ -227,10 +227,68 @@ export const enTenant = {
     `${records === 1 ? "1 record" : `${records} records`} exported to ${file}.`,
   exportNext: (sequence: string) =>
     `The run asked for is longer than one export holds: export again from record ${sequence} for the next part.`,
+
+  // The tenant's brand and the logos of the tenant and its organizations (Decision 0129).
+  brandTitle: "Brand",
+  brandLead:
+    "How the hosted pages show the tenant: its name, its logo, its colors, its message on the sign-in page and the language they fall back to.",
+  brandNextPage: "The pages show it from the next page a person opens.",
+  brandNameLabel: "Name",
+  brandNameHint: "1 to 100 characters, shown above every heading of the pages in place of the slug.",
+  brandLanguageLabel: "Default language",
+  brandLanguageHint: "The language of the pages for a person whose browser asks for none of theirs.",
+  brandLanguages: {
+    en: "English",
+    "pt-BR": "Brazilian Portuguese",
+  } as Record<string, string>,
+  brandMessageLabel: (language: string) => `Message on the sign-in page, in ${language}`,
+  brandMessageHint: "One sentence of at most 300 characters, on one line. Left empty: none in this language.",
+  brandNoMessage: "None",
+  brandColorsLabel: "Colors",
+  brandHodorColors: "Hodor's colors",
+  brandOwnColors: "The tenant's colors",
+  brandUseOwnColors: "Use the tenant's colors",
+  brandColorsHint:
+    "Each written #rrggbb. The server checks every pair against level AA of the Web Content Accessibility Guidelines, and names the pair it refuses.",
+  brandLight: "Light appearance",
+  brandDark: "Dark appearance",
+  brandAccentLabel: "Accent: buttons and the focus ring",
+  brandTextOnAccentLabel: "Text on the accent",
+  brandAccentTextLabel: "Links",
+  brandColorsWritten: "Write every color as # and six hexadecimal digits, such as #0b5cad.",
+  brandMessageTooLong: "A message is at most 300 characters, on one line.",
+  saveBrand: "Save brand",
+  brandSaved: "The brand is saved. The pages show it from the next page a person opens.",
+  logoLabel: "Logo",
+  noLogo: "No logo",
+  logoOf: (name: string) => `The logo of ${name}`,
+  logoSize: (width: number, height: number) => `${width} × ${height} pixels`,
+  chooseLogo: "Choose a logo",
+  removeLogo: "Remove the logo",
+  chooseLogoTitle: "Choose a logo",
+  chooseOrganizationLogoTitle: (name: string) => `Choose the logo of ${name}`,
+  chooseLogoLead:
+    "A PNG file of at most 256 kibibytes and at most 1024 pixels on each side. The pages show it at most 48 pixels high. Hodor writes its pixels again, without anything else the file carried.",
+  logoFileLabel: "PNG file",
+  logoFileTooLarge: "This file is larger than 256 kibibytes. Export it smaller, or with fewer colors.",
+  setLogo: "Set the logo",
+  logoSet: "The logo is set. The pages show it from the next page a person opens.",
+  removeLogoTitle: "Remove the logo",
+  removeOrganizationLogoTitle: (name: string) => `Remove the logo of ${name}`,
+  removeLogoLead: "The pages show the name without a logo, from the next page a person opens.",
+  logoRemoved: "The logo is removed.",
 };
 
 /** What the server's refusals of these screens mean, by code. */
 export const enTenantInvalid: Record<string, string> = {
+  "tenant.theme_contrast_too_low": "A pair of the theme's colors is below level AA.",
+  "tenant.theme_invalid": "Every color is written #rrggbb, three for each appearance.",
+  "tenant.branding_invalid": "A language is English or Brazilian Portuguese, and a message one line of 1 to 300 characters.",
+  "tenant.display_name_invalid": "The name must be 1 to 100 characters, without control characters or spaces at either end.",
+  "tenant.logo_invalid": "The file is not a PNG image Hodor can read, or it is wider or higher than 1024 pixels.",
+  "tenant.logo_too_large": "The file is larger than 256 kibibytes.",
+  "tenant.logo_not_found": "There is no logo to remove.",
+  "request.body_too_large": "What was sent is larger than the server takes. A logo is at most 256 kibibytes.",
   "tenant.support_grant_not_found": "This tenant has no such support grant.",
   "tenant.support_grant_invalid_transition": "The grant was answered or ended since you opened it.",
 };

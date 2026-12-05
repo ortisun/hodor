@@ -69,6 +69,7 @@ mod attributes;
 mod audit;
 mod audit_streams;
 mod authorization;
+mod branding;
 mod break_glass;
 mod certificate_authority;
 mod claim_mappers;
@@ -871,6 +872,20 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::UsersWrite,
     ),
     ("GET", "/break-glass-accounts", Permission::UsersRead),
+    ("GET", "/branding", Permission::BrandingRead),
+    ("PUT", "/branding", Permission::BrandingWrite),
+    ("PUT", "/branding/logo", Permission::BrandingWrite),
+    ("DELETE", "/branding/logo", Permission::BrandingWrite),
+    (
+        "PUT",
+        "/organizations/{organization_id}/logo",
+        Permission::OrganizationsWrite,
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/logo",
+        Permission::OrganizationsWrite,
+    ),
     ("GET", "/domains", Permission::DomainsRead),
     ("POST", "/domains", Permission::DomainsWrite),
     ("GET", "/domains/{domain_id}", Permission::DomainsRead),
@@ -946,6 +961,21 @@ pub enum IfMatch {
 /// and a test holds it, [`ADMIN_CHANGES_WITHOUT_A_READ`] and the document
 /// together. See `docs/api/admin-conventions.md`.
 pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
+    ("PUT", "/branding", "/branding", IfMatch::Taken),
+    ("PUT", "/branding/logo", "/branding", IfMatch::Taken),
+    ("DELETE", "/branding/logo", "/branding", IfMatch::Taken),
+    (
+        "PUT",
+        "/organizations/{organization_id}/logo",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/logo",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
     (
         "PATCH",
         "/users/{user_id}",
@@ -1828,6 +1858,9 @@ pub struct AdminState {
     pub support_grants: hodor_tenant::api::SupportGrantService,
     /// The domains the tenant claims and proves.
     pub domains: hodor_tenant::api::DomainService,
+    /// The tenant's brand and the logos of the tenant and of its
+    /// organizations (Decision 0129).
+    pub branding: hodor_tenant::api::BrandingService,
     /// The routing rules, which choose the providers a sign-in is offered
     /// and whether Hodor's own ways are allowed.
     pub routing: hodor_federation::api::RoutingService,
@@ -2001,6 +2034,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(break_glass::routes())
         .merge(support_grants::routes())
         .merge(domains::routes())
+        .merge(branding::routes())
         .merge(routing::routes())
 }
 

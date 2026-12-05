@@ -19,12 +19,15 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
 use axum::{Extension, Json, Router};
-use hodor_kernel::{Actor, Caller, CorrelationId, Digest, DomainError, TenantContext};
+use hodor_kernel::{
+    Actor, Caller, CorrelationId, Digest, DomainError, OrganizationId, TenantContext,
+};
 use hodor_oauth::api::{
     AskedScope, ClientId, ConsentActor, ConsentAnswer, ConsentService, PendingAuthorizationId,
     SignedInPerson,
 };
 use hodor_session::api::{Session, SessionService};
+use hodor_tenant::api::LogoOwner;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
@@ -41,6 +44,11 @@ pub struct ConsentState {
     /// The address people reach this installation at, without a path. The
     /// issuer of a tenant is this address followed by `/t/{slug}`.
     pub public_url: String,
+    /// The tenant's organizations, for the name of the one a request
+    /// names.
+    pub organizations: hodor_identity::api::OrganizationService,
+    /// The logos of the tenant's organizations (Decision 0129).
+    pub branding: hodor_tenant::api::BrandingService,
 }
 
 impl std::fmt::Debug for ConsentState {
@@ -178,12 +186,48 @@ struct QuestionBody {
     policy_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tos_uri: Option<String>,
+    /// The organization the request names, when it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    organization: Option<OrganizationBody>,
     csrf_token: String,
+}
+
+/// The organization a person signs in for, as the consent page shows it.
+#[derive(Debug, Serialize)]
+struct OrganizationBody {
+    name: String,
+    /// The path of its logo on this host, or `null` when it has none.
+    logo: Option<String>,
+}
+
+/// The name and the logo of the organization a request names. An
+/// organization removed since the request was made is shown by no name:
+/// the request itself is refused when it is answered.
+async fn organization_shown(
+    state: &ConsentState,
+    tenant: &TenantContext,
+    slug: &str,
+    organization: OrganizationId,
+) -> Result<Option<OrganizationBody>, DomainError> {
+    let found = match state.organizations.get(tenant, organization).await {
+        Ok(found) => found,
+        Err(error) if error.kind() == hodor_kernel::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let logo = state
+        .branding
+        .logo(tenant, LogoOwner::Organization(organization))
+        .await?;
+    Ok(Some(OrganizationBody {
+        name: found.snapshot().name.as_str().to_owned(),
+        logo: logo.map(|logo| crate::branding::logo_address(slug, &logo.sha256)),
+    }))
 }
 
 async fn describe(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
     headers: HeaderMap,
 ) -> Response {
     let person = match signed_in(&state, &tenant, &headers).await {
@@ -222,6 +266,15 @@ async fn describe(
                     },
                 })
                 .collect();
+            let organization = match question.organization {
+                Some(organization) => {
+                    match organization_shown(&state, &tenant, &slug, organization).await {
+                        Ok(shown) => shown,
+                        Err(error) => return Problem::from(error).into_response(),
+                    }
+                }
+                None => None,
+            };
             let registered = question.registered.is_some();
             let described = question.registered.unwrap_or_default();
             Json(QuestionBody {
@@ -233,6 +286,7 @@ async fn describe(
                 logo_uri: described.logo_uri,
                 policy_uri: described.policy_uri,
                 tos_uri: described.tos_uri,
+                organization,
                 csrf_token: person.csrf_token,
             })
             .into_response()

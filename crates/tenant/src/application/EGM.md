@@ -156,6 +156,27 @@ what routing needs to know about a tenant.
 | `trend(tenant, today)` | The days of the 30 before `today` that have a score, oldest first. |
 | `tenants_due()` | The active tenants of the directory not computed in the last hour (`COMPUTED_EVERY`), which the server computes once an hour. |
 
+### The brand (`branding.rs`)
+
+- Port (`ports.rs`): `LogoStore` with `put(logo)` (replaces the owner's
+  logo; `NotFound` `identity.organization_not_found` for an organization
+  the tenant does not have), `find(owner)`, `find_by_sha256(sha256)` and
+  `remove(owner) -> Option<Logo>`, each in the tenant's unit of work.
+  Implemented by `PgLogoStore` and `testing::InMemoryLogos`.
+- `BrandingService::new(units_of_work, tenants, logos, digest, clock)`
+  (Decision 0129):
+
+| Entry point | Meaning |
+| --- | --- |
+| `read(tenant) -> BrandingRead { name, branding, logo }` | The brand and the tenant's logo, without its bytes. |
+| `replace(tenant, name, branding, caller)` | `Tenant::change_branding`, stored with `tenant.branding_changed`; a broken rule changes nothing. |
+| `set_logo(tenant, owner, file, caller) -> LogoSummary` | Decodes and writes the file again before opening a unit of work, stores it with `tenant.logo_changed`. |
+| `remove_logo(tenant, owner, caller)` | Removes it with `tenant.logo_removed`; `NotFound` `tenant.logo_not_found` when there is none. |
+| `logo(tenant, owner)` | The owner's logo, without its bytes. |
+| `logo_png(tenant, sha256)` | The PNG of one of the tenant's logos; `tenant.logo_not_found` for any other name. |
+| `describe(tenant) -> TenantDescription { name, registration, branding, logo, theme_tag }` | What the hosted pages learn. |
+| `theme_sheet(tenant, tag)` | The theme's style sheet when `tag` is its tag; `NotFound` `tenant.theme_not_found` otherwise. |
+
 ### Guards of the administration interface (`guards.rs`)
 
 `IdempotencyStore` (`claim(uow, &NewClaim) -> StoredClaim`, `answer(uow,

@@ -17,7 +17,8 @@ read it from a `Messages` object.
   `../client.ts`. For a refusal whose `detail` names the reason in what was
   sent (the codes of `NAMES_ITS_REASON`: a certificate authority's or an
   intermediate's request, a SAML certificate, a setting of the tenant, a
-  claim or a custom attribute), `text.serverReason` follows what the console
+  claim, a custom attribute, or a brand, its theme or its logo, such as the
+  pair of colors below level AA), `text.serverReason` follows what the console
   says of the code with the server's reason.
 - `index.ts:moment(written, text)` - a time written by the server, formatted
   for the language of `text`.
@@ -46,7 +47,8 @@ read it from a `Messages` object.
   `en-security.ts:enSecurity` (signing keys, the certificate authority and
   its intermediates, authorities for client certificates),
   `en-tenant.ts:enTenant` (the tenant's settings, support grants, the audit
-  log's chain and export) and `en-providers.ts:enProviders` (identity
+  log's chain and export, and, with Issue-187, the brand and the logos of
+  the tenant and its organizations) and `en-providers.ts:enProviders` (identity
   providers of every kind, choosing members, owners and principals by name,
   rotating API keys and an endpoint's secret) and `en-alerts.ts:enAlerts`
   (security alerts and audit streams), with their `…Invalid` tables. Issue-182

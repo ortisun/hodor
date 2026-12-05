@@ -3,10 +3,12 @@
 //!
 //! Specified in `docs/api/admin-api.md`, "Organizations".
 
+use super::branding::LogoBody;
 use super::{
     PageBody, Shared, authorize, body, failed, list_query, page_request, parameter, respond,
     user_not_found, written,
 };
+use crate::tenant::TenantSlug;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, RawQuery, State};
@@ -19,6 +21,7 @@ use hodor_identity::api::{
     Invitation, InvitationId, Membership, Organization, Unit, UnitChange, UnitId, UnitKind,
 };
 use hodor_kernel::{DomainError, OrganizationId, TenantContext, UserId};
+use hodor_tenant::api::LogoOwner;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -263,9 +266,18 @@ async fn create_organization(
     )
 }
 
+/// The read of one organization, which shows its logo too.
+#[derive(Serialize)]
+struct OneOrganizationBody {
+    #[serde(flatten)]
+    organization: OrganizationBody,
+    logo: Option<LogoBody>,
+}
+
 async fn get_organization(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
+    Extension(TenantSlug(slug)): Extension<TenantSlug>,
     headers: HeaderMap,
     parameters: RawPathParams,
 ) -> Response {
@@ -284,7 +296,16 @@ async fn get_organization(
                 .get(&tenant, organization_of(&parameters)?)
                 .await
                 .map_err(failed)?;
-            Ok(Json(OrganizationBody::from(&organization)).into_response())
+            let logo = state
+                .branding
+                .logo(&tenant, LogoOwner::Organization(organization.id()))
+                .await
+                .map_err(failed)?;
+            Ok(Json(OneOrganizationBody {
+                organization: OrganizationBody::from(&organization),
+                logo: logo.map(|logo| LogoBody::of(&slug, logo)),
+            })
+            .into_response())
         }
         .await,
     )
