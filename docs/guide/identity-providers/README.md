@@ -1,18 +1,21 @@
 # Identity providers
 
-An identity provider is somewhere else a person already has an account: Google, Microsoft, Apple, GitHub, their organization's directory or its SAML identity provider. A tenant that trusts one lets its people sign in there instead of with a password, and Hodor finds or creates the person of the tenant who signed in. This guide is for the people who run a tenant.
+An identity provider is somewhere else a person already has an account: Google, Microsoft, Apple, GitHub, GitLab, LinkedIn, Facebook, their organization's directory or its SAML identity provider. A tenant that trusts one lets its people sign in there instead of with a password, and Hodor finds or creates the person of the tenant who signed in. This guide is for the people who run a tenant.
 
 **Topics**
 
 - [Add Sign in with Apple](add-sign-in-with-apple.md)
 - [Add Microsoft accounts of any organization](add-microsoft-accounts.md)
+- [Add Facebook](add-facebook.md)
+- [Add GitLab, on GitLab.com or your own instance](add-gitlab.md)
+- [Add LinkedIn](add-linkedin.md)
 
 The other pages of this guide, how signing in through a provider works, its concepts, getting started, the other providers, security, limits and troubleshooting, are not written yet. Until they are, [the federation context](../../architecture/contexts/federation.md) specifies all of it, its [recipes](../../architecture/contexts/federation.md#recipes) say what to enter for each provider, and [signing in through identity providers](../../examples/signing-in-through-identity-providers.md) adds an OpenID Connect provider, a directory, a SAML identity provider and GitHub to the development stack.
 
 ## Features of identity providers
 
 **Every kind a tenant asks for**
-:   OpenID Connect providers, GitHub, Apple, Microsoft accounts of one organization or of several, LDAP directories and SAML identity providers. [Identity providers](../../architecture/contexts/federation.md#identity-providers)
+:   OpenID Connect providers such as Google and GitLab, GitHub, Apple, Microsoft accounts of one organization or of several, Facebook, LinkedIn, LDAP directories and SAML identity providers. [Identity providers](../../architecture/contexts/federation.md#identity-providers)
 
 **An account is never taken by an address**
 :   A person signs in to the account their identity at the provider is linked to, or a new one; never to an existing account because the provider gave its address. [Who the person is](../../architecture/contexts/federation.md#who-the-person-is)
@@ -23,11 +26,15 @@ The other pages of this guide, how signing in through a provider works, its conc
 **Organizations named, not guessed**
 :   A Microsoft provider lets in the organizations it lists, or says that it lets in any, and believes each token's issuer only for the organization the token names. [Microsoft accounts of any organization](../../architecture/contexts/federation.md#microsoft-accounts-of-any-organization)
 
+**An address is believed only when the provider vouches for it**
+:   Facebook never says that it checked an address, so a Facebook provider creates nobody, and neither Facebook nor LinkedIn can be told to trust its addresses. [When a provider does not say whether it vouches](../../architecture/contexts/federation.md#when-a-provider-does-not-say-whether-it-vouches)
+
 ## Common uses
 
 - Offer "Continue with Apple" on the sign-in page of a consumer application.
 - Let the employees of your customers sign in with their own organization's Microsoft accounts.
 - Let your own staff sign in through your company's directory.
+- Let developers sign in with the accounts of your GitLab instance.
 
 ## Related
 

@@ -34,7 +34,7 @@ The [architecture overview](../architecture/overview.md#c4-level-1-context) name
 :   A tenant can require a second factor, and an application can ask for a stronger sign-in in the middle of a session. [What a sign-in must reach](../architecture/contexts/authentication.md#what-a-sign-in-must-reach)
 
 **Sign-in through other identity providers**
-:   People sign in through an OpenID Connect provider, GitHub, Apple, Microsoft accounts of any organization, a SAML identity provider or an LDAP directory, and become people of the tenant. [Identity providers](identity-providers/README.md)
+:   People sign in through an OpenID Connect provider such as GitLab, GitHub, Apple, Microsoft accounts of any organization, Facebook, LinkedIn, a SAML identity provider or an LDAP directory, and become people of the tenant. [Identity providers](identity-providers/README.md)
 
 **An OAuth 2.0 authorization server and OpenID Provider**
 :   Applications sign people in, get tokens and read who the person is, with the authorization code grant and PKCE, refresh tokens, client credentials and token exchange. [Applications](applications/README.md)
