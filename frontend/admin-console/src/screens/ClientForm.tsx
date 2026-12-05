@@ -1,7 +1,8 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -276,7 +277,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={640} purpose="form">
+    <Dialog onOpenChange={onClose} width={640} purpose="form">
       <DialogHeader
         title={current === null ? text.addClient : text.changeSettingsTitle(current.name)}
         subtitle={<Ladder action={current === null ? "addClient" : "changeClient"} text={text} />}

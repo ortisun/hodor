@@ -1,7 +1,7 @@
 // The console with the keyboard alone: the navigation walked with Tab, a
-// screen opened with Enter, a form opened, filled and submitted, and the
-// search opened with its shortcut (docs/architecture/admin-console.md,
-// "Accessibility").
+// screen opened with Enter, a form opened, filled and submitted, a dialog
+// closed with Escape giving the focus back, and the search opened with its
+// shortcut (docs/architecture/admin-console.md, "The browser tests").
 
 import type { Locator, Page } from "@playwright/test";
 import { en, expect, expectAccessible, newAdministrator, signIntoConsole, test } from "./support";
@@ -53,12 +53,17 @@ test("walks the navigation, opens a screen and a form, fills it and submits it w
   await expect(form).toBeHidden();
   await expect(page.getByRole("heading", { level: 1, name: "Auditors" })).toBeVisible();
 
-  // Escape closes a dialog.
-  await tabTo(page, page.getByRole("button", { name: en.changeSettings }));
+  // Escape closes a dialog, and the focus goes back to the button that
+  // opened it, so the next Tab goes on from there.
+  const change = page.getByRole("button", { name: en.changeSettings });
+  await tabTo(page, change);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const settings = page.getByRole("dialog", { name: en.changeSettingsTitle("Auditors") });
+  await expect(settings).toBeVisible();
+  await expect(settings.getByLabel(en.nameLabel, { exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(settings).toBeHidden();
+  await expect(change).toBeFocused();
 });
 
 test("opens a screen from the search with its shortcut", async ({ page }) => {

@@ -24,7 +24,25 @@ export default tseslint.config(
           message: "No inline styles: the Content Security Policy allows none.",
         },
       ],
+      // Every dialog gives the focus back to what opened it
+      // (docs/architecture/admin-console.md, "How a screen is built").
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@astryxdesign/core/Dialog",
+              importNames: ["Dialog"],
+              message: "Draw a dialog with Dialog of src/parts/Dialog.tsx, which gives the focus back when it closes.",
+            },
+          ],
+        },
+      ],
     },
+  },
+  {
+    files: ["src/parts/Dialog.tsx"],
+    rules: { "no-restricted-imports": "off" },
   },
   {
     files: ["browser-tests/**", "*.config.ts", "*.config.js"],

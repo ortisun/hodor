@@ -1,5 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "./Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -80,7 +81,7 @@ export function SettingsForm({
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={width} purpose="form">
+    <Dialog onOpenChange={onClose} width={width} purpose="form">
       <DialogHeader title={title} subtitle={<Ladder action={action} typed={mustType} text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>

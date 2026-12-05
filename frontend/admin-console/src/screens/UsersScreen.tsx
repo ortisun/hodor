@@ -1,7 +1,8 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -177,7 +178,7 @@ function CreateUser({ text, create, onClose, onCreated }: CreateUserProps) {
   const aboutEmail = failure?.code === "identity.identifier_taken" || failure?.code === "identity.email_invalid";
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={480} purpose="form">
+    <Dialog onOpenChange={onClose} width={480} purpose="form">
       <DialogHeader title={text.createUserTitle} />
       <form noValidate onSubmit={(event) => void submit(event)}>
         <VStack gap={4} padding={4}>

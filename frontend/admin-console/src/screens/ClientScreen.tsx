@@ -2,7 +2,8 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
@@ -70,7 +71,7 @@ function KeyForm({
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={600} purpose="form">
+    <Dialog onOpenChange={onClose} width={600} purpose="form">
       <DialogHeader title={text.addKey} subtitle={<Ladder action="addKey" text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>

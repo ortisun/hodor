@@ -1,7 +1,8 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -267,7 +268,7 @@ function ApiKeyForm({
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={600} purpose="form">
+    <Dialog onOpenChange={onClose} width={600} purpose="form">
       <DialogHeader title={text.createApiKeyTitle(workload.name)} subtitle={<Ladder action="createApiKey" text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>
