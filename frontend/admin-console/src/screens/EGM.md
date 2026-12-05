@@ -80,7 +80,10 @@ change sends the tag of what the person saw (Decision 0118).
   identifier when putting, and units), `InviteForm` (address, units, language
   of the message).
 - `OrganizationScreen.tsx:OrganizationScreen` - one organization
-  (`client.getOrganization`), its units (`client.listUnits`, indented by
+  (`client.getOrganization`), with its logo (`../parts/Logo.tsx:LogoShown`),
+  chosen or removed with `organizations:write` (`setOrganizationLogo`,
+  `removeOrganizationLogo`, level 1, reading the organization again after);
+  its units (`client.listUnits`, indented by
   `data-depth` on `.console-unit`), members a page at a time
   (`client.listOrganizationMembers`) and pending invitations
   (`client.listInvitations`), each loaded on its own. Change, delete (the name
@@ -523,8 +526,18 @@ change sends the tag of what the person saw (Decision 0118).
     the tenant's settings the person may read, each replaced whole from its
     own form at its action's level; the screen opens with any one of
     `SETTINGS_READS` (`users:read`, `assurance-levels:read`,
-    `applications:read`, `audit:read`), which `registry.tsx` and
-    `../App.tsx` use as its `needs`.
+    `applications:read`, `audit:read`, `branding:read`), which `registry.tsx`
+    and `../App.tsx` use as its `needs`. With `branding:read`,
+    `BrandSetting` shows the brand (Decision 0129): its name, default
+    language, message of the sign-in page in each language, Hodor's or the
+    tenant's colors, each written beside a `Swatch`, and the logo. Change
+    opens `BrandForm` (`changeBranding`, level 1), which sends the brand
+    whole: a name of 1 to 100 characters, messages of at most 300 on one
+    line, an empty one left out, and, when "Use the tenant's colors" is on,
+    six colors written `#rrggbb` (`themeWritten`), starting from the Hodor
+    theme's own; a refusal of the server names the pair of colors it
+    refuses. "Choose a logo" and "Remove the logo" (`setLogo`,
+    `removeLogo`, level 1) read the brand again after.
   - `SupportGrantsScreen.tsx:SupportGrantsScreen` - the grants asked of the
     tenant, those waiting first; one is read whole before Approve (level 2,
     slug typed), Deny or End.

@@ -77,6 +77,17 @@ anything fetched from the console interface. They are built on `@astryxdesign/co
 - `download.ts:download(contents, fileName, type)` - hands a text to the browser as a
   named file through a `Blob`; it does nothing where `URL.createObjectURL` is
   missing, as in the test environment.
+- `Logo.tsx:Swatch({ color })` - a sample of a color: an `svg.console-swatch`
+  whose square has the color as its `fill`, which the Content Security Policy
+  allows where it allows no inline style; a dashed empty square for a color
+  not written `#rrggbb` (`WRITTEN_COLOR`).
+- `Logo.tsx:LogoShown({ logo, owner, text })` - `img.console-logo` from the
+  logo's `address`, named `text.logoOf(owner)`, with its size; `text.noLogo`
+  without one.
+- `Logo.tsx:ChooseLogo({ action, title, send, onClose, text })` - a `Confirm`
+  of level 1 with a file field taking `image/png`; a file larger than
+  `LARGEST_LOGO_BYTES` (262,144) is refused before it is sent; `send` gets
+  the file's bytes. `Logo.tsx:RemoveLogo` - the `Confirm` that removes one.
 - `Loaded.tsx:Loading<T>` - `loading`, `failed` with a `Failure`, or `loaded`
   with a value.
 - `Loaded.tsx:useLoaded(load)` - returns `[state, again, replace]`.

@@ -171,6 +171,10 @@ export const ACTIONS = {
   putOrganizationMember: { level: 1, permission: "organizations:write", operations: ["PUT /organizations/{organization_id}/members/{user_id}"] },
   /** The person is no longer a member, nor in any of its units. */
   removeOrganizationMember: { level: 1, permission: "organizations:write", operations: ["DELETE /organizations/{organization_id}/members/{user_id}"] },
+  /** The consent page shows it beside the organization's name, from the next page a person opens. */
+  setOrganizationLogo: { level: 1, permission: "organizations:write", operations: ["PUT /organizations/{organization_id}/logo"] },
+  /** The consent page names the organization without a logo. */
+  removeOrganizationLogo: { level: 1, permission: "organizations:write", operations: ["DELETE /organizations/{organization_id}/logo"] },
   /** A message with a link goes to the address; an earlier invitation to it stops working. */
   invite: { level: 1, permission: "organizations:write", operations: ["POST /organizations/{organization_id}/invitations"] },
   /** The link in the message stops working. */
@@ -589,6 +593,12 @@ export const ACTIONS = {
       "PUT /retention",
     ],
   },
+  /** The tenant's name, language, message on the sign-in page and colors, on the pages from the next one a person opens. */
+  changeBranding: { level: 1, permission: "branding:write", operations: ["PUT /branding"] },
+  /** The pages show it above the tenant's name, from the next page a person opens. */
+  setLogo: { level: 1, permission: "branding:write", operations: ["PUT /branding/logo"] },
+  /** The pages show the tenant's name without a logo. */
+  removeLogo: { level: 1, permission: "branding:write", operations: ["DELETE /branding/logo"] },
   /**
    * Personal data leaves Hodor in a file. The one action that reads
    * (Decision 0120): the server asks a sign-in of the last five minutes.

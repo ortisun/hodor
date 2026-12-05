@@ -14,8 +14,8 @@ import { may } from "../actions";
 import type {
   Failure,
   Invitation,
-  Organization,
   OrganizationMember,
+  OrganizationRead,
   Page as Paged,
   Unit,
 } from "../client";
@@ -23,6 +23,7 @@ import { moment, named, type Messages } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
+import { ChooseLogo, LogoShown, RemoveLogo } from "../parts/Logo";
 import { NamedForm } from "./NamedForm";
 import { NameOf, useNames } from "./names";
 import { InviteForm, MemberForm, type Placed, treeOf, UnitForm } from "./OrganizationForms";
@@ -39,6 +40,8 @@ type Open =
   | { kind: "removeMember"; member: OrganizationMember }
   | { kind: "invite" }
   | { kind: "withdraw"; invitation: Invitation }
+  | { kind: "chooseLogo" }
+  | { kind: "removeLogo" }
   | null;
 
 /** The names of some units, each by its place in the tree, in the order of the tree. */
@@ -57,12 +60,12 @@ function UnitNames({ ids, placed, text }: { ids: readonly string[]; placed: read
 }
 
 /**
- * One organization: its name and description, its units as a tree, its
- * members with their units, and its pending invitations.
+ * One organization: its name and description, its logo, its units as a
+ * tree, its members with their units, and its pending invitations.
  */
 export function OrganizationScreen({ id, client, me, text, go, path, say }: ScreenProps & { id: string }) {
   const loadOrganization = useCallback(() => client.getOrganization(id), [client, id]);
-  const [organization, againOrganization, replaceOrganization] = useLoaded<Organization>(loadOrganization);
+  const [organization, againOrganization, replaceOrganization] = useLoaded<OrganizationRead>(loadOrganization);
   const loadUnits = useCallback(() => client.listUnits(id), [client, id]);
   const [units, againUnits] = useLoaded<Unit[]>(loadUnits);
   const loadMembers = useCallback(() => client.listOrganizationMembers(id), [client, id]);
@@ -147,7 +150,18 @@ export function OrganizationScreen({ id, client, me, text, go, path, say }: Scre
             <MetadataListItem label={text.descriptionLabel}>{shown.description ?? text.noDescription}</MetadataListItem>
             <MetadataListItem label={text.created}>{moment(shown.createdAt, text)}</MetadataListItem>
             <MetadataListItem label={text.changed}>{moment(shown.updatedAt, text)}</MetadataListItem>
+            <MetadataListItem label={text.logoLabel}>
+              <LogoShown logo={shown.logo} owner={shown.name} text={text} />
+            </MetadataListItem>
           </MetadataList>
+          {may(me.permissions, "setOrganizationLogo") ? (
+            <HStack gap={2} wrap="wrap">
+              <Button label={text.chooseLogo} onClick={() => setOpen({ kind: "chooseLogo" })} />
+              {shown.logo !== null && may(me.permissions, "removeOrganizationLogo") ? (
+                <Button label={text.removeLogo} onClick={() => setOpen({ kind: "removeLogo" })} />
+              ) : null}
+            </HStack>
+          ) : null}
         </VStack>
       </Card>
 
@@ -338,10 +352,41 @@ export function OrganizationScreen({ id, client, me, text, go, path, say }: Scre
           submit={(settings) => client.changeOrganization(shown.id, settings)}
           onClose={close}
           onDone={(changed) => {
-            replaceOrganization(changed);
+            // The answer of a change has no logo: the one read stays.
+            replaceOrganization({ ...changed, logo: shown.logo });
             close();
             say(text.organizationChanged(changed.name));
           }}
+        />
+      ) : null}
+
+      {open?.kind === "chooseLogo" ? (
+        <ChooseLogo
+          action="setOrganizationLogo"
+          title={text.chooseOrganizationLogoTitle(shown.name)}
+          send={async (png) => {
+            await client.setOrganizationLogo(shown.id, png);
+            close();
+            say(text.logoSet);
+            againOrganization();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+
+      {open?.kind === "removeLogo" ? (
+        <RemoveLogo
+          action="removeOrganizationLogo"
+          title={text.removeOrganizationLogoTitle(shown.name)}
+          remove={async () => {
+            await client.removeOrganizationLogo(shown.id);
+            close();
+            say(text.logoRemoved);
+            againOrganization();
+          }}
+          onClose={close}
+          text={text}
         />
       ) : null}
 

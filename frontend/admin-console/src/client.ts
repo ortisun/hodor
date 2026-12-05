@@ -87,7 +87,9 @@ export type Permission =
   | "support-grants:read"
   | "support-grants:write"
   | "domains:read"
-  | "domains:write";
+  | "domains:write"
+  | "branding:read"
+  | "branding:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -1087,6 +1089,25 @@ export interface Named {
 export type Group = Named;
 export type Organization = Named;
 
+/**
+ * A logo of the tenant or of one of its organizations, as Hodor wrote it
+ * again from the PNG file it was given (Decision 0129).
+ */
+export interface Logo {
+  /** The SHA-256 digest of the file Hodor wrote, which names it. */
+  sha256: string;
+  width: number;
+  height: number;
+  /** Where Hodor serves it: a path of this host. */
+  address: string;
+  changedAt: string;
+}
+
+/** An organization as its own read answers it: with its logo, or `null`. */
+export interface OrganizationRead extends Organization {
+  logo: Logo | null;
+}
+
 /** What an administrator gives to create or change a group or an organization. */
 export interface NamedSettings {
   name: string;
@@ -1569,6 +1590,39 @@ export interface Retention {
   sessionsDays: number | null;
   /** Days an account is kept after its person asked for its deletion, 0 to 30. */
   accountDeletionGraceDays: number;
+}
+
+/** The languages of the hosted pages, which a tenant's brand writes in. */
+export const BRAND_LANGUAGES = ["en", "pt-BR"] as const;
+
+/** The three colors of one appearance of a theme, each written `#rrggbb`. */
+export interface ThemeColors {
+  /** The primary buttons and the focus ring. */
+  accent: string;
+  /** The text on the primary buttons. */
+  textOnAccent: string;
+  /** The links. */
+  accentText: string;
+}
+
+/** A tenant's theme: its colors in the light and the dark appearance. */
+export interface Theme {
+  light: ThemeColors;
+  dark: ThemeColors;
+}
+
+/**
+ * A tenant's brand: its name, the language its pages fall back to, its
+ * message on the sign-in page by language, its theme or `null` for
+ * Hodor's colors, and its logo. See docs/api/admin-api.md, "The brand".
+ */
+export interface Branding {
+  name: string;
+  defaultLanguage: string;
+  /** Only the languages the tenant wrote a message in. */
+  signInMessage: Record<string, string>;
+  theme: Theme | null;
+  logo: Logo | null;
 }
 
 /** One alert: what raises it, how severe it is, and whether the tenant keeps it on. */
@@ -2585,8 +2639,11 @@ export class Client {
     extra: Record<string, string> = {},
   ): Promise<Answer> {
     const headers: Record<string, string> = { Accept: "application/json", ...extra };
+    // The bytes of a file are a logo, the one file the console sends: a PNG file, as it is.
+    // The console's own files are made from an `ArrayBuffer`, never a shared one.
+    const file = body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : null;
     if (body !== undefined) {
-      headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = file === null ? "application/json" : "image/png";
     }
     if (csrfToken !== null && method !== "GET") {
       headers["X-CSRF-Token"] = csrfToken;
@@ -2596,7 +2653,7 @@ export class Client {
       response = await this.#fetch(`/t/${this.#tenant}/${base}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
@@ -3401,8 +3458,18 @@ export class Client {
     return page(await this.#send("GET", `/organizations${query(cursor)}`), named);
   }
 
-  async getOrganization(id: string): Promise<Organization> {
-    return named(await this.#send("GET", `/organizations/${encodeURIComponent(id)}`));
+  async getOrganization(id: string): Promise<OrganizationRead> {
+    const body = await this.#send("GET", `/organizations/${encodeURIComponent(id)}`);
+    return { ...named(body), logo: logoOrNull(body["logo"]) };
+  }
+
+  /** Sets the organization's logo from the bytes of a PNG file; answers the logo Hodor wrote. */
+  async setOrganizationLogo(id: string, png: Uint8Array<ArrayBuffer>): Promise<Logo> {
+    return logo(await this.#send("PUT", `/organizations/${encodeURIComponent(id)}/logo`, png));
+  }
+
+  async removeOrganizationLogo(id: string): Promise<void> {
+    await this.#send("DELETE", `/organizations/${encodeURIComponent(id)}/logo`);
   }
 
   async createOrganization(settings: NamedSettings): Promise<Organization> {
@@ -4134,6 +4201,36 @@ export class Client {
     );
   }
 
+  async getBranding(): Promise<Branding> {
+    return branding(await this.#send("GET", "/branding"));
+  }
+
+  /** Replaces the brand whole: every member is sent, `theme` as `null` for Hodor's colors. The logo is kept. */
+  async changeBranding(brand: Branding): Promise<Branding> {
+    const colors = (one: ThemeColors) => ({
+      accent: one.accent,
+      text_on_accent: one.textOnAccent,
+      accent_text: one.accentText,
+    });
+    return branding(
+      await this.#send("PUT", "/branding", {
+        name: brand.name,
+        default_language: brand.defaultLanguage,
+        sign_in_message: brand.signInMessage,
+        theme: brand.theme === null ? null : { light: colors(brand.theme.light), dark: colors(brand.theme.dark) },
+      }),
+    );
+  }
+
+  /** Sets the tenant's logo from the bytes of a PNG file; answers the logo Hodor wrote. */
+  async setLogo(png: Uint8Array<ArrayBuffer>): Promise<Logo> {
+    return logo(await this.#send("PUT", "/branding/logo", png));
+  }
+
+  async removeLogo(): Promise<void> {
+    await this.#send("DELETE", "/branding/logo");
+  }
+
   async getRetention(): Promise<Retention> {
     return retention(await this.#send("GET", "/retention"));
   }
@@ -4792,6 +4889,48 @@ function retention(body: Fields): Retention {
     auditRecordsDays: numberOrNull(body["audit_records_days"]),
     sessionsDays: numberOrNull(body["sessions_days"]),
     accountDeletionGraceDays: number(body["account_deletion_grace_days"]),
+  };
+}
+
+function logo(body: Fields): Logo {
+  return {
+    sha256: required(body["sha256"]),
+    width: whole(body["width"]),
+    height: whole(body["height"]),
+    address: required(body["address"]),
+    changedAt: required(body["changed_at"]),
+  };
+}
+
+function logoOrNull(value: unknown): Logo | null {
+  return typeof value === "object" && value !== null ? logo(fields(value)) : null;
+}
+
+function themeColors(body: Fields): ThemeColors {
+  return {
+    accent: required(body["accent"]),
+    textOnAccent: required(body["text_on_accent"]),
+    accentText: required(body["accent_text"]),
+  };
+}
+
+function branding(body: Fields): Branding {
+  const theme = body["theme"];
+  const signInMessage: Record<string, string> = {};
+  for (const [language, message] of Object.entries(fields(body["sign_in_message"]))) {
+    if (typeof message === "string") {
+      signInMessage[language] = message;
+    }
+  }
+  return {
+    name: required(body["name"]),
+    defaultLanguage: required(body["default_language"]),
+    signInMessage,
+    theme:
+      typeof theme === "object" && theme !== null
+        ? { light: themeColors(fields(fields(theme)["light"])), dark: themeColors(fields(fields(theme)["dark"])) }
+        : null,
+    logo: logoOrNull(body["logo"]),
   };
 }
 

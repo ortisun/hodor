@@ -48,6 +48,10 @@ const NAMES_ITS_REASON = new Set([
   "identity.claim_invalid",
   "identity.attribute_invalid",
   "identity.attribute_values_out_of_bounds",
+  "tenant.theme_contrast_too_low",
+  "tenant.theme_invalid",
+  "tenant.branding_invalid",
+  "tenant.logo_invalid",
 ]);
 
 /** What to tell a person about a failure, in their language. */
