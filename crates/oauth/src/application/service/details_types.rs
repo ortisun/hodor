@@ -275,6 +275,25 @@ impl ApplicationService {
         self.type_of(uow.as_mut(), resource_server, id).await
     }
 
+    /// The type `id` of the tenant, whichever its resource server is: for
+    /// the command-line tool, which names a type by its identifier alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.authorization_details_type_not_found`.
+    pub async fn authorization_details_type_by_id(
+        &self,
+        tenant: &TenantContext,
+        id: AuthorizationDetailsTypeId,
+    ) -> Result<AuthorizationDetailsType, DomainError> {
+        let store = self.types_store()?;
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        store
+            .get(uow.as_mut(), id)
+            .await?
+            .ok_or_else(authorization_details_type_not_found)
+    }
+
     /// The types of a resource server of the tenant, ordered by type.
     ///
     /// # Errors

@@ -9,6 +9,7 @@ mod authority;
 mod branding;
 mod client_certificate_authorities;
 mod decisions;
+mod details_types;
 mod domains;
 mod held_keys;
 mod hosts;
@@ -4254,7 +4255,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             command,
         } => {
             let database = connect(database_url).await?;
-            print(applications::run_resource_server(&database, command).await)?;
+            let failed = |error: DomainError| format!("{}: {}", error.code(), error.message());
+            let output = applications::run_resource_server(&database, command)
+                .await
+                .map_err(failed)??;
+            print(Ok(output))?;
         }
         Command::Mesh {
             database_url,

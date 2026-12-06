@@ -99,7 +99,9 @@ clients, resource_servers, digest, random, clock })`:
   (which removes it from every client's `authorization_details_types`),
   `authorization_details_type` and `authorization_details_types`, each
   under its resource server, a type of another one being
-  `oauth.authorization_details_type_not_found`; and
+  `oauth.authorization_details_type_not_found`;
+  `authorization_details_type_by_id`, whichever its resource server, for
+  the command-line tool, which names a type by its identifier alone; and
   `check_authorization_details_sample`, which changes nothing and answers
   the summaries or the first `DetailsFailure`. The events are
   `oauth.authorization_details_type_created`, `_changed` and `_removed`.

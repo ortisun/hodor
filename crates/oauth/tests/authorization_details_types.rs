@@ -517,6 +517,19 @@ async fn a_type_is_found_only_under_its_own_resource_server() {
         .await
         .expect_err("no such type");
     assert_eq!(missing.code(), "oauth.authorization_details_type_not_found");
+    // By its identifier alone, it is found whichever its resource server.
+    let found = world
+        .service
+        .authorization_details_type_by_id(&world.tenant, kind.id())
+        .await
+        .expect("found");
+    assert_eq!(found.resource_server_id(), payments);
+    let missing = world
+        .service
+        .authorization_details_type_by_id(&world.tenant, AuthorizationDetailsTypeId::generate())
+        .await
+        .expect_err("no such type");
+    assert_eq!(missing.code(), "oauth.authorization_details_type_not_found");
 }
 
 #[tokio::test]
