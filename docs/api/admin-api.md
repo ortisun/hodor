@@ -90,6 +90,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /custom-attributes/{name}` | `users:write` | Add a custom attribute to the schema, or replace it |
 | `DELETE /custom-attributes/{name}` | `users:write` | Remove a custom attribute, with every person's value of it |
 | `GET /users/{user_id}/sessions` | `sessions:read` | List a user's active sessions |
+| `GET /users/{user_id}/sign-ins` | `sessions:read` | Read a person's [history of sign-ins](#a-persons-sign-ins). Issue-193 |
 | `GET /users/{user_id}/factors` | `credentials:read` | List a user's second factors and how many recovery codes are left |
 | `DELETE /users/{user_id}/factors/authenticator-application` | `credentials:write` | Remove a user's authenticator application |
 | `DELETE /users/{user_id}/factors/keys/{key_id}` | `credentials:write` | Remove one of a user's security keys or passkeys |
@@ -193,6 +194,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /password-policy` | `users:write` | Set it |
 | `GET /session-policy` | `users:read` | Read how long the tenant's sessions last |
 | `PUT /session-policy` | `users:write` | Set it |
+| `GET /session-limit` | `users:read` | Read the most sessions a person may hold at once, and what happens past it. Issue-193 |
+| `PUT /session-limit` | `users:write` | Set it. Issue-193 |
 | `GET /second-factor-policy` | `users:read` | Read whether every sign-in to the tenant must prove a second factor |
 | `PUT /second-factor-policy` | `users:write` | Set it |
 | `GET /registration-policy` | `users:read` | Read whether anyone may register |
@@ -228,8 +231,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /backchannel-authentication` | `applications:write` | Set it |
 | `GET /request-limits` | `applications:read` | Read the tenant's own bounds on requests and every bound in force, with the installation's ceiling |
 | `PUT /request-limits` | `applications:write` | Replace the tenant's own bounds on requests |
-| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
-| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records, its ended sessions and an account whose person asked for its deletion |
+| `GET /retention` | `audit:read` | Read how long the tenant keeps its audit records, its ended sessions, its history of sign-ins (Issue-193) and an account whose person asked for its deletion |
+| `PUT /retention` | `audit:write` | Replace how long the tenant keeps its audit records, its ended sessions, its history of sign-ins (Issue-193) and an account whose person asked for its deletion |
 | `GET /branding` | `branding:read` | Read the tenant's [brand](#the-brand): its name, default language, message on the sign-in page, theme and logo |
 | `PUT /branding` | `branding:write` | Replace its name, default language, message on the sign-in page and theme |
 | `PUT /branding/logo` | `branding:write` | Set the tenant's logo, from a PNG file |
@@ -610,7 +613,19 @@ The audit log records `credential.password_set`, with `must_change`, and `authen
 
 `host` is the tenant's [own host](#the-host) the session was made at, or `null` for the installation's address.
 
+From Issue-193 each session also has `location`, its approximate place, `{ "country": "BR", "city": "São Paulo" }` or `null`, and `trusted_device`, whether its device is one the person trusts, as [a person sees their own](interaction-api.md#listing-sessions). The device identifier is never answered. Not built yet.
+
 `DELETE /sessions/{session_id}` ends a session: `204`. A session that does not exist is `404` with `session.not_found`; ending one that has already ended changes nothing and answers `204`.
+
+### A person's sign-ins
+
+`GET /users/{user_id}/sign-ins` answers a person's [history of sign-ins](../architecture/contexts/session.md#the-history-of-sign-ins), newest first: each sign-in that completed, step-up, and sign-in the tenant's [session limit](#the-session-limit) refused, as the person [reads their own](interaction-api.md#the-history-of-sign-ins). It reads with the interface's [list grammar](admin-conventions.md#lists), sorted by `at`, newest first, and filtered by `outcome`. Issue-193, not built yet.
+
+```json
+{ "items": [ { "at": "…", "outcome": "signed_in", "methods": ["password"], "assurance": "single_factor", "address": "…", "description": "…", "location": null, "host": null, "session_id": "…", "active": false, "sessions_ended": 1 } ], "next_cursor": null }
+```
+
+It needs `sessions:read`, which the tenant administrator and the auditor hold. A user that does not exist is `404` with `identity.user_not_found`; a person with no lines kept answers an empty list. Lines older than the tenant's [retention](#retention) of the history are gone.
 
 ### A user's factors
 
@@ -1811,6 +1826,23 @@ Four of the tenant's settings that apply to its people are documents of their ow
 | `/second-factor-policy` | `{ "second_factor": "required" }` or `"not_required"`: whether every sign-in must prove a second factor | `not_required` | Every sign-in, those in progress included |
 | `/registration-policy` | `{ "registration": "open" }` or `"closed"`: whether anyone may register | `closed` | Requests that arrive after it |
 
+### The session limit
+
+The tenant's [session limit policy](../architecture/contexts/tenant.md#session-limit-policy): the most active sessions a person may hold at once, and what happens when a new session would pass it ([Decision 0138](../decisions/0138-session-limits-and-devices.md), Requirement-Session-05). Issue-193, not built yet.
+
+```json
+{ "maximum": 3, "when_reached": "end_oldest" }
+```
+
+| Member | Meaning | Default |
+|---|---|---|
+| `maximum` | The most active sessions a person of the tenant may hold at once, 1 to 100, or `null` for no limit | `null` |
+| `when_reached` | `end_oldest`: the person's sessions that started first are ended to make room, and their applications told through back-channel logout. `refuse_new`: the new sign-in is refused, after its last step, and no session starts; a break-glass account has its oldest session ended instead | `end_oldest` |
+
+`GET /session-limit` answers the policy in force, with its tag. `PUT /session-limit` takes the same document, both members required, and answers it as it is now; it applies to the next session a person starts and ends none, a lower maximum included. It is recorded as `tenant.settings_changed`. A `maximum` outside 1 to 100, or a `when_reached` other than the two, is `422` with `tenant.settings_invalid`; another body is `422` with `request.body_invalid`. Through the console, changing it needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+A session the limit ends is recorded as `session.revoked` with the reason `session_limit` and `replaced_by`; a refusal as `session.refused_by_limit`, with the person, the maximum and the methods proven.
+
 ### Administrators' sessions
 
 The tenant's [administrator session policy](../architecture/contexts/tenant.md#administrator-session-policy): how long an [administrator session](../architecture/admin-console.md#administrator-sessions) of the console lasts without activity, and whether administrators must sign in with a security key or a passkey ([Decision 0115](../decisions/0115-administrators-sessions.md)).
@@ -2043,9 +2075,11 @@ The tenant's [retention policy](../architecture/contexts/tenant.md#retention-pol
 
 `GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; `sessions_days`, `null` when the installation's retention of `sessions` applies, the default; and `account_deletion_grace_days`, how many days an account is kept after its person [asked for its deletion](../architecture/contexts/identity.md#deletion-asked-by-the-person), 14 by default. `PUT /retention` takes the same document, the first two fields required and `account_deletion_grace_days` optional, kept as it is when left out, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
 
+From Issue-193 the document also holds `sign_in_history_days`, how many days a line of a person's [history of sign-ins](#a-persons-sign-ins) is kept, `null` when the installation's retention of `sign_in_history` applies, 90 days unless the operator changed it, the default. On `PUT` it is optional, kept as it is when left out; the worker's cleanup of `sign_in_history` removes the lines past it. Not built yet.
+
 | Situation | Status | Code |
 |---|---|---|
-| `audit_records_days` outside 30 to 3650, `sessions_days` outside 0 to 3650, or `account_deletion_grace_days` outside 0 to 30 | `422` | `tenant.settings_invalid` |
+| `audit_records_days` outside 30 to 3650, `sessions_days` outside 0 to 3650, `account_deletion_grace_days` outside 0 to 30, or `sign_in_history_days` outside 1 to 3650 | `422` | `tenant.settings_invalid` |
 | Another body | `422` | `request.body_invalid` |
 
 The record of decisions keeps its own retention, 1 to 400 days, in [the settings of the record of decisions](#the-record-of-decisions).

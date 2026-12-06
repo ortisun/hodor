@@ -170,6 +170,7 @@ nav:
           - guide/people/set-the-policies-for-people.md
           - guide/people/give-people-custom-attributes.md
           - guide/people/offer-codes-by-text-message-and-hotp-tokens.md
+          - guide/people/limit-concurrent-sessions.md
           - guide/people/answer-a-request-about-a-persons-data.md
           - guide/people/manage-your-own-account.md
           - guide/people/security.md
@@ -403,6 +404,7 @@ nav:
       - decisions/0133-the-jwt-bearer-grant.md
       - decisions/0134-hotp-text-messages-and-phone-numbers.md
       - decisions/0136-rich-authorization-requests.md
+      - decisions/0138-session-limits-and-devices.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

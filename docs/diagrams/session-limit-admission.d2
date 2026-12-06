@@ -1,0 +1,40 @@
+# How a new session is admitted under the tenant's limit on concurrent
+# sessions: the browser finishes its sign-in, hodor-server locks the
+# person's sessions in PostgreSQL, ends the session this browser held,
+# counts the active ones and starts the new session (ending the oldest) or
+# refuses it, writes session.revoked to the outbox in the same transaction,
+# and answers the browser; the worker tells the ended session's
+# applications, and the browser of the ended session is told why at its
+# next request. The numbers are the steps of the numbered list under the
+# diagram. Shown in docs/architecture/contexts/session.md, section
+# "Concurrent sessions", and docs/guide/people/limit-concurrent-sessions.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+browsers: The person's browsers {
+  class: outside-area
+  new: Browser signing in {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+  old: Browser of the oldest session {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  database: "session.session,\nsession.sign_in" {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  outbox: Outbox {class: actor; icon: ../../site/diagrams/icons/outbox.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+}
+
+applications: Outside Hodor {
+  class: outside-area
+  clients: Applications of the ended session {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+}
+
+browsers.new -> hodor.server: ① {class: step}
+hodor.server -> hodor.database: ② {class: step}
+hodor.server -> hodor.outbox: ③ {class: step}
+browsers.new <- hodor.server: ④ {class: step}
+hodor.outbox -> hodor.worker: ⑤ {class: step}
+hodor.worker -> applications.clients: ⑥ {class: step}
+browsers.old -> hodor.server: ⑦ {class: step}

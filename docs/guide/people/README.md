@@ -11,6 +11,7 @@ The people of a tenant are its users who sign in: they register or are created b
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
 - [Give people custom attributes](give-people-custom-attributes.md)
 - [Offer codes by text message and HOTP tokens](offer-codes-by-text-message-and-hotp-tokens.md) (Issue-190)
+- [Limit how many sessions a person holds at once](limit-concurrent-sessions.md) (Issue-193, not built yet)
 - [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
 - [Manage your own account: sessions, applications, agreements, linked identities and your data](manage-your-own-account.md)
 - [Security of people's accounts](security.md)
@@ -40,6 +41,9 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 
 **Phone numbers, codes by text message and HOTP tokens** (Issue-190)
 :   A person adds a phone number, proved by a code texted to it, and signs in with a code or uses it as a second factor, in a tenant that turns each on for the countries it lists; a hardware token that shows a new code at each press is a second factor too. [Offer codes by text message and HOTP tokens](offer-codes-by-text-message-and-hotp-tokens.md)
+
+**A limit on sessions at once** (Issue-193, not built yet)
+:   The most sessions each person holds at once, past which their oldest session ends or the new sign-in is refused, decided by the database even when two sign-ins arrive together; each session with its device and approximate place, and each sign-in in a history the person reads. [Limit how many sessions a person holds at once](limit-concurrent-sessions.md)
 
 **A person's data, given and erased**
 :   Everything the tenant keeps about a person in one file, for the person or for an administrator answering them; a deletion asked by the person and carried out after the tenant's grace unless they sign in, or done at once by an administrator, erasing them from every part of Hodor. [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)

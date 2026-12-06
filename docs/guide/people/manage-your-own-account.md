@@ -25,6 +25,25 @@ When your organization signs you in with its provider, your password, your passk
 
 A session you do not recognize is one to end, and then change your password from the security page.
 
+From Issue-193, not built yet, each session also shows its approximate place, such as "near São Paulo, Brazil", guessed from its address when your organization's operator gives Hodor a geolocation database, and "Trusted device" when you trust the device it was started on. Places can be wrong: a virtual private network or a mobile network puts you elsewhere.
+
+## To read your recent sign-ins
+
+From Issue-193, not built yet.
+
+1. On the sessions page, open **Recent sign-ins**.
+2. Each line says when you signed in, on which device, from which address and place, how, such as "password and a code", and what happened: signed in, proved yourself again, or refused because you were signed in on too many devices.
+
+You see your latest 100 sign-ins of the last 90 days, or of as long as your organization keeps them. A sign-in you do not recognize is a reason to end its session if it is still active, and to change your password.
+
+## When you are signed in on too many devices
+
+Your organization may limit how many devices you are signed in on at once ([limit how many sessions a person holds at once](limit-concurrent-sessions.md)). From Issue-193, not built yet:
+
+- If it ends your oldest session, signing in once more signs you out of the device you signed in on first; that device says so at its next visit.
+- If it refuses the new sign-in, the sign-in page says so after your last step. Sign out on a device you no longer use, or end its session from this page on another device, then sign in again.
+- Signing in again in the same browser, for example when an application asks you to prove who you are again, ends the session that browser held, and the applications of that session sign you in again without asking.
+
 ## To sign one application out of a session
 
 1. On the sessions page, find the session and the application.

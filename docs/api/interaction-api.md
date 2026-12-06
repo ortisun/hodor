@@ -77,7 +77,10 @@ Every response about a sign-in has the same shape:
 
 | Field | Present | Meaning |
 |---|---|---|
-| `status` | Always | `pending`, `rejected`, `failed` or `completed` |
+| `status` | Always | `pending`, `rejected`, `failed`, `completed`, or `refused` from Issue-193 |
+| `reason` | When `refused` | Why no session started: `session_limit_reached`, the tenant's [limit on concurrent sessions](../architecture/contexts/session.md#concurrent-sessions). Issue-193 |
+| `maximum` | When `refused` for `session_limit_reached` | The most sessions the tenant lets a person hold at once. Issue-193 |
+| `sessions_ended` | When `completed` and the tenant's limit ended some of the person's sessions to make room | How many, at least 1. Issue-193 |
 | `step` | When `pending` or `rejected` | The step the pages should ask for next |
 | `attempts_left` | When `rejected` | How many more rejections this sign-in tolerates |
 | `csrf_token` | When `pending` or `rejected` | The value to send back in the `X-CSRF-Token` header |
@@ -91,6 +94,15 @@ Every response about a sign-in has the same shape:
 | `rejected` | `200` | Show the same form again with a generic "that did not work" message |
 | `failed` | `200` | The sign-in is over; offer to start again |
 | `completed` | `200` | The person is signed in; the session cookie has been set. The pages go to `continue` when the answer has it, and to the account page otherwise |
+| `refused` | `200` | The person proved every step, but no session started: the sign-in is over, no cookie is set, and the pages say why and offer to sign in again later. Issue-193 |
+
+A sign-in is `refused` only after its last step was satisfied ([Decision 0138](../decisions/0138-session-limits-and-devices.md)): someone who does not hold every factor the sign-in asks never sees it. Under a limit that ends the oldest session instead, the answer is `completed` with `sessions_ended`, and the account page says that the person's oldest session was ended:
+
+```json
+{ "status": "refused", "reason": "session_limit_reached", "maximum": 3 }
+```
+
+**The session this browser held.** From Issue-193, when a sign-in completes, other than a [step-up](#a-step-up), in a browser whose session cookie names an active session of the tenant at this address, that session is ended with the reason `signed_in_again` before the new one starts, whoever it belonged to ([the session a browser held](../architecture/contexts/session.md#the-session-a-browser-held)). Its applications are told through back-channel logout; no frame of front-channel logout is kept. Not built yet.
 
 A rejection is a normal answer, not an error: the request was understood and the sign-in simply did not advance. Nothing in it says why, and it is the same whether the password was wrong, the identifier belongs to nobody, or the user may not sign in. For the `totp` step it is the same whether the code was wrong, already used or not six digits.
 
@@ -537,6 +549,7 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `GET /interaction/session` | Say who is signed in |
 | `DELETE /interaction/session` | Sign out of this browser |
 | `GET /interaction/sessions` | List the person's sessions |
+| `GET /interaction/sign-ins` | Read the person's [history of sign-ins](#the-history-of-sign-ins). Issue-193 |
 | `DELETE /interaction/sessions/{session_id}` | End one of the person's sessions |
 | `DELETE /interaction/sessions` | End all of the person's sessions except this one |
 | `DELETE /interaction/sessions/{session_id}/applications/{client_id}` | Sign one application out of one of the person's sessions |
@@ -582,6 +595,8 @@ Answers who is signed in:
 ```
 
 `assurance` is `single_factor`, `multi_factor` or `phishing_resistant` ([what a sign-in must reach](../architecture/contexts/authentication.md#what-a-sign-in-must-reach)); after a [step-up](#a-step-up) it is what the raised session reached. `expires_at` is the moment the session ends if it is not used again. `csrf_token` is the value to send back in the `X-CSRF-Token` header of the requests below that change something.
+
+From Issue-193, when the presented token belongs to a session of the tenant that the tenant's [limit on concurrent sessions](../architecture/contexts/session.md#concurrent-sessions) ended, and that is still kept, the answer is `401` with `session.ended_by_limit` instead of `session.not_authenticated`, and the pages say that the person was signed out here because their account signed in on another device. Only this route says it, and only to the holder of that session's token; every other route, and every other ended session, is answered `session.not_authenticated`. Not built yet.
 
 ### Signing out
 
@@ -631,7 +646,45 @@ They are the ones the server kept when the session ended, read by the handle in 
 }
 ```
 
+From Issue-193 each session also has `location` and `trusted_device`, not built yet:
+
+```json
+{
+  "location": { "country": "BR", "city": "São Paulo" },
+  "trusted_device": false,
+  "this_device": false
+}
+```
+
+`location` is the session's [place](../architecture/contexts/session.md#a-sessions-device-and-place): `country`, an ISO 3166-1 two-letter code, and `city`, as the operator's geolocation database names it, or `null` when it gives none; `location` is `null` when nothing is known. It is approximate, and the pages say "near". `trusted_device` says whether the session's device is one the person trusts, from Issue-192's trusted devices. `this_device` marks the other sessions of the browser that asks, by their device. The device identifier is never answered.
+
 `current` marks the session of the browser that asks. `host` is the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) the session was made at, such as `"login.example.com"`, or `null` for the installation's address: a session is good only at the address it was made at, and the list shows the sessions of both. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
+
+### The history of sign-ins
+
+`GET /interaction/sign-ins` answers the person's latest 100 [lines of history](../architecture/contexts/session.md#the-history-of-sign-ins), newest first: each sign-in that completed, step-up and sign-in that the tenant's limit refused. Issue-193, not built yet.
+
+```json
+{
+  "sign_ins": [
+    {
+      "at": "2026-11-20T14:03:11Z",
+      "outcome": "signed_in",
+      "methods": ["password", "otp"],
+      "assurance": "multi_factor",
+      "address": "203.0.113.9",
+      "description": "Mozilla/5.0 …",
+      "location": { "country": "BR", "city": "São Paulo" },
+      "host": null,
+      "session_id": "0193f1c9-…",
+      "active": true,
+      "sessions_ended": 0
+    }
+  ]
+}
+```
+
+`outcome` is `signed_in`, `stepped_up` or `refused_by_limit`. `session_id` is the session started or raised, `null` for a refusal, and `active` whether it is still active. Only the person's own lines are answered, read by the session's person inside the tenant; the lines the tenant's retention removed, 90 days by default, are gone. It needs a valid session cookie, as every route of this section, and changes nothing.
 
 ### Ending other sessions
 

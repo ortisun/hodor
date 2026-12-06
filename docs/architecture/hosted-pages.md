@@ -16,7 +16,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}` on the installat
 | `/account/recover` | Asks for a link to choose a new password | `POST /interaction/recovery` |
 | `/account/reset-password` | Arrives from the link in the message, chooses a new password, and is signed in | [`POST /interaction/recovery/complete`](../api/interaction-api.md#registering-and-recovering-a-password) |
 | `/account` | Sees that they are signed in, approves or denies the sign-ins applications asked for through the backchannel, sees which applications they agreed to and the history of those agreements, withdraws an agreement, starts a sign-in at an application that offers one, goes to their sessions, their linked identities, their profile, their attributes, their factors or their data, and signs out | `GET` and `DELETE /interaction/session`, [`GET` and `POST /interaction/backchannel-requests`](../api/interaction-api.md#backchannel-authentication-requests), [`GET` and `DELETE /interaction/consents`, `GET /interaction/consents/history`](../api/interaction-api.md#the-persons-consents) |
-| `/account/sessions` | Sees their sessions, each with its device, address and last activity and the applications signed in with it; signs one application out of one session, ends another session, or ends every session but this one | [`GET` and `DELETE /interaction/sessions`, `DELETE /interaction/sessions/{session_id}` and `DELETE /interaction/sessions/{session_id}/applications/{client_id}`](../api/interaction-api.md#listing-sessions) |
+| `/account/sessions` | Sees their sessions, each with its device, address and last activity and the applications signed in with it, and from Issue-193 its approximate place, whether its device is trusted, and their recent sign-ins; signs one application out of one session, ends another session, or ends every session but this one | [`GET` and `DELETE /interaction/sessions`, `DELETE /interaction/sessions/{session_id}` and `DELETE /interaction/sessions/{session_id}/applications/{client_id}`](../api/interaction-api.md#listing-sessions), and [`GET /interaction/sign-ins`](../api/interaction-api.md#the-history-of-sign-ins) |
 | `/account/identities` | Sees the identities of other providers linked to their account, links another after proving it at the provider, and unlinks one that is not their last way in | [The link routes](../api/interaction-api.md#linked-identities) |
 | `/account/sign-out` | Is asked whether to sign out, when an application asked Hodor to sign them out | `GET` and `DELETE /interaction/session` |
 | `/account/signed-out` | Waits, at most five seconds, while the applications they signed in to, or the one application they signed out of, are told through hidden frames that they signed out | [`GET /interaction/signed-out`](../api/interaction-api.md#the-frames-of-a-sign-out) |
@@ -269,6 +269,29 @@ A required attribute is marked so. Saving sends the values of the attributes the
 Signing an application out of this browser's session goes through `/account/signed-out?continue=sessions` when the server kept a frame for the application, as [telling the applications](#the-pages) says, and comes back here; otherwise the page says at once that the application was signed out, and that it may sign the person in again without asking while their session lasts. A session or an application gone in the meantime is taken off the list, with a notice that it was no longer there.
 
 The page reads the device from the description and nothing else: the browser's name, Edge, Opera, Firefox, Chrome or Safari, and its system, Windows, macOS, iOS, Android, ChromeOS or Linux, each the first it recognizes. It shows the description as text, never as markup.
+
+#### Places, devices and recent sign-ins
+
+Issue-193 adds to the page, by the rules of [a session's device and place](contexts/session.md#a-sessions-device-and-place) and [the history of sign-ins](contexts/session.md#the-history-of-sign-ins) ([Decision 0138](../decisions/0138-session-limits-and-devices.md)). Not built yet.
+
+| Part | What the person sees and does |
+|---|---|
+| The place of a session | "near São Paulo, Brazil", or "near Brazil" when only the country is known, the country named in the page's language from its code. Nothing when no place is known. A sentence under the list says that places are guessed from addresses and may be wrong |
+| A trusted device | "Trusted device" beside a session whose device the person trusts (Issue-192) |
+| The same browser | "This browser" on the current session, as before, and "this browser, an earlier sign-in" on another session of the same device, which a sign-in before Issue-193 may have left |
+| A notice after the limit | When the person arrives from a sign-in that ended sessions to make room under the tenant's limit, the account page says "You were signed in on too many devices: your oldest session was ended." and links here |
+| Recent sign-ins | A disclosure element, folded, "Recent sign-ins": the person's latest 100 lines, newest first, each with when, the device in words, the address, the place, how they signed in, in words such as "password and a code", and what happened: signed in, proved themselves again, or refused because they were signed in on too many devices; a line whose session is still active says so, and one that ended sessions says how many. A sentence says that a sign-in they do not recognize is a reason to end that session and change their password |
+
+### Refused or signed out by the session limit
+
+When the tenant [limits concurrent sessions](contexts/session.md#concurrent-sessions), the sign-in page says what happened. Issue-193, not built yet.
+
+| Situation | What the sign-in page says |
+|---|---|
+| The sign-in answers `refused` with `session_limit_reached` | "You are signed in on too many devices. Acme lets you be signed in on at most 3 at once. Sign out on one of them, or wait for one to end, then sign in again.", with the tenant's name and the `maximum` of the answer, and a button to sign in again. The person is not signed in, and an application that waits is not answered |
+| `GET /interaction/session` answers `401` with `session.ended_by_limit` | "You were signed out here because your account signed in on another device, and Acme limits how many devices you can be signed in on at once.", above the form of the first step |
+
+The words are the pages' own, in English and Brazilian Portuguese, as every message is.
 
 ### A person's linked identities
 

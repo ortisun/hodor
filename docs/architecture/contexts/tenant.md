@@ -148,6 +148,17 @@ The length and the history are read and set with `GET` and `PUT /password-policy
 
 The policy is read and set with `GET` and `PUT /session-policy` of [the administration interface](../../api/admin-api.md#the-tenants-policies-for-people), in seconds, or with `hodor-cli tenant session-policy --slug <slug> [--idle-seconds <seconds>] [--absolute-seconds <seconds>]`. A session takes its timeouts when it starts: a new policy applies to sessions that start after it, and those already started keep theirs.
 
+### Session limit policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Most active sessions a person holds at once | None | 1 to 100, or none |
+| When a new session would pass it | End the oldest | End the oldest, or refuse the new one |
+
+How many sessions each person of the tenant may hold at once, counted as [concurrent sessions](session.md#concurrent-sessions) says, and what happens at a sign-in past it ([Decision 0138](../../decisions/0138-session-limits-and-devices.md), Requirement-Session-05). It is read when a session starts: a lower maximum ends no session, and applies at the person's next sign-in. Settings stored before this policy existed read as the default, no limit. Issue-193, not built yet.
+
+The policy is read and set with `GET` and `PUT /session-limit` of [the administration interface](../../api/admin-api.md#the-session-limit), or with `hodor-cli tenant session-limit --slug <slug> [--maximum <1 to 100|none>] [--when-reached <end-oldest|refuse-new>]`, and recorded as `tenant.settings_changed`.
+
 ### Administrator session policy
 
 | Setting | Default | Allowed |
@@ -303,10 +314,13 @@ The policy is set with `hodor-cli tenant request-limits --slug <slug> [--limit <
 | Audit records | Kept forever | 30 to 3650 days after a record was recorded, or forever |
 | Ended sessions | The installation's retention of `sessions`, 7 days unless the operator changed it | 0 to 3650 days after a session ended or expired, or the installation's |
 | Account deletion grace | 14 days | 0 to 30 days between a person [asking for their account's deletion](identity.md#deletion-asked-by-the-person) and the deletion; 0 deletes it at the worker's next pass |
+| History of sign-ins | The installation's retention of `sign_in_history`, 90 days unless the operator changed it | 1 to 3650 days after the sign-in, or the installation's. Issue-193, not built yet |
 
 How long the tenant keeps what Requirement-Privacy-02 names ([Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)). The worker removes the tenant's oldest audit records from the start of its chain, recording [an anchor](audit.md#retention-and-the-anchor) where it cuts, and its ended sessions with [the cleanup](../../operations/deployment.md#cleanup) of `sessions`. The record of decisions has its retention among [its own settings](authorization.md#the-tenants-settings), 1 to 400 days. The account deletion grace is how long the tenant keeps an account whose person asked for its deletion, during which a sign-in keeps it ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)); a request uses the grace in force when it is made, and thirty days keeps a deletion within the month the General Data Protection Regulation allows. Settings stored before this policy existed read as the default, and before the grace existed read it as 14 days.
 
-The policy is set with `hodor-cli tenant retention --slug <slug> [--audit-records <days|forever>] [--sessions <days|installation>] [--account-deletion-grace <days>]`, or with `GET` and `PUT /retention` of [the administration interface](../../api/admin-api.md#retention), and recorded as `tenant.settings_changed`.
+The history of sign-ins is the [person's lines](session.md#the-history-of-sign-ins) of when and from where they signed in, removed with the cleanup of `sign_in_history`.
+
+The policy is set with `hodor-cli tenant retention --slug <slug> [--audit-records <days|forever>] [--sessions <days|installation>] [--account-deletion-grace <days>] [--sign-in-history <days|installation>]` (the last from Issue-193), or with `GET` and `PUT /retention` of [the administration interface](../../api/admin-api.md#retention), and recorded as `tenant.settings_changed`.
 
 ### Assurance levels
 
