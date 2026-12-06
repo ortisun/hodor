@@ -33,7 +33,16 @@ jobs:
   test:
     name: Build and test
     runs-on: ubuntu-latest
+    env:
+      # Line tables are enough for a test's backtrace, and keep the build of
+      # every crate and test binary within the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
+      # The runner's own toolchains for other languages take most of its
+      # disk; the workspace's tests need the room.
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

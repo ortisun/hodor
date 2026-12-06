@@ -136,6 +136,7 @@ Branching follows Gitflow.
 - A pull request into `main` is checked only for the commits that are not already on `develop`: those were checked when they reached it.
 - The description says what changed, what a reviewer should look at, and how it was verified. It states plainly anything that was not verified.
 - A pull request is merged only when continuous integration is green.
+- The job "Build and test" of continuous integration builds every crate and test binary on one standard runner. It first removes the runner's toolchains for other languages, Android, .NET, Haskell and Swift, and builds with line tables only as debug information, so the build fits the runner's disk as the workspace grows. A job that fails with `No space left on device` is a sign that this is no longer enough, not a failure of the change.
 
 ### Releases
 
