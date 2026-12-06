@@ -1,12 +1,14 @@
 //! A signed-in person's own phone number: asking for a code texted to a
 //! number, typing it back to make the number theirs, and removing it.
 //!
-//! Specified in `docs/api/interaction-api.md`, "One's phone number". Each
-//! request needs a recent sign-in, checked here before anything else is
-//! read; the rules themselves are the authentication context's.
+//! Specified in `docs/api/interaction-api.md`, "One's phone number".
+//! Asking and removing need a recent sign-in; confirming finishes what
+//! asking began and needs the session and its CSRF token. Each is checked
+//! here before anything else is read; the rules themselves are the
+//! authentication context's.
 
 use super::factors::{codes_of, recently_signed_in};
-use super::{InteractionState, accepted};
+use super::{InteractionState, accepted, signed_in_to_change};
 use crate::problem::Problem;
 use crate::request::ClientAddress;
 use axum::extract::State;
@@ -86,7 +88,8 @@ pub(super) async fn confirm(
     headers: HeaderMap,
     Json(body): Json<ConfirmBody>,
 ) -> Response {
-    let person = match recently_signed_in(&state, &tenant, &headers).await {
+    // Confirming finishes what was begun with a recent sign-in.
+    let person = match signed_in_to_change(&state, &tenant, &headers).await {
         Ok(person) => person,
         Err(response) => return *response,
     };

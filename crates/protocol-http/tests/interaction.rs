@@ -3777,6 +3777,8 @@ async fn a_phone_number_is_added_by_typing_back_the_code_texted_to_it() {
         elsewhere.code(),
         "identity.phone_number_country_not_allowed"
     );
+    // Asking needs a recent sign-in; three minutes is recent.
+    world.clock.advance(Duration::minutes(3));
     let asked = browser
         .phone(
             &world,
@@ -3788,6 +3790,11 @@ async fn a_phone_number_is_added_by_typing_back_the_code_texted_to_it() {
     assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
     assert_eq!(asked.body, serde_json::json!({ "status": "accepted" }));
     let code = world.newest_to(ANA_PHONE, "code").expect("a text");
+
+    // The code arrives three minutes later: the sign-in is no longer
+    // recent, but confirming finishes what asking began.
+    world.clock.advance(Duration::minutes(3));
+    let mut recent = signed_in_browser(&world).await;
 
     let wrong = browser
         .phone(
@@ -3831,11 +3838,17 @@ async fn a_phone_number_is_added_by_typing_back_the_code_texted_to_it() {
     assert_eq!(used.status, StatusCode::NOT_FOUND);
     assert_eq!(used.code(), "authentication.phone_verification_not_found");
 
-    let removed = browser
+    // Removing needs a recent sign-in.
+    let stale = browser
+        .phone(&world, Method::DELETE, "phone-number", None)
+        .await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN);
+    assert_eq!(stale.code(), "authentication.recent_sign_in_required");
+    let removed = recent
         .phone(&world, Method::DELETE, "phone-number", None)
         .await;
     assert_eq!(removed.status, StatusCode::NO_CONTENT);
-    let none = browser
+    let none = recent
         .phone(&world, Method::DELETE, "phone-number", None)
         .await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
