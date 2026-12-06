@@ -80,7 +80,7 @@ Every response about a sign-in has the same shape:
 | `status` | Always | `pending`, `rejected`, `failed` or `completed` |
 | `step` | When `pending` or `rejected` | The step the pages should ask for next |
 | `attempts_left` | When `rejected` | How many more rejections this sign-in tolerates |
-| `options` | When `step` is a [choice](../architecture/contexts/authentication.md#choosing-among-second-factors) of the tenant's flow (Issue-191, not built yet) | The kinds the person may answer, in the flow's order, such as `["webauthn", "totp"]`. Each is submitted, and its challenge asked for, at its own route, `/steps/webauthn` or `/steps/totp`, while the sign-in waits for the choice |
+| `options` | When `step` is a [choice](../architecture/contexts/authentication.md#choosing-among-second-factors) of the tenant's flow (Issue-191) | The kinds the person may answer, in the flow's order, such as `["webauthn", "totp"]`. Each is submitted, and its challenge asked for, at its own route, `/steps/webauthn` or `/steps/totp`, while the sign-in waits for the choice |
 | `csrf_token` | When `pending` or `rejected` | The value to send back in the `X-CSRF-Token` header |
 | `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/t/{slug}/oauth2/authorize/resume`, instead of the account page |
 | `recovery_codes` | When the answer satisfied the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) and a new set of recovery codes was made with the factor | The codes, once: `["7K2M-QX9D-4HVN-R8TA", …]`. The pages show them before going on |

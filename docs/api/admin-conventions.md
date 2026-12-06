@@ -45,7 +45,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A resource server, one of its roles, its binding | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding` |
 | An entry of an access control list | `GET /access-entries/{entry_id}` |
 | A policy version | `GET /policy-versions/{number}` |
-| The sign-in flow, one of its versions | `GET /flow`, `GET /flow/versions/{number}` (Issue-191, not built yet) |
+| The sign-in flow, one of its versions | `GET /flow`, `GET /flow/versions/{number}` (Issue-191) |
 | A group, an organization | `GET /groups/{group_id}`, `GET /organizations/{organization_id}` |
 | A service account, an agent | `GET /service-accounts/{service_account_id}`, `GET /agents/{agent_id}` |
 | A webhook endpoint, with its subscriptions | `GET /webhook-endpoints/{endpoint_id}` |

@@ -50,7 +50,7 @@ Each step has a requirement:
 
 A step that is performed is satisfied in the same way whatever its requirement: it must be satisfied for the flow to continue, and a rejection counts like any other.
 
-Conditions are a small closed set, not a language ([Decision 0013](../../decisions/0013-auth-flow-as-data.md)). The built-in flow uses the first three; a flow a tenant writes may use them all, and combine them ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md), Issue-191, not built yet):
+Conditions are a small closed set, not a language ([Decision 0013](../../decisions/0013-auth-flow-as-data.md)). The built-in flow uses the first three; a flow a tenant writes may use them all, and combine them ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md), Issue-191):
 
 | Condition | As a flow's document writes it | Holds when |
 |---|---|---|
@@ -128,7 +128,7 @@ What a person submits to an alternative is a set of named values that only its a
 ### Choosing among second factors
 
 > [!NOTE]
-> Specified for Issue-191, not built yet ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). The built-in flow has no choice: a person with a security key is asked for it.
+> Built in Issue-191 ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). The built-in flow has no choice: a person with a security key is asked for it.
 
 A step of a flow a tenant writes may be a **choice**: instead of one authenticator, it lists two to five, its **options**, and the person answers the one they prefer. This is how a person with both a security key and an authenticator application uses the code when the key is not at hand.
 
@@ -429,7 +429,7 @@ An invalid flow is rejected as a whole. The engine never runs one. A version a t
 ## Editing a tenant's flow
 
 > [!NOTE]
-> Specified for Issue-191 of Milestone 26, not built yet ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). Until it is built, every tenant runs the built-in flow. The visual canvas over the same interface is Issue-220.
+> Built in Issue-191 of Milestone 26 ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). The visual canvas over the same interface is Issue-220.
 
 A tenant changes how its people sign in by writing a **version** of its flow, checking it, trying it, and publishing it. Every version is a JSON document; the [administration interface](../../api/admin-api.md#the-sign-in-flow), the [admin console](../admin-console.md#the-flow-editor) and `hodor-cli flow` all edit the same document. How an administrator does it, step by step, is [edit the sign-in flow](../../guide/people/edit-the-sign-in-flow.md).
 
@@ -489,7 +489,7 @@ A step is keyed by its authenticator's kind, so the [interaction interface](../.
 | Every publication is recorded, in order: the version, the one before, who published it, when, and whether it was a rollback. That record is the history | The tenant can always tell what ran when |
 | A **rollback** publishes the version in force before the current publication, or an earlier one it names, `built-in` included, as a new publication marked as a rollback. It is [checked](#administrators-are-never-locked-out) like a publication, except a rollback to `built-in`, which is always allowed | The version before is restored; the built-in flow is the floor every recovery comes back to |
 | The version in force is read when a sign-in starts, from one row of the tenant. A version's document is kept in memory by each server, by tenant and number, since it never changes | A publication applies to every server's next sign-in, at the cost of one read |
-| A step of the version in force whose authenticator the installation no longer offers, or the tenant turned off, is treated as one the person has no means for, and such an alternative as one not offered. A sign-in never falls back to another flow by itself | A change of the installation does not stop a tenant signing in, completion still checks [what the sign-in must reach](#what-a-sign-in-must-reach), and nobody can set a fallback off to get around a step |
+| A step of the version in force whose authenticator the installation no longer offers, or the tenant turned off, is treated as one the person has no means for, and such an alternative as one not offered, never listed; an answer brought back from a provider after the tenant disabled its last one is still checked by the [federation context](federation.md), which rejects the sign-in step and records why; the [security posture](../../api/admin-api.md#the-security-posture) reports it, `flow_method_turned_off`. A sign-in never falls back to another flow by itself | A change of the installation does not stop a tenant signing in, completion still checks [what the sign-in must reach](#what-a-sign-in-must-reach), and nobody can set a fallback off to get around a step |
 
 ### Checking a version
 
@@ -1192,7 +1192,7 @@ Added by migration 0199, Issue-190.
 
 ### `authentication.flow`, `authentication.flow_version` and `authentication.flow_publication`
 
-Migration 0200, for Issue-191, not built yet.
+Migration 0200, Issue-191. It also renames the flow of the transactions written before it from `sign-in` to `built-in`.
 
 | Table | Columns | Notes |
 |---|---|---|
@@ -1202,7 +1202,7 @@ Migration 0200, for Issue-191, not built yet.
 
 ### `authentication.flow_report`
 
-Migration 0201, for Issue-191, not built yet.
+Migration 0201, Issue-191.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -1224,13 +1224,12 @@ All of these are tenant tables under row-level security. The worker removes the 
 
 | Item | Planned in |
 |---|---|
-| Editing a tenant's flow: versions, their checks, simulation, report-only, publication and rollback, conditions on the application, the address and groups, and the console's editor. [Specified](#editing-a-tenants-flow), not built | Issue-191 |
 | The visual canvas over the same interface | Issue-220 |
 | An HOTP token or a phone number at the enrollment step during a sign-in. Today they are added on the security page only | Not scheduled |
 | A code by a voice call | Not planned ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
-| Offering a choice between several second factors at one step. Today a person with both a security key and an authenticator application is asked for the key, which comes first, and cannot choose the code instead. A recovery code is a substitute, not a choice of factor. [Specified](#choosing-among-second-factors) for flows a tenant writes; the built-in flow keeps no choice | Issue-191 |
+| Offering a choice between several second factors in the built-in flow. A person with both a security key and an authenticator application is asked for the key, which comes first; a tenant that wants the choice writes a [choice](#choosing-among-second-factors) in its own flow | Not planned |
 | Serializing two removals of a person's factors at the same moment, so that the policy holds even then | When a person's factors share one store |
 | Ending the session a browser held when it signs in again to prove the person again. Today the earlier session stays until it expires or the person ends it from their list of sessions | With the account console |
 | A reason in `authentication.failed` that tells a missing second factor, or a step-up that did not reach what was asked, from a rejected step | With the audit views of Phase 5 |

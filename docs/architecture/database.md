@@ -89,7 +89,7 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `flow` | `tenant_id`, `in_force_version`, `report_only_version`, `report_only_until`, `next_version` | One row a tenant: which version of its [sign-in flow](contexts/authentication.md#editing-a-tenants-flow) is in force, null for the built-in one, and which is in report-only (migration 0200, Issue-191, not built yet) |
+| `flow` | `tenant_id`, `in_force_version`, `report_only_version`, `report_only_until`, `next_version` | One row a tenant: which version of its [sign-in flow](contexts/authentication.md#editing-a-tenants-flow) is in force, null for the built-in one, and which is in report-only (migration 0200, Issue-191) |
 | `flow_version` | `tenant_id`, `number`, `state` (draft, final), `document jsonb`, `digest`, `drafted_by` | A final version is never changed or removed (migration 0200) |
 | `flow_publication` | `tenant_id`, `sequence`, `version`, `previous_version`, `rollback`, `published_by`, `published_at` | The history of what was in force (migration 0200) |
 | `flow_report` | `tenant_id`, `id`, `report_only_version`, `transaction_id`, `user_id`, `asked`, `would_ask`, `comparison` | What a version in report-only would have decided, kept 30 days after its run (migration 0201) |

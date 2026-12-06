@@ -2,14 +2,11 @@
 
 Change how the people of a tenant sign in: which steps they are asked, when a second factor is asked, which second factors they may choose among, and which other ways in they are offered. You write a version of the tenant's flow, check it, try it on people you name and on the tenant's real sign-ins without changing any, then publish it, and roll back if you must.
 
-> [!NOTE]
-> Specified for Issue-191 of Milestone 26, not built yet ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). Until it is built, every tenant runs the built-in flow, and the commands, routes and screens below do not exist.
-
 ## Before you begin
 
 - An administrator whose role holds `flows:write`, which `tenant_administrator` holds; `flows:read` only, which the tenant auditor holds, to read the flow and its versions.
 - For the administration interface, an access token of the administration interface ([the first administrator](../../api/admin-api.md#the-first-administrator)). A `POST` takes an `Idempotency-Key`; replacing a draft, publishing, rolling back and report-only **require** `If-Match` with the tag of the read ([the conventions](../../api/admin-conventions.md#changing-what-someone-else-changed)).
-- For `hodor-cli`, a machine that reaches the tenant's database, with `HODOR_SECRET_KEYS` and the providers' settings as the server has them.
+- For `hodor-cli`, a machine that reaches the tenant's database, with `HODOR_PUBLIC_URL` and `HODOR_SECRET_KEYS` as the server has them, so that the tool builds the same built-in flow and offers the same methods.
 - What a flow is made of: steps, requirements, conditions, alternatives and substitutes, in [flows](../../architecture/contexts/authentication.md#flows).
 
 ## How editing works

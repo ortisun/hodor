@@ -103,7 +103,7 @@ These operations are refused with `console.step_up_required` unless the person p
 | `DELETE /domains/{domain_id}` | Release a [domain](admin-api.md#domains), which stops routing and a host on it at once |
 | `PUT /host`, `DELETE /host` | Make, replace or remove the tenant's [host](admin-api.md#the-host), which changes the issuer of every application that uses it |
 | `DELETE /routing-rules/{rule_id}` | Remove a [routing rule](admin-api.md#routing-rules), which may let the people it kept to their organization's provider sign in with a password |
-| `POST /flow/versions/{number}:publish`, `POST /flow:rollback` | Change how every person of the tenant signs in, by publishing a version of [the sign-in flow](admin-api.md#the-sign-in-flow) or rolling back (Issue-191, not built yet) |
+| `POST /flow/versions/{number}:publish`, `POST /flow:rollback` | Change how every person of the tenant signs in, by publishing a version of [the sign-in flow](admin-api.md#the-sign-in-flow) or rolling back (Issue-191) |
 | `DELETE /tenants/{slug}` | Delete a tenant, from the system tenant |
 
 ### Everything else

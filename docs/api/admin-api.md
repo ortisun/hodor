@@ -212,7 +212,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /email-sign-in` | `users:write` | Set it |
 | `GET /text-messages` | `users:read` | Read whether people of the tenant may add a phone number, sign in with a code by text message, and use one as a second factor, and the countries. Issue-190 |
 | `PUT /text-messages` | `users:write` | Set it. Issue-190 |
-| `GET /flow` | `flows:read` | Read the tenant's [sign-in flow](#the-sign-in-flow): the version in force, the one in report-only, the latest publication. Issue-191, not built yet, like every route of the flow |
+| `GET /flow` | `flows:read` | Read the tenant's [sign-in flow](#the-sign-in-flow): the version in force, the one in report-only, the latest publication. Issue-191, like every route of the flow |
 | `GET /flow/built-in` | `flows:read` | Read the installation's built-in flow as a document |
 | `GET /flow/authenticators` | `flows:read` | List the authenticators a flow of the tenant may name, and the facts of conditions |
 | `GET /flow/publications` | `flows:read` | List the publications, newest first: the history |
@@ -735,7 +735,7 @@ What an administrator does through this interface is itself recorded: the actor 
 
 ### The security posture
 
-The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: sixteen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
+The tenant's [security posture](../design/control-plane.md#security-posture) is computed by the server when it is asked: seventeen checks, each finding one kind of case, a score from 0 to 100, and its trend over 30 days ([Decision 0116](../decisions/0116-the-security-posture-completed.md)). Reading it needs `audit:read`; accepting a finding as a known risk needs `posture:write`.
 
 | Route | Answers |
 |---|---|
@@ -794,7 +794,7 @@ The tenant's [security posture](../design/control-plane.md#security-posture) is 
 }
 ```
 
-`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server`, `audit_stream`, `domain` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
+`object` names what the finding is about: its `type`, one of `user`, `client`, `key`, `identity_provider`, `resource_server`, `audit_stream`, `domain`, `flow_version` and `tenant`, its `id`, and a `name` to show, or `null`; a client also has its `application_id`. `set_by` is who set what the finding reports, written as the actor of an audit record is, or `null` when nothing keeps it. `since` is when the finding started to hold, or `null` when nothing keeps it. `accepted` is `null`, or the [acceptance](#accepting-a-finding) in force:
 
 ```json
 {
@@ -823,6 +823,7 @@ The findings come by severity, `high` first, then in the order of the checks, th
 | `registration_without_pkce` | `medium` | The tenant, when [client registration](#client-registration) is on and its policy has `confidential_clients_without_pkce` ([Decision 0089](../decisions/0089-confidential-clients-registered-without-pkce.md)) | The tenant; `{}`; `null`; `null` |
 | `identity_provider_trusts_email` | `medium` | [Identity provider](#identity-providers) set to take every address it gives as vouched for, `trusts_email`, enabled or not | `{ "type": "identity_provider", "id": "…", "name": "corporate" }`, named by its alias; `{ "creates_users": true }`; `null`; `null` |
 | `domain_verification_failing` | `medium` | [Domain](#domains) whose record DNS says is missing or does not match, `failing`; `verified` and whose lookups fail, `outcome` `lookup_failed`; or that lost its verification and was neither verified again nor released ([Decision 0123](../decisions/0123-verified-domains.md)) | `{ "type": "domain", "id": "…", "name": "example.com" }`; `{ "status": "failing", "outcome": "record_missing", "lost_at": null }`; `null`; and since when its checks fail, or its lookups |
+| `flow_method_turned_off` | `medium` | The version of the [sign-in flow](#the-sign-in-flow) in force, when a step, an option, a substitute or an alternative names a method the tenant turned off: a code or a link by email while the [email sign-in policy](#the-tenants-policies-for-people) has it off, or `external` while the tenant has no enabled identity provider. Its sign-ins pass such a step over as one the person has no means for, and never offer such an alternative ([Decision 0135](../decisions/0135-editing-sign-in-flows.md)) | `{ "type": "flow_version", "id": "4", "name": "version 4" }`; `{ "methods": ["email_code"] }`; `null`; `null` |
 | `password_policy_below_baseline` | `medium` | The tenant, when its [password policy](#the-tenants-policies-for-people) lets a password be shorter than 12 characters (`min_length`) or accepts passwords found in breach lists (`reject_breached`) | The tenant; `{ "settings": ["min_length"] }`; `null`; `null` |
 | `client_secret_expiring` | `low` | Client whose last secret in force expires within 14 days | The client with its application; `{ "secret_id": "…", "expires_at": "…" }`; `null`; and 14 days before it expires |
 | `session_lifetime_above_baseline` | `low` | The tenant, when its [session policy](#the-tenants-policies-for-people) lets a session stay idle more than 30 minutes (`idle_timeout`) or live more than 12 hours (`absolute_timeout`) | The tenant; `{ "settings": ["absolute_timeout"] }`; `null`; `null` |
@@ -1729,9 +1730,6 @@ The tenant's [text message policy](../architecture/contexts/tenant.md#text-messa
 | Another body | `422` | `request.body_invalid` |
 ### The sign-in flow
 
-> [!NOTE]
-> Specified for Issue-191, not built yet ([Decision 0135](../decisions/0135-editing-sign-in-flows.md)).
-
 The tenant's one sign-in flow, which every sign-in, step-up and console step-up of the tenant runs, specified in [editing a tenant's flow](../architecture/contexts/authentication.md#editing-a-tenants-flow); how an administrator uses these routes is [edit the sign-in flow](../guide/people/edit-the-sign-in-flow.md). Reading needs `flows:read`, which the tenant auditor holds; every other route needs `flows:write`.
 
 `GET /flow` answers what is in force, with the tag that publishing, rolling back and report-only require:
@@ -1990,7 +1988,7 @@ From the system tenant, a platform administrator who holds `support-grants:write
 | Member | Rule |
 |---|---|
 | `reason` | 1 to 1000 characters, what the tenant reads before answering |
-| `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `domains:read` and `branding:read`. Answered sorted, each once |
+| `scope` | 1 to 21 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `domains:read`, `branding:read` and `flows:read`. Answered sorted, each once |
 | `minutes` | 15 to 480: how long the grant lasts once approved |
 
 The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.

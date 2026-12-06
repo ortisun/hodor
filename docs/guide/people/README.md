@@ -34,7 +34,7 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 :   The length and history of passwords, how long sessions last, whether a second factor is required and whether anyone may register. [Set the tenant's policies for people](set-the-policies-for-people.md)
 
 **A sign-in flow of the tenant's own**
-:   Which steps people are asked, when a second factor is asked, which second factors they choose among, and which other ways in they are offered; checked, tried on people you name and on real sign-ins without changing any, published and rolled back. Specified for Issue-191, not built yet. [Edit the sign-in flow](edit-the-sign-in-flow.md)
+:   Which steps people are asked, when a second factor is asked, which second factors they choose among, and which other ways in they are offered; checked, tried on people you name and on real sign-ins without changing any, published and rolled back. [Edit the sign-in flow](edit-the-sign-in-flow.md)
 
 **Facts of your own about each person**
 :   A schema of attributes, such as a department or an employee number, that administrators, SCIM, identity providers and the person fill in, and that tokens and conditions read. [Give people custom attributes](give-people-custom-attributes.md)
