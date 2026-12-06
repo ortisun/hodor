@@ -297,6 +297,18 @@ export const ptBR: Messages = {
   removeConsequenceSessions: "Sessões ativas",
   removeConsequenceSessionsValue: "Não são encerradas",
   factorRemoved: "Removido.",
+  phoneNumber: "Número de telefone",
+  phoneOnlyThePerson:
+    "Só a própria pessoa adiciona um número de telefone, na página de segurança dela, digitando o código enviado a ele por mensagem de texto. Nenhum administrador adiciona um ou o marca como verificado.",
+  removePhoneNumber: "Remover o número de telefone",
+  phoneCountsAsSecondFactor: "Conta como segundo fator",
+  phoneSignsInOnly: "Não é segundo fator",
+  hotpToken: "Token HOTP",
+  noHotpOffered: "Esta instalação não oferece token HOTP.",
+  removeHotp: "Remover o token HOTP",
+  removeConsequenceIdentifier: "Pode entrar com o número, ou receber códigos nele",
+  removeConsequenceAddsAgain: "Um número de novo",
+  removeConsequenceAddsAgainValue: "Só a própria pessoa adiciona",
 
   level: (level) => `Nível ${level}`,
   levelFriction: ["sem confirmação", "confirme a consequência", "digite para confirmar"],

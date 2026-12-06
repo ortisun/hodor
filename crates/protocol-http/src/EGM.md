@@ -77,7 +77,12 @@ provider and Hodor's own ways, as without a rule),
 `authorizations: Option<AuthorizationCodeService>` (`hodor_oauth::api`; reads
 the application of the pending authorization request the browser holds,
 without taking it, so that a sign-in and its route know the application;
-`None` starts every sign-in without one), and
+`None` starts every sign-in without one),
+`phone_numbers: Option<PhoneNumberService>` (`hodor_authentication::api`;
+adding and removing one's phone number, `interaction/phone_number.rs`;
+`None` when the installation sends no text, and then every route of
+`/phone-number` is `403 authentication.method_not_offered` and the factors
+answer `phone_numbers` false), and
 `personal_data: PersonalData` (every installation exports).
 
 The layer of `admin/conventions.rs` wraps every route of both
@@ -171,7 +176,7 @@ and `200` for a replaced one, every bound the type does not take refused
 with `identity.attribute_definition_invalid` by `DefinitionBody::settings`
 before the identity context checks the rest),
 `factors: FactorService` (`hodor_authentication`; what an administrator sees
-and removes of a user's factors, `admin/factors.rs`),
+and removes of a user's factors and phone number, `admin/factors.rs`),
 `accounts: AccountService` (`hodor_authentication`; a link to a person's new
 address and a temporary password, `admin/people.rs`),
 `decisions: DecisionLog` (`hodor_authorization`; the record of decisions and
@@ -270,9 +275,14 @@ routes and the whole router.
 | POST | `/sign-in/steps/identifier` | `submit_identifier` |
 | POST | `/sign-in/steps/password` | `submit_password` |
 | POST | `/sign-in/steps/totp` | `submit_totp` (body `{ "code" }`) |
+| POST | `/sign-in/steps/hotp` | `submit_hotp` (body `{ "code", "next_code"? }`; with `next_code`, two codes in a row that resynchronize the token; the step `hotp`, `HotpAuthenticator`) |
+| POST | `/sign-in/steps/text_message/send` | `ask_for_text_at_the_step` (no body; the challenge of the `text_message` step, which texts a code to the person's own number, answered `202` `{ "status": "accepted", "number_hint" }`) |
+| POST | `/sign-in/steps/text_message` | `submit_text_message` (body `{ "code" }`) |
+| POST | `/sign-in/steps/text_message_code/send` | `ask_for_text_to_sign_in` (body `{ "phone_number", "locale"? }`; the challenge of the `text_message_code` alternative, answered `202` `{ "status": "accepted" }` whoever the number belongs to) |
+| POST | `/sign-in/steps/text_message_code` | `submit_text_message_code` (body `{ "code" }`) |
 | POST | `/sign-in/steps/webauthn/options` | `webauthn_options` (the challenge of the WebAuthn step) |
 | POST | `/sign-in/steps/webauthn` | `submit_webauthn` |
-| POST | `/sign-in/steps/recovery_code` | `submit_recovery_code` (body `{ "code" }`), a substitute of the `webauthn` and `totp` steps |
+| POST | `/sign-in/steps/recovery_code` | `submit_recovery_code` (body `{ "code" }`), a substitute of the `webauthn`, `totp`, `hotp` and `text_message` steps |
 | POST | `/sign-in/steps/passkey/options` | `passkey_options` (the challenge of the passkey alternative) |
 | POST | `/sign-in/steps/passkey` | `submit_passkey` |
 | GET | `/sign-in/alternatives` | `offered_alternatives` (`AuthenticationService::alternatives`; no sign-in needed) |
@@ -298,6 +308,11 @@ routes and the whole router.
 | DELETE | `/sessions/{session_id}/applications/{client_id}` | `sign_application_out` (session and CSRF token; `ConsentService::sign_out_application`, `204`) |
 | GET | `/links` | `links::list_links` (`interaction/links.rs`; `{ "links": [{ "id", "provider", "display_name", "linked_at", "last_used_at" }], "providers": [{ "alias", "display_name", "kind" }] }`, the person's links and the providers they may link; both empty when `InteractionState.external` is `None`) |
 | POST, DELETE | `/links/{link}` | `links::begin_link` (`{link}` is a provider's alias; `ExternalSignIn::begin_link`, `200` `{ "redirect" }`), `links::unlink` (`{link}` is a link's identifier; `ExternalSignIn::unlink_own`, `204`) |
+| POST, DELETE | `/factors/hotp` | `factors::begin_hotp` (recent sign-in; `FactorService::begin_hotp`, `201` `{ "secret", "uri" }`, an `otpauth://hotp/` address), `factors::remove_hotp` (recent sign-in; `FactorService::remove_hotp` with `Remover::Person`, `204`) |
+| POST | `/factors/hotp/confirmation` | `factors::confirm_hotp` (body `{ "code" }`, the session and its CSRF token; `FactorService::confirm_hotp`, `200` `{ "recovery_codes"? }`, the codes only when a set was made) |
+| POST | `/factors/hotp/resynchronization` | `factors::resynchronize_hotp` (body `{ "code", "next_code" }`, recent sign-in; `FactorService::resynchronize_hotp`, counted against the person and the client address, `200` `{}`) |
+| POST, DELETE | `/phone-number` | `phone_number::ask` (`interaction/phone_number.rs`; body `{ "phone_number", "locale"? }`, recent sign-in; `PhoneNumberService::ask` with the client address, `202` `{ "status": "accepted" }`), `phone_number::remove` (recent sign-in; `PhoneNumberService::remove` with `Remover::Person`, `204`) |
+| POST | `/phone-number/confirmation` | `phone_number::confirm` (body `{ "code" }`, recent sign-in; `PhoneNumberService::confirm`, `200` `{ "phone_number", "second_factor", "recovery_codes"? }`, the codes only when a set was made) |
 | GET | `/data` | `data::download` (`interaction/data.rs`; recent sign-in; the export, `hodor-{slug}-data.json`) |
 | GET, POST | `/deletion` | `data::grace` (session; `{ "grace_days" }` from `AccountService::deletion_grace`), `data::request` (recent sign-in; body `{ "confirmation": "delete" }`; `AccountService::request_deletion`, `202` `{ "due_at" }`, the session cookie cleared and the frames of the sign-out kept) |
 | POST | `/links/{link}/callback` | `links::finish_link` (`{link}` is the provider's alias; body `{ "state", "code"?, "receipt"? }` as for a sign-in's callback, session and CSRF token; `ExternalSignIn::finish_link`, `200` `{ "status": "linked" }`) |
@@ -563,6 +578,25 @@ in `admin.rs`, `users:read` and `users:write`) read and replace the
 tenant's `authentication.email_sign_in` as `{ "code", "link" }`, both
 required and nothing else (`422` `request.body_invalid`).
 
+`GET` and `PUT /text-messages` (`read_text_messages`, `set_text_messages`
+in `admin.rs`, `users:read` and `users:write`; the `PUT` takes `If-Match`
+when sent (`IfMatch::Taken`) and needs a recent sign-in in the console) read and replace the tenant's
+`authentication.text_messages` as `{ "phone_numbers", "sign_in",
+"second_factor", "countries" }` (`TextMessagesBody`), every member required
+and nothing else (`422` `request.body_invalid`); the tenant context's rules
+refuse the rest with `tenant.settings_invalid`.
+
+A user's factors (`admin/factors.rs`): `GET /users/{user_id}/factors`
+answers the interaction interface's `FactorsBody`, with `hotp` (`{ "in_use"
+}`, `null` when the installation offers none) and `phone_number` (`{
+"hint", "second_factor" }`, `null` without one). `DELETE
+/users/{user_id}/factors/hotp` (`remove_hotp`, `credentials:write`) and
+`DELETE /users/{user_id}/phone-number` (`remove_phone_number`,
+`users:write`; the number stops being a login identifier and a second
+factor, and an administrator never adds one) call `FactorService` with
+`Remover::Administrator` and answer `204`; both need a recent sign-in in
+the console.
+
 The claim mapper routes live in `admin/claim_mappers.rs`, merged into
 `shared_routes`, under the permissions of clients, and need
 `ClaimMapperService` in `AdminState.claim_mappers`. A `group_member`
@@ -681,7 +715,8 @@ root, outside any tenant.
   the user of `Authorization: Basic`, else `client_id` of the query or of a
   form body (read whole and passed on), else the unverified `sub` of a
   `client_assertion`, else the registration path's client; the address is
-  `counted_address`, an IPv6 one by its network of 64 bits; both keyed by
+  `counted_address` (`hodor_tenant::api`, shared with the authentication
+  context's counting of texts), an IPv6 one by its network of 64 bits; both keyed by
   SHA-256. Past a bound: `429` with `Retry-After`, as
   `temporarily_unavailable` with `no-store` at the endpoints of OAuth and
   registration, as `request.too_many_requests` elsewhere; every counted
@@ -796,6 +831,21 @@ root, outside any tenant.
   person's. It counts a password (`AccountService::has_password`) or a
   passkey (a key with `discoverable` true) as another way in;
   without one, removing the last link is `409 federation.last_way_in`.
+- An HOTP token (`interaction/factors.rs`): beginning, resynchronizing and
+  removing need a recent sign-in (`factors::recently_signed_in`); confirming
+  needs the session and its CSRF token (`signed_in_to_change`). The bodies
+  holding codes have no `Debug`. `GET /factors` answers `hotp` and
+  `phone_number` as the administration does, and `phone_numbers`, whether
+  the tenant has phone numbers on and the installation sends texts, for the
+  person only.
+- One's phone number (`interaction/phone_number.rs`): each request needs a
+  recent sign-in, checked before anything else is read; the rules are the
+  authentication context's. Asking answers `202` whether the number is free
+  or another person's. The bodies holding a number or a code have no
+  `Debug`.
+- The `text_message_code` alternative answers `202` whoever the number
+  belongs to; the code is texted only to a person who may sign in. The
+  bodies of both text message routes have no `Debug`.
 - The person's data (`interaction/data.rs`, Decision 0122): downloading
   the export and asking for the deletion need a recent sign-in
   (`factors::recently_signed_in`), checked before the body is read; reading

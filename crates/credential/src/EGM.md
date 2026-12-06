@@ -15,6 +15,7 @@ The `application` and `domain` modules are private; other crates use the
   - Access token use cases and port: `AccessTokenService`, `AccessTokenStore`.
   - API key use cases and port: `ApiKeyService`, `ApiKeyStore`.
   - Authenticator application use cases and ports: `TotpService`, `TotpCheck`, `TotpStore`, `HmacSha1`, and `totp_code_at(mac, secret, moment)`, the code an application shows.
+  - HOTP token use cases and port: `HotpService`, `HotpCheck`, `HotpStore`, `hotp_code(mac, secret, counter, digits)`, the code a token shows for a counter, and `hotp_not_found()`, the refusal (`credential.hotp_not_found`) of resynchronizing or removing when no token is in use.
   - Recovery code use cases and port: `RecoveryCodeService`, `RecoveryCodeCheck`, `RecoveryCodeStore`.
   - Password ports: `PasswordHasher`, `PasswordStore`, `PasswordVerification`.
   - Password use cases: `CredentialService`, `NewPassword`, `PasswordCheck`.
@@ -23,6 +24,7 @@ The `application` and `domain` modules are private; other crates use the
   - Passwords: `PasswordEvent`, `HistoricHash`, `MAX_PASSWORD_BYTES`, `PasswordHash`, `PasswordRecord`, `PasswordRules`, `check_acceptable`, `password_breached`, `breach_check_unavailable`, and the port `BreachedPasswords` (`contains(password)`).
   - Authenticator applications: `Totp`, `TotpEnrollment`, `TotpEvent`, `TotpId`, `TotpSnapshot`, `TotpStatus`, `ENROLLMENT_LIFETIME`, `STEP_SECONDS`, `TOTP_SEALING_PURPOSE`.
   - WebAuthn use cases and port: `WebAuthnService`, `WebAuthnStore`, `BegunRegistration`, `AssertionChallenge`, `PersonNames`.
+  - HOTP tokens: `Hotp`, `HotpDigits` (six or eight), `HotpEnrollment`, `HotpEvent`, `HotpId`, `HotpOrigin` (`enrolled` or `imported`), `HotpSnapshot`, `HotpStatus`, `read_token_secret(text)` (a token maker's secret, in hexadecimal or in Base32), and the constants `HOTP_ENROLLMENT_LIFETIME` (10 minutes), `HOTP_LOOK_AHEAD` (10 counters), `HOTP_RESYNCHRONIZATION_WINDOW` (1,000 counters), `HOTP_LARGEST_COUNTER`, `HOTP_SHORTEST_IMPORTED_SECRET` (16 bytes), `HOTP_LONGEST_IMPORTED_SECRET` (64 bytes) and `HOTP_SEALING_PURPOSE` (`credential.hotp_secret`).
   - WebAuthn: `AssertionResponse`, `Challenge`, `CoseAlgorithm`, `CreationOptions`, `CredentialDescriptor`, `PendingRegistration`, `PendingRegistrationSnapshot`, `RegistrationResponse`, `RelyingParty`, `RequestOptions`, `WebAuthnCredential`, `WebAuthnCredentialId`, `WebAuthnCredentialSnapshot`, `WebAuthnEvent`, `WebAuthnRegistrationId`, `user_handle`.
   - Recovery codes: `RecoveryCodeEvent`, `RecoveryCodeSet`, `RecoveryCodeSetId`, `RecoveryCodes`, `RECOVERY_CODES_PER_SET` (10), `RECOVERY_CODE_CHARACTERS` (16), and `read_recovery_code(typed)`, the canonical form of what a person typed, or nothing if it is not a code.
 - `lib.rs: pub mod testing` (`testing.rs`): public test support, compiled only under `#[cfg(any(test, feature = "testing"))]`. The `testing` feature turns on `hodor-kernel/testing` (`Cargo.toml`).
@@ -31,6 +33,7 @@ The `application` and `domain` modules are private; other crates use the
   - `InMemoryApiKeys`, `ApiKeyPorts<'a> { units_of_work, keys }` and `run_api_key_contract(ports)`: the same for API keys. The contract checks a key loaded unchanged by identifier and by hash in its tenant only, a holder's keys listed newest first, a use written at most once a minute, a rotation and a revocation stored without losing the use, and another tenant's update refused with `credential.api_key_not_found`.
   - `InMemoryTotps`: an in-memory `TotpStore`. `FakeHmacSha1`: a deterministic stand-in for HMAC-SHA-1, not HMAC. `base32_secret(text)`: the bytes of a Base32 secret, as an application reads it.
   - `TotpPorts<'a> { units_of_work, totps }` and `run_totp_contract(ports)`: the contract every `TotpStore` must pass.
+  - `InMemoryHotps`: an in-memory `HotpStore`. `HotpPorts<'a> { units_of_work, hotps }` and `run_hotp_contract(ports)`: the contract every `HotpStore` must pass: a new enrollment replaces the one waiting, putting it in use stores it unchanged, the counter moves only forward and only for a code of a counter not passed yet, and another tenant sees, moves and removes nothing.
   - `InMemoryRecoveryCodes`: an in-memory `RecoveryCodeStore`. `RecoveryCodePorts<'a>` and `run_recovery_code_contract(ports)`: the contract every `RecoveryCodeStore` must pass.
   - `FakeHasher`: a `PasswordHasher` for tests, with `raise_parameters()`, `set_overloaded(bool)`, and the counters `hashes()`, `verifications()` and `checks_against_nothing()`.
   - `Ports<'a> { units_of_work, passwords }` and `run_contract(ports)`: the contract every `PasswordStore` must pass.
@@ -38,8 +41,8 @@ The `application` and `domain` modules are private; other crates use the
   - `InMemoryWebAuthn`: an in-memory `WebAuthnStore`. `stored_credential(user_id, credential_id, created_at)` makes a credential as a store keeps it.
   - `WebAuthnPorts<'a> { units_of_work, store }` and `run_webauthn_contract(ports)`: the contract every `WebAuthnStore` must pass: credentials come back unchanged, oldest first, in their own tenant only; a credential identifier is unique within a tenant (`credential.webauthn_credential_exists`) and free in another; a use is stored only over the counter that was read; a pending registration is taken once, in its own tenant only.
 - Subdirectories:
-  - [application](./application/EGM.md): `CredentialService`, `AccessTokenService`, `TotpService`, `WebAuthnService`, `RecoveryCodeService` and the `PasswordHasher`, `PasswordStore`, `AccessTokenStore`, `TotpStore`, `HmacSha1`, `WebAuthnStore` and `RecoveryCodeStore` ports.
-  - [domain](./domain/EGM.md): password rules and records, access tokens, authenticator applications, WebAuthn credentials and their checks, recovery codes, `PasswordEvent`, `AccessTokenEvent`, `TotpEvent`, `WebAuthnEvent` and `RecoveryCodeEvent`.
+  - [application](./application/EGM.md): `CredentialService`, `AccessTokenService`, `TotpService`, `HotpService` (`application/hotp.rs`), `WebAuthnService`, `RecoveryCodeService` and the `PasswordHasher`, `PasswordStore`, `AccessTokenStore`, `TotpStore`, `HotpStore`, `HmacSha1`, `WebAuthnStore` and `RecoveryCodeStore` ports.
+  - [domain](./domain/EGM.md): password rules and records, access tokens, authenticator applications, HOTP tokens (`domain/hotp.rs`: the dynamic truncation of RFC 4226, the look-ahead and resynchronization windows), WebAuthn credentials and their checks, recovery codes, `PasswordEvent`, `AccessTokenEvent`, `TotpEvent`, `HotpEvent`, `WebAuthnEvent` and `RecoveryCodeEvent`.
 
 ## Invariants
 

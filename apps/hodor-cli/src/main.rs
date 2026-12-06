@@ -33,8 +33,8 @@ use hodor_adapters_http::{OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupPolicy,
-    PgGroupRepository, PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore,
-    PgMappedMembershipStore, PgOrganizationRepository, PgPool, PgProviderStore,
+    PgGroupRepository, PgHotpStore, PgInstanceStatusStore, PgInstanceStore, PgKeyStore,
+    PgLinkStore, PgMappedMembershipStore, PgOrganizationRepository, PgPool, PgProviderStore,
     PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore, PgSupportGrantStore,
     PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
@@ -44,7 +44,10 @@ use hodor_audit::api::{
 };
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
-use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
+use hodor_credential::api::{
+    AccessTokenService, HotpDigits, HotpService, RecoveryCodeService, RecoveryCodes, TotpService,
+    hotp_not_found, read_token_secret,
+};
 use hodor_federation::api::{
     AppleSettings, ChangeProvider, CreateProvider, DirectorySettings, DisablePolicy,
     FederationService, GroupMapping, IdentityProvider, MicrosoftSettings, Precedences,
@@ -509,6 +512,25 @@ enum Command {
         development_hosts: Vec<String>,
         #[command(subcommand)]
         command: trust_domains::TrustDomainCommand,
+    },
+
+    /// Import a hardware HOTP token for a person, or remove one. A token's
+    /// secret is read from a file, never from an argument.
+    Hotp {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        /// The keys that keep secrets encrypted at rest, as the server
+        /// has them.
+        #[arg(long, env = "HODOR_SECRET_KEYS", hide_env_values = true, global = true)]
+        secret_keys: Option<String>,
+        #[command(subcommand)]
+        command: HotpCommand,
     },
 
     /// Manage people's authenticator applications, until people can do it
@@ -1122,6 +1144,38 @@ enum TotpCommand {
 }
 
 #[derive(Subcommand)]
+enum HotpCommand {
+    /// Put a hardware token in use for a person, in place of the one in
+    /// use before, with the secret its maker gave.
+    Import {
+        /// The tenant's slug.
+        #[arg(long)]
+        tenant: String,
+        /// The person's identifier or login identifier.
+        #[arg(long)]
+        user: String,
+        /// A file holding the token's secret, in Base32 or in hexadecimal.
+        #[arg(long)]
+        secret_file: std::path::PathBuf,
+        /// How many digits the token shows: 6 or 8.
+        #[arg(long, default_value_t = 6)]
+        digits: u8,
+        /// The token's counter now: how many times it was pressed.
+        #[arg(long, default_value_t = 0)]
+        counter: u64,
+    },
+    /// Remove a person's HOTP token.
+    Remove {
+        /// The tenant's slug.
+        #[arg(long)]
+        tenant: String,
+        /// The person's identifier or login identifier.
+        #[arg(long)]
+        user: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum RecoveryCodeCommand {
     /// Make a new set of ten recovery codes for a person, in place of any
     /// earlier set, and print it once.
@@ -1576,6 +1630,31 @@ enum TenantCommand {
         /// Signing in with a link by email.
         #[arg(long, value_enum)]
         link: Option<OnOffArg>,
+    },
+    /// Say whether people of the tenant may add a phone number, sign in
+    /// with a code texted to it and use it as a second factor, and which
+    /// country calling codes a number may have. What is not given stays as
+    /// it was.
+    TextMessages {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Adding a phone number, and being found by it.
+        #[arg(long, value_enum)]
+        phone_numbers: Option<OnOffArg>,
+        /// Signing in with a code by text message.
+        #[arg(long, value_enum)]
+        sign_in: Option<OnOffArg>,
+        /// A code by text message as a second factor.
+        #[arg(long, value_enum)]
+        second_factor: Option<OnOffArg>,
+        /// A country calling code a number may have, such as `55`; given
+        /// again for each, in place of those listed.
+        #[arg(long = "country", conflicts_with = "no_countries")]
+        countries: Vec<String>,
+        /// Lists no country.
+        #[arg(long)]
+        no_countries: bool,
     },
     /// Set how long a request a client pushes waits for its browser, and
     /// whether every client must push its requests. What is not given
@@ -2191,6 +2270,57 @@ async fn run_tenant(
                 on_off(policy.link)
             ))
         }
+        TenantCommand::TextMessages {
+            slug,
+            phone_numbers,
+            sign_in,
+            second_factor,
+            countries,
+            no_countries,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let changed = phone_numbers.is_some()
+                || sign_in.is_some()
+                || second_factor.is_some()
+                || !countries.is_empty()
+                || no_countries;
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let policy = &mut settings.authentication.text_messages;
+            if let Some(value) = phone_numbers {
+                policy.phone_numbers = value.is_on();
+            }
+            if let Some(value) = sign_in {
+                policy.sign_in = value.is_on();
+            }
+            if let Some(value) = second_factor {
+                policy.second_factor = value.is_on();
+            }
+            if no_countries {
+                policy.countries.clear();
+            } else if !countries.is_empty() {
+                policy.countries = countries;
+            }
+            let now = if changed {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.authentication.text_messages;
+            let listed = if policy.countries.is_empty() {
+                "none".to_owned()
+            } else {
+                policy.countries.join(",")
+            };
+            Ok(format!(
+                "{} text-messages phone-numbers {} sign-in {} second-factor {} countries {}",
+                entry.slug,
+                on_off(policy.phone_numbers),
+                on_off(policy.sign_in),
+                on_off(policy.second_factor),
+                listed
+            ))
+        }
         TenantCommand::PushedRequests {
             slug,
             seconds,
@@ -2533,6 +2663,106 @@ async fn run_totp(
             "nothing to remove".to_owned()
         }),
     }
+}
+
+/// Runs a command about HOTP tokens against a person of a tenant, both
+/// named by the operator.
+async fn run_hotp(
+    database: &Database,
+    secret_keys: Option<String>,
+    command: HotpCommand,
+) -> Result<String, DomainError> {
+    let setting = secret_keys.ok_or_else(|| {
+        DomainError::invalid(
+            "secret.keys_missing",
+            "HODOR_SECRET_KEYS or --secret-keys is required: the secrets of HOTP tokens are kept encrypted",
+        )
+    })?;
+    let units = || Arc::new(database.clone());
+    let clock = Arc::new(SystemClock);
+    let tenants = TenantService::new(
+        units(),
+        Arc::new(PgTenantRepository),
+        Arc::new(PgTenantDirectory::new(database.clone())),
+        clock.clone(),
+    );
+    let hotp = HotpService::new(
+        units(),
+        Arc::new(PgHotpStore),
+        secret_box(database, setting)?,
+        Arc::new(AwsLcHmacSha1),
+        Arc::new(OsRandom),
+        clock,
+    );
+    let (slug, named) = match &command {
+        HotpCommand::Import { tenant, user, .. } | HotpCommand::Remove { tenant, user } => {
+            (tenant.clone(), user.clone())
+        }
+    };
+    let (tenant, user) = person_by_identifier(database, &tenants, &slug, &named).await?;
+
+    match command {
+        HotpCommand::Import {
+            secret_file,
+            digits,
+            counter,
+            ..
+        } => {
+            let digits = HotpDigits::from_count(digits)?;
+            let text = std::fs::read_to_string(&secret_file).map_err(|_| {
+                DomainError::invalid(
+                    "credential.hotp_secret_invalid",
+                    "the file of the secret cannot be read as text",
+                )
+            })?;
+            let secret = Secret::from(read_token_secret(&text)?);
+            hotp.import(&tenant, user, &secret, digits, counter, caller())
+                .await?;
+            let mut output = format!(
+                "hotp {user} in-use digits {} counter {counter}",
+                digits.count()
+            );
+            // A first second factor comes with recovery codes, shown once;
+            // a person who still has unused codes keeps them.
+            if let Some(codes) = recovery_code_service(database)
+                .generate_if_none(&tenant, user, caller())
+                .await?
+            {
+                output.push('\n');
+                output.push_str(&code_lines(&codes));
+            }
+            Ok(output)
+        }
+        HotpCommand::Remove { .. } => {
+            if hotp.remove(&tenant, user, caller()).await? {
+                Ok(format!("hotp {user} removed"))
+            } else {
+                Err(hotp_not_found())
+            }
+        }
+    }
+}
+
+/// The tenant a slug names and the person of that tenant an identifier,
+/// or else a login identifier, names.
+async fn person_by_identifier(
+    database: &Database,
+    tenants: &TenantService,
+    slug: &str,
+    named: &str,
+) -> Result<(TenantContext, hodor_kernel::UserId), DomainError> {
+    let Ok(id) = named.parse::<hodor_kernel::UserId>() else {
+        return person(database, tenants, slug, named).await;
+    };
+    let entry = existing(tenants, slug).await?;
+    let tenant = TenantContext::assume(entry.tenant_id);
+    let identity = IdentityService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    );
+    let user = identity.get(&tenant, id).await?.id();
+    Ok((tenant, user))
 }
 
 /// The tenant a slug names and the person of that tenant a login
@@ -4066,6 +4296,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let database = connect(database_url).await?;
             print(trust_domains::run(&database, &development_hosts, command).await)?;
+        }
+        Command::Hotp {
+            database_url,
+            secret_keys,
+            command,
+        } => {
+            let url = database_url.ok_or("HODOR_DATABASE_URL or --database-url is required")?;
+            let database = Database::connect(&Secret::from(url), 2).await?;
+            let output = run_hotp(&database, secret_keys, command)
+                .await
+                .map_err(|error| format!("{}: {}", error.code(), error.message()))?;
+            writeln!(std::io::stdout(), "{output}")?;
         }
         Command::Totp {
             database_url,

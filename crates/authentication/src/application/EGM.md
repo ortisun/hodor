@@ -7,6 +7,8 @@ The use cases of the authentication context and the storage ports they need
 need"). It runs a sign-in through the flow engine, guards against guessing by
 counting attempts, offers the two built-in authenticators (login identifier
 and password), and handles registration and password recovery by email link.
+It also sends codes by text message, to sign in, as a second factor and to
+add a phone number (`text_message.rs`).
 Every module is `pub(crate)`; the public names reach other crates only through
 `hodor_authentication::api` in `../lib.rs`.
 
@@ -15,7 +17,8 @@ Every module is `pub(crate)`; the public names reach other crates only through
 ### Port traits (`ports.rs`)
 
 Implemented outside this crate by `crates/adapters-postgres/src/authentication.rs`
-(`PgAttemptStore`, `PgTransactionStore`, `PgVerificationTokenStore`) and, for
+(`PgAttemptStore`, `PgTransactionStore`, `PgVerificationTokenStore`,
+`PgEmailSignInStore`, `PgTextMessageCodeStore`) and, for
 tests, by the in-memory stores in `../testing.rs`. Every method works inside
 the tenant the unit of work is bound to.
 
@@ -44,6 +47,24 @@ the tenant the unit of work is bound to.
     with the given hash and purpose, whether or not it is still good.
   - `use_up(uow, hash, purpose, now) -> Option<VerificationToken>`: uses the
     token up if it is good at `now`, and returns it.
+
+- `TextMessageCodeStore` (`ports.rs:TextMessageCodeStore`): one code per
+  sign-in and one verification waiting per person, each in place of the one
+  before.
+  - `replace(uow, code)`: stores a code in place of the code of the same
+    sign-in, or of the verification the same person waited for.
+  - `of_sign_in(uow, transaction) -> Option<TextMessageCode>`: the code of a
+    sign-in, good or not.
+  - `use_up(uow, transaction, purpose, presented, now) -> TextMessageUse`:
+    uses the code up if `TextMessageCode::accepts` says so.
+  - `verification(uow, user) -> Option<TextMessageCode>`: the verification a
+    person waits for, good or not.
+  - `reject_verification(uow, id) -> Option<u8>`: counts one wrong code and
+    answers how many there are now.
+  - `use_verification(uow, id, now) -> bool`: uses up a verification still
+    waiting.
+  - `drop_verifications_of_number(uow, number_key, holder)`: removes the
+    verifications other people wait for of a number just given to `holder`.
 
 - `SignInRouting` (`ports.rs:SignInRouting`), implemented by the federation
   context's `RoutingService`, and by `StubRouting` in `../testing.rs`:
@@ -240,6 +261,10 @@ the tenant the unit of work is bound to.
   - `admit_address(tenant, rules, address, caller)`: admits an attempt that
     names no identifier, counting it against the address only; without an
     address nothing is counted.
+  - `admit_asking_for_a_text(tenant, rules, number_key, address, caller)`:
+    admits one asking for a code by text message, counted against the
+    subjects `TextMessageNumber` and, when given, `TextMessageAddress`, apart
+    from the counts of signing in.
   - `succeeded(tenant, identifier_key)`: forgets the identifier's count and
     lockout history.
 
@@ -249,7 +274,10 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
 
 - `IdentifierAuthenticator` (`authenticators.rs:IdentifierAuthenticator`):
   `kind()` is `"identifier"`; traits `identifies: true`, no factor, no method.
-  `new(identity, digest)`.
+  `new(identity, digest)`; `with_phone_policy(tenants)` finds a person by a
+  phone number (a login starting with `+`) only while the tenant has
+  `text_messages.phone_numbers` on, and answers no candidate otherwise.
+  Without it a number finds whoever holds it.
 - `PasswordAuthenticator` (`authenticators.rs:PasswordAuthenticator`):
   `kind()` is `"password"`; traits `identifies: false`,
   `factor: Some(Factor::Knowledge)`, `method: Some("password")`.
@@ -262,6 +290,71 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   `factor: Some(Factor::Possession)`, `method: Some("totp")`.
   `new(totp: TotpService, tenants, guard)`. `has_means` asks
   `TotpService::has_totp` for the candidate, and is `false` without one.
+- `HotpAuthenticator` (`authenticators.rs:HotpAuthenticator`): `kind()` is
+  `HotpAuthenticator::KIND`, `"hotp"`; traits `identifies: false`,
+  `factor: Some(Factor::Possession)`, `method: Some("hotp")`.
+  `new(hotp: HotpService, tenants, guard)`. Takes only
+  `StepInput::External` with the field `code`, and with `next_code` as well
+  for two codes in a row that bring the token back
+  (`HotpService::resynchronize`); otherwise `HotpService::verify`. Rejects
+  when there is no identifier key, admits the attempt through the guard
+  first (two codes count as one attempt), and clears the identifier's count
+  when verified. `has_means` asks `HotpService::has_hotp` for the
+  candidate.
+- `TextMessageAuthenticator` (`text_message.rs:TextMessageAuthenticator`),
+  over `TextMessagePorts { units_of_work, codes: TextMessageCodeStore,
+  identity, tenants, notifier, guard, limits: RequestLimits, digest, random,
+  clock, host }`:
+  - `step(ports)`: kind and method `STEP_KIND`, `"text_message"`, traits
+    `identifies: false`, `factor: Some(Factor::Possession)`. `has_means` is
+    true when the tenant has `phone_numbers` and `second_factor` on, the
+    candidate has a phone number of a listed country, and no
+    `text_message_code` was counted in this sign-in. `challenge` texts a
+    code to the person's own number and answers the options
+    `{ number_hint }`; `perform` counts by the transaction's identifier key.
+  - `sign_in(ports)`: the alternative, kind and method `SIGN_IN_KIND`,
+    `"text_message_code"`, traits `identifies: true`,
+    `factor: Some(Factor::Knowledge)`, as a code by email. `offered` needs
+    `phone_numbers` and `sign_in` on. `challenge` reads the field
+    `phone_number` (`identity.phone_number_invalid` or
+    `identity.phone_number_country_not_allowed` before anything is counted),
+    keeps a code for the sign-in whoever the number belongs to, and texts it
+    only to a person who may sign in. `with_routing` refuses with
+    `authentication.method_not_offered` a person whose own address is routed
+    away from Hodor's own ways. `perform` counts by the number's key and
+    answers `Authenticated` for a person who may sign in.
+  - Asking is admitted three ways first: `admit_asking_for_a_text`, then the
+    tenant's limited endpoint `text_message`, counted by the address
+    (`counted_address`); a refusal is `RateLimited`
+    `authentication.too_many_attempts`. The text (`sign_in_code_text`, with
+    `code`, `tenant_name` and `host`, the tenant context's host when the
+    request reached the tenant's own host, otherwise `ports.host`) is queued with `Notifier::enqueue` in
+    the unit of work that stores the code, and `TextMessageSent` recorded.
+  - `perform` takes the field `code`; `use_up` answers `Accepted` (the
+    step also checks the person is the candidate), `AlreadyUsed` (`Conflict`
+    `authentication.transaction_modified_concurrently`) or `Refused`
+    (`Rejected`).
+- `PhoneNumberService` (`text_message.rs:PhoneNumberService`),
+  `new(ports: Arc<TextMessagePorts>, factors: FactorService)`; every use
+  case is `authentication.method_not_offered` while the tenant has phone
+  numbers off.
+  - `ask(tenant, user, typed, locale, address)`: texts
+    `phone_verification_text` with a code that adds the number, in place of
+    any code waiting, counted as asking at sign-in is. The answer is the same
+    whether the number is free or another person's; the person's own number
+    is `Conflict` `identity.identifier_duplicate`.
+  - `confirm(tenant, user, code, caller) -> PhoneNumberConfirmed {
+    phone_number, second_factor, recovery_codes }`: `NotFound`
+    `authentication.phone_verification_not_found` when nothing waits,
+    `Invalid` `authentication.phone_verification_code_wrong` for a wrong code
+    (the fifth ends the wait). A right code gives the number through
+    `IdentityService::give_verified_phone_in`, taking it from another person
+    who held it, drops the verifications others wait for of it, emails
+    `phone_number_added` to the person and `phone_number_removed` to the one
+    who lost it (to the primary address, if any), and makes recovery codes
+    when the tenant counts texts as a second factor and the person has none.
+  - `remove(tenant, user, by: Remover, caller)`:
+    `FactorService::remove_phone_number`.
 - `WebAuthnAuthenticator` (`authenticators.rs:WebAuthnAuthenticator`):
   `kind()` and `KIND` are `"webauthn"`; traits `identifies: false`,
   `factor: Some(Factor::Possession)`, `method: Some("webauthn")`.
@@ -283,12 +376,29 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
 - `FactorService` (`factors.rs`): `new(identity, tenants, webauthn,
   recovery_codes)` and `with_totp(totp)`; without it no authenticator
   application is offered (`NotFound` `credential.totp_unavailable`).
+  `with_hotp(hotp)` offers HOTP tokens (`NotFound`
+  `credential.hotp_unavailable` without it), and
+  `with_attempt_guard(guard, digest)` counts resynchronizations of a token
+  against the person and the address.
   `with_notices(notifier, units_of_work, clock)` tells the person by email,
   with the template `second_factor_added`, each time a second factor is put
   in use for them. Without it nobody is told.
   - `factors(tenant, user_id) -> Factors { authenticator_application:
-    Option<bool>, keys, recovery_codes_remaining, second_factor_required }`;
-    `Factors::second_factors()` counts the application in use and the keys.
+    Option<bool>, hotp: Option<bool>, phone_number: Option<PhoneFactor {
+    hint, second_factor }>, phone_numbers, keys, recovery_codes_remaining,
+    second_factor_required }`; `phone_number` is shown only while the tenant
+    has phone numbers on, and counts as a second factor when the tenant uses
+    texts as one and lists its country. `Factors::second_factors()` counts
+    the application in use, the HOTP token, the keys, and the phone number
+    when it counts.
+  - `begin_hotp(tenant, user_id) -> HotpEnrollment` (named as the
+    application is), `confirm_hotp(tenant, user_id, code, caller) ->
+    Option<RecoveryCodes>`, `resynchronize_hotp(tenant, user_id, (code,
+    next_code), address, caller)` (`NotFound` `credential.hotp_not_found`
+    without a token, `Invalid` `credential.hotp_code_wrong` for codes that
+    are not two in a row), `remove_hotp(.., by, caller)` and
+    `remove_phone_number(.., by, caller)` (the last second factor rule
+    applies to the number only when it counts as one).
   - `begin_authenticator_application` (issuer: the tenant's display name;
     account: the primary email address, else username) and
     `confirm_authenticator_application(tenant, user_id, code, caller) ->
@@ -373,8 +483,8 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   `kind()` is `RecoveryCodeAuthenticator::KIND`, `"recovery_code"`; traits
   `identifies: false`, `factor: Some(Factor::Possession)`,
   `method: Some("recovery_code")`. `new(codes: RecoveryCodeService, tenants,
-  guard)`. Used as a substitute of the `webauthn` and `totp` steps
-  (`AuthFlow::with_substitute`); `has_means` asks
+  guard)`. Used as a substitute of the `webauthn`, `totp`, `hotp` and
+  `text_message` steps (`AuthFlow::with_substitute`, in the server's flow); `has_means` asks
   `RecoveryCodeService::unused` for the candidate.
 
 ## Invariants
@@ -426,6 +536,13 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   lockout rules first (shared with the password by `lockout_rules`), and
   clears the identifier's count when the code is verified
   (`authenticators.rs:TotpAuthenticator::perform`).
+- A code by text message is kept only as the SHA-256 of its six digits, apart
+  from the transaction. Asking is counted before anything is looked up, and
+  a code for a number that belongs to nobody is kept all the same and never
+  sent, so the answer does not tell whether the number is anyone's
+  (`text_message.rs`). Presenting it is counted with the password's lockout
+  before it is looked at; of simultaneous `TextMessageCodeStore::use_up`
+  calls with the right code exactly one gets `Accepted`.
 - `RecoveryCodeAuthenticator` takes only `StepInput::RecoveryCode`, and
   admits and clears the attempt the same way; a wrong, used, earlier or
   malformed code is the same `StepOutcome::Rejected`
@@ -453,8 +570,8 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   completed sign-in records the method `password`
   (`service.rs:AuthenticationService::start_proven`).
 - `FactorService` sends `second_factor_added` after
-  `confirm_authenticator_application`, `confirm_begun_authenticator_application`
-  and `finish_webauthn_registration` succeed. It goes to the person's
+  `confirm_authenticator_application`, `confirm_begun_authenticator_application`,
+  `confirm_hotp` and `finish_webauthn_registration` succeed. It goes to the person's
   primary email address, in their language, with the variable `tenant_name`,
   and expires after 24 hours. A person without an email address is told
   nothing (`factors.rs:FactorService::tell_second_factor_added`).
@@ -497,6 +614,11 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
 - `FactorService`, set up `with_notices`, enqueues `second_factor_added`
   with `Notifier::enqueue` in a unit of work of its own
   (`factors.rs:FactorService::tell_second_factor_added`).
+- `TextMessageAuthenticator` and `PhoneNumberService` store codes through
+  `TextMessageCodeStore`, count asking through `AttemptGuard` and
+  `RequestLimits::admit`, queue texts and emails with `Notifier::enqueue`,
+  record `TextMessageSent`, and give or remove phone numbers through
+  `IdentityService` (`text_message.rs`).
 
 ## Verification
 

@@ -11,3 +11,4 @@ pub(crate) mod links;
 pub(crate) mod ports;
 pub(crate) mod routing;
 pub(crate) mod service;
+pub(crate) mod text_message;

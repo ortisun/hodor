@@ -62,6 +62,7 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli tenant registration` | `--slug`, `--policy` (`open`, `closed`), optional; without it, only prints | `TenantService::change_settings` with `registration`; prints `<slug> registration <open\|closed>` (`TenantCommand::Registration`) |
 | `hodor-cli tenant breached-passwords` | `--slug`, `--reject` (`on`, `off`) and `--when-unreachable` (`allow`, `refuse`), each optional; neither to only print | `TenantService::change_settings` with `password.reject_breached` and `password.breached_unreachable`, only what was given; prints `<slug> breached-passwords reject <on\|off> when-unreachable <allow\|refuse>` |
 | `hodor-cli tenant email-sign-in` | `--slug`, `--code` and `--link` (`on`, `off`), each optional; neither to only print | `TenantService::change_settings` with `authentication.email_sign_in`, only what was given; prints `<slug> email-sign-in code <on\|off> link <on\|off>` (`TenantCommand::EmailSignIn`) |
+| `hodor-cli tenant text-messages` | `--slug`, `--phone-numbers`, `--sign-in` and `--second-factor` (`on`, `off`), `--country <code>` (repeatable, in place of those listed) or `--no-countries`, each optional; none to only print | `TenantService::change_settings` with `authentication.text_messages`, only what was given; prints `<slug> text-messages phone-numbers <on\|off> sign-in <on\|off> second-factor <on\|off> countries <codes joined by commas\|none>` (`TenantCommand::TextMessages`) |
 | `hodor-cli tenant pushed-requests` | `--slug`, `--seconds` (10 to 600) and `--required` (`on`, `off`), each optional; neither to only print | `TenantService::change_settings` with `pushed_requests`, only what was given; prints `<slug> pushed-requests seconds <seconds> required <on\|off>` (`TenantCommand::PushedRequests`) |
 | `hodor-cli tenant backchannel-authentication` | `--slug`, `--enabled` (`on`, `off`), `--seconds` (10 to 600), `--interval` (5 to 60), each optional | `TenantService::change_settings` with `backchannel_authentication` when one is given; prints `<slug> backchannel-authentication enabled <on\|off> seconds <seconds> interval <seconds>` (`TenantCommand::BackchannelAuthentication`) |
 | `hodor-cli tenant dpop` | `--slug`, `--nonces` (`on`, `off`) | `TenantService::change_settings` with `dpop.nonces_required`; prints `<slug> dpop nonces <on\|off>` (`TenantCommand::Dpop`) |
@@ -142,6 +143,8 @@ Commands, as typed, from the clap enums in `main.rs`:
 | `hodor-cli totp enroll` | `--tenant`, `--login`; keys from `HODOR_SECRET_KEYS` | `TotpService::begin_enrollment`, issuer the tenant's display name; prints `secret <Base32>` and `address <otpauth://…>` (`TotpCommand::Enroll`, `run_totp`) |
 | `hodor-cli totp confirm` | `--tenant`, `--login`, `--code` | `TotpService::confirm_enrollment`, then `RecoveryCodeService::generate_if_none`; prints `confirmed`, followed by `recovery codes, shown once: 10` and the ten codes when the person had no unused code (`TotpCommand::Confirm`) |
 | `hodor-cli totp remove` | `--tenant`, `--login` | `TotpService::remove`; prints `removed` or `nothing to remove` (`TotpCommand::Remove`) |
+| `hodor-cli hotp import` | `--tenant`, `--user` (the person's identifier or a login identifier), `--secret-file` (the token's secret in Base32 or hexadecimal, read from a file, never from an argument), `--digits` (6 or 8, default 6), `--counter` (default 0); `HODOR_DATABASE_URL` and `HODOR_SECRET_KEYS` | `read_token_secret`, `HotpService::import`, then `RecoveryCodeService::generate_if_none`; prints `hotp <user id> in-use digits <n> counter <n>`, followed by the recovery codes when the person had no unused code (`HotpCommand::Import`, `run_hotp`) |
+| `hodor-cli hotp remove` | `--tenant`, `--user` | `HotpService::remove`; prints `hotp <user id> removed`, or fails with `credential.hotp_not_found` (`HotpCommand::Remove`) |
 | `hodor-cli keys list` | `--tenant`, `--key-set` (`sig`, `enc`, `data`; default `sig`) | `KeyService::key_set`, one `key_line` per version (`KeysCommand::List`, `run_keys`) |
 | `hodor-cli keys rotate` | `--tenant`, `--algorithm` (`es256`, `rs256`, `ps256`, or for an encryption key `rsa-oaep-256` or `ecdh-es`; default `es256`) | `KeyService::rotate_now` with the overlap of `--key-overlap-hours` (`KeysCommand::Rotate`); a replaced signing key stays published for the overlap, a replaced encryption key leaves the published key set and still decrypts for the overlap |
 | `hodor-cli keys revoke` | `--tenant`, `--version`, `--reason` | `KeyService::revoke` (`KeysCommand::Revoke`) |
@@ -286,8 +289,14 @@ the application commands), `run_tenant`, `run_provider`,
 - `totp enroll` stores a sealed secret and prints it once in Base32 with its
   `otpauth://` address; `totp confirm` and `totp remove` change
   `credential.totp` and record `credential.totp_enrolled` or
-  `credential.totp_removed` (`run_totp`). `tenant second-factor` changes the
-  tenant's settings.
+  `credential.totp_removed` (`run_totp`). `tenant second-factor` and
+  `tenant text-messages` change the tenant's settings.
+- `hotp import` stores the token's secret sealed, in use at once in place of
+  the one in use and any enrollment waiting, and records
+  `credential.hotp_enrolled` with `how` `imported`; `hotp remove` removes
+  both rows and records `credential.hotp_removed` (`run_hotp`). Without
+  `HODOR_SECRET_KEYS` either fails with `secret.keys_missing` before
+  anything is read.
 - Recovery codes are printed once, when they are made, and stored only as
   SHA-256 hashes; `recovery-codes generate` and `remove` record
   `credential.recovery_codes_generated` or `credential.recovery_codes_removed`
@@ -298,7 +307,7 @@ the application commands), `run_tenant`, `run_provider`,
   no database (`SecretsCommand::GenerateKey`).
 - `secrets reseal` exits with a failure when a secret that needed sealing
   again did not open; that tenant keeps accepting the first format
-  (`run_reseal`). The `totp` and `provider` commands seal through the same
+  (`run_reseal`). The `totp`, `hotp` and `provider` commands seal through the same
   `TenantSecretBox` as the server (`secret_box`).
 - `probe` opens one TCP connection and sends `GET <path> HTTP/1.1` (`probe`).
 - `main.rs` writes no audit record itself; any audit record comes from inside

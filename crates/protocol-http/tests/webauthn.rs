@@ -258,6 +258,7 @@ async fn world() -> World {
         personal_data,
         routing: None,
         authorizations: None,
+        phone_numbers: None,
     };
     let router = public_router(
         Arc::new(Tenants {

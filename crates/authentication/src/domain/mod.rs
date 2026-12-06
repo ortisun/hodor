@@ -7,5 +7,6 @@ pub(crate) mod engine;
 pub(crate) mod enrollment;
 pub(crate) mod event;
 pub(crate) mod flow;
+pub(crate) mod text_message;
 pub(crate) mod transaction;
 pub(crate) mod verification;

@@ -184,6 +184,7 @@ The policy is read and set with `GET` and `PUT /registration-policy` of [the adm
 | Second factor | Not required | Not required, or required |
 | Assurance levels | Two levels | See [assurance levels](#assurance-levels) |
 | Signing in by email | Neither a code nor a link | See [email sign-in policy](#email-sign-in-policy) |
+| Phone numbers and text messages | Off | See [text message policy](#text-message-policy). Issue-190 |
 
 When a second factor is required, no sign-in to the tenant completes with one factor ([what a sign-in must reach](authentication.md#what-a-sign-in-must-reach)). Settings stored before this policy existed read as the default.
 
@@ -199,6 +200,23 @@ The policy is set with `hodor-cli tenant second-factor --slug <slug> --policy re
 Whether people of the tenant may sign in with [a code or a link sent to their address](authentication.md#signing-in-with-a-code-or-a-link-by-email), each on its own. Turned off, the sign-in page does not offer it, and asking for one or presenting one is refused; a code or a link sent before it was turned off is no longer accepted. Settings stored before this policy existed read as the default.
 
 The policy is set with `hodor-cli tenant email-sign-in --slug <slug> --code <on|off> --link <on|off>`, or with `PUT /email-sign-in` of [the administration interface](../../api/admin-api.md#email-sign-in), and applies to requests that arrive after it.
+
+### Text message policy
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Phone numbers | Off | On or off: whether people may [add a phone number](authentication.md#adding-a-phone-number), verified by a code by text message, and be found by it at the identifier step |
+| A code by text message to sign in | Off | On or off: the alternative `text_message_code`, [in place of the identifier and the password](authentication.md#codes-by-text-message). Needs phone numbers on |
+| A code by text message as a second factor | Off | On or off: the step `text_message` after the first factor, and a phone number counted as a [second factor](authentication.md#what-a-second-factor-is). Needs phone numbers on |
+| Countries | None | The country calling codes a number may have, such as `1`, `55` or `351`: 1 to 50 codes, each one of the list of the International Telecommunication Union that Hodor keeps, each once. At least one when phone numbers are on |
+
+Whether the tenant's people may use their phone. Every use is off for a new tenant, and each is turned on on its own, so that a tenant may let people sign in with a text message without counting it as a second factor, or count it as a second factor without letting anyone sign in with it alone. A text message is the weakest factor Hodor offers: whoever takes over a number receives its codes, and a code by text message is never [phishing-resistant](#assurance-levels). A number of a country not listed is refused when it is typed, and nothing is sent to it: a tenant lists the countries its people live in, and no more, since texts to some countries cost the sender a great deal and are what fraud that pumps texts aims at. A code of `1` covers the United States, Canada and the islands of the Caribbean that share their plan.
+
+Turned off, nothing is sent and nothing is accepted from then on: the alternative is no longer offered, the step is passed over, and a phone number stops counting as a second factor. Turning the second-factor use off while the tenant [requires a second factor](#authentication-policy) sends the people whose only second factor was their phone to [the enrollment step](authentication.md#enrolling-a-second-factor-during-a-sign-in) at their next sign-in, which trusts whoever holds their first factor; the console says so before its button. Removing a country keeps the numbers of that country, which receive nothing until it is listed again. Settings stored before this policy existed read as the default.
+
+Texts also need the installation's [gateway](notification.md#the-gateway), which the operator sets on the worker: without it, the codes wait and expire.
+
+The policy is set with `hodor-cli tenant text-messages --slug <slug> [--phone-numbers <on|off>] [--sign-in <on|off>] [--second-factor <on|off>] [--country <code> …] [--no-countries]`, or with `GET` and `PUT /text-messages` of [the administration interface](../../api/admin-api.md#text-messages), applies to requests that arrive after it, and is recorded as `tenant.settings_changed`.
 
 ### Group policy
 
@@ -301,6 +319,8 @@ An application names how strongly it wants the person to have proved who they ar
 | `phishing_resistant` | Two kinds of factor, one of them a key held by the person that answered a challenge for this tenant's address: a security key, a platform authenticator or a passkey. A copied password or code cannot be replayed against it |
 
 The requirements are ordered: a sign-in that reaches one reaches every requirement before it. Which methods amount to which requirement is said by [the authentication context](authentication.md#what-a-sign-in-must-reach).
+
+A code by text message, or a code of an HOTP token, never reaches `phishing_resistant`: a tenant marks a level as high, out of reach of a text message, by giving it that requirement, and keeps text messages from counting towards `multi_factor` by leaving their [second-factor use](#text-message-policy) off (Issue-190).
 
 | Setting | Default | Allowed |
 |---|---|---|
@@ -406,8 +426,9 @@ Each bound has a ceiling, the installation's, which the operator may replace wit
 | `identity_provider` | `POST /interaction/sign-in/providers/{alias}`, the start of a sign-in through an identity provider | 6,000 | — | 60 |
 | `device_authorization` | `POST /oauth2/device-authorization`, the [device authorization endpoint](oauth.md#the-device-authorization-endpoint) | 6,000 | 600 | 120 |
 | `device_verification` | `POST /interaction/device` and `POST /interaction/device/answer`, a person typing the code of a device on [the device page](oauth.md#the-device-page) | 6,000 | — | 20 |
+| `text_message` | Not a route: each asking for a [code by text message](authentication.md#codes-by-text-message), to sign in, as a second factor or to verify a number, counted by the authentication context before anything is sent, whoever the number belongs to. Issue-190 | 60 | — | 10 |
 
-The two endpoints of the device authorization grant were added by Issue-195 ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)); a request to `/interaction/device` is counted as `device_verification` and not as `interaction`. The bounds per account are the [authentication context's](authentication.md): the attempts of the password step and the lockout, and the codes and links by email per address asked about. The registration endpoint's ten registrations a minute from one address ([bounds of registration](oauth.md#bounds-of-registration)) stay beside these.
+The limited endpoint `text_message` is counted by the authentication context, not by `protocol-http`, and refuses with `authentication.too_many_attempts` (Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)); it bounds what a tenant's texts cost in a minute. The two endpoints of the device authorization grant were added by Issue-195 ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)); a request to `/interaction/device` is counted as `device_verification` and not as `interaction`. The bounds per account are the [authentication context's](authentication.md): the attempts of the password step and the lockout, and the codes and links by email per address asked about. The registration endpoint's ten registrations a minute from one address ([bounds of registration](oauth.md#bounds-of-registration)) stay beside these.
 
 ### The answer
 
@@ -824,7 +845,7 @@ The counters of [limits on requests](#limits-on-requests): one row per tenant, l
 | Column | Type | Notes |
 |---|---|---|
 | `tenant_id` | `uuid` | |
-| `endpoint` | `text` | The limited endpoint, one of the twelve names; the last two by migration 0187 |
+| `endpoint` | `text` | The limited endpoint, one of the thirteen names; `device_authorization` and `device_verification` by migration 0187, `text_message` by migration 0199 |
 | `bound` | `text` | `address`, `client` or `tenant` |
 | `key` | `bytea` | The SHA-256 of the client's identifier or of the address, 32 bytes; empty for the bound per tenant |
 | `window_start` | `timestamptz` | The start of the minute counted |
@@ -1059,6 +1080,7 @@ Which tenant each [host](#a-tenants-host) belongs to, read before any tenant is 
 | `hodor-cli tenant registration --slug <slug> [--policy <open\|closed>]` | Sets the [registration policy](#registration-policy); without `--policy`, prints it | The policy now in force: `<slug> registration <open\|closed>` |
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
+| `hodor-cli tenant text-messages --slug <slug> [--phone-numbers <on\|off>] [--sign-in <on\|off>] [--second-factor <on\|off>] [--country <code> …] [--no-countries]` | Sets the [text message policy](#text-message-policy); `--country` replaces the countries with those given, `--no-countries` removes them; what is not given stays as it was. Issue-190 | The policy now in force: `<slug> text-messages phone-numbers <on\|off> sign-in <on\|off> second-factor <on\|off> countries <codes, separated by commas, or none>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
 | `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |

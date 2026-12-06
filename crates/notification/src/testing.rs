@@ -3,7 +3,7 @@
 
 use crate::api::{
     Email, EmailSender, Locale, Message, MessageId, MessageQueue, MessageStatus, PendingMessages,
-    Template,
+    Template, TextMessage, TextMessageSender,
 };
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
@@ -140,6 +140,82 @@ impl EmailSender for RecordingSender {
     }
 }
 
+/// A text message gateway for tests: keeps what it was asked to send, and
+/// can be told to refuse everything. A number ending in `0000` can never
+/// receive a text.
+#[derive(Debug, Default)]
+pub struct RecordingTextSender {
+    sent: Mutex<Vec<TextMessage>>,
+    refusing: AtomicBool,
+}
+
+impl RecordingTextSender {
+    /// Every text accepted so far, oldest first.
+    #[must_use]
+    pub fn sent(&self) -> Vec<TextMessage> {
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// From now on, refuse (`true`) or accept (`false`) every text.
+    pub fn refuse(&self, refusing: bool) {
+        self.refusing.store(refusing, Ordering::SeqCst);
+    }
+}
+
+#[async_trait::async_trait]
+impl TextMessageSender for RecordingTextSender {
+    fn provider(&self) -> &'static str {
+        "http"
+    }
+
+    async fn send(&self, text: &TextMessage) -> Result<(), DomainError> {
+        if text.to.ends_with("0000") {
+            return Err(DomainError::invalid(
+                "notification.text_message_refused",
+                "the number cannot receive texts",
+            ));
+        }
+        if self.refusing.load(Ordering::SeqCst) {
+            return Err(DomainError::new(
+                hodor_kernel::ErrorKind::Unavailable,
+                "notification.text_message_not_accepted",
+                "the gateway did not accept the text",
+            ));
+        }
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(text.clone());
+        Ok(())
+    }
+}
+
+/// A valid text message with a code, queued at `at`, living five minutes.
+///
+/// # Panics
+///
+/// Never: the message is valid.
+#[must_use]
+pub fn text_message(number: &str, at: Timestamp) -> Message {
+    let variables = [
+        ("code", "123456"),
+        ("tenant_name", "Example"),
+        ("host", "id.example.com"),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .collect();
+    Message::enqueue(
+        number,
+        Template::SignInCodeText,
+        Locale::english(),
+        variables,
+        at + Duration::minutes(5),
+        at,
+    )
+    .expect("valid message")
+}
+
 /// The ports under test.
 #[derive(Clone)]
 pub struct Ports<'a> {
@@ -227,6 +303,7 @@ async fn due(ports: &Ports<'_>, now: Timestamp) -> Vec<(TenantId, MessageId)> {
 /// Panics if the implementation breaks a rule.
 pub async fn run_contract(ports: Ports<'_>) {
     a_stored_message_comes_back_as_it_was(&ports).await;
+    a_stored_text_message_comes_back_with_its_channel(&ports).await;
     a_message_is_invisible_to_other_tenants(&ports).await;
     a_message_not_inserted_is_not_stored(&ports).await;
     a_delivered_message_keeps_its_record_and_loses_its_contents(&ports).await;
@@ -242,6 +319,14 @@ async fn a_stored_message_comes_back_as_it_was(ports: &Ports<'_>) {
     let message = verification_message("person@example.com", MOMENT);
     insert(ports, &tenant, &message).await;
     assert_eq!(take(ports, &tenant, message.id()).await, Some(message));
+}
+
+async fn a_stored_text_message_comes_back_with_its_channel(ports: &Ports<'_>) {
+    let tenant = tenant();
+    let message = text_message("+5511912345678", MOMENT);
+    insert(ports, &tenant, &message).await;
+    let stored = take(ports, &tenant, message.id()).await;
+    assert_eq!(stored, Some(message));
 }
 
 async fn a_message_is_invisible_to_other_tenants(ports: &Ports<'_>) {

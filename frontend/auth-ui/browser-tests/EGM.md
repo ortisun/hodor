@@ -18,6 +18,7 @@ watched page and the steps a person repeats.
   | --- | --- | --- |
   | `SERVER` | `HODOR_URL` | `http://localhost:8080` |
   | `MAIL` | `HODOR_MAIL_URL` | `http://localhost:8025` |
+  | `TEXTS` | `HODOR_TEXT_MESSAGE_RECEIVER_URL` | `http://localhost:{HODOR_TEXT_MESSAGE_RECEIVER_PORT or 9800}`, the development receiver of text messages |
   | `TENANT` | `HODOR_TENANT` | `acme` |
   | `PROVIDER` | `HODOR_PROVIDER` | `development` |
   | `DIRECTORY` | `HODOR_DIRECTORY` | `directory` |
@@ -247,6 +248,23 @@ watched page and the steps a person repeats.
     another browser context says `en.signInLinkElsewhere` and signs nothing
     in, opened in the browser that asked signs in with `email_link`, and
     within a new sign-in is refused with `en.signInLinkRefused`.
+  - `text-messages.spec.ts` (Issue-190) - each test in a tenant of its own
+    (`newTenant(["text-messages", "--phone-numbers", "on", "--sign-in",
+    "on", "--second-factor", "on", "--country", "55"])`) with a person
+    registered and signed in there, on the security page; a new Brazilian
+    number each time, never one ending in `0000`. The codes are read from
+    `{TEXTS}/received?to=<number>`, waiting for the worker. A person adds a
+    number (the warning shown, the field `tel`), confirms the texted code,
+    keeps the recovery codes, and the card says the number counts as a
+    second factor; signed out, "text me a code" from the identifier field
+    signs them in with `text_message_code`. A person whose number is their
+    second factor is asked after the password, nothing is texted until
+    they ask, and the end of the number is shown. A number of a country the
+    tenant does not list is refused next to the field. A person sets up an
+    HOTP token from the secret under its QR code (codes computed with
+    `node:crypto` as RFC 4226 says), signs in again with a code fifty
+    presses ahead, which is rejected, and with the two codes after it
+    resynchronizes the token and is signed in.
   - `enrollment.spec.ts` - each test in a tenant of its own that requires a
     second factor (`newTenant(["second-factor", "--policy", "required"])`),
     with a person registered there who has none. After the password the

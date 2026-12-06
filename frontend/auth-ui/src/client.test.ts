@@ -636,4 +636,123 @@ describe("the client for the interaction interface", () => {
     expect((await client.consentQuestion())?.organization).toEqual({ name: "Acme Corporation", logo: null });
     expect((await client.consentQuestion())?.organization).toBeNull();
   });
+  describe("HOTP tokens, text messages and phone numbers", () => {
+    it("sends one code of a token, or two in a row to bring it back in step", async () => {
+      const { client, sent } = scripted({
+        "POST /sign-in/steps/hotp": [json(200, { status: "completed" }), json(200, { status: "completed" })],
+      });
+      await client.submitHotp("123456");
+      await client.submitHotp("123456", "654321");
+      expect(sent.map((request) => request.body)).toEqual([
+        { code: "123456" },
+        { code: "123456", next_code: "654321" },
+      ]);
+    });
+
+    it("asks for a text at the step and reads the end of the number it went to", async () => {
+      const { client, sent } = scripted({
+        "POST /sign-in/steps/text_message/send": [
+          json(202, { status: "accepted", number_hint: "••78" }),
+          json(202, { status: "accepted" }),
+        ],
+        "POST /sign-in/steps/text_message": [json(200, { status: "completed" })],
+      });
+      expect(await client.askTextMessage()).toBe("••78");
+      expect(await client.askTextMessage()).toBeNull();
+      await client.submitTextMessage("123456");
+      expect(sent[0]?.body).toBeNull();
+      expect(sent[2]?.body).toEqual({ code: "123456" });
+    });
+
+    it("asks for a code by text message to a number in the language of the page, and sends it", async () => {
+      const { client, sent } = scripted({
+        "POST /sign-in/steps/text_message_code/send": [json(202, { status: "accepted" })],
+        "POST /sign-in/steps/text_message_code": [json(200, { status: "pending", step: "totp" })],
+      });
+      await client.askTextMessageCode("+55 11 91234-5678", "pt-BR");
+      expect(await client.submitTextMessageCode("123456")).toEqual({ status: "pending", step: "totp", attemptsLeft: null });
+      expect(sent.map((request) => request.body)).toEqual([
+        { phone_number: "+55 11 91234-5678", locale: "pt-BR" },
+        { code: "123456" },
+      ]);
+    });
+
+    it("reads the token and the phone number among the factors, and whether the tenant says it uses numbers", async () => {
+      const { client } = scripted({
+        "GET /factors": [
+          json(200, {
+            authenticator_application: null,
+            hotp: { in_use: true },
+            phone_number: { hint: "••78", second_factor: true },
+            phone_numbers: true,
+            keys: [],
+            recovery_codes: { remaining: 9 },
+            second_factor_required: false,
+            recent_sign_in_until: null,
+          }),
+          json(200, {
+            authenticator_application: null,
+            hotp: null,
+            phone_number: null,
+            keys: [],
+            recovery_codes: { remaining: 0 },
+            second_factor_required: false,
+            recent_sign_in_until: null,
+          }),
+        ],
+      });
+      expect(await client.factors()).toMatchObject({
+        hotp: { inUse: true },
+        phoneNumber: { hint: "••78", secondFactor: true },
+        phoneNumbersOffered: true,
+      });
+      expect(await client.factors()).toMatchObject({ hotp: null, phoneNumber: null, phoneNumbersOffered: null });
+    });
+
+    it("sets a token up, resynchronizes it and removes it", async () => {
+      const { client, sent } = scripted({
+        "POST /factors/hotp": [json(201, { secret: "JBSWY3DP", uri: "otpauth://hotp/a:b?secret=JBSWY3DP&counter=0" })],
+        "POST /factors/hotp/confirmation": [json(200, { recovery_codes: ["7K2M-QX9D-4HVN-R8TA"] })],
+        "POST /factors/hotp/resynchronization": [json(200, {})],
+        "DELETE /factors/hotp": [empty(204)],
+      });
+      expect(await client.beginHotp()).toEqual({ secret: "JBSWY3DP", uri: "otpauth://hotp/a:b?secret=JBSWY3DP&counter=0" });
+      expect(await client.confirmHotp("123456")).toEqual(["7K2M-QX9D-4HVN-R8TA"]);
+      await client.resynchronizeHotp("123456", "654321");
+      await client.removeHotp();
+      expect(sent.map((request) => `${request.method} ${request.path}`)).toEqual([
+        "POST /factors/hotp",
+        "POST /factors/hotp/confirmation",
+        "POST /factors/hotp/resynchronization",
+        "DELETE /factors/hotp",
+      ]);
+      expect(sent[2]?.body).toEqual({ code: "123456", next_code: "654321" });
+    });
+
+    it("adds a phone number with the code texted to it, reading the codes of a first factor only when there are some", async () => {
+      const { client, sent } = scripted({
+        "POST /phone-number": [json(202, { status: "accepted" })],
+        "POST /phone-number/confirmation": [
+          json(200, { phone_number: "+5511912345678", second_factor: true, recovery_codes: ["7K2M-QX9D-4HVN-R8TA"] }),
+          json(200, { phone_number: "+5511912345678", second_factor: false }),
+          json(200, { second_factor: false }),
+        ],
+        "DELETE /phone-number": [empty(204)],
+      });
+      await client.askToAddPhoneNumber("+55 11 91234-5678", "en");
+      expect(sent[0]?.body).toEqual({ phone_number: "+55 11 91234-5678", locale: "en" });
+      expect(await client.confirmPhoneNumber("123456")).toEqual({
+        phoneNumber: "+5511912345678",
+        secondFactor: true,
+        recoveryCodes: ["7K2M-QX9D-4HVN-R8TA"],
+      });
+      expect(await client.confirmPhoneNumber("123456")).toEqual({
+        phoneNumber: "+5511912345678",
+        secondFactor: false,
+        recoveryCodes: null,
+      });
+      await expect(client.confirmPhoneNumber("123456")).rejects.toBeInstanceOf(Failure);
+      await client.removePhoneNumber();
+    });
+  });
 });

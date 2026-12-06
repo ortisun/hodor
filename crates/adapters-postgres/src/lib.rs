@@ -78,7 +78,8 @@ pub use audit_streams::{
     PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
 };
 pub use authentication::{
-    PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,
+    PgAttemptStore, PgEmailSignInStore, PgTextMessageCodeStore, PgTransactionStore,
+    PgVerificationTokenStore,
 };
 pub use authorization::{PgEngineBindingStore, PgNativeRoleStore, PgRoleAssignmentStore};
 pub use break_glass::PgBreakGlassAccountStore;
@@ -88,7 +89,8 @@ pub use cleanup::{
     PendingAuthorizationCleanup,
 };
 pub use credential::{
-    PgAccessTokenStore, PgPasswordStore, PgRecoveryCodeStore, PgTotpStore, PgWebAuthnStore,
+    PgAccessTokenStore, PgHotpStore, PgPasswordStore, PgRecoveryCodeStore, PgTotpStore,
+    PgWebAuthnStore,
 };
 pub use database::{Database, TenantTransaction, connect_pool, ping_pool};
 pub use decision_log::{

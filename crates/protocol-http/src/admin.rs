@@ -57,7 +57,7 @@ use hodor_session::api::{
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
     BreachedUnreachable, Deprovisioning, DpopPolicy, EmailSignInPolicy, PasswordPolicy,
-    PushedRequestPolicy, SessionManagementPolicy, TenantService,
+    PushedRequestPolicy, SessionManagementPolicy, TenantService, TextMessagePolicy,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -159,8 +159,18 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ),
     (
         "DELETE",
+        "/users/{user_id}/factors/hotp",
+        Permission::CredentialsWrite,
+    ),
+    (
+        "DELETE",
         "/users/{user_id}/factors/keys/{key_id}",
         Permission::CredentialsWrite,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/phone-number",
+        Permission::UsersWrite,
     ),
     (
         "DELETE",
@@ -504,6 +514,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("PUT", "/breached-passwords", Permission::UsersWrite),
     ("GET", "/email-sign-in", Permission::UsersRead),
     ("PUT", "/email-sign-in", Permission::UsersWrite),
+    ("GET", "/text-messages", Permission::UsersRead),
+    ("PUT", "/text-messages", Permission::UsersWrite),
     (
         "GET",
         "/pushed-authorization-requests",
@@ -1274,6 +1286,7 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     ("PUT", "/email-sign-in", "/email-sign-in", IfMatch::Taken),
+    ("PUT", "/text-messages", "/text-messages", IfMatch::Taken),
     (
         "PUT",
         "/pushed-authorization-requests",
@@ -1548,8 +1561,18 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ),
     (
         "DELETE",
+        "/users/{user_id}/factors/hotp",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
         "/users/{user_id}/factors/keys/{key_id}",
         "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/phone-number",
+        "a number no read of one resource shows",
     ),
     (
         "DELETE",
@@ -1724,7 +1747,9 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
         "DELETE",
         "/users/{user_id}/factors/authenticator-application",
     ),
+    ("DELETE", "/users/{user_id}/factors/hotp"),
     ("DELETE", "/users/{user_id}/factors/keys/{key_id}"),
+    ("DELETE", "/users/{user_id}/phone-number"),
     ("DELETE", "/users/{user_id}/factors/recovery-codes"),
     ("DELETE", "/custom-attributes/{name}"),
     ("PUT", "/users/{user_id}/break-glass"),
@@ -1754,6 +1779,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("PUT", "/client-registration"),
     ("PUT", "/pushed-authorization-requests"),
     ("PUT", "/dpop"),
+    ("PUT", "/text-messages"),
     ("PUT", "/backchannel-authentication"),
     ("POST", "/assertion-issuers"),
     ("PUT", "/assertion-issuers/{issuer_id}"),
@@ -2044,6 +2070,10 @@ fn shared_routes() -> Router<Shared> {
         .route(
             "/email-sign-in",
             get(read_email_sign_in).put(set_email_sign_in),
+        )
+        .route(
+            "/text-messages",
+            get(read_text_messages).put(set_text_messages),
         )
         .route(
             "/pushed-authorization-requests",
@@ -2347,6 +2377,88 @@ async fn set_email_sign_in(
                 .map_err(failed)?;
             Ok(Json(EmailSignInBody::from(
                 changed.snapshot().settings.authentication.email_sign_in,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's text message policy, as the interface writes it: every
+/// field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextMessagesBody {
+    phone_numbers: bool,
+    sign_in: bool,
+    second_factor: bool,
+    countries: Vec<String>,
+}
+
+impl From<TextMessagePolicy> for TextMessagesBody {
+    fn from(policy: TextMessagePolicy) -> Self {
+        Self {
+            phone_numbers: policy.phone_numbers,
+            sign_in: policy.sign_in,
+            second_factor: policy.second_factor,
+            countries: policy.countries,
+        }
+    }
+}
+
+async fn read_text_messages(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/text-messages").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(TextMessagesBody::from(
+                found
+                    .snapshot()
+                    .settings
+                    .authentication
+                    .text_messages
+                    .clone(),
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_text_messages(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/text-messages").await?;
+            let asked: TextMessagesBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.authentication.text_messages = TextMessagePolicy {
+                phone_numbers: asked.phone_numbers,
+                sign_in: asked.sign_in,
+                second_factor: asked.second_factor,
+                countries: asked.countries,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(TextMessagesBody::from(
+                changed
+                    .snapshot()
+                    .settings
+                    .authentication
+                    .text_messages
+                    .clone(),
             ))
             .into_response())
         }

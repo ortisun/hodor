@@ -406,6 +406,16 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "a hash of an identifier",
     ),
     (
+        "authentication.text_message_code",
+        "code_hash",
+        "the SHA-256 of a code sent by text message, good only within its sign-in or verification",
+    ),
+    (
+        "authentication.text_message_code",
+        "number_key",
+        "a hash of a phone number",
+    ),
+    (
         "audit.record",
         "previous_hash",
         "a link of the chain of hashes",

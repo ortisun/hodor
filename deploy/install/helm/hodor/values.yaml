@@ -36,6 +36,10 @@ secret:
     secretKeys: secret-keys
     # Address of the mail server, such as smtps://user:password@mail.example.com:465. Read when mail.enabled.
     smtpUrl: smtp-url
+    # The secret of the Twilio API key, read when textMessages.provider is twilio, and the bearer token of the
+    # operator's relay, read when it is http.
+    twilioSecret: twilio-secret
+    textMessageRelayToken: text-message-relay-token
     # The role identifier and secret identifier of Hodor's AppRole in OpenBao. Read when keyProvider.openbao
     # signs in with an AppRole.
     openbaoRoleId: openbao-role-id
@@ -91,6 +95,30 @@ mail:
   enabled: false
   # The address messages come from, such as "Hodor <no-reply@example.com>". Required when enabled.
   from: ""
+
+# The gateway of text messages, which the workers hand the codes texted to people to
+# (docs/architecture/contexts/notification.md, "The gateway"). With egress closed, list the gateway in
+# networkPolicy.egress.to.
+textMessages:
+  # twilio: Twilio's Programmable Messaging. http: a relay of yours that speaks to your provider. Empty: no text
+  # is sent, and the codes wait and expire.
+  provider: ""
+  # The sender: a number in E.164 or a name of letters and digits where the countries texted allow one.
+  # Required for twilio unless twilio.messagingService is set; handed to the relay when set.
+  from: ""
+  twilio:
+    # The account's identifier, starting with AC, and an API key of it, starting with SK; the key's secret is
+    # in the Secret, under secret.keys.twilioSecret. Required for twilio.
+    account: ""
+    key: ""
+    # A messaging service of the account, starting with MG, used instead of `from`.
+    messagingService: ""
+    # Twilio's address. Empty: https://api.twilio.com.
+    url: ""
+  http:
+    # The HTTPS address of the relay; its bearer token is in the Secret, under
+    # secret.keys.textMessageRelayToken. Required for http.
+    url: ""
 
 # The LDAP directories identity providers may name, each as host:port. Empty: none can be used.
 directoryHosts: []

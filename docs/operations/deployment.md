@@ -55,11 +55,14 @@ Delivering events and messages works the same way:
 
 Mail delivery runs only when `HODOR_SMTP_URL` is set. Without it the worker says so once when it starts, and messages wait in the queue until a worker with a mail server is started or they expire.
 
+Text messages are delivered only when `HODOR_SMS_PROVIDER` names a [gateway](../architecture/contexts/notification.md#the-gateway), `twilio` or `http`. Without it the worker says so once when it starts, and texts wait in the queue and expire with their codes. A gateway named with a setting missing or malformed stops the worker at its start, with the name of the setting. A worker with a gateway and no mail server sends texts and leaves each email, untried, for a worker that has one, looking at it again a minute later. Issue-190
+
 | Metric | Kind | Labels |
 |---|---|---|
 | `hodor.outbox.events` | Counter | `outcome`: `delivered`, `failed` |
 | `hodor.outbox.passes` | Counter | `outcome`: `ok`, `error` |
 | `hodor.notification.messages` | Counter | `outcome`: `sent`, `retrying`, `failed`, `expired` |
+| `hodor.notification.text_messages` | Counter | `outcome`: `sent`, `failed`, `expired`; `provider`: `twilio`, `http`. Issue-190 |
 | `hodor.notification.passes` | Counter | `outcome`: `ok`, `error` |
 
 Key rotation runs only when `HODOR_SECRET_KEYS` is set, with the same keys as the server: the worker makes the keys, and the server signs with them. Without it the worker says so once when it starts, and no tenant gets a signing key. When the signing keys are made in OpenBao, the worker needs the same [OpenBao settings](keys-in-openbao.md#settings) as the server, and a route to OpenBao. Unlike the other jobs, rotation needs a leader: a pass holds a PostgreSQL advisory lock, and a worker that does not get it skips the pass.
@@ -188,6 +191,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `pending_links` | The [pending link](../architecture/contexts/federation.md#linking-at-a-sign-in) of a sign-in, waiting for the person to prove their account, expired, ten minutes after it was kept | 0 | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
+| `text_message_codes` | The [code by text message](../architecture/contexts/authentication.md#codes-by-text-message), to sign in or to verify a phone number, expired, five minutes after it was made. Issue-190 | 1 day | — |
 | `messages` | It was sent, failed or expired. Its contents were already erased | 30 days | — |
 | `webauthn_registrations` | A security key or passkey registration was never finished and expired | 0 | — |
 | `authorization_requests` | The request kept while the person signs in expired, or a pushed request was never used within its life | 0 | — |

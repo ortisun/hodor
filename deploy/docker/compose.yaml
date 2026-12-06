@@ -17,6 +17,8 @@
 #                   http://localhost:9600/received
 # What the development syslog receiver got from audit streams:
 #                   http://localhost:9700/received
+# What the development receiver of text messages got:
+#                   http://localhost:9800/received
 # OpenBao, whose root token is development-root-token:
 #                   http://localhost:8200
 #
@@ -30,7 +32,7 @@
 #   HODOR_HTTP_PORT=18080 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 \
 #   HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 \
 #   HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 \
-#   HODOR_OPENBAO_PORT=18200 \
+#   HODOR_TEXT_MESSAGE_RECEIVER_PORT=19800 HODOR_OPENBAO_PORT=18200 \
 #     docker compose -f deploy/docker/compose.yaml up --build --wait
 
 name: hodor
@@ -159,6 +161,27 @@ services:
       - "127.0.0.1:${HODOR_WEBHOOK_RECEIVER_PORT:-9600}:9600"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9600/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # A receiver of text messages for development, standing in for the
+  # gateway: it answers as Twilio does and as an operator's relay does,
+  # sends nothing, and shows what it got at /received. A number that ends
+  # in 0000 is refused. The worker reaches it as `text-message-receiver`,
+  # this machine as `localhost`.
+  text-message-receiver:
+    image: node:24-bookworm-slim
+    command: ["node", "/receiver.mjs"]
+    user: node
+    environment:
+      PORT: "9800"
+    volumes:
+      - ../dev-text-message-receiver/receiver.mjs:/receiver.mjs:ro
+    ports:
+      - "127.0.0.1:${HODOR_TEXT_MESSAGE_RECEIVER_PORT:-9800}:9800"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9800/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 2s
       timeout: 2s
       retries: 30
@@ -353,10 +376,21 @@ services:
       HODOR_PUBLIC_URL: http://localhost:${HODOR_HTTP_PORT:-8080}
       HODOR_SMTP_URL: smtp://mail:1025
       HODOR_MAIL_FROM: Hodor <no-reply@hodor.localhost>
-      # The receiver of webhooks, at a private address over plain HTTP, and
-      # the syslog receiver, at a private address, as for the server; never
-      # set it anywhere real.
-      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: webhook-receiver:9600,syslog-receiver:6514
+      # The receiver of webhooks, at a private address over plain HTTP, the
+      # syslog receiver, at a private address, as for the server, and the
+      # receiver of text messages, over plain HTTP; never set it anywhere
+      # real.
+      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: webhook-receiver:9600,syslog-receiver:6514,text-message-receiver:9800
+      # Text messages go to the development receiver, which answers as
+      # Twilio does and sends nothing. The account, the key and its secret
+      # are placeholders of the right shape; none of this belongs anywhere
+      # real.
+      HODOR_SMS_PROVIDER: twilio
+      HODOR_SMS_TWILIO_URL: http://text-message-receiver:9800
+      HODOR_SMS_TWILIO_ACCOUNT: AC00000000000000000000000000000000
+      HODOR_SMS_TWILIO_KEY: SK00000000000000000000000000000000
+      HODOR_SMS_TWILIO_SECRET: development-text-message-secret
+      HODOR_SMS_FROM: "+15005550006"
       # A delivery that keeps failing is set aside after three attempts,
       # one and then two seconds apart, so that the demonstration of
       # Milestone 8 sees it in seconds rather than hours.
@@ -383,6 +417,8 @@ services:
         condition: service_started
       mail:
         condition: service_started
+      text-message-receiver:
+        condition: service_healthy
       openbao-setup:
         condition: service_completed_successfully
     healthcheck:

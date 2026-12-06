@@ -2028,6 +2028,66 @@
         }
       }
     },
+    "/users/{user_id}/factors/hotp": {
+      "delete": {
+        "operationId": "removeUserHotp",
+        "summary": "Remove a user's HOTP token",
+        "x-hodor-permission": "credentials:write",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The token is removed; when it was the last second factor, the recovery codes are too."
+          },
+          "404": {
+            "description": "No such user, or no HOTP token in use (`credential.hotp_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/users/{user_id}/factors/keys/{key_id}": {
       "delete": {
         "operationId": "removeUserKey",
@@ -2146,6 +2206,66 @@
           },
           "404": {
             "description": "No such user, or the user has no recovery codes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/users/{user_id}/phone-number": {
+      "delete": {
+        "operationId": "removeUserPhoneNumber",
+        "summary": "Remove a user's phone number",
+        "x-hodor-permission": "users:write",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The number is removed: it is no longer a login identifier nor a second factor. Recorded as `identity.identifier_removed` with the reason `removed`. An administrator removes a number but never adds one."
+          },
+          "404": {
+            "description": "No such user, or no phone number (`identity.phone_number_not_found`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7934,6 +8054,145 @@
           },
           "422": {
             "description": "A body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ]
+      }
+    },
+    "/text-messages": {
+      "get": {
+        "operationId": "readTextMessages",
+        "summary": "Read whether people of the tenant may add a phone number, sign in with a code by text message and use one as a second factor, and the countries a number may have",
+        "x-hodor-permission": "users:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy in force, every switch `false` and `countries` empty when none was set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextMessages"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setTextMessages",
+        "summary": "Set whether people of the tenant may add a phone number, sign in with a code by text message and use one as a second factor, and the countries a number may have",
+        "x-hodor-permission": "users:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextMessages"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The policy now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextMessages"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "422": {
+            "description": "`tenant.settings_invalid` for `sign_in` or `second_factor` on while `phone_numbers` is off, `phone_numbers` on with no country, more than 50 countries, one given twice, or one that is not a country calling code; `request.body_invalid` for another body.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22810,8 +23069,10 @@
             "type": "string",
             "enum": [
               "email",
-              "username"
-            ]
+              "username",
+              "phone"
+            ],
+            "description": "`phone` is the person's phone number in E.164, always verified, which only the person adds."
           },
           "value": {
             "type": "string"
@@ -22874,6 +23135,8 @@
         "type": "object",
         "required": [
           "authenticator_application",
+          "hotp",
+          "phone_number",
           "keys",
           "recovery_codes",
           "second_factor_required"
@@ -22890,6 +23153,41 @@
             ],
             "properties": {
               "in_use": {
+                "type": "boolean"
+              }
+            }
+          },
+          "hotp": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Null when the installation offers no HOTP token.",
+            "required": [
+              "in_use"
+            ],
+            "properties": {
+              "in_use": {
+                "type": "boolean"
+              }
+            }
+          },
+          "phone_number": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The end of the user's verified number, and whether it counts as a second factor in this tenant; null when they have none or the tenant has not turned phone numbers on.",
+            "required": [
+              "hint",
+              "second_factor"
+            ],
+            "properties": {
+              "hint": {
+                "type": "string",
+                "description": "The last two digits of the number, after two dots, such as `••78`."
+              },
+              "second_factor": {
                 "type": "boolean"
               }
             }
@@ -27224,6 +27522,40 @@
           "link": {
             "type": "boolean",
             "description": "Whether a person may sign in with a link sent to their address, opened in the browser that asked for it."
+          }
+        }
+      },
+      "TextMessages": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "phone_numbers",
+          "sign_in",
+          "second_factor",
+          "countries"
+        ],
+        "properties": {
+          "phone_numbers": {
+            "type": "boolean",
+            "description": "Whether a person may add a phone number, which becomes a login identifier once they type back the code texted to it."
+          },
+          "sign_in": {
+            "type": "boolean",
+            "description": "Whether a person may sign in with a code texted to their number, in place of the identifier and the password. Only with `phone_numbers`."
+          },
+          "second_factor": {
+            "type": "boolean",
+            "description": "Whether a code texted to a person's number counts as a second factor. Only with `phone_numbers`."
+          },
+          "countries": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "description": "The country calling codes a number may have, such as `55` or `351`; at least one when `phone_numbers` is on.",
+            "items": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,2}$"
+            }
           }
         }
       },

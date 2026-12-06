@@ -47,6 +47,12 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         purpose: hodor_credential::api::TOTP_SEALING_PURPOSE,
     },
     SealedColumn {
+        table: "credential.hotp",
+        key: "id",
+        column: "sealed_secret",
+        purpose: hodor_credential::api::HOTP_SEALING_PURPOSE,
+    },
+    SealedColumn {
         table: "oauth.refresh_token_family",
         key: "id",
         column: "sealed_secret",

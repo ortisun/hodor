@@ -2104,6 +2104,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hodor-adapters-sms"
+version = "0.7.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "form_urlencoded",
+ "hodor-kernel",
+ "hodor-notification",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hodor-adapters-smtp"
 version = "0.7.0"
 dependencies = [
@@ -2370,6 +2384,7 @@ dependencies = [
  "hodor-notification",
  "proptest",
  "serde",
+ "serde_json",
  "time",
  "tokio",
 ]
@@ -2598,6 +2613,7 @@ dependencies = [
  "hodor-adapters-kms",
  "hodor-adapters-policy-check",
  "hodor-adapters-postgres",
+ "hodor-adapters-sms",
  "hodor-adapters-smtp",
  "hodor-audit",
  "hodor-authorization-opa",

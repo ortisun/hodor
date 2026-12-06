@@ -2,6 +2,7 @@
 
 use crate::domain::message::{Message, MessageId};
 use crate::domain::template::Email;
+use crate::domain::text_message::TextMessage;
 use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork};
 
 /// Stores the messages of a tenant. Every method works inside the tenant
@@ -67,4 +68,25 @@ pub trait EmailSender: Send + Sync {
     /// the message or could not be reached; it is tried again later. The
     /// error's detail is kept for operators.
     async fn send(&self, email: &Email) -> Result<(), DomainError>;
+}
+
+/// Hands a written text message to the installation's text message
+/// gateway. Implemented by the `adapters-sms` crate.
+#[async_trait::async_trait]
+pub trait TextMessageSender: Send + Sync {
+    /// The gateway's name, as the metric of texts sent labels it: `twilio`
+    /// or `http`.
+    fn provider(&self) -> &'static str;
+
+    /// Sends the text. Success means the gateway accepted it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of the kind `Invalid` if the text can never be
+    /// sent, for example because the number cannot receive texts; it is
+    /// not tried again. Returns any other error if the gateway refused it
+    /// or could not be reached; it is tried again later. The error's
+    /// detail is kept for operators, and never holds the number or the
+    /// body.
+    async fn send(&self, text: &TextMessage) -> Result<(), DomainError>;
 }

@@ -1933,15 +1933,18 @@ A session records the methods of its sign-in by Hodor's own names, such as `pass
 |---|---|---|
 | `password` | `pwd` | Something the person knows |
 | `totp` | `otp` | Something the person has |
+| `hotp` | `otp`. Issue-190 | Something the person has |
 | `recovery_code` | `otp`: a code that is good once. RFC 8176 has no closer name | Something the person has |
 | `webauthn` | `pop`: proof that the person holds a key. Whether the key is in hardware is not known, so neither `hwk` nor `swk` is claimed | Something the person has |
 | `passkey` | `pop` and `user`: a key the person holds, unlocked by their fingerprint, face or code | Two factors in one gesture |
 | `external` | Nothing: Hodor did not see how the identity provider signed the person in | Something the person knows, as [the authentication context](authentication.md#what-a-sign-in-must-reach) counts it |
 | `email_code` | `otp`: a code that is good once, sent to the person's mailbox | Something the person knows, as [the authentication context](authentication.md#signing-in-with-a-code-or-a-link-by-email) counts the mailbox |
 | `email_link` | Nothing: RFC 8176 has no name for a link | The same as `email_code` |
+| `text_message` | `sms`: confirmation by a text message to a number the person registered. Issue-190 | Something the person has, never phishing-resistant ([codes by text message](authentication.md#codes-by-text-message)) |
+| `text_message_code` | `sms`. Issue-190 | Something the person knows, as the authentication context counts the alternative |
 | `enrollment` | Nothing: RFC 8176 has no name for a factor put in use during the sign-in | Something the person has, as [the authentication context](authentication.md#enrolling-a-second-factor-during-a-sign-in) counts it |
 
-`mfa` is added when the sign-in proved two kinds of factor: something known and something held, or a passkey. The kinds are those of the authentication context's one table, which also decides the `acr` below, so that `amr` and `acr` never disagree: a sign-in through an identity provider followed by a code of an authenticator application is `otp` and `mfa`, and reaches the multi-factor level. Each value appears once, in a fixed order.
+`mfa` is added when the sign-in proved two kinds of factor: something known and something held, or a passkey. The kinds are those of the authentication context's one table, which also decides the `acr` below, so that `amr` and `acr` never disagree: a sign-in through an identity provider followed by a code of an authenticator application is `otp` and `mfa`, and reaches the multi-factor level. Each value appears once, in a fixed order: `pwd`, `otp`, `sms`, `pop`, `user`, `mfa`.
 
 `acr` names the strongest [assurance level](tenant.md#assurance-levels) of the tenant that the sign-in reached. Every tenant starts with two:
 

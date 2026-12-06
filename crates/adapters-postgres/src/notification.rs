@@ -5,8 +5,8 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork};
 use hodor_notification::api::{
-    Locale, Message, MessageId, MessageQueue, MessageSnapshot, MessageStatus, PendingMessages,
-    Template,
+    Channel, Locale, Message, MessageId, MessageQueue, MessageSnapshot, MessageStatus,
+    PendingMessages, Template,
 };
 use sqlx::PgPool;
 use sqlx::types::{Json, Uuid};
@@ -18,6 +18,7 @@ pub struct PgMessageQueue;
 
 type Row = (
     Uuid,
+    String,
     String,
     String,
     String,
@@ -42,6 +43,7 @@ fn corrupted(what: &str) -> DomainError {
 fn to_message(row: Row) -> Result<Message, DomainError> {
     let (
         id,
+        channel,
         recipient,
         template,
         locale,
@@ -56,6 +58,7 @@ fn to_message(row: Row) -> Result<Message, DomainError> {
     ) = row;
     Ok(Message::from_snapshot(MessageSnapshot {
         id: MessageId::from_uuid(id),
+        channel: Channel::from_stored(&channel).map_err(|_| corrupted("unknown channel"))?,
         recipient,
         template: Template::from_key(&template).map_err(|_| corrupted("unknown template"))?,
         locale: Locale::parse(&locale).map_err(|_| corrupted("invalid locale"))?,
@@ -82,8 +85,8 @@ impl MessageQueue for PgMessageQueue {
         sqlx::query(
             "INSERT INTO notification.message
                  (tenant_id, id, recipient, template, locale, variables, status, attempts,
-                  next_attempt_at, expires_at, last_error, created_at, sent_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                  next_attempt_at, expires_at, last_error, created_at, sent_at, channel)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -98,6 +101,7 @@ impl MessageQueue for PgMessageQueue {
         .bind(&state.last_error)
         .bind(state.created_at)
         .bind(state.sent_at)
+        .bind(state.channel.as_str())
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -112,7 +116,7 @@ impl MessageQueue for PgMessageQueue {
         let tenant = uow.tenant().tenant_id();
         // A message another worker holds is skipped, not waited for.
         let row: Option<Row> = sqlx::query_as(
-            "SELECT id, recipient, template, locale, variables, status, attempts,
+            "SELECT id, channel, recipient, template, locale, variables, status, attempts,
                     next_attempt_at, expires_at, last_error, created_at, sent_at
              FROM notification.message
              WHERE tenant_id = $1 AND id = $2 AND status = 'pending'

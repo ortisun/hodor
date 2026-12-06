@@ -6,16 +6,19 @@
 //! service decides the rules that span several kinds of factor.
 
 use crate::application::account::locale_of;
+use crate::application::authenticators::lockout_rules;
+use crate::application::guard::AttemptGuard;
 use crate::domain::enrollment::EnrollmentKind;
+use crate::domain::text_message::number_hint;
 use hodor_credential::api::{
-    BegunRegistration, PersonNames, RecoveryCodeService, RecoveryCodes, RegistrationResponse,
-    RelyingParty, TotpEnrollment, TotpId, TotpService, WebAuthnCredential, WebAuthnCredentialId,
-    WebAuthnRegistrationId, WebAuthnService,
+    BegunRegistration, HotpCheck, HotpEnrollment, HotpService, PersonNames, RecoveryCodeService,
+    RecoveryCodes, RegistrationResponse, RelyingParty, TotpEnrollment, TotpId, TotpService,
+    WebAuthnCredential, WebAuthnCredentialId, WebAuthnRegistrationId, WebAuthnService,
 };
 use hodor_identity::api::{IdentifierKind, IdentityService, User};
 use hodor_kernel::{
-    Caller, Clock, DomainError, ErrorKind, Secret, TenantContext, Timestamp, UnitOfWorkFactory,
-    UserId,
+    Caller, Clock, Digest, DomainError, ErrorKind, Secret, TenantContext, Timestamp,
+    UnitOfWorkFactory, UserId,
 };
 use hodor_notification::api::{EnqueueMessage, Notifier, Template};
 use hodor_tenant::api::{SecondFactorPolicy, TenantService};
@@ -69,6 +72,14 @@ pub struct Factors {
     /// Whether an authenticator application is in use; `None` when the
     /// installation offers none.
     pub authenticator_application: Option<bool>,
+    /// Whether an HOTP token is in use; `None` when the installation
+    /// offers none.
+    pub hotp: Option<bool>,
+    /// The person's verified phone number, while the tenant has phone
+    /// numbers on.
+    pub phone_number: Option<PhoneFactor>,
+    /// Whether the tenant has phone numbers on.
+    pub phone_numbers: bool,
     /// Security keys and passkeys, oldest first.
     pub keys: Vec<WebAuthnCredential>,
     /// How many unused recovery codes are left.
@@ -77,11 +88,29 @@ pub struct Factors {
     pub second_factor_required: bool,
 }
 
+/// A person's phone number, as their factors show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneFactor {
+    /// The end of the number: two dots and its last two digits.
+    pub hint: String,
+    /// Whether it counts as a second factor in the tenant.
+    pub second_factor: bool,
+}
+
 impl Factors {
-    /// How many second factors the person has: the application and keys.
+    /// How many second factors the person has: the application, the HOTP
+    /// token, the keys, and the phone number while the tenant uses texts
+    /// as a second factor.
     #[must_use]
     pub fn second_factors(&self) -> usize {
-        usize::from(self.authenticator_application == Some(true)) + self.keys.len()
+        usize::from(self.authenticator_application == Some(true))
+            + usize::from(self.hotp == Some(true))
+            + usize::from(
+                self.phone_number
+                    .as_ref()
+                    .is_some_and(|phone| phone.second_factor),
+            )
+            + self.keys.len()
     }
 }
 
@@ -104,7 +133,22 @@ pub struct FactorService {
     webauthn: WebAuthnService,
     recovery_codes: RecoveryCodeService,
     totp: Option<TotpService>,
+    hotp: Option<HotpService>,
     notices: Option<Notices>,
+    counting: Option<Counting>,
+}
+
+/// What counting a resynchronization of an HOTP token needs.
+#[derive(Clone)]
+struct Counting {
+    guard: AttemptGuard,
+    digest: Arc<dyn Digest>,
+}
+
+impl std::fmt::Debug for Counting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Counting").finish_non_exhaustive()
+    }
 }
 
 /// What telling a person of a new second factor needs.
@@ -119,6 +163,25 @@ impl std::fmt::Debug for Notices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Notices").finish_non_exhaustive()
     }
+}
+
+/// What a person's attempts are counted by outside a sign-in: the key the
+/// identifier step counts their own identifier by, as a step-up does.
+fn person_key(person: &User, digest: &dyn Digest) -> [u8; 32] {
+    let counted = person
+        .primary_identifier(IdentifierKind::Email)
+        .or_else(|| person.primary_identifier(IdentifierKind::Username))
+        .map_or_else(
+            || format!("user:{}", person.id()),
+            |identifier| {
+                format!(
+                    "{}:{}",
+                    identifier.value.kind().as_str(),
+                    identifier.value.normalized()
+                )
+            },
+        );
+    digest.sha256(counted.as_bytes())
 }
 
 /// How a person is named to an authenticator: their primary login
@@ -138,6 +201,13 @@ fn names_of(user: &User) -> (String, String) {
         .clone()
         .unwrap_or_else(|| name.clone());
     (name, display_name)
+}
+
+fn hotp_unavailable() -> DomainError {
+    DomainError::not_found(
+        "credential.hotp_unavailable",
+        "this installation offers no HOTP token",
+    )
 }
 
 fn totp_unavailable() -> DomainError {
@@ -164,8 +234,30 @@ impl FactorService {
             webauthn,
             recovery_codes,
             totp: None,
+            hotp: None,
             notices: None,
+            counting: None,
         }
+    }
+
+    /// Offers HOTP tokens.
+    #[must_use]
+    pub fn with_hotp(mut self, hotp: HotpService) -> Self {
+        self.hotp = Some(hotp);
+        self
+    }
+
+    /// Counts the resynchronizations of an HOTP token against the person
+    /// and the address, with the tenant's lockout rules. Without it they
+    /// are not counted.
+    #[must_use]
+    pub fn with_attempt_guard(mut self, guard: AttemptGuard, digest: Arc<dyn Digest>) -> Self {
+        self.counting = Some(Counting { guard, digest });
+        self
+    }
+
+    fn hotp(&self) -> Result<&HotpService, DomainError> {
+        self.hotp.as_ref().ok_or_else(hotp_unavailable)
     }
 
     /// Tells the person by email, `second_factor_added`, whenever a
@@ -270,13 +362,37 @@ impl FactorService {
         tenant: &TenantContext,
         user_id: UserId,
     ) -> Result<Factors, DomainError> {
-        self.identity.get(tenant, user_id).await?;
         let authenticator_application = match &self.totp {
             Some(totp) => Some(totp.has_totp(tenant, user_id).await?),
             None => None,
         };
+        let hotp = match &self.hotp {
+            Some(hotp) => Some(hotp.has_hotp(tenant, user_id).await?),
+            None => None,
+        };
+        let person = self.identity.get(tenant, user_id).await?;
+        let policy = self
+            .tenants
+            .get(tenant)
+            .await?
+            .snapshot()
+            .settings
+            .authentication
+            .text_messages
+            .clone();
+        let phone_number = person
+            .primary_identifier(IdentifierKind::Phone)
+            .filter(|_| policy.phone_numbers)
+            .map(|phone| PhoneFactor {
+                hint: number_hint(phone.value.normalized()),
+                second_factor: policy.second_factor
+                    && policy.allows_country_of(phone.value.normalized()),
+            });
         Ok(Factors {
             authenticator_application,
+            hotp,
+            phone_number,
+            phone_numbers: policy.phone_numbers,
             keys: self.webauthn.list(tenant, user_id).await?,
             recovery_codes_remaining: self.recovery_codes.unused(tenant, user_id).await?,
             second_factor_required: self.second_factor_required(tenant).await?,
@@ -565,6 +681,172 @@ impl FactorService {
         Self::may_remove(&factors, by)?;
         totp.remove(tenant, user_id, caller).await?;
         self.after_removal(tenant, user_id, caller).await
+    }
+
+    /// Begins enrolling an HOTP token in an application that counts
+    /// presses, named as an authenticator application is. The secret is
+    /// returned once.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `credential.hotp_unavailable` when the
+    /// installation offers none, `NotFound` if the user or the tenant does
+    /// not exist, and an error if storage fails.
+    pub async fn begin_hotp(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+    ) -> Result<HotpEnrollment, DomainError> {
+        let hotp = self.hotp()?;
+        let (account, _) = names_of(&self.identity.get(tenant, user_id).await?);
+        let issuer = self
+            .tenants
+            .get(tenant)
+            .await?
+            .snapshot()
+            .display_name
+            .clone();
+        hotp.begin_enrollment(tenant, user_id, &issuer, &account)
+            .await
+    }
+
+    /// Confirms an HOTP token with its first code, and makes recovery
+    /// codes when it is the person's first second factor.
+    ///
+    /// # Errors
+    ///
+    /// As [`HotpService::confirm_enrollment`], and `NotFound` with
+    /// `credential.hotp_unavailable` when the installation offers none.
+    pub async fn confirm_hotp(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        code: &Secret<String>,
+        caller: Caller,
+    ) -> Result<Option<RecoveryCodes>, DomainError> {
+        self.hotp()?
+            .confirm_enrollment(tenant, user_id, code, caller)
+            .await?;
+        self.tell_second_factor_added(tenant, user_id).await?;
+        self.recovery_codes
+            .generate_if_none(tenant, user_id, caller)
+            .await
+    }
+
+    /// Brings back a token pressed too often away from Hodor, with two
+    /// codes it showed one after the other. Counted, as a code at sign-in
+    /// is, against the person and the address.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` with `credential.hotp_not_found` when no token is in
+    /// use, `Invalid` with `credential.hotp_code_wrong` when the codes are
+    /// not two codes in a row of the token, and `RateLimited` when
+    /// attempts are being limited.
+    pub async fn resynchronize_hotp(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        codes: (&Secret<String>, &Secret<String>),
+        address: Option<&str>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let hotp = self.hotp()?;
+        let person = self.identity.get(tenant, user_id).await?;
+        if !hotp.has_hotp(tenant, user_id).await? {
+            return Err(hodor_credential::api::hotp_not_found());
+        }
+        let key = self.counting.as_ref().map(|counting| {
+            let key = person_key(&person, counting.digest.as_ref());
+            (counting, key)
+        });
+        if let Some((counting, key)) = &key {
+            let rules = lockout_rules(&self.tenants, tenant).await?;
+            counting
+                .guard
+                .admit(tenant, &rules, *key, address, caller)
+                .await?;
+        }
+        match hotp
+            .resynchronize(tenant, Some(user_id), codes.0, codes.1, caller)
+            .await?
+        {
+            HotpCheck::Verified => {
+                if let Some((counting, key)) = &key {
+                    counting.guard.succeeded(tenant, *key).await?;
+                }
+                Ok(())
+            }
+            HotpCheck::Rejected => Err(DomainError::invalid(
+                "credential.hotp_code_wrong",
+                "these are not two codes in a row of the token",
+            )),
+        }
+    }
+
+    /// Removes the person's HOTP token.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `credential.hotp_not_found` when none is in
+    /// use, `Invalid` with `authentication.last_second_factor` as for a
+    /// key, and an error if storage fails.
+    pub async fn remove_hotp(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        by: Remover,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let hotp = self.hotp()?;
+        let factors = self.factors(tenant, user_id).await?;
+        if factors.hotp != Some(true) {
+            return Err(hodor_credential::api::hotp_not_found());
+        }
+        Self::may_remove(&factors, by)?;
+        hotp.remove(tenant, user_id, caller).await?;
+        self.after_removal(tenant, user_id, caller).await
+    }
+
+    /// Removes the person's phone number, by the person or by an
+    /// administrator; the person may not remove it when it is their last
+    /// second factor under a policy that requires one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `identity.phone_number_not_found` when they
+    /// have none, `Invalid` with `authentication.last_second_factor`, and
+    /// an error if storage fails.
+    pub async fn remove_phone_number(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        by: Remover,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let factors = self.factors(tenant, user_id).await?;
+        if factors
+            .phone_number
+            .as_ref()
+            .is_some_and(|phone| phone.second_factor)
+        {
+            Self::may_remove(&factors, by)?;
+        }
+        self.identity.remove_phone(tenant, user_id, caller).await?;
+        self.after_removal(tenant, user_id, caller).await
+    }
+
+    /// Makes recovery codes when the person has none, as with a first
+    /// second factor.
+    pub(crate) async fn recovery_codes_if_none(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+        caller: Caller,
+    ) -> Result<Option<RecoveryCodes>, DomainError> {
+        self.recovery_codes
+            .generate_if_none(tenant, user_id, caller)
+            .await
     }
 
     /// Makes a new set of recovery codes in place of the person's set.

@@ -2229,3 +2229,412 @@ impl BreachedPasswords for FakeBreachedPasswords {
         Ok(self.listed.iter().any(|listed| listed == password.expose()))
     }
 }
+
+/// HOTP tokens kept in memory.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryHotps {
+    rows: Arc<Mutex<BTreeMap<(TenantId, crate::api::HotpId), crate::api::Hotp>>>,
+}
+
+impl InMemoryHotps {
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, crate::api::HotpId), crate::api::Hotp>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn find(
+        &self,
+        tenant: TenantId,
+        user_id: UserId,
+        status: crate::api::HotpStatus,
+    ) -> Option<crate::api::Hotp> {
+        self.rows()
+            .iter()
+            .find(|((owner, _), token)| {
+                *owner == tenant
+                    && token.snapshot().user_id == user_id
+                    && token.snapshot().status == status
+            })
+            .map(|(_, token)| token.clone())
+    }
+
+    fn retain_not(
+        &self,
+        tenant: TenantId,
+        user_id: UserId,
+        status: Option<crate::api::HotpStatus>,
+    ) {
+        self.rows().retain(|(owner, _), token| {
+            !(*owner == tenant
+                && token.snapshot().user_id == user_id
+                && status.is_none_or(|status| token.snapshot().status == status))
+        });
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::api::HotpStore for InMemoryHotps {
+    async fn active(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Option<crate::api::Hotp>, DomainError> {
+        Ok(self.find(
+            uow.tenant().tenant_id(),
+            user_id,
+            crate::api::HotpStatus::Active,
+        ))
+    }
+
+    async fn pending(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Option<crate::api::Hotp>, DomainError> {
+        Ok(self.find(
+            uow.tenant().tenant_id(),
+            user_id,
+            crate::api::HotpStatus::Pending,
+        ))
+    }
+
+    async fn replace_pending(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        enrollment: &crate::api::Hotp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        self.retain_not(
+            tenant,
+            enrollment.snapshot().user_id,
+            Some(crate::api::HotpStatus::Pending),
+        );
+        self.rows()
+            .insert((tenant, enrollment.id()), enrollment.clone());
+        Ok(())
+    }
+
+    async fn activate(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        confirmed: &crate::api::Hotp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let waiting = self
+            .rows()
+            .get(&(tenant, confirmed.id()))
+            .is_some_and(|stored| stored.snapshot().status == crate::api::HotpStatus::Pending);
+        if !waiting {
+            return Err(DomainError::not_found(
+                "credential.hotp_enrollment_not_found",
+                "there is no enrollment of an HOTP token waiting to be confirmed; begin again",
+            ));
+        }
+        self.retain_not(
+            tenant,
+            confirmed.snapshot().user_id,
+            Some(crate::api::HotpStatus::Active),
+        );
+        self.rows()
+            .insert((tenant, confirmed.id()), confirmed.clone());
+        Ok(())
+    }
+
+    async fn import(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        imported: &crate::api::Hotp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        self.retain_not(tenant, imported.snapshot().user_id, None);
+        self.rows()
+            .insert((tenant, imported.id()), imported.clone());
+        Ok(())
+    }
+
+    async fn advance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: crate::api::HotpId,
+        used: u64,
+        to: u64,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let mut rows = self.rows();
+        let Some(token) = rows.get_mut(&(uow.tenant().tenant_id(), id)) else {
+            return Ok(false);
+        };
+        let mut state = token.snapshot().clone();
+        if state.status != crate::api::HotpStatus::Active || state.next_counter > used {
+            return Ok(false);
+        }
+        state.next_counter = to;
+        state.last_used_at = Some(now);
+        *token = crate::api::Hotp::from_snapshot(state);
+        Ok(true)
+    }
+
+    async fn remove(&self, uow: &mut dyn UnitOfWork, user_id: UserId) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let had = self
+            .find(tenant, user_id, crate::api::HotpStatus::Active)
+            .is_some();
+        self.retain_not(tenant, user_id, None);
+        Ok(had)
+    }
+}
+
+/// The ports under test.
+#[derive(Clone)]
+pub struct HotpPorts<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The store under test.
+    pub hotps: &'a dyn crate::api::HotpStore,
+}
+
+impl std::fmt::Debug for HotpPorts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HotpPorts").finish_non_exhaustive()
+    }
+}
+
+/// Runs every rule a store of HOTP tokens must obey. Each run uses
+/// tenants of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics if the implementation breaks a rule.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one contract, read from top to bottom"
+)]
+pub async fn run_hotp_contract(ports: HotpPorts<'_>) {
+    use crate::api::{Hotp, HotpDigits, HotpOrigin, HotpStatus};
+    use hodor_kernel::SealedSecret;
+    let tenant = tenant();
+    let elsewhere = self::tenant();
+    let user = UserId::generate();
+    let moment = Timestamp::UNIX_EPOCH + time::Duration::days(20_000);
+    let later = moment + time::Duration::minutes(1);
+    let sealed = |byte: u8| SealedSecret::from_stored(vec![byte; 40]);
+    let store = ports.hotps;
+
+    // Nothing is stored for a new user.
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        store.active(uow.as_mut(), user).await.expect("active"),
+        None
+    );
+    assert_eq!(
+        store.pending(uow.as_mut(), user).await.expect("pending"),
+        None
+    );
+    drop(uow);
+
+    // A new enrollment takes the place of the earlier one still waiting.
+    let first = Hotp::begin(user, sealed(1), moment);
+    let second = Hotp::begin(user, sealed(2), moment);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    store
+        .replace_pending(uow.as_mut(), &first)
+        .await
+        .expect("first");
+    store
+        .replace_pending(uow.as_mut(), &second)
+        .await
+        .expect("second");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        store.pending(uow.as_mut(), user).await.expect("pending"),
+        Some(second.clone())
+    );
+    assert_eq!(
+        store.active(uow.as_mut(), user).await.expect("active"),
+        None
+    );
+    drop(uow);
+
+    // Another tenant sees nothing, cannot put it in use, move it or remove
+    // it.
+    let mut confirmed = second.clone();
+    confirmed.confirm(3, moment);
+    let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    assert_eq!(
+        store.pending(uow.as_mut(), user).await.expect("pending"),
+        None
+    );
+    assert_eq!(
+        store
+            .activate(uow.as_mut(), &confirmed)
+            .await
+            .expect_err("another tenant's enrollment")
+            .code(),
+        "credential.hotp_enrollment_not_found"
+    );
+    assert!(!store.remove(uow.as_mut(), user).await.expect("remove"));
+    drop(uow);
+
+    // Putting it in use stores it unchanged, as the one in use.
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    store
+        .activate(uow.as_mut(), &confirmed)
+        .await
+        .expect("activate");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        store.active(uow.as_mut(), user).await.expect("active"),
+        Some(confirmed.clone())
+    );
+    assert_eq!(
+        store.pending(uow.as_mut(), user).await.expect("pending"),
+        None
+    );
+    assert_eq!(
+        store
+            .activate(uow.as_mut(), &confirmed)
+            .await
+            .expect_err("no longer pending")
+            .code(),
+        "credential.hotp_enrollment_not_found"
+    );
+    drop(uow);
+
+    // The counter moves only forward, only for a code of a counter not
+    // passed yet, and only in its own tenant.
+    let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    assert!(
+        !store
+            .advance(uow.as_mut(), confirmed.id(), 10, 11, later)
+            .await
+            .expect("advance")
+    );
+    drop(uow);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert!(
+        !store
+            .advance(uow.as_mut(), confirmed.id(), 3, 4, later)
+            .await
+            .expect("a counter passed")
+    );
+    assert!(
+        store
+            .advance(uow.as_mut(), confirmed.id(), 6, 7, later)
+            .await
+            .expect("a counter ahead")
+    );
+    assert!(
+        !store
+            .advance(uow.as_mut(), confirmed.id(), 6, 7, later)
+            .await
+            .expect("the same code again")
+    );
+    assert!(
+        store
+            .advance(uow.as_mut(), confirmed.id(), 7, 8, later)
+            .await
+            .expect("the next code")
+    );
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let stored = store
+        .active(uow.as_mut(), user)
+        .await
+        .expect("active")
+        .expect("in use");
+    assert_eq!(stored.snapshot().next_counter, 8);
+    assert_eq!(stored.snapshot().last_used_at, Some(later));
+    drop(uow);
+
+    // A new enrollment waiting does not disturb the one in use; once
+    // confirmed it replaces it.
+    let third = Hotp::begin(user, sealed(3), moment);
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    store
+        .replace_pending(uow.as_mut(), &third)
+        .await
+        .expect("third");
+    assert_eq!(
+        store
+            .active(uow.as_mut(), user)
+            .await
+            .expect("active")
+            .map(|token| token.id()),
+        Some(confirmed.id())
+    );
+    let mut third_confirmed = third.clone();
+    third_confirmed.confirm(0, moment);
+    store
+        .activate(uow.as_mut(), &third_confirmed)
+        .await
+        .expect("activate");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        store.active(uow.as_mut(), user).await.expect("active"),
+        Some(third_confirmed.clone())
+    );
+    // The token replaced cannot be moved any more.
+    assert!(
+        !store
+            .advance(uow.as_mut(), confirmed.id(), 100, 101, later)
+            .await
+            .expect("advance")
+    );
+    drop(uow);
+
+    // An imported token, of eight digits and a large counter, replaces
+    // what is in use and what waits.
+    let (imported, _) = Hotp::import(
+        user,
+        sealed(4),
+        HotpDigits::Eight,
+        crate::api::HOTP_LARGEST_COUNTER,
+        moment,
+    )
+    .expect("imported");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    store
+        .replace_pending(uow.as_mut(), &Hotp::begin(user, sealed(5), moment))
+        .await
+        .expect("waiting");
+    store.import(uow.as_mut(), &imported).await.expect("import");
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    let active = store
+        .active(uow.as_mut(), user)
+        .await
+        .expect("active")
+        .expect("imported");
+    assert_eq!(active, imported);
+    assert_eq!(active.snapshot().status, HotpStatus::Active);
+    assert_eq!(active.snapshot().origin, HotpOrigin::Imported);
+    assert_eq!(active.snapshot().digits, HotpDigits::Eight);
+    assert_eq!(
+        store.pending(uow.as_mut(), user).await.expect("pending"),
+        None
+    );
+    drop(uow);
+
+    // Removing takes everything away and says whether one was in use.
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    store
+        .replace_pending(uow.as_mut(), &Hotp::begin(user, sealed(6), moment))
+        .await
+        .expect("waiting");
+    assert!(store.remove(uow.as_mut(), user).await.expect("remove"));
+    uow.commit().await.expect("commit");
+    let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
+    assert_eq!(
+        store.active(uow.as_mut(), user).await.expect("active"),
+        None
+    );
+    assert_eq!(
+        store.pending(uow.as_mut(), user).await.expect("pending"),
+        None
+    );
+    assert!(!store.remove(uow.as_mut(), user).await.expect("again"));
+}

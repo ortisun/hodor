@@ -6,9 +6,10 @@ use crate::uow::{connection, database_error};
 use hodor_authentication::api::{
     AttemptCounter, AttemptStore, AttemptSubject, AuthTransaction, BegunEnrollment, EmailMethod,
     EmailSecretHash, EmailSignIn, EmailSignInSnapshot, EmailSignInStore, EmailUse, EnrollmentKind,
-    TokenPurpose, TransactionId, TransactionSnapshot, TransactionStatus, TransactionStore,
-    VerificationToken, VerificationTokenHash, VerificationTokenId, VerificationTokenSnapshot,
-    VerificationTokenStore,
+    TextMessageCode, TextMessageCodeHash, TextMessageCodeId, TextMessageCodeSnapshot,
+    TextMessageCodeStore, TextMessagePurpose, TextMessageUse, TokenPurpose, TransactionId,
+    TransactionSnapshot, TransactionStatus, TransactionStore, VerificationToken,
+    VerificationTokenHash, VerificationTokenId, VerificationTokenSnapshot, VerificationTokenStore,
 };
 use hodor_credential::api::{TotpId, WebAuthnRegistrationId};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
@@ -683,5 +684,271 @@ impl EmailSignInStore for PgEmailSignInStore {
         } else {
             EmailUse::Refused
         })
+    }
+}
+
+/// [`TextMessageCodeStore`] on `authentication.text_message_code`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PgTextMessageCodeStore;
+
+const TEXT_MESSAGE_CODE_COLUMNS: &str = "id, purpose, transaction_id, number_key, phone_number, \
+                                         user_id, code_hash, rejections, created_at, expires_at, \
+                                         used_at";
+
+type TextMessageCodeRow = (
+    Uuid,
+    String,
+    Option<Uuid>,
+    Vec<u8>,
+    Option<String>,
+    Option<Uuid>,
+    Vec<u8>,
+    i16,
+    Timestamp,
+    Timestamp,
+    Option<Timestamp>,
+);
+
+fn to_text_message_code(row: TextMessageCodeRow) -> Result<TextMessageCode, DomainError> {
+    let (
+        id,
+        purpose,
+        transaction_id,
+        number_key,
+        phone_number,
+        user_id,
+        code_hash,
+        rejections,
+        created_at,
+        expires_at,
+        used_at,
+    ) = row;
+    Ok(TextMessageCode::from_snapshot(TextMessageCodeSnapshot {
+        id: TextMessageCodeId::from_uuid(id),
+        purpose: TextMessagePurpose::from_stored(&purpose)?,
+        transaction_id: transaction_id.map(TransactionId::from_uuid),
+        number_key: bytes_32(number_key, "the number key is not 32 bytes")?,
+        phone_number,
+        user_id: user_id.map(UserId::from_uuid),
+        code_hash: TextMessageCodeHash::from_stored(bytes_32(
+            code_hash,
+            "the hash of the code is not 32 bytes",
+        )?),
+        rejections: u8::try_from(rejections).map_err(|_| corrupted("rejections out of range"))?,
+        created_at,
+        expires_at,
+        used_at,
+    }))
+}
+
+async fn text_message_code_where(
+    uow: &mut dyn UnitOfWork,
+    condition: &str,
+    value: Uuid,
+) -> Result<Option<TextMessageCode>, DomainError> {
+    let tenant = uow.tenant().tenant_id();
+    let row: Option<TextMessageCodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {TEXT_MESSAGE_CODE_COLUMNS} FROM authentication.text_message_code
+         WHERE tenant_id = $1 AND {condition}"
+    )))
+    .bind(tenant.as_uuid())
+    .bind(value)
+    .fetch_optional(connection(uow)?)
+    .await
+    .map_err(|e| database_error(&e))?;
+    row.map(to_text_message_code).transpose()
+}
+
+#[async_trait::async_trait]
+impl TextMessageCodeStore for PgTextMessageCodeStore {
+    async fn replace(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        code: &TextMessageCode,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let state = code.snapshot();
+        // The code of the same sign-in, or the verification the same
+        // person waits for, goes first: one of each at a time.
+        let (condition, value) = match state.transaction_id {
+            Some(transaction) => ("transaction_id = $2", transaction.as_uuid()),
+            None => (
+                "purpose = 'phone_verification' AND user_id = $2",
+                state
+                    .user_id
+                    .map(|user| user.as_uuid())
+                    .ok_or_else(|| corrupted("a verification names nobody"))?,
+            ),
+        };
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM authentication.text_message_code WHERE tenant_id = $1 AND {condition}"
+        )))
+        .bind(tenant.as_uuid())
+        .bind(value)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        sqlx::query(
+            "INSERT INTO authentication.text_message_code
+                 (tenant_id, id, purpose, transaction_id, number_key, phone_number, user_id,
+                  code_hash, rejections, created_at, expires_at, used_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        )
+        .bind(tenant.as_uuid())
+        .bind(state.id.as_uuid())
+        .bind(state.purpose.as_str())
+        .bind(
+            state
+                .transaction_id
+                .map(|transaction| transaction.as_uuid()),
+        )
+        .bind(state.number_key.as_slice())
+        .bind(&state.phone_number)
+        .bind(state.user_id.map(|user| user.as_uuid()))
+        .bind(state.code_hash.as_bytes().as_slice())
+        .bind(i16::from(state.rejections))
+        .bind(state.created_at)
+        .bind(state.expires_at)
+        .bind(state.used_at)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+
+    async fn of_sign_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+    ) -> Result<Option<TextMessageCode>, DomainError> {
+        text_message_code_where(uow, "transaction_id = $2", transaction.as_uuid()).await
+    }
+
+    async fn use_up(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+        purpose: TextMessagePurpose,
+        presented: &TextMessageCodeHash,
+        now: Timestamp,
+    ) -> Result<TextMessageUse, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // One statement checks that it is good and marks it used. Of
+        // several transactions doing this at once, the first locks the
+        // row; the others wait, then see `used_at` set and change nothing.
+        let used: Option<(Option<Uuid>,)> = sqlx::query_as(
+            "UPDATE authentication.text_message_code
+             SET used_at = $5
+             WHERE tenant_id = $1 AND transaction_id = $2 AND purpose = $3 AND code_hash = $4
+               AND used_at IS NULL AND user_id IS NOT NULL AND expires_at > $5
+             RETURNING user_id",
+        )
+        .bind(tenant.as_uuid())
+        .bind(transaction.as_uuid())
+        .bind(purpose.as_str())
+        .bind(presented.as_bytes().as_slice())
+        .bind(now)
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        if let Some((user,)) = used {
+            let user = user.ok_or_else(|| corrupted("a used row names nobody"))?;
+            return Ok(TextMessageUse::Accepted(UserId::from_uuid(user)));
+        }
+        let spent: Option<(i32,)> = sqlx::query_as(
+            "SELECT 1 FROM authentication.text_message_code
+             WHERE tenant_id = $1 AND transaction_id = $2 AND purpose = $3 AND code_hash = $4
+               AND used_at IS NOT NULL",
+        )
+        .bind(tenant.as_uuid())
+        .bind(transaction.as_uuid())
+        .bind(purpose.as_str())
+        .bind(presented.as_bytes().as_slice())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(if spent.is_some() {
+            TextMessageUse::AlreadyUsed
+        } else {
+            TextMessageUse::Refused
+        })
+    }
+
+    async fn verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+    ) -> Result<Option<TextMessageCode>, DomainError> {
+        text_message_code_where(
+            uow,
+            "purpose = 'phone_verification' AND user_id = $2",
+            user.as_uuid(),
+        )
+        .await
+    }
+
+    async fn reject_verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TextMessageCodeId,
+    ) -> Result<Option<u8>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let counted: Option<(i16,)> = sqlx::query_as(
+            "UPDATE authentication.text_message_code
+             SET rejections = LEAST(rejections + 1, 5)
+             WHERE tenant_id = $1 AND id = $2
+             RETURNING rejections",
+        )
+        .bind(tenant.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        counted
+            .map(|(count,)| u8::try_from(count).map_err(|_| corrupted("rejections out of range")))
+            .transpose()
+    }
+
+    async fn use_verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TextMessageCodeId,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let used = sqlx::query(
+            "UPDATE authentication.text_message_code
+             SET used_at = $3
+             WHERE tenant_id = $1 AND id = $2 AND used_at IS NULL AND expires_at > $3
+               AND rejections < 5",
+        )
+        .bind(tenant.as_uuid())
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(used.rows_affected() == 1)
+    }
+
+    async fn drop_verifications_of_number(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        number_key: [u8; 32],
+        holder: UserId,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "DELETE FROM authentication.text_message_code
+             WHERE tenant_id = $1 AND purpose = 'phone_verification' AND number_key = $2
+               AND user_id <> $3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(number_key.as_slice())
+        .bind(holder.as_uuid())
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
     }
 }

@@ -11,12 +11,14 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum NotificationEvent {
-    /// The mail server accepted a message.
+    /// The mail server, or the text message gateway, accepted a message.
     MessageSent {
         /// The message.
         message_id: MessageId,
         /// Which message it was.
         template: &'static str,
+        /// `email` or `text_message`.
+        channel: &'static str,
     },
     /// A message failed for good or expired.
     MessageFailed {

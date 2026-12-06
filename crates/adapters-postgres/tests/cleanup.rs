@@ -420,6 +420,50 @@ async fn codes_and_links_to_sign_in_are_removed_a_day_after_they_expired() {
     assert_eq!(ExpiredKind::EmailSignIns.default_retention_days(), 1);
 }
 
+#[tokio::test]
+async fn codes_by_text_message_are_removed_a_day_after_they_expired() {
+    let database = TestDatabase::start().await;
+    let now = now();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let mut transaction = database.app().begin(&tenant).await.expect("begin");
+    let insert = "INSERT INTO authentication.text_message_code (tenant_id, id, purpose,
+                      transaction_id, number_key, phone_number, user_id, code_hash, created_at,
+                      expires_at)
+                  VALUES ($1, $2, $3, $4, $5, $6, $7, $5, $8, $9)";
+    let two_days_ago = now - Duration::days(2);
+    let rows: [(&str, Timestamp); 3] = [
+        // Expired two days ago, of a sign-in and of a verification.
+        ("sign_in", two_days_ago),
+        ("phone_verification", two_days_ago),
+        // Expired within the retention.
+        ("second_factor", now - Duration::hours(1)),
+    ];
+    for (seed, (purpose, expires)) in (0_u128..).zip(rows) {
+        let verification = purpose == "phone_verification";
+        sqlx::query(insert)
+            .bind(tenant.tenant_id().as_uuid())
+            .bind(Uuid::now_v7())
+            .bind(purpose)
+            .bind((!verification).then(Uuid::now_v7))
+            .bind(hash(seed + 700))
+            .bind(verification.then_some("+5511912345678"))
+            .bind(Uuid::now_v7())
+            .bind(expires - Duration::minutes(5))
+            .bind(expires)
+            .execute(transaction.connection())
+            .await
+            .expect("a code");
+    }
+    transaction.commit().await.expect("commit");
+
+    let report = job(&database, ExpiredKind::TextMessageCodes)
+        .run(now, 10)
+        .await
+        .expect("a pass");
+    assert_eq!(report.removed, 2, "the one expired within a day is kept");
+    assert_eq!(ExpiredKind::TextMessageCodes.default_retention_days(), 1);
+}
+
 #[test]
 fn kinds_are_named_once_each() {
     let mut names: Vec<&str> = ExpiredKind::ALL.iter().map(|kind| kind.name()).collect();

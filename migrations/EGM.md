@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as one hundred and forty-one numbered SQL files. A number is
+The PostgreSQL schema, as one hundred and forty-seven numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -153,6 +153,8 @@ Tables created, by file:
 | `0193_the_host_of_what_is_carried.sql` | adds a nullable `host` to `authentication.transaction`, `session.session`, `oauth.authorization_request`, `oauth.authorization_code`, `oauth.refresh_token_family`, `oauth.device_authorization`, `oauth.backchannel_authentication_request`, `oauth.backchannel_notification`, `oauth.logout_delivery`, `federation.pending_authorization`, `credential.webauthn_credential` and `credential.webauthn_registration`: the [tenant's host](../docs/architecture/contexts/tenant.md#two-issuers) each was made on, null for the installation's address, so that every row made before reads as it was made; a store finds a row by what is presented only at the address it was made at |
 | `0196_oauth_assertion_issuer.sql` | `oauth.assertion_issuer`, the [issuers of assertions](../docs/architecture/contexts/oauth.md#the-issuers-of-assertions-a-tenant-trusts) of the JWT bearer grant: `issuer` (`COLLATE "C"`, unique in the tenant), `name`, `keys` or `jwks_uri` but never both, `algorithms` among `ES256`, `RS256` and `PS256`, 1 to 50 `scopes`, `max_lifetime_seconds` 60 to 3600, `subject_rule` (`user_id`, `linked_identity` with its `identity_provider_id`, or `workload_bindings`); `oauth.assertion_issuer_client`, the clients each lists, removed with the issuer or the client, and `oauth.assertion_issuer_binding`, its subjects (1 to 255 characters, once per issuer) bound to workloads, removed with the issuer; `oauth.access_token.assertion_issuer_id`, whose records go with their issuer (`access_token_assertion_issuer_fk`, `ON DELETE CASCADE`); row-level security on each new table (Issue-196) |
 | `0197_oauth_jwt_bearer_assertion.sql` | `oauth.jwt_bearer_assertion`, the `jti` of the assertions seen, keyed `(tenant_id, issuer, jti)`, both `COLLATE "C"`, with `expires_at` for the cleanup kind `jwt_bearer_assertions`; row-level security (Issue-196) |
+| `0198_credential_hotp_and_phone_identifiers.sql` | `credential.hotp`, a person's HOTP tokens (key `(tenant_id, id)`): the user, deliberately not a foreign key, `status` `pending` or `active` (`hotp_status_known`), the secret sealed for the purpose `credential.hotp_secret`, `digits` 6 or 8 (`hotp_digits_known`), `next_counter`, never negative (`hotp_counter_not_negative`), `origin` `enrolled` or `imported` (`hotp_origin_known`), `confirmed_at` set exactly when active (`hotp_confirmed_when_active`), at most one token in use and one enrollment waiting per user (`hotp_one_per_status`); row-level security. Adds to `identity.user_identifier` the kind `phone` (`user_identifier_kind_known`), which must be verified (`user_identifier_phone_verified`) and written in E.164 (`user_identifier_phone_written`), and the index `user_identifier_one_phone_idx`, one phone number per person |
+| `0199_authentication_text_message_code.sql` | `authentication.text_message_code`, the codes by text message (key `(tenant_id, id)`): `purpose` `sign_in`, `second_factor` or `phone_verification` (`text_message_code_purpose_known`), the transaction of a sign-in or the person and number of a verification (`text_message_code_owner`), the SHA-256 of the number (`number_key`) and of the code (`code_hash`), the number in E.164 (`text_message_code_phone_written`), `rejections` from 0 to 5, `expires_at` after `created_at`, and `used_at` only for a code that belongs to someone (`text_message_code_used_by_someone`); unique indexes `text_message_code_transaction_idx` (one code per sign-in) and `text_message_code_verification_idx` (one verification per person), index `text_message_code_expires_idx`; row-level security. Adds the subject kinds `text_message_number` and `text_message_address` to `authentication.attempt_counter`, the column `channel` (`email`, the default, or `text_message`: `message_channel_known`) to `notification.message`, and the endpoint `text_message` to `tenant.request_counter` |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.
@@ -201,7 +203,7 @@ columns with `CHECK ... IN (...)` constraints.
   records an anchor (`0157_audit_retention.sql`).
 - Secrets are stored as digests or sealed values, checked by constraints such
   as `session_token_hash_is_sha256`, `access_token_hash_is_sha256`,
-  `verification_token_hash_is_sha256` and
+  `verification_token_hash_is_sha256`, `text_message_code_is_sha256` and
   `identity_provider_secret_is_sealed`. Every access token expires
   (constraint `access_token_expires` in `0014_credential_access_token.sql`).
 - In `"authorization".role_assignment`, the namespace `hodor:admin` holds

@@ -178,6 +178,12 @@ const RULES: &[Rule] = &[
         "hodor-adapters-smtp",
         &["hodor-kernel", "hodor-notification"],
     ),
+    // The text message gateways, Twilio and a relay of the operator's
+    // (Decision 0134).
+    adapter(
+        "hodor-adapters-sms",
+        &["hodor-kernel", "hodor-notification"],
+    ),
     adapter("hodor-observability", &["hodor-kernel"]),
     adapter(
         "hodor-protocol-http",

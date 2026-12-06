@@ -23,6 +23,7 @@ time.workspace = true
 hodor-kernel = { workspace = true, features = ["testing"] }
 hodor-notification = { path = ".", features = ["testing"] }
 proptest.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 
 [lints]

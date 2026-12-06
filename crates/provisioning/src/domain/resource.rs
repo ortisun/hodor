@@ -515,7 +515,9 @@ pub fn read_user(body: &Value) -> Result<UserRequest, DomainError> {
     }
     let (username, first) = match user_name.kind() {
         IdentifierKind::Email => (None, Some(user_name)),
-        IdentifierKind::Username => (Some(user_name), marked),
+        // A `userName` is read as an address or a username, never as a
+        // phone number: a number is added only by its owner.
+        IdentifierKind::Username | IdentifierKind::Phone => (Some(user_name), marked),
     };
     let mut emails: Vec<NormalizedIdentifier> = Vec::new();
     for address in first.into_iter().chain(addresses) {

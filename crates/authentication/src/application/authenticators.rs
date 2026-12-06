@@ -1,5 +1,5 @@
 //! The built-in authenticators: login identifier, password, authenticator
-//! application, WebAuthn, recovery code and passkeys.
+//! application, HOTP token, WebAuthn, recovery code and passkeys.
 
 use crate::application::guard::AttemptGuard;
 use crate::application::ports::{RoutingQuestion, SignInRouting};
@@ -11,10 +11,10 @@ use crate::domain::authenticator::{
 };
 use crate::domain::transaction::AuthTransaction;
 use hodor_credential::api::{
-    AssertionResponse, Challenge, CredentialService, PasswordCheck, RecoveryCodeCheck,
-    RecoveryCodeService, TotpCheck, TotpService, WebAuthnService,
+    AssertionResponse, Challenge, CredentialService, HotpCheck, HotpService, PasswordCheck,
+    RecoveryCodeCheck, RecoveryCodeService, TotpCheck, TotpService, WebAuthnService,
 };
-use hodor_identity::api::{IdentityService, NormalizedIdentifier};
+use hodor_identity::api::{IdentifierKind, IdentityService, NormalizedIdentifier};
 use hodor_kernel::{Caller, Digest, DomainError, ErrorKind, TenantContext, UserId};
 use hodor_tenant::api::TenantService;
 use std::sync::Arc;
@@ -64,6 +64,7 @@ pub(crate) fn identifier_key(typed: &str, digest: &dyn Digest) -> [u8; 32] {
 pub struct IdentifierAuthenticator {
     identity: IdentityService,
     digest: Arc<dyn Digest>,
+    tenants: Option<TenantService>,
 }
 
 impl std::fmt::Debug for IdentifierAuthenticator {
@@ -77,7 +78,33 @@ impl IdentifierAuthenticator {
     /// Wires the authenticator to the identity context.
     #[must_use]
     pub fn new(identity: IdentityService, digest: Arc<dyn Digest>) -> Self {
-        Self { identity, digest }
+        Self {
+            identity,
+            digest,
+            tenants: None,
+        }
+    }
+
+    /// Finds a person by their phone number only while the tenant has
+    /// phone numbers on. Without it, a number finds whoever holds it.
+    #[must_use]
+    pub fn with_phone_policy(mut self, tenants: TenantService) -> Self {
+        self.tenants = Some(tenants);
+        self
+    }
+
+    async fn finds_phone_numbers(&self, tenant: &TenantContext) -> Result<bool, DomainError> {
+        match &self.tenants {
+            Some(tenants) => Ok(tenants
+                .get(tenant)
+                .await?
+                .snapshot()
+                .settings
+                .authentication
+                .text_messages
+                .phone_numbers),
+            None => Ok(true),
+        }
     }
 }
 
@@ -105,11 +132,16 @@ impl Authenticator for IdentifierAuthenticator {
         let StepInput::Identifier(typed) = input else {
             return Ok(StepOutcome::Rejected);
         };
-        let candidate = self
-            .identity
-            .find_by_login(tenant, typed)
-            .await?
-            .map(|user| user.id());
+        let is_phone = NormalizedIdentifier::from_login(typed)
+            .is_some_and(|identifier| identifier.kind() == IdentifierKind::Phone);
+        let candidate = if is_phone && !self.finds_phone_numbers(tenant).await? {
+            None
+        } else {
+            self.identity
+                .find_by_login(tenant, typed)
+                .await?
+                .map(|user| user.id())
+        };
         Ok(StepOutcome::Identified {
             candidate,
             identifier_key: identifier_key(typed, self.digest.as_ref()),
@@ -332,6 +364,112 @@ impl Authenticator for TotpAuthenticator {
     ) -> Result<bool, DomainError> {
         match transaction.candidate() {
             Some(user) => self.totp.has_totp(tenant, user).await,
+            None => Ok(false),
+        }
+    }
+}
+
+/// "The HOTP step": a code of a token that counts presses, or two codes in
+/// a row that bring a token back. Counted as the authenticator
+/// application's code is; two codes count as one attempt.
+#[derive(Clone)]
+pub struct HotpAuthenticator {
+    hotp: HotpService,
+    tenants: TenantService,
+    guard: AttemptGuard,
+}
+
+impl std::fmt::Debug for HotpAuthenticator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HotpAuthenticator").finish_non_exhaustive()
+    }
+}
+
+impl HotpAuthenticator {
+    /// The kind flows name it by, the key it is submitted under, and the
+    /// method recorded for it.
+    pub const KIND: &'static str = "hotp";
+
+    /// Wires the authenticator to the contexts it asks.
+    #[must_use]
+    pub fn new(hotp: HotpService, tenants: TenantService, guard: AttemptGuard) -> Self {
+        Self {
+            hotp,
+            tenants,
+            guard,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Authenticator for HotpAuthenticator {
+    fn kind(&self) -> &'static str {
+        Self::KIND
+    }
+
+    fn traits(&self) -> AuthenticatorTraits {
+        AuthenticatorTraits {
+            identifies: false,
+            factor: Some(Factor::Possession),
+            second_factor: None,
+            method: Some(Self::KIND),
+        }
+    }
+
+    async fn perform(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+        input: &StepInput,
+    ) -> Result<StepOutcome, DomainError> {
+        let StepInput::External(input) = input else {
+            return Ok(StepOutcome::Rejected);
+        };
+        let Some(code) = input.field("code") else {
+            return Ok(StepOutcome::Rejected);
+        };
+        let Some(identifier_key) = transaction.snapshot().identifier_key else {
+            return Ok(StepOutcome::Rejected);
+        };
+        let rules = lockout_rules(&self.tenants, tenant).await?;
+        let address = transaction.snapshot().client.address.as_deref();
+        self.guard
+            .admit(tenant, &rules, identifier_key, address, Caller::system())
+            .await?;
+        let checked = match input.field("next_code") {
+            Some(next_code) => {
+                self.hotp
+                    .resynchronize(
+                        tenant,
+                        transaction.candidate(),
+                        code,
+                        next_code,
+                        Caller::system(),
+                    )
+                    .await?
+            }
+            None => {
+                self.hotp
+                    .verify(tenant, transaction.candidate(), code)
+                    .await?
+            }
+        };
+        match checked {
+            HotpCheck::Verified => {
+                self.guard.succeeded(tenant, identifier_key).await?;
+                Ok(StepOutcome::Proven)
+            }
+            HotpCheck::Rejected => Ok(StepOutcome::Rejected),
+        }
+    }
+
+    async fn has_means(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+    ) -> Result<bool, DomainError> {
+        match transaction.candidate() {
+            Some(user) => self.hotp.has_hotp(tenant, user).await,
             None => Ok(false),
         }
     }

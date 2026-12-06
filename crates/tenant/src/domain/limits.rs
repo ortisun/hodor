@@ -9,6 +9,7 @@ use hodor_kernel::{DomainError, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::IpAddr;
 use time::Duration;
 
 /// The longest a window lasts, and the only length there is: one minute.
@@ -56,12 +57,15 @@ pub enum LimitedEndpoint {
     /// `POST /interaction/device` and `POST /interaction/device/answer`:
     /// a user code typed on the device page.
     DeviceVerification,
+    /// Not a route: each asking for a code by text message, counted by the
+    /// authentication context before anything is sent (Decision 0134).
+    TextMessage,
 }
 
 impl LimitedEndpoint {
     /// Every limited endpoint, in the order of the table of the
     /// documentation.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Token,
         Self::PushedRequest,
         Self::BackchannelAuthentication,
@@ -74,6 +78,7 @@ impl LimitedEndpoint {
         Self::IdentityProvider,
         Self::DeviceAuthorization,
         Self::DeviceVerification,
+        Self::TextMessage,
     ];
 
     /// Its name in settings, metrics and events.
@@ -92,6 +97,7 @@ impl LimitedEndpoint {
             Self::IdentityProvider => "identity_provider",
             Self::DeviceAuthorization => "device_authorization",
             Self::DeviceVerification => "device_verification",
+            Self::TextMessage => "text_message",
         }
     }
 
@@ -112,6 +118,7 @@ impl LimitedEndpoint {
                 | Self::Interaction
                 | Self::IdentityProvider
                 | Self::DeviceVerification
+                | Self::TextMessage
         )
     }
 
@@ -142,6 +149,9 @@ impl LimitedEndpoint {
             // A person types a code, never a client; an address that
             // guesses reaches 20 codes a minute (Decision 0128).
             Self::DeviceVerification => (6_000, 0, 20),
+            // What a tenant's texts cost in a minute, and what one address
+            // makes Hodor send (Decision 0134).
+            Self::TextMessage => (60, 0, 10),
         };
         if !self.has(bound) {
             return None;
@@ -151,6 +161,22 @@ impl LimitedEndpoint {
             Bound::Client => client,
             Bound::Address => address,
         })
+    }
+}
+
+/// The address counted: an IPv4 address as it is, an IPv6 one by its
+/// network of 64 bits, which one host usually holds whole.
+#[must_use]
+pub fn counted_address(address: IpAddr) -> String {
+    match address.to_canonical() {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => {
+            let segments = address.segments();
+            format!(
+                "{:x}:{:x}:{:x}:{:x}::/64",
+                segments[0], segments[1], segments[2], segments[3]
+            )
+        }
     }
 }
 
@@ -394,6 +420,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_address_is_counted_whole_and_an_ipv6_one_by_its_network() {
+        let v4: IpAddr = "203.0.113.7".parse().expect("address");
+        assert_eq!(counted_address(v4), "203.0.113.7");
+        let mapped: IpAddr = "::ffff:203.0.113.7".parse().expect("address");
+        assert_eq!(counted_address(mapped), "203.0.113.7");
+        let one: IpAddr = "2001:db8:1:2:aaaa::1".parse().expect("address");
+        let other: IpAddr = "2001:db8:1:2:bbbb::9".parse().expect("address");
+        assert_eq!(counted_address(one), "2001:db8:1:2::/64");
+        assert_eq!(counted_address(one), counted_address(other));
+    }
+
+    #[test]
     fn every_endpoint_has_a_tenant_and_an_address_bound_and_most_a_client_one() {
         for endpoint in LimitedEndpoint::ALL {
             assert!(endpoint.default_ceiling(Bound::Tenant).is_some());
@@ -404,9 +442,18 @@ mod tests {
             LimitedEndpoint::Interaction,
             LimitedEndpoint::IdentityProvider,
             LimitedEndpoint::DeviceVerification,
+            LimitedEndpoint::TextMessage,
         ] {
             assert_eq!(endpoint.default_ceiling(Bound::Client), None);
         }
+        assert_eq!(
+            LimitedEndpoint::TextMessage.default_ceiling(Bound::Tenant),
+            Some(60)
+        );
+        assert_eq!(
+            LimitedEndpoint::TextMessage.default_ceiling(Bound::Address),
+            Some(10)
+        );
         assert_eq!(
             LimitedEndpoint::DeviceVerification.default_ceiling(Bound::Address),
             Some(20)

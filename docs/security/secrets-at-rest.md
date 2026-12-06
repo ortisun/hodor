@@ -1,6 +1,6 @@
 # Secrets at rest
 
-Some secrets must be read back, so they cannot be stored as a hash the way passwords and tokens are: the client secret Hodor presents to an external identity provider, the password it binds to an LDAP directory with, the PKCE verifier of a sign-in through a provider, the secret of an authenticator application, the secret a webhook is signed with, the bearer token and the `auth_req_id` with which a client of backchannel authentication is [notified](../architecture/contexts/oauth.md#what-is-kept-for-a-notification). These are stored encrypted. This page says how.
+Some secrets must be read back, so they cannot be stored as a hash the way passwords and tokens are: the client secret Hodor presents to an external identity provider, the password it binds to an LDAP directory with, the PKCE verifier of a sign-in through a provider, the secret of an authenticator application or of an HOTP token, the secret a webhook is signed with, the bearer token and the `auth_req_id` with which a client of backchannel authentication is [notified](../architecture/contexts/oauth.md#what-is-kept-for-a-notification). These are stored encrypted. This page says how.
 
 Since Issue-52, every secret is encrypted under a **data key of its tenant**, a key version of the [keys context](../architecture/contexts/keys.md). The keys of `HODOR_SECRET_KEYS` no longer encrypt secrets: they are **root keys**, and wrap the data keys and the signing keys. This is the envelope encryption of [Decision 0008](../decisions/0008-cryptography.md). Until Issue-52 the root keys sealed every secret directly, in the format described under [the first format](#the-first-format), and an installation moves its secrets to the second with [one command](#moving-the-secrets-of-an-earlier-version).
 
@@ -48,7 +48,7 @@ HODOR_SECRET_KEYS=2026-11:q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=,2026-05:â
 - An identifier is 1 to 32 lowercase letters, digits and hyphens. It is stored with every key it wraps, so it must never be reused for another key.
 - A key is 32 random bytes in Base64. `hodor-cli secrets generate-key` prints one.
 - **The first root key wraps new key versions. Every root key unwraps.**
-- The setting is read by `hodor-server` and `hodor-cli`. Without it the server starts, logs a warning, and offers no identity provider and no authenticator application.
+- The setting is read by `hodor-server` and `hodor-cli`. Without it the server starts, logs a warning, and offers no identity provider, no authenticator application and no HOTP token.
 
 A root key wraps a key version once, when the version is made. Putting a new root key first therefore protects the versions made afterwards; the versions made before stay wrapped under the old one, which must stay in the list while they are in use. Moving a tenant's secrets under a new root key is changing its data key: making and activating a new data key version, which the new root key wraps, then [sealing everything again](#sealing-everything-again). Neither the rotation of signing keys nor anything else makes a new data key version yet: it is listed under [not built yet](../architecture/contexts/keys.md#not-built-yet).
 
@@ -82,6 +82,7 @@ The tables are listed in one place in `hodor-adapters-postgres`, each with its p
 | `federation.identity_provider` | `client_secret` | `federation.client_secret` |
 | `federation.pending_authorization` | `code_verifier` | `federation.code_verifier` |
 | `credential.totp` | `sealed_secret` | `credential.totp_secret` |
+| `credential.hotp` | `sealed_secret` | `credential.hotp_secret` |
 | `oauth.refresh_token_family` | `sealed_secret` | `oauth.refresh_token_family_secret` |
 | `oauth.pairwise_secret` | `sealed_secret` | `oauth.pairwise_secret` |
 | `webhooks.signing_secret` | `sealed_secret` | `webhooks.signing_secret` |

@@ -86,6 +86,33 @@ fn each_method_is_named_as_rfc_8176_names_it() {
     assert!(authentication_methods(&methods(&["something-new"])).is_empty());
 }
 
+#[test]
+fn hotp_and_text_messages_are_named_as_rfc_8176_names_them() {
+    assert_eq!(
+        authentication_methods(&methods(&["password", "hotp"])),
+        ["pwd", "otp", "mfa"]
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["password", "text_message"])),
+        ["pwd", "sms", "mfa"],
+        "a text after the password is something held"
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["text_message_code"])),
+        ["sms"],
+        "the alternative alone is one factor, something known"
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["text_message_code", "webauthn"])),
+        ["sms", "pop", "mfa"],
+        "each value in its fixed place"
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["password", "totp", "text_message"])),
+        ["pwd", "otp", "sms", "mfa"]
+    );
+}
+
 const ACR_MULTI_FACTOR: &str = "urn:hodor:acr:mfa";
 
 fn code(nonce: Option<&str>, signed_in: &[&str]) -> AuthorizationCode {

@@ -14,6 +14,7 @@ The specification proposes 26 crates. This design has 24: four merges and two ad
 | — | `adapters-http` (new) | The single SSRF-protected outbound HTTP client, used by federation, Open Policy Agent, webhooks and JWKS fetching |
 | — | `adapters-policy-check` (new) | Runs the `opa` binary for the policy lifecycle ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). A separate crate so that starting processes stays out of the Open Policy Agent engine, which is a context extension |
 | — | `adapters-smtp` (new) | Delivers email for the notification context. A separate crate so that the mail library and its dependencies stay out of every binary that sends no mail |
+| — | `adapters-sms` (new) | Hands text messages to Twilio or to an operator's relay for the notification context ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)). A separate crate so that what text messages need stays out of every binary that sends none |
 | — | `adapters-dns` (new) | Looks up the DNS records that prove a tenant's domains ([Decision 0123](../decisions/0123-verified-domains.md)). A separate crate so that the resolver library stays out of what does not resolve, and out of the guarded HTTP client, whose names are resolved by the operating system |
 | — | `webhooks` (new) | Endpoints, subscriptions and deliveries of webhooks. A base context of its own rather than part of `notification`, which writes messages to people ([Decision 0032](../decisions/0032-webhooks.md)) |
 | — | `tests/containers` (new) | How the integration tests start containers and reach their ports, in one place ([containers in tests](testing.md#containers-in-tests)). Test support, in no layer |
@@ -58,6 +59,7 @@ hodor/
 │   ├── adapters-ldap/          # Milestone 2: directories over LDAP
 │   ├── adapters-policy-check/  # Milestone 5: the opa binary, for the policy lifecycle
 │   ├── adapters-smtp/
+│   ├── adapters-sms/           # Milestone 26: text messages, through Twilio or a relay
 │   └── observability/
 ├── frontend/{admin-console,account-console,auth-ui}/
 ├── migrations/
@@ -88,6 +90,7 @@ The adapters and the apps use the crates of the lower layers. This table is the 
 | `adapters-dns` | `tenant` |
 | `adapters-ldap` | `federation` |
 | `adapters-smtp` | `notification` |
+| `adapters-sms` | `notification` |
 | `adapters-policy-check` | `authorization-opa` |
 | `observability` | `kernel` only |
 | `protocol-http` | `tenant`, `identity`, `credential`, `session`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `keys`, `webhooks` |

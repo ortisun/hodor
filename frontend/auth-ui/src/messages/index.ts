@@ -58,6 +58,23 @@ export function fieldProblem(failure: Failure, text: Messages): FieldProblem | n
   }
 }
 
+/**
+ * What is wrong with a phone number the person typed, said next to its
+ * field, when a failure is about one; `null` otherwise.
+ */
+export function phoneProblem(failure: Failure, text: Messages): string | null {
+  switch (failure.code) {
+    case "identity.phone_number_invalid":
+      return text.phoneNumberInvalid;
+    case "identity.phone_number_country_not_allowed":
+      return text.phoneNumberCountryNotAllowed;
+    case "identity.identifier_duplicate":
+      return text.phoneNumberSame;
+    default:
+      return null;
+  }
+}
+
 function wait(seconds: number | null, text: Messages): string {
   if (seconds === null) {
     return text.tryAgainLater;
@@ -99,7 +116,24 @@ export function describe(failure: Failure, text: Messages): string {
     case "credential.totp_code_wrong":
       return text.totpCodeWrong;
     case "credential.totp_enrollment_not_found":
+    case "credential.hotp_enrollment_not_found":
       return text.enrollmentExpired;
+    case "credential.hotp_code_wrong":
+      return text.hotpCodeWrong;
+    case "credential.hotp_not_found":
+      return text.hotpNotFound;
+    case "credential.hotp_unavailable":
+      return text.hotpUnavailable;
+    case "identity.phone_number_invalid":
+      return text.phoneNumberInvalid;
+    case "identity.phone_number_country_not_allowed":
+      return text.phoneNumberCountryNotAllowed;
+    case "identity.phone_number_not_found":
+      return text.phoneNumberNotFound;
+    case "authentication.phone_verification_not_found":
+      return text.phoneVerificationNotFound;
+    case "authentication.phone_verification_code_wrong":
+      return text.phoneVerificationCodeWrong;
     case "authentication.enrollment_not_needed":
       return text.enrollmentNotNeeded;
     case "credential.webauthn_name_invalid":

@@ -1,7 +1,8 @@
 //! A message: what is to be sent to whom, and what became of it.
 
 use crate::domain::event::NotificationEvent;
-use crate::domain::template::{Email, Template};
+use crate::domain::template::{Channel, Email, Template};
+use crate::domain::text_message::TextMessage;
 use hodor_kernel::{DomainError, Timestamp};
 use std::collections::BTreeMap;
 use time::Duration;
@@ -18,6 +19,8 @@ pub const MAX_ATTEMPTS: u32 = 8;
 const FIRST_RETRY_DELAY: Duration = Duration::seconds(30);
 /// The longest wait between two tries.
 const LONGEST_RETRY_DELAY: Duration = Duration::minutes(30);
+/// How long a worker without a mail server leaves an email for another.
+const MAIL_SERVER_WAIT: Duration = Duration::minutes(1);
 /// The longest email address accepted.
 const MAX_RECIPIENT_LENGTH: usize = 254;
 /// The longest value of a variable.
@@ -111,7 +114,10 @@ impl MessageStatus {
 pub struct MessageSnapshot {
     /// The message.
     pub id: MessageId,
-    /// The email address to send to.
+    /// How it is sent: the channel of its template.
+    pub channel: Channel,
+    /// The email address to send to, or for a text message the phone
+    /// number in E.164.
     pub recipient: String,
     /// Which message this is.
     pub template: Template,
@@ -141,6 +147,7 @@ impl std::fmt::Debug for MessageSnapshot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MessageSnapshot")
             .field("id", &self.id)
+            .field("channel", &self.channel)
             .field("template", &self.template)
             .field("status", &self.status)
             .field("attempts", &self.attempts)
@@ -159,8 +166,8 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// Returns `Invalid` if the recipient is not an email address, if the
-    /// variables are not exactly the ones the template needs, if a value
+    /// Returns `Invalid` if the recipient is not an email address, or for a
+    /// text message a phone number in E.164, if the variables are not exactly the ones the template needs, if a value
     /// has a line break or other control character, or if the message
     /// would already be expired.
     pub fn enqueue(
@@ -171,7 +178,10 @@ impl Message {
         expires_at: Timestamp,
         now: Timestamp,
     ) -> Result<Self, DomainError> {
-        check_recipient(recipient)?;
+        match template.channel() {
+            Channel::Email => check_recipient(recipient)?,
+            Channel::TextMessage => check_phone_number(recipient)?,
+        }
         check_variables(template, &variables)?;
         if expires_at <= now {
             return Err(DomainError::invalid(
@@ -182,6 +192,7 @@ impl Message {
         Ok(Self {
             state: MessageSnapshot {
                 id: MessageId::generate(),
+                channel: template.channel(),
                 recipient: recipient.to_owned(),
                 template,
                 locale,
@@ -240,6 +251,55 @@ impl Message {
         )
     }
 
+    /// Writes the text message in the recipient's language.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if a variable the template needs is missing, or
+    /// if the message is not a text message.
+    pub fn render_text(&self) -> Result<TextMessage, DomainError> {
+        if self.state.channel != Channel::TextMessage {
+            return Err(DomainError::invalid(
+                "notification.not_a_text_message",
+                "the message is not a text message",
+            ));
+        }
+        Ok(TextMessage {
+            message_id: self.state.id,
+            to: self.state.recipient.clone(),
+            body: self
+                .state
+                .template
+                .render_text(self.state.locale.as_str(), &self.state.variables)?,
+        })
+    }
+
+    /// Leaves a text message waiting until it expires, without counting a
+    /// try: the installation has no text message gateway, and the text
+    /// expires with its code.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` if the message is not pending.
+    pub fn wait_for_a_gateway(&mut self) -> Result<(), DomainError> {
+        self.require_pending()?;
+        self.state.next_attempt_at = self.state.expires_at;
+        Ok(())
+    }
+
+    /// Leaves an email for a worker that has a mail server, a minute from
+    /// `now` or when it expires, whichever comes first, without counting a
+    /// try: this worker sends texts only.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` if the message is not pending.
+    pub fn wait_for_a_mail_server(&mut self, now: Timestamp) -> Result<(), DomainError> {
+        self.require_pending()?;
+        self.state.next_attempt_at = (now + MAIL_SERVER_WAIT).min(self.state.expires_at);
+        Ok(())
+    }
+
     /// Records that the mail server accepted the message.
     ///
     /// # Errors
@@ -254,6 +314,7 @@ impl Message {
         Ok(NotificationEvent::MessageSent {
             message_id: self.state.id,
             template: self.state.template.key(),
+            channel: self.state.channel.as_str(),
         })
     }
 
@@ -369,6 +430,25 @@ fn check_recipient(recipient: &str) -> Result<(), DomainError> {
     }
 }
 
+/// The longest number in E.164: `+` and 15 digits.
+const LONGEST_PHONE_NUMBER: usize = 16;
+
+fn check_phone_number(recipient: &str) -> Result<(), DomainError> {
+    let digits = recipient.strip_prefix('+').unwrap_or_default();
+    let acceptable = recipient.len() <= LONGEST_PHONE_NUMBER
+        && digits.len() >= 7
+        && !digits.starts_with('0')
+        && digits.bytes().all(|byte| byte.is_ascii_digit());
+    if acceptable {
+        Ok(())
+    } else {
+        Err(DomainError::invalid(
+            "notification.invalid_recipient",
+            "the recipient is not a phone number in E.164",
+        ))
+    }
+}
+
 fn check_variables(
     template: Template,
     variables: &BTreeMap<String, String>,
@@ -480,6 +560,87 @@ mod tests {
                 "{recipient:?}"
             );
         }
+    }
+
+    fn text(recipient: &str) -> Result<Message, DomainError> {
+        Message::enqueue(
+            recipient,
+            Template::SignInCodeText,
+            Locale::english(),
+            [
+                ("code", "123456"),
+                ("tenant_name", "Acme"),
+                ("host", "id.example.com"),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect(),
+            NOW + Duration::minutes(5),
+            NOW,
+        )
+    }
+
+    #[test]
+    fn a_text_goes_to_a_number_in_e164_and_is_written_as_a_text() {
+        let message = text("+5511912345678").expect("valid");
+        assert_eq!(message.snapshot().channel, Channel::TextMessage);
+        let written = message.render_text().expect("a text");
+        assert_eq!(written.to, "+5511912345678");
+        assert_eq!(written.message_id, message.id());
+        assert!(written.body.starts_with("123456 is your code for Acme."));
+        assert!(!format!("{written:?}").contains("5511912345678"));
+        assert!(!format!("{written:?}").contains("123456"));
+        for recipient in [
+            "5511912345678",
+            "+",
+            "+123456",
+            "+0511912345678",
+            "+55 11 91234 5678",
+            "+5511912345678901",
+            "person@example.com",
+        ] {
+            assert_eq!(
+                code(text(recipient)),
+                "notification.invalid_recipient",
+                "{recipient}"
+            );
+        }
+        // An email is never written as a text.
+        let refused = self::message().render_text().expect_err("an email");
+        assert_eq!(refused.code(), "notification.not_a_text_message");
+    }
+
+    #[test]
+    fn an_email_without_a_mail_server_waits_a_minute_without_a_try() {
+        let mut email = self::message();
+        email.wait_for_a_mail_server(NOW).expect("pending");
+        assert_eq!(email.snapshot().next_attempt_at, NOW + Duration::minutes(1));
+        assert_eq!(email.snapshot().attempts, 0);
+        let mut text = text("+5511912345678").expect("valid");
+        text.wait_for_a_mail_server(NOW + Duration::minutes(10))
+            .expect("pending");
+        assert_eq!(
+            text.snapshot().next_attempt_at,
+            text.snapshot().expires_at,
+            "never past its expiry"
+        );
+    }
+
+    #[test]
+    fn a_text_without_a_gateway_waits_until_it_expires_without_a_try() {
+        let mut message = text("+5511912345678").expect("valid");
+        message.wait_for_a_gateway().expect("pending");
+        assert_eq!(
+            message.snapshot().next_attempt_at,
+            NOW + Duration::minutes(5)
+        );
+        assert_eq!(message.snapshot().attempts, 0);
+        assert!(message.is_pending());
+        let event = message.mark_sent(NOW).expect("sent");
+        assert_eq!(
+            serde_json::to_value(&event).expect("event")["channel"],
+            "text_message"
+        );
     }
 
     #[test]

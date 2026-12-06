@@ -2,6 +2,9 @@
 
 use crate::domain::attempt::{AttemptCounter, AttemptSubject};
 use crate::domain::email::{EmailMethod, EmailSecretHash, EmailSignIn, EmailUse};
+use crate::domain::text_message::{
+    TextMessageCode, TextMessageCodeHash, TextMessageCodeId, TextMessagePurpose, TextMessageUse,
+};
 use crate::domain::transaction::{AuthTransaction, TransactionId};
 use crate::domain::verification::{TokenPurpose, VerificationToken, VerificationTokenHash};
 use hodor_kernel::{DomainError, TenantContext, Timestamp, UnitOfWork, UserId};
@@ -215,6 +218,104 @@ pub trait EmailSignInStore: Send + Sync {
         presented: &EmailSecretHash,
         now: Timestamp,
     ) -> Result<EmailUse, DomainError>;
+}
+
+/// Keeps the codes by text message: one per sign-in, and one verification
+/// waiting per person, each in place of the one before.
+#[async_trait::async_trait]
+pub trait TextMessageCodeStore: Send + Sync {
+    /// Stores a code, in place of the code of the same sign-in, or of the
+    /// verification the same person was waiting for.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn replace(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        code: &TextMessageCode,
+    ) -> Result<(), DomainError>;
+
+    /// Loads the code of a sign-in, whether or not it is still good.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn of_sign_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+    ) -> Result<Option<TextMessageCode>, DomainError>;
+
+    /// Uses up the code of a sign-in if it accepts `presented` for
+    /// `purpose` at `now` ([`TextMessageCode::accepts`]). Of any number of
+    /// calls made at the same moment with the right code, exactly one gets
+    /// [`TextMessageUse::Accepted`]; the others get
+    /// [`TextMessageUse::AlreadyUsed`]. Anything else is
+    /// [`TextMessageUse::Refused`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn use_up(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+        purpose: TextMessagePurpose,
+        presented: &TextMessageCodeHash,
+        now: Timestamp,
+    ) -> Result<TextMessageUse, DomainError>;
+
+    /// Loads the verification a person waits for, whether or not it is
+    /// still good.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+    ) -> Result<Option<TextMessageCode>, DomainError>;
+
+    /// Counts one wrong code against the verification `id`, and returns
+    /// how many it has now; `None` when it is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn reject_verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TextMessageCodeId,
+    ) -> Result<Option<u8>, DomainError>;
+
+    /// Uses up the verification `id` if it is still waiting at `now`.
+    /// Exactly one of any number of calls made at the same moment gets
+    /// `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn use_verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TextMessageCodeId,
+        now: Timestamp,
+    ) -> Result<bool, DomainError>;
+
+    /// Removes the verifications that other people wait for of the number
+    /// with this key: it was just given to `holder`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn drop_verifications_of_number(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        number_key: [u8; 32],
+        holder: UserId,
+    ) -> Result<(), DomainError>;
 }
 
 /// What a way in asks the routing rules about one sign-in.

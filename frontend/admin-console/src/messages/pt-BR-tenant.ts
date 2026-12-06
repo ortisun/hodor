@@ -50,6 +50,25 @@ export const ptBRTenant: typeof enTenant = {
   emailCodeLabel: "Entrar com um código enviado por email",
   emailLinkLabel: "Entrar com um link enviado por email",
   saveEmailSignIn: "Salvar entrada por email",
+  textMessagesTitle: "Mensagens de texto",
+  textMessagesLead:
+    "Se as pessoas podem adicionar um número de telefone, entrar com um código enviado a ele por mensagem de texto e usá-lo como segundo fator, e os códigos de país que um número pode ter.",
+  phoneNumbersLabel: "As pessoas podem adicionar um número de telefone",
+  textSignInLabel: "Entrar com um código por mensagem de texto",
+  textSecondFactorLabel: "Um código por mensagem de texto como segundo fator",
+  countriesLabel: "Códigos de país",
+  noCountries: "Nenhum",
+  countryLabel: "Código de país",
+  countryHint: "Só dígitos, como 55 para o Brasil ou 351 para Portugal.",
+  addCountry: "Adicionar um país",
+  removeCountry: "Remover",
+  countriesRule: "De 1 a 50 códigos de país, cada um uma vez só, enquanto os números de telefone estiverem ligados.",
+  usesNeedPhoneNumbers: "A entrada e o segundo fator ficam desligados enquanto os números de telefone estiverem desligados.",
+  saveTextMessages: "Salvar mensagens de texto",
+  textSignInOnWarning:
+    "Quem tiver o telefone de uma pessoa passa a entrar com ele e com nada mais, e cada mensagem enviada é paga.",
+  textSecondFactorOffWarning:
+    "O tenant exige um segundo fator: as pessoas cujo único segundo fator é o telefone vão configurar outro na próxima entrada, confiando em quem tiver a senha delas nesse momento.",
   administratorSessionsTitle: "Sessões de administradores",
   administratorSessionsLead:
     "Quanto dura uma sessão deste console sem uma requisição, e se os administradores devem entrar com uma chave de segurança ou uma passkey.",
@@ -288,4 +307,6 @@ export const ptBRTenantInvalid: Record<string, string> = {
   "request.body_too_large": "O que foi enviado é maior do que o servidor aceita. Um logotipo tem no máximo 256 kibibytes.",
   "tenant.support_grant_not_found": "Este tenant não tem essa concessão de suporte.",
   "tenant.support_grant_invalid_transition": "A concessão foi respondida ou encerrada depois que você a abriu.",
+  "credential.hotp_not_found": "A pessoa não tem token HOTP em uso.",
+  "identity.phone_number_not_found": "A pessoa não tem número de telefone.",
 };

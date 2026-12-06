@@ -288,17 +288,33 @@ guard, sign-in flow, accounts and notification queue; the flow is the
 built-in one with a `webauthn` step after it, conditional on a stronger
 assurance being needed (`StrongerAssuranceNeeded`), a `totp` step when
 secrets can be kept, conditional on the sign-in not being multi-factor yet,
-an `enrollment` step last, conditional on the assurance not being reached
+then, under the same condition, an `hotp` step (`HotpAuthenticator` over
+the `HotpService` of `hotp_service`: `PgHotpStore`, the tenant's secret box
+and `AwsLcHmacSha1`, built only when `HODOR_SECRET_KEYS` is set) and a
+`text_message` step (`TextMessageAuthenticator::step`), each with
+`recovery_code` as its substitute, an `enrollment` step last, conditional on the assurance not being reached
 (`AssuranceNotReached`), whose `EnrollmentAuthenticator` uses the same
 `FactorService` as the factor routes, built earlier for it by
 `factor_service`, `with_notices` over a `Notifier` on `PgMessageQueue`, so
-that a second factor a person adds is told to them by email, and the
-alternatives `passkey`, `email_code` and `email_link`, the last two
-`EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
-where the tenant turned them on; the `AuthenticationService` is wired
+that a second factor a person adds is told to them by email, with
+`with_totp` and `with_hotp` when `HODOR_SECRET_KEYS` is set (so the
+administration interface and the export see HOTP tokens too), then
+`with_attempt_guard` for the interaction routes, and the
+alternatives `passkey`, `email_code`, `email_link` and `text_message_code`, the
+email ones `EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
+where the tenant turned them on; both text message authenticators share
+one `TextMessagePorts` (`PgTextMessageCodeStore`, a `Notifier` on
+`PgMessageQueue`, the attempt guard, a `RequestLimits` over
+`PgRequestLimiter`, and `host`, the host of `HODOR_PUBLIC_URL` without its
+scheme, port or path, `host_of`, which the last line of each text binds
+the code to), and so does the `PhoneNumberService` given to the
+`InteractionState` as `phone_numbers`; the server only queues texts, the
+worker hands them to the gateway; the identifier step is wired
+`with_phone_policy`, so a phone number finds a person only where the
+tenant turned phone numbers on; the `AuthenticationService` is wired
 `with_break_glass`, so a sign-in or a step-up of a break-glass account is
-recorded before it completes; the password, passkey, email code and email
-link ways in, accounts (registration and recovery) and the
+recorded before it completes; the password, passkey, email code, email
+link and text message code ways in, accounts (registration and recovery) and the
 `AuthenticationService` (the identifier step) are each given `with_routing` the same
 `RoutingService`, as `SignInRouting`, so a person the tenant's routing rules
 send to a provider is refused every way of Hodor's own), `routing_service`

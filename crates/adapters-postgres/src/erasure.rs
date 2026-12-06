@@ -14,13 +14,15 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 28] = [
+pub const ERASED_TABLES: [&str; 30] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
+    "authentication.text_message_code",
     "authentication.transaction",
     "authentication.verification_token",
     "authorization.decision_log",
     "credential.access_token",
+    "credential.hotp",
     "credential.password",
     "credential.password_history",
     "credential.recovery_code",
@@ -184,10 +186,11 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 25] = [
+const BY_PERSON: [&str; 28] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.hotp WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.webauthn_credential WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.webauthn_registration WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.recovery_code WHERE tenant_id = $1 AND set_id IN \
@@ -208,6 +211,12 @@ const BY_PERSON: [&str; 25] = [
     "DELETE FROM session.session WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND candidate_user_id = $2",
     "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND user_id = $2",
+    // The text of a number the person was verifying, before the code that
+    // names the number goes.
+    "DELETE FROM notification.message WHERE tenant_id = $1 AND recipient IN \
+     (SELECT phone_number FROM authentication.text_message_code WHERE tenant_id = $1 \
+     AND user_id = $2 AND phone_number IS NOT NULL)",
+    "DELETE FROM authentication.text_message_code WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.consent WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.backchannel_authentication_request WHERE tenant_id = $1 AND user_id = $2",
@@ -219,19 +228,22 @@ const BY_PERSON: [&str; 25] = [
 ];
 
 /// Removals by what the person's login identifiers are counted and sent
-/// to: `$2` holds the person's email addresses, normalized, and `$3` the
-/// keys their attempts are counted by, before hashing.
-const BY_IDENTIFIERS: [&str; 7] = [
+/// to: `$2` holds the person's email addresses, normalized, and their
+/// phone number, and `$3` the keys their attempts are counted by, before
+/// hashing.
+const BY_IDENTIFIERS: [&str; 8] = [
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND lower(email) = ANY($2)",
     "DELETE FROM notification.message WHERE tenant_id = $1 AND lower(recipient) = ANY($2)",
     "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND lower(answer_email) = ANY($2)",
     "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND lower(email) = ANY($2)",
     "DELETE FROM authentication.attempt_counter WHERE tenant_id = $1 \
-     AND subject_kind = 'identifier' AND subject_key IN \
+     AND subject_kind IN ('identifier', 'text_message_number') AND subject_key IN \
      (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
     "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND identifier_key IN \
      (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
     "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND identifier_key IN \
+     (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
+    "DELETE FROM authentication.text_message_code WHERE tenant_id = $1 AND number_key IN \
      (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
 ];
 
@@ -260,9 +272,9 @@ impl PersonalDataEraser for PgPersonalDataEraser {
         identifiers: &[(IdentifierKind, String)],
     ) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
-        let emails: Vec<String> = identifiers
+        let recipients: Vec<String> = identifiers
             .iter()
-            .filter(|(kind, _)| *kind == IdentifierKind::Email)
+            .filter(|(kind, _)| matches!(kind, IdentifierKind::Email | IdentifierKind::Phone))
             .map(|(_, normalized)| normalized.to_lowercase())
             .collect();
         let keys = counted_keys(identifiers);
@@ -278,7 +290,7 @@ impl PersonalDataEraser for PgPersonalDataEraser {
         for statement in BY_IDENTIFIERS {
             sqlx::query(statement)
                 .bind(tenant.as_uuid())
-                .bind(&emails)
+                .bind(&recipients)
                 .bind(&keys)
                 .execute(&mut *connection)
                 .await
@@ -313,6 +325,7 @@ mod tests {
         let keys = counted_keys(&[
             (IdentifierKind::Email, "ana@example.com".to_owned()),
             (IdentifierKind::Username, "ana".to_owned()),
+            (IdentifierKind::Phone, "+5511912345678".to_owned()),
         ]);
         assert_eq!(
             keys,
@@ -322,6 +335,7 @@ mod tests {
                 "recovery:ana@example.com",
                 "email_sign_in:ana@example.com",
                 "username:ana",
+                "phone:+5511912345678",
             ]
         );
     }

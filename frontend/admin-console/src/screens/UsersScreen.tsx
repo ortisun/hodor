@@ -19,9 +19,13 @@ import { describe, moment, named, type Messages } from "../messages";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { Page, type ScreenProps } from "./shared";
 
-/** The name a user goes by in a list: their name, or their first address. */
+/** The name a user goes by in a list: their name, or their first address, never their phone number. */
 export function nameOf(user: User, text: Messages): string {
-  return user.displayName ?? user.identifiers.find((identifier) => identifier.primary)?.value ?? text.unnamed;
+  return (
+    user.displayName ??
+    user.identifiers.find((identifier) => identifier.primary && identifier.kind !== "phone")?.value ??
+    text.unnamed
+  );
 }
 
 const tone = { active: "success", suspended: "error", pending: "info" } as const;

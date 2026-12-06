@@ -16,11 +16,15 @@ The modules `application` and `domain` are private (`mod application;`,
 ### `lib.rs: pub mod api`
 
 - Application: `AccountRequest`, `AccountService`, `IdentifierAuthenticator`,
-  `PasswordAuthenticator`, `TotpAuthenticator`, `WebAuthnAuthenticator`,
+  `PasswordAuthenticator`, `TotpAuthenticator`, `HotpAuthenticator`,
+  `WebAuthnAuthenticator`,
   `RecoveryCodeAuthenticator`, `PasskeyAuthenticator`, `EmailAuthenticator`,
-  `EmailSignInPorts`, `EnrollmentAuthenticator`, `FactorService`, `StepChallenge`, `AttemptGuard`, the port
+  `EmailSignInPorts`, `EnrollmentAuthenticator`, `FactorService`, `PhoneFactor`,
+  `TextMessageAuthenticator`, `TextMessagePorts`, `PhoneNumberService`,
+  `PhoneNumberConfirmed`, `StepChallenge`, `AttemptGuard`, the port
   traits `AttemptStore`,
-  `TransactionStore`, `VerificationTokenStore`, `EmailSignInStore`, and `AuthenticationService`,
+  `TransactionStore`, `VerificationTokenStore`, `EmailSignInStore`,
+  `TextMessageCodeStore`, and `AuthenticationService`,
   `SignIn`, `SignInOrigin`, `StartedSignIn`, `ProvenSignIn`, the port
   `SignInRouting` with `RoutingQuestion`, and `method_not_offered()`.
 - Domain: `AttemptCounter`, `AttemptSubject`, `LockoutRules`, `Authenticator`,
@@ -32,7 +36,9 @@ The modules `application` and `domain` are private (`mod application;`,
   `VerificationSecret`, `VerificationToken`, `VerificationTokenHash`,
   `VerificationTokenId`, `VerificationTokenSnapshot`, `EmailMethod`,
   `EmailSecret`, `EmailSecretHash`, `EmailSignIn`, `EmailSignInSnapshot`,
-  `EmailUse`.
+  `EmailUse`, `TextMessageCode`, `TextMessageCodeHash`, `TextMessageCodeId`,
+  `TextMessageCodeSnapshot`, `TextMessagePurpose`, `TextMessageUse`,
+  `number_hint`.
 
 ### `testing.rs` (public test support)
 
@@ -48,6 +54,9 @@ is, with the crate feature `testing`.
 - `InMemoryEmailSignIns` (implements `EmailSignInStore`, atomic under one
   lock; `count()`), `EmailSignInPortsUnderTest`,
   `run_email_sign_in_contract(ports)`.
+- `InMemoryTextMessageCodes` (implements `TextMessageCodeStore`, atomic
+  under one lock; `all()`), `TextMessageCodePortsUnderTest`,
+  `run_text_message_code_contract(ports)`.
 - `StubRouting` (implements `SignInRouting`): refuses Hodor's own ways to
   the domains given to `refuse_domain` and the applications given to
   `refuse_application`, and keeps every question as an `AskedRoute`
@@ -63,11 +72,12 @@ is, with the crate feature `testing`.
 ### Subdirectories
 
 - [application](./application/EGM.md): `AuthenticationService`,
-  `AccountService`, `AttemptGuard`, the two built-in authenticators, and the
-  port traits.
+  `AccountService`, `AttemptGuard`, the built-in authenticators (among them
+  `HotpAuthenticator` and `TextMessageAuthenticator`), `FactorService`,
+  `PhoneNumberService`, and the port traits.
 - [domain](./domain/EGM.md): flows, `FlowEngine`, `AuthTransaction`, the
-  `Authenticator` trait, attempt counting, verification tokens and
-  `AuthenticationEvent`.
+  `Authenticator` trait, attempt counting, verification tokens, codes by
+  text message and `AuthenticationEvent`.
 
 ## Invariants
 
@@ -82,7 +92,14 @@ is, with the crate feature `testing`.
     another tenant fails with `authentication.transaction_not_found`;
   - a token is found and used up only in its own tenant and purpose, works
     once, cannot be used at or after expiry, and `replace_earlier` marks only
-    unused, unreplaced tokens of the same purpose, address and tenant.
+    unused, unreplaced tokens of the same purpose, address and tenant;
+  - a code by text message loads back unchanged in its own tenant only;
+    asking again replaces the code of the sign-in; the other purpose or a
+    wrong code uses nothing up, and the right code is used once; a code for
+    nobody or an expired one is never used up; a verification waits per
+    person, counts its wrong codes and is used once; giving a number drops
+    the verifications of it that others wait for
+    (`run_text_message_code_contract`).
 
 ## Side Effects
 

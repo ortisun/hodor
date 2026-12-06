@@ -68,6 +68,37 @@ spec:
             - name: HODOR_MAIL_FROM
               value: {{ .Values.mail.from | quote }}
             {{- end }}
+            {{- with .Values.textMessages }}
+            {{- if .provider }}
+            - name: HODOR_SMS_PROVIDER
+              value: {{ .provider | quote }}
+            {{- with .from }}
+            - name: HODOR_SMS_FROM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq .provider "twilio" }}
+            - name: HODOR_SMS_TWILIO_ACCOUNT
+              value: {{ required "textMessages.twilio.account is required for twilio" .twilio.account | quote }}
+            - name: HODOR_SMS_TWILIO_KEY
+              value: {{ required "textMessages.twilio.key is required for twilio" .twilio.key | quote }}
+            {{- include "hodor.secretEnvironment" (list $ "HODOR_SMS_TWILIO_SECRET" $.Values.secret.keys.twilioSecret) | nindent 12 }}
+            {{- with .twilio.messagingService }}
+            - name: HODOR_SMS_TWILIO_MESSAGING_SERVICE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .twilio.url }}
+            - name: HODOR_SMS_TWILIO_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- else if eq .provider "http" }}
+            - name: HODOR_SMS_HTTP_URL
+              value: {{ required "textMessages.http.url is required for http" .http.url | quote }}
+            {{- include "hodor.secretEnvironment" (list $ "HODOR_SMS_HTTP_TOKEN" $.Values.secret.keys.textMessageRelayToken) | nindent 12 }}
+            {{- else }}
+            {{- fail "textMessages.provider must be twilio, http or empty" }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- include "hodor.authoritiesEnvironment" . | nindent 12 }}
             {{- with .Values.worker.extraEnvironment }}
             {{- toYaml . | nindent 12 }}

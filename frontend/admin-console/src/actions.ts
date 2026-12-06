@@ -45,8 +45,21 @@ export const ACTIONS = {
     permission: "credentials:write",
     operations: [
       "DELETE /users/{user_id}/factors/authenticator-application",
+      "DELETE /users/{user_id}/factors/hotp",
       "DELETE /users/{user_id}/factors/keys/{key_id}",
       "DELETE /users/{user_id}/factors/recovery-codes",
+    ],
+  },
+  /**
+   * The number is no longer a way in nor a second factor; only the person
+   * adds one again, and when it was their last second factor the recovery
+   * codes go too.
+   */
+  removePhoneNumber: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "DELETE /users/{user_id}/phone-number",
     ],
   },
   /** People with an account at the provider can sign in, and may be created. */
@@ -565,6 +578,18 @@ export const ACTIONS = {
   },
   /** Whether people may sign in with a code or a link sent to their address. */
   changeEmailSignIn: { level: 1, permission: "users:write", operations: ["PUT /email-sign-in"] },
+  /**
+   * Whether people may add a phone number, sign in with a code texted to
+   * it and use it as a second factor: a code texted signs in whoever holds
+   * the phone, and every text is paid for.
+   */
+  changeTextMessages: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /text-messages",
+    ],
+  },
   /** Applies from the next request of the console, to administrators already working too. */
   changeAdministratorSessions: {
     level: 2,

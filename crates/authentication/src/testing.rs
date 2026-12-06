@@ -3,10 +3,12 @@
 use crate::api::{
     AttemptCounter, AttemptStore, AttemptSubject, AuthFlow, AuthTransaction, Authenticator,
     AuthenticatorTraits, EmailMethod, EmailSecretHash, EmailSignIn, EmailSignInStore, EmailUse,
-    Factor, LockoutRules, RoutingQuestion, SignInRouting, StepInput, StepOutcome, TokenPurpose,
-    TransactionId, TransactionStore, VerificationSecret, VerificationToken, VerificationTokenHash,
-    VerificationTokenId, VerificationTokenStore,
+    Factor, LockoutRules, RoutingQuestion, SignInRouting, StepInput, StepOutcome, TextMessageCode,
+    TextMessageCodeHash, TextMessageCodeId, TextMessageCodeStore, TextMessagePurpose,
+    TextMessageUse, TokenPurpose, TransactionId, TransactionStore, VerificationSecret,
+    VerificationToken, VerificationTokenHash, VerificationTokenId, VerificationTokenStore,
 };
+use hodor_kernel::Digest;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
@@ -1488,4 +1490,422 @@ pub async fn run_email_sign_in_contract(ports: EmailSignInPortsUnderTest<'_>) {
         Link,
         "the first tenant's row is untouched"
     );
+}
+
+/// The codes by text message, kept in memory. One lock serves every call,
+/// so using up is atomic here as it is on PostgreSQL.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryTextMessageCodes {
+    rows: Arc<Mutex<BTreeMap<(TenantId, TextMessageCodeId), TextMessageCode>>>,
+}
+
+impl InMemoryTextMessageCodes {
+    fn rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, TextMessageCodeId), TextMessageCode>> {
+        self.rows.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every code kept, of every tenant.
+    #[must_use]
+    pub fn all(&self) -> Vec<TextMessageCode> {
+        self.rows().values().cloned().collect()
+    }
+}
+
+fn same_place(kept: &TextMessageCode, code: &TextMessageCode) -> bool {
+    let (kept, code) = (kept.snapshot(), code.snapshot());
+    match code.transaction_id {
+        Some(transaction) => kept.transaction_id == Some(transaction),
+        None => {
+            kept.purpose == TextMessagePurpose::PhoneVerification
+                && code.purpose == TextMessagePurpose::PhoneVerification
+                && kept.user_id == code.user_id
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl TextMessageCodeStore for InMemoryTextMessageCodes {
+    async fn replace(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        code: &TextMessageCode,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.rows();
+        rows.retain(|(owner, _), kept| *owner != tenant || !same_place(kept, code));
+        rows.insert((tenant, code.snapshot().id), code.clone());
+        Ok(())
+    }
+
+    async fn of_sign_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+    ) -> Result<Option<TextMessageCode>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .rows()
+            .iter()
+            .find(|((owner, _), code)| {
+                *owner == tenant && code.snapshot().transaction_id == Some(transaction)
+            })
+            .map(|(_, code)| code.clone()))
+    }
+
+    async fn use_up(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+        purpose: TextMessagePurpose,
+        presented: &TextMessageCodeHash,
+        now: Timestamp,
+    ) -> Result<TextMessageUse, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.rows();
+        let Some(code) = rows.iter_mut().find_map(|((owner, _), code)| {
+            (*owner == tenant && code.snapshot().transaction_id == Some(transaction))
+                .then_some(code)
+        }) else {
+            return Ok(TextMessageUse::Refused);
+        };
+        if code.accepts(purpose, presented, now) {
+            code.mark_used(now);
+            let user = code.snapshot().user_id.ok_or_else(|| {
+                DomainError::internal("authentication.stored_data_invalid", "unreachable")
+            })?;
+            return Ok(TextMessageUse::Accepted(user));
+        }
+        let state = code.snapshot();
+        Ok(
+            if state.used_at.is_some()
+                && state.purpose == purpose
+                && state.code_hash.matches(presented)
+            {
+                TextMessageUse::AlreadyUsed
+            } else {
+                TextMessageUse::Refused
+            },
+        )
+    }
+
+    async fn verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+    ) -> Result<Option<TextMessageCode>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .rows()
+            .iter()
+            .find(|((owner, _), code)| {
+                *owner == tenant
+                    && code.snapshot().purpose == TextMessagePurpose::PhoneVerification
+                    && code.snapshot().user_id == Some(user)
+            })
+            .map(|(_, code)| code.clone()))
+    }
+
+    async fn reject_verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TextMessageCodeId,
+    ) -> Result<Option<u8>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self.rows().get_mut(&(tenant, id)).map(|code| {
+            code.record_rejection();
+            code.snapshot().rejections
+        }))
+    }
+
+    async fn use_verification(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TextMessageCodeId,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(match self.rows().get_mut(&(tenant, id)) {
+            Some(code) if code.waits_at(now) => {
+                code.mark_used(now);
+                true
+            }
+            _ => false,
+        })
+    }
+
+    async fn drop_verifications_of_number(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        number_key: [u8; 32],
+        holder: UserId,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        self.rows().retain(|(owner, _), code| {
+            let state = code.snapshot();
+            *owner != tenant
+                || state.purpose != TextMessagePurpose::PhoneVerification
+                || state.number_key != number_key
+                || state.user_id == Some(holder)
+        });
+        Ok(())
+    }
+}
+
+/// The ports under test.
+#[derive(Clone)]
+pub struct TextMessageCodePortsUnderTest<'a> {
+    /// Starts units of work.
+    pub units_of_work: &'a dyn UnitOfWorkFactory,
+    /// The store under test.
+    pub codes: &'a dyn TextMessageCodeStore,
+}
+
+impl std::fmt::Debug for TextMessageCodePortsUnderTest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextMessageCodePortsUnderTest")
+            .finish_non_exhaustive()
+    }
+}
+
+fn code_for(
+    transaction: &AuthTransaction,
+    purpose: TextMessagePurpose,
+    user: Option<UserId>,
+) -> (TextMessageCode, TextMessageCodeHash) {
+    let (code, sent) = TextMessageCode::issue_for_sign_in(
+        transaction,
+        purpose,
+        [5; 32],
+        user,
+        MOMENT,
+        &ContractRandom,
+        &FakeDigest,
+    );
+    let hash = TextMessageCodeHash::of_presented(&sent, &FakeDigest).expect("six digits");
+    (code, hash)
+}
+
+fn verification_for(user: UserId, number: &str) -> (TextMessageCode, TextMessageCodeHash) {
+    let key = FakeDigest.sha256(format!("phone:{number}").as_bytes());
+    let (code, sent) = TextMessageCode::issue_for_verification(
+        user,
+        number,
+        key,
+        MOMENT,
+        &ContractRandom,
+        &FakeDigest,
+    );
+    let hash = TextMessageCodeHash::of_presented(&sent, &FakeDigest).expect("six digits");
+    (code, hash)
+}
+
+/// Runs the whole contract of a store of codes by text message. Each run
+/// uses tenants of its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics when the implementation breaks the contract.
+pub async fn run_text_message_code_contract(ports: TextMessageCodePortsUnderTest<'_>) {
+    use TextMessagePurpose::{SecondFactor, SignIn};
+    let tenant = TenantContext::assume(TenantId::generate());
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    let flow = AuthFlow::built_in();
+    let transaction = AuthTransaction::start(&flow, ClientInfo::default(), [9; 32], MOMENT);
+    let soon = MOMENT + Duration::minutes(1);
+    let user = UserId::generate();
+    let codes = ports.codes;
+    let begin = |tenant: TenantContext| async move {
+        ports.units_of_work.begin(&tenant).await.expect("begin")
+    };
+
+    // What is stored is loaded unchanged, within its tenant only.
+    let (code, hash) = code_for(&transaction, SignIn, Some(user));
+    let mut uow = begin(tenant.clone()).await;
+    codes.replace(uow.as_mut(), &code).await.expect("replace");
+    uow.commit().await.expect("commit");
+    let mut uow = begin(tenant.clone()).await;
+    assert_eq!(
+        codes
+            .of_sign_in(uow.as_mut(), transaction.id())
+            .await
+            .expect("load"),
+        Some(code.clone())
+    );
+    let mut other = begin(elsewhere.clone()).await;
+    assert_eq!(
+        codes
+            .of_sign_in(other.as_mut(), transaction.id())
+            .await
+            .expect("load"),
+        None
+    );
+    assert_eq!(
+        codes
+            .use_up(other.as_mut(), transaction.id(), SignIn, &hash, soon)
+            .await
+            .expect("use"),
+        TextMessageUse::Refused
+    );
+    drop(other);
+
+    // The other purpose or a wrong code use nothing up; the right code is
+    // used once.
+    assert_eq!(
+        codes
+            .use_up(uow.as_mut(), transaction.id(), SecondFactor, &hash, soon)
+            .await
+            .expect("use"),
+        TextMessageUse::Refused
+    );
+    let (_, wrong) = code_for(&transaction, SignIn, Some(user));
+    assert_eq!(
+        codes
+            .use_up(uow.as_mut(), transaction.id(), SignIn, &wrong, soon)
+            .await
+            .expect("use"),
+        TextMessageUse::Refused
+    );
+    assert_eq!(
+        codes
+            .use_up(uow.as_mut(), transaction.id(), SignIn, &hash, soon)
+            .await
+            .expect("use"),
+        TextMessageUse::Accepted(user)
+    );
+    assert_eq!(
+        codes
+            .use_up(uow.as_mut(), transaction.id(), SignIn, &hash, soon)
+            .await
+            .expect("use"),
+        TextMessageUse::AlreadyUsed
+    );
+    uow.commit().await.expect("commit");
+
+    // Asking again replaces the code of the sign-in; a code for nobody or
+    // an expired one is never used up.
+    let (newer, newer_hash) = code_for(&transaction, SecondFactor, None);
+    let mut uow = begin(tenant.clone()).await;
+    codes.replace(uow.as_mut(), &newer).await.expect("replace");
+    assert_eq!(
+        codes
+            .of_sign_in(uow.as_mut(), transaction.id())
+            .await
+            .expect("load"),
+        Some(newer.clone())
+    );
+    assert_eq!(
+        codes
+            .use_up(
+                uow.as_mut(),
+                transaction.id(),
+                SecondFactor,
+                &newer_hash,
+                soon
+            )
+            .await
+            .expect("use"),
+        TextMessageUse::Refused
+    );
+    let (latest, latest_hash) = code_for(&transaction, SecondFactor, Some(user));
+    codes.replace(uow.as_mut(), &latest).await.expect("replace");
+    let too_late = latest.snapshot().expires_at;
+    assert_eq!(
+        codes
+            .use_up(
+                uow.as_mut(),
+                transaction.id(),
+                SecondFactor,
+                &latest_hash,
+                too_late
+            )
+            .await
+            .expect("use"),
+        TextMessageUse::Refused
+    );
+    uow.commit().await.expect("commit");
+
+    // A verification waits per person, is replaced by the next asking,
+    // counts its wrong codes and is used once.
+    let (first, _) = verification_for(user, "+5511912345678");
+    let (second, _) = verification_for(user, "+351912345678");
+    let mut uow = begin(tenant.clone()).await;
+    codes.replace(uow.as_mut(), &first).await.expect("replace");
+    codes.replace(uow.as_mut(), &second).await.expect("replace");
+    let waiting = codes
+        .verification(uow.as_mut(), user)
+        .await
+        .expect("load")
+        .expect("waiting");
+    assert_eq!(waiting, second);
+    assert_eq!(
+        waiting.snapshot().phone_number.as_deref(),
+        Some("+351912345678")
+    );
+    assert_eq!(
+        codes
+            .reject_verification(uow.as_mut(), second.snapshot().id)
+            .await
+            .expect("reject"),
+        Some(1)
+    );
+    assert_eq!(
+        codes
+            .reject_verification(uow.as_mut(), first.snapshot().id)
+            .await
+            .expect("reject"),
+        None,
+        "the replaced verification is gone"
+    );
+    assert!(
+        codes
+            .use_verification(uow.as_mut(), second.snapshot().id, soon)
+            .await
+            .expect("use")
+    );
+    assert!(
+        !codes
+            .use_verification(uow.as_mut(), second.snapshot().id, soon)
+            .await
+            .expect("use"),
+        "used once"
+    );
+    uow.commit().await.expect("commit");
+    let mut other = begin(elsewhere.clone()).await;
+    assert_eq!(
+        codes
+            .verification(other.as_mut(), user)
+            .await
+            .expect("load"),
+        None
+    );
+    drop(other);
+
+    // Giving a number drops the verifications of it that others wait for.
+    let (bia, carlos) = (UserId::generate(), UserId::generate());
+    let (bias, _) = verification_for(bia, "+5521987654321");
+    let (carloss, _) = verification_for(carlos, "+5521987654321");
+    let mut uow = begin(tenant.clone()).await;
+    codes.replace(uow.as_mut(), &bias).await.expect("replace");
+    codes
+        .replace(uow.as_mut(), &carloss)
+        .await
+        .expect("replace");
+    codes
+        .drop_verifications_of_number(uow.as_mut(), bias.snapshot().number_key, carlos)
+        .await
+        .expect("drop");
+    assert_eq!(
+        codes.verification(uow.as_mut(), bia).await.expect("load"),
+        None
+    );
+    assert!(
+        codes
+            .verification(uow.as_mut(), carlos)
+            .await
+            .expect("load")
+            .is_some()
+    );
+    uow.commit().await.expect("commit");
 }

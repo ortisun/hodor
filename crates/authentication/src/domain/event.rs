@@ -29,7 +29,8 @@ pub enum AuthenticationEvent {
     },
     /// An identifier or an address reached its limit of failed attempts.
     LockedOut {
-        /// `identifier` or `address`.
+        /// `identifier`, `address`, `text_message_number` or
+        /// `text_message_address`.
         subject: &'static str,
         /// When the lockout ends.
         #[serde(with = "time::serde::rfc3339")]
@@ -84,6 +85,14 @@ pub enum AuthenticationEvent {
         /// `email_code` or `email_link`.
         method: &'static str,
     },
+    /// A code by text message was queued for a person. Never carries the
+    /// number or the code.
+    TextMessageSent {
+        /// Whose number it went to.
+        user_id: UserId,
+        /// `sign_in`, `second_factor` or `phone_verification`.
+        purpose: &'static str,
+    },
     /// A person put a second factor in use during a sign-in.
     SecondFactorEnrolled {
         /// Whose factor it is.
@@ -108,6 +117,7 @@ impl DomainEvent for AuthenticationEvent {
             Self::EmailChangeRequested { .. } => "authentication.email_change_requested",
             Self::EmailChanged { .. } => "authentication.email_changed",
             Self::EmailSignInSent { .. } => "authentication.email_sign_in_sent",
+            Self::TextMessageSent { .. } => "authentication.text_message_sent",
             Self::SecondFactorEnrolled { .. } => "authentication.second_factor_enrolled",
         }
     }

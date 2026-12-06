@@ -37,9 +37,12 @@ It is sent with `Cache-Control: no-cache`, so a changed brand is seen at the nex
 | `POST /interaction/sign-in/steps/identifier` | Submit the login identifier |
 | `POST /interaction/sign-in/steps/password` | Submit the password |
 | `POST /interaction/sign-in/steps/totp` | Submit a code of the person's authenticator application |
+| `POST /interaction/sign-in/steps/hotp` | Submit a code of the person's HOTP token, or two codes in a row to resynchronize it. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message/send` | Ask for a code by text message to the person's number, at the `text_message` step. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message` | Submit the code texted at the `text_message` step. Issue-190 |
 | `POST /interaction/sign-in/steps/webauthn/options` | Ask for the challenge of the WebAuthn step |
 | `POST /interaction/sign-in/steps/webauthn` | Submit what the authenticator answered |
-| `POST /interaction/sign-in/steps/recovery_code` | Submit one of the person's recovery codes, while the sign-in waits for the `webauthn` or the `totp` step |
+| `POST /interaction/sign-in/steps/recovery_code` | Submit one of the person's recovery codes, while the sign-in waits for the `webauthn`, the `totp`, the `hotp` or the `text_message` step |
 | `POST /interaction/sign-in/steps/passkey/options` | Ask for the challenge of signing in with a passkey |
 | `POST /interaction/sign-in/steps/passkey` | Submit what the passkey answered, in place of the identifier and the password |
 | `GET /interaction/sign-in/alternatives` | The ways to sign in, other than the identifier and the password, that the tenant offers |
@@ -49,6 +52,8 @@ It is sent with `Cache-Control: no-cache`, so a changed brand is seen at the nex
 | `POST /interaction/sign-in/steps/email_code` | Submit the code |
 | `POST /interaction/sign-in/steps/email_link/send` | Ask for a link by email, in place of the identifier and the password |
 | `POST /interaction/sign-in/steps/email_link` | Submit the token of the link |
+| `POST /interaction/sign-in/steps/text_message_code/send` | Ask for a code by text message, in place of the identifier and the password. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message_code` | Submit the code. Issue-190 |
 | `GET /interaction/sign-in/steps/enrollment/kinds` | What a person may set up at the enrollment step in this installation |
 | `POST /interaction/sign-in/steps/enrollment/options` | Begin setting up a second factor, at the enrollment step |
 | `POST /interaction/sign-in/steps/enrollment` | Finish setting it up: the code of the application, or what the authenticator answered |
@@ -91,7 +96,9 @@ A rejection is a normal answer, not an error: the request was understood and the
 
 The `totp` step comes after the password only for a person who has an authenticator application in use ([the built-in flow](../architecture/contexts/authentication.md#the-built-in-flow)). The answer to the password then names `totp` as the next step instead of completing.
 
-While the sign-in waits for `webauthn` or for `totp`, a recovery code can be submitted in its place: `recovery_code` is a [substitute](../architecture/contexts/authentication.md#substitutes) of both steps. The answer has the same shape. When the recovery code is rejected, `step` is still the step it stood in for; the rejection is the same whether the code was wrong, already used, from an earlier set or not a code at all.
+The `hotp` and `text_message` steps come after the password in the same way, for a person who has an HOTP token in use or a verified phone number in a tenant that uses text messages as a second factor, and in that order after the authenticator application ([the HOTP step](../architecture/contexts/authentication.md#the-hotp-step), [codes by text message](../architecture/contexts/authentication.md#codes-by-text-message)). The rejection of an HOTP code is the same whether the code was wrong, of a counter already passed, or not of the right length.
+
+While the sign-in waits for `webauthn`, `totp`, `hotp` or `text_message`, a recovery code can be submitted in its place: `recovery_code` is a [substitute](../architecture/contexts/authentication.md#substitutes) of each of these steps. The answer has the same shape. When the recovery code is rejected, `step` is still the step it stood in for; the rejection is the same whether the code was wrong, already used, from an earlier set or not a code at all.
 
 ### Request bodies
 
@@ -100,6 +107,9 @@ While the sign-in waits for `webauthn` or for `totp`, a recovery code can be sub
 | `identifier` | `{ "identifier": "ana@example.com" }` |
 | `password` | `{ "password": "…" }` |
 | `totp` | `{ "code": "123456" }` |
+| `hotp` | `{ "code": "123456" }`; or, to [resynchronize](../architecture/contexts/credential.md#resynchronizing) a token whose codes are no longer accepted, two codes the token showed one after the other: `{ "code": "123456", "next_code": "654321" }`. Issue-190 |
+| `text_message` | `{ "code": "123456" }`, after asking for it. Issue-190 |
+| `text_message_code` | `{ "code": "123456" }`. Issue-190 |
 | `webauthn` | `{ "credential_id": "…", "client_data": "…", "authenticator_data": "…", "signature": "…", "user_handle": "…" }`, each the bytes the authenticator gave, in base64url without padding. `user_handle` may be left out or `null` |
 | `recovery_code` | `{ "code": "7K2M-QX9D-4HVN-R8TA" }` |
 | `passkey` | The same as `webauthn`, and `user_handle` is needed: an answer without it is a rejection |
@@ -194,6 +204,44 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 | The body is not of the expected shape | `400`, `415` or `422` | — |
 
 A wrong code, a code that was used, expired or replaced, a code for an address that belongs to nobody, a token for a code or a code for a link, and a code or a link presented before anything was asked for are all a rejection: `200` with `"status": "rejected"`, and the sign-in goes on waiting for the identifier. Five rejections end the sign-in.
+
+### Signing in with a code by text message
+
+A tenant may let people sign in with [a code texted to their verified phone number](../architecture/contexts/authentication.md#codes-by-text-message), turned on by its [text message policy](../architecture/contexts/tenant.md#text-message-policy). It takes the place of the identifier and the password, as a code by email does, only while the sign-in is waiting for the `identifier` step; `text_message_code` is then in the list of alternatives:
+
+```json
+{ "alternatives": ["passkey", "email_code", "email_link", "text_message_code"] }
+```
+
+**Asking.** `POST /interaction/sign-in/steps/text_message_code/send`, with the sign-in cookie, the CSRF token and the number:
+
+```json
+{ "phone_number": "+55 11 91234-5678", "locale": "pt-BR" }
+```
+
+The number is taken out of spaces, hyphens, dots and parentheses and must then be in E.164, of a country the tenant lists. `locale` is optional, as for a code by email. The answer is `202` with `{ "status": "accepted" }`, the same whether the number belongs to a person, to one who may not sign in, or to nobody: the text goes only to a verified number of a person who may sign in. Asking again replaces the code sent before.
+
+**Using it.** The page sends the code to `POST /interaction/sign-in/steps/text_message_code`. The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like): `completed`, or `pending` with the next step when the person has a security key, an authenticator application or an HOTP token, or `rejected`, which leaves the code good for another try. The `text_message` step is never asked after it: one phone counts once.
+
+**At the `text_message` step.** When the sign-in waits for `text_message`, after a password, `POST /interaction/sign-in/steps/text_message/send`, with no body, texts a code to the person's number and answers `202` with the end of the number for the page to show:
+
+```json
+{ "status": "accepted", "number_hint": "••78" }
+```
+
+The code is then sent to `POST /interaction/sign-in/steps/text_message`, with the answer of every step.
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has not turned this use on, or its [routing rules](#the-route-of-a-sign-in) do not allow Hodor's own ways. Nothing is sent | `403` | `authentication.method_not_offered` |
+| The number is not a phone number once spaces and signs are taken out | `422` | `identity.phone_number_invalid` |
+| The number is of a country the tenant does not list | `422` | `identity.phone_number_country_not_allowed` |
+| The sign-in is not at the step the route belongs to | `422` | `authentication.unexpected_step` |
+| Too much was asked about this number or from this address, or the tenant's limit of texts a minute is reached | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+| The same code was accepted for this sign-in by another request at the same moment | `409` | `authentication.transaction_modified_concurrently` |
+| The body is not of the expected shape | `400`, `415` or `422` | — |
+
+A malformed number and a number of a country not listed are said because they tell nothing about anyone. A wrong code, a code that was used, expired or replaced, a code for a number that belongs to nobody, and a code presented before one was asked for are all a rejection. Five rejections end the sign-in.
 
 ### Enrolling a second factor during a sign-in
 
@@ -666,7 +714,7 @@ These routes are what [the person's own pages](../architecture/hosted-pages.md#a
 
 #### A recent sign-in
 
-Every request below that changes something, and beginning a WebAuthn registration, needs a session signed in to at most five minutes before. Confirming an authenticator application and finishing a WebAuthn registration do not: they finish what was begun with one. Without a recent sign-in the answer is:
+Every request below that changes something, and beginning a WebAuthn registration, needs a session signed in to at most five minutes before. Confirming an authenticator application, an HOTP token or a phone number, and finishing a WebAuthn registration, do not: they finish what was begun with one. Without a recent sign-in the answer is:
 
 | Situation | Status | Code |
 |---|---|---|
@@ -681,6 +729,9 @@ The pages then send the person to sign in again and bring them back.
 ```json
 {
   "authenticator_application": { "in_use": true },
+  "hotp": { "in_use": false },
+  "phone_number": { "hint": "••78", "second_factor": true },
+  "phone_numbers": true,
   "keys": [
     {
       "id": "0193f1d1-…",
@@ -699,6 +750,9 @@ The pages then send the person to sign in again and bring them back.
 | Field | Meaning |
 |---|---|
 | `authenticator_application` | Whether an application is in use; `null` when the installation offers none, because it cannot keep secrets |
+| `hotp` | Whether an HOTP token is in use; `null` when the installation offers none. Issue-190 |
+| `phone_number` | The end of the person's verified number, and whether it counts as a second factor in this tenant; `null` when they have none or the tenant has not turned phone numbers on. Issue-190 |
+| `phone_numbers` | Whether the tenant turned phone numbers on, so that the page offers to add one. Issue-190 |
 | `keys` | Security keys and passkeys, oldest first. `passkey` is whether the credential is discoverable; `last_used_at` is `null` until it is used |
 | `recovery_codes.remaining` | How many unused recovery codes the person has |
 | `second_factor_required` | Whether the tenant requires a second factor, so that removing the last one is refused |
@@ -716,6 +770,19 @@ The pages then send the person to sign in again and bring them back.
 ```
 
 The pages show `uri` as a QR code and `secret` as text, for an application that cannot scan. `POST /interaction/factors/authenticator-application/confirmation` with `{ "code": "123456" }` puts the application in use: `200` with `{}`, or with `recovery_codes` as for a first WebAuthn credential. `DELETE /interaction/factors/authenticator-application` removes it: `204`.
+
+#### An HOTP token
+
+`POST /interaction/factors/hotp`, with no body, begins enrolling a token in an application that counts presses, and answers `201`, once:
+
+```json
+{
+  "secret": "JBSWY3DPEHPK3PXP…",
+  "uri": "otpauth://hotp/Acme:ana%40example.com?secret=JBSW…&issuer=Acme&algorithm=SHA1&digits=6&counter=0"
+}
+```
+
+`POST /interaction/factors/hotp/confirmation` with `{ "code": "123456" }`, the first code, puts it in use: `200` with `{}`, or with `recovery_codes` as for a first factor. `POST /interaction/factors/hotp/resynchronization` with `{ "code": "123456", "next_code": "654321" }` brings back a token pressed too often away from Hodor: `200` with `{}`. `DELETE /interaction/factors/hotp` removes it: `204`. A hardware token is imported by an operator with [`hodor-cli hotp import`](../architecture/contexts/credential.md#command-line-tool), not here.
 
 #### Keys
 
@@ -737,6 +804,38 @@ The pages show `uri` as a QR code and `secret` as text, for an application that 
 | Removing the last second factor while the tenant requires one | `422` | `authentication.last_second_factor` |
 | Generating recovery codes without a second factor | `422` | `authentication.second_factor_missing` |
 | Another set of recovery codes was generated at the same moment | `409` | `credential.recovery_codes_conflict` |
+| The installation offers no HOTP token. Issue-190 | `404` | `credential.hotp_unavailable` |
+| No HOTP enrollment waits, or it waited more than ten minutes; or no token is in use to resynchronize or remove. Issue-190 | `404` | `credential.hotp_enrollment_not_found`, `credential.hotp_not_found` |
+| The code, or the two codes, are not codes the token shows. Issue-190 | `422` | `credential.hotp_code_wrong` |
+| Resynchronizing too often. Issue-190 | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+
+### One's phone number
+
+These routes are what the security page uses to [add a phone number](../architecture/contexts/authentication.md#adding-a-phone-number), in a tenant that turned phone numbers on. Asking for a code and removing the number need a [recent sign-in](#a-recent-sign-in), as the factors do; typing the code back finishes what asking began, and needs the session and its CSRF token only, so a code that arrives late still makes the number the person's.
+
+`POST /interaction/phone-number` with `{ "phone_number": "+55 11 91234-5678", "locale": "pt-BR" }` texts a code to the number and answers `202` with `{ "status": "accepted" }`, whoever holds the number. Asking again replaces the code.
+
+`POST /interaction/phone-number/confirmation` with `{ "code": "123456" }` makes the number the person's login identifier, verified, in place of the one they had, and answers `200`:
+
+```json
+{ "phone_number": "+5511912345678", "second_factor": true, "recovery_codes": ["7K2M-QX9D-4HVN-R8TA", …] }
+```
+
+`recovery_codes` is there only when the number is the person's first second factor and a new set was made with it. A number another person of the tenant held is taken from them.
+
+`DELETE /interaction/phone-number` removes the person's number: `204`. It is refused when it is their last second factor and the tenant requires one.
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has not turned phone numbers on | `403` | `authentication.method_not_offered` |
+| The number is not a phone number once spaces and signs are taken out | `422` | `identity.phone_number_invalid` |
+| The number is of a country the tenant does not list | `422` | `identity.phone_number_country_not_allowed` |
+| The number is already the person's | `409` | `identity.identifier_duplicate` |
+| Nothing was asked, or the code expired, was replaced or the number was given to another person meanwhile | `404` | `authentication.phone_verification_not_found` |
+| The code is wrong. The fifth wrong code ends the verification | `422` | `authentication.phone_verification_code_wrong` |
+| Too much was asked about this number or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+| The person has no number to remove | `404` | `identity.phone_number_not_found` |
+| Removing the last second factor while the tenant requires one | `422` | `authentication.last_second_factor` |
 
 ### The person's profile
 
@@ -1273,7 +1372,7 @@ The address recorded for a sign-in, and used to limit attempts, is the [client a
 
 ## Limits on requests
 
-Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`, and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, and a device's code, `POST /interaction/device` and `POST /interaction/device/answer`, as the limited endpoint `device_verification`, 20 a minute per address, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
+Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`; every asking for a text message, `POST /interaction/sign-in/steps/text_message_code/send`, `POST /interaction/sign-in/steps/text_message/send` and `POST /interaction/phone-number`, also as the limited endpoint `text_message` (Issue-190); and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, and a device's code, `POST /interaction/device` and `POST /interaction/device/answer`, as the limited endpoint `device_verification`, 20 a minute per address, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
 
 | Situation | Status | Code |
 |---|---|---|

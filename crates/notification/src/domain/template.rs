@@ -45,11 +45,59 @@ pub enum Template {
     /// tenant's security contacts. Names the alert, never what its event
     /// carries.
     SecurityAlert,
+    /// A phone number was verified and added to the account; sent by
+    /// email. Names nothing of the number.
+    PhoneNumberAdded,
+    /// The account's phone number was taken by another account that
+    /// verified it; sent by email.
+    PhoneNumberRemoved,
+    /// A code by text message, to sign in or as a second factor.
+    SignInCodeText,
+    /// A code by text message that adds the number to an account.
+    PhoneVerificationText,
 }
+
+/// How a message reaches its recipient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Channel {
+    /// An email, to an address.
+    Email,
+    /// A text message, to a phone number in E.164.
+    TextMessage,
+}
+
+impl Channel {
+    /// The name the channel is stored and reported under.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::TextMessage => "text_message",
+        }
+    }
+
+    /// Reads a stored channel.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if there is no such channel.
+    pub fn from_stored(value: &str) -> Result<Self, DomainError> {
+        [Self::Email, Self::TextMessage]
+            .into_iter()
+            .find(|channel| channel.as_str() == value)
+            .ok_or_else(|| {
+                DomainError::invalid("notification.unknown_channel", "there is no such channel")
+            })
+    }
+}
+
+/// The longest tenant name a text message carries, so that the text fits
+/// one message.
+const LONGEST_TENANT_NAME_IN_A_TEXT: usize = 30;
 
 impl Template {
     /// Every template.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 18] = [
         Self::EmailVerification,
         Self::AlreadyRegistered,
         Self::PasswordRecovery,
@@ -64,7 +112,20 @@ impl Template {
         Self::SecondFactorAdded,
         Self::AccountDeletionRequested,
         Self::SecurityAlert,
+        Self::PhoneNumberAdded,
+        Self::PhoneNumberRemoved,
+        Self::SignInCodeText,
+        Self::PhoneVerificationText,
     ];
+
+    /// How the message is sent.
+    #[must_use]
+    pub const fn channel(self) -> Channel {
+        match self {
+            Self::SignInCodeText | Self::PhoneVerificationText => Channel::TextMessage,
+            _ => Channel::Email,
+        }
+    }
 
     /// The name the template is stored and reported under.
     #[must_use]
@@ -84,6 +145,10 @@ impl Template {
             Self::SecondFactorAdded => "second_factor_added",
             Self::AccountDeletionRequested => "account_deletion_requested",
             Self::SecurityAlert => "security_alert",
+            Self::PhoneNumberAdded => "phone_number_added",
+            Self::PhoneNumberRemoved => "phone_number_removed",
+            Self::SignInCodeText => "sign_in_code_text",
+            Self::PhoneVerificationText => "phone_verification_text",
         }
     }
 
@@ -117,7 +182,10 @@ impl Template {
             | Self::PasswordChanged
             | Self::EmailInUse
             | Self::EmailChanged
-            | Self::SecondFactorAdded => &["tenant_name"],
+            | Self::SecondFactorAdded
+            | Self::PhoneNumberAdded
+            | Self::PhoneNumberRemoved => &["tenant_name"],
+            Self::SignInCodeText | Self::PhoneVerificationText => &["code", "tenant_name", "host"],
             Self::OrganizationInvitation => {
                 &["link", "tenant_name", "organization_name", "expires_at"]
             }
@@ -226,6 +294,61 @@ impl Template {
                  Se não foi você, alguém tem acesso à sua conta: entre, encerre suas outras sessões, \
                  troque sua senha e remova o fator na sua página de segurança, \
                  e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::PhoneNumberAdded, Language::English) => (
+                "A phone number was added to your account at {tenant_name}",
+                "Hello,\n\n\
+                 A phone number was just verified and added to your account at {tenant_name}. \
+                 Codes sent to it by text message may now sign you in.\n\n\
+                 If it was you, there is nothing to do.\n\n\
+                 If it was not you, someone holds your account: sign in, end your other sessions, \
+                 change your password and remove the number on your security page, \
+                 and tell the people who run {tenant_name}.\n",
+            ),
+            (Self::PhoneNumberAdded, Language::Portuguese) => (
+                "Um número de telefone foi adicionado à sua conta em {tenant_name}",
+                "Olá,\n\n\
+                 Um número de telefone acaba de ser verificado e adicionado à sua conta em {tenant_name}. \
+                 Códigos enviados a ele por mensagem de texto podem agora fazer você entrar.\n\n\
+                 Se foi você, não há nada a fazer.\n\n\
+                 Se não foi você, alguém tem acesso à sua conta: entre, encerre suas outras sessões, \
+                 troque sua senha e remova o número na sua página de segurança, \
+                 e avise as pessoas responsáveis por {tenant_name}.\n",
+            ),
+            (Self::PhoneNumberRemoved, Language::English) => (
+                "Your phone number was removed from your account at {tenant_name}",
+                "Hello,\n\n\
+                 The phone number of your account at {tenant_name} was just verified by another \
+                 account, which now receives its codes. It was removed from yours.\n\n\
+                 If the number is still yours, add it again on your security page: the code \
+                 sent to it proves it. If it is not, there is nothing to do.\n",
+            ),
+            (Self::PhoneNumberRemoved, Language::Portuguese) => (
+                "Seu número de telefone foi removido da sua conta em {tenant_name}",
+                "Olá,\n\n\
+                 O número de telefone da sua conta em {tenant_name} acaba de ser verificado por outra \
+                 conta, que agora recebe os códigos dele. Ele foi removido da sua.\n\n\
+                 Se o número ainda é seu, adicione-o de novo na sua página de segurança: o código \
+                 enviado a ele prova isso. Se não é, não há nada a fazer.\n",
+            ),
+            // Texts have no subject. The last line is an origin-bound
+            // one-time code: browsers offer it only on a page of `host`.
+            // The Portuguese texts keep to the GSM alphabet.
+            (Self::SignInCodeText, Language::English) => (
+                "",
+                "{code} is your code for {tenant_name}. It expires in 5 minutes. Never share it.\n\n@{host} #{code}",
+            ),
+            (Self::SignInCodeText, Language::Portuguese) => (
+                "",
+                "Use {code} para entrar em {tenant_name}. Expira em 5 minutos. Nunca o compartilhe.\n\n@{host} #{code}",
+            ),
+            (Self::PhoneVerificationText, Language::English) => (
+                "",
+                "{code} adds this number to your account at {tenant_name}. It expires in 5 minutes. Never share it.\n\n@{host} #{code}",
+            ),
+            (Self::PhoneVerificationText, Language::Portuguese) => (
+                "",
+                "{code} confirma este telefone na sua conta em {tenant_name}. Expira em 5 minutos. Nunca o compartilhe.\n\n@{host} #{code}",
             ),
             (Self::AccountDeletionRequested, Language::English) => (
                 "Your account at {tenant_name} will be deleted",
@@ -428,6 +551,29 @@ impl Template {
     }
 }
 
+impl Template {
+    /// Writes the body of a text message in the language that best fits
+    /// `locale`, the tenant's name cut to 30 characters.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` if a variable the template needs is missing.
+    pub fn render_text(
+        self,
+        locale: &str,
+        variables: &BTreeMap<String, String>,
+    ) -> Result<String, DomainError> {
+        let (_, body) = self.text(Language::for_locale(locale));
+        let mut variables = variables.clone();
+        if let Some(name) = variables.get_mut("tenant_name")
+            && let Some((cut, _)) = name.char_indices().nth(LONGEST_TENANT_NAME_IN_A_TEXT)
+        {
+            name.truncate(cut);
+        }
+        fill(body, &variables)
+    }
+}
+
 /// The languages templates are written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Language {
@@ -527,6 +673,72 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn text_variables(code: &str, tenant_name: &str, host: &str) -> BTreeMap<String, String> {
+        [("code", code), ("tenant_name", tenant_name), ("host", host)]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_text_reads_as_specified_and_ends_with_an_origin_bound_code() {
+        let text = Template::SignInCodeText
+            .render_text("en", &text_variables("123456", "Acme", "id.example.com"))
+            .expect("renders");
+        assert_eq!(
+            text,
+            "123456 is your code for Acme. It expires in 5 minutes. Never share it.\n\n@id.example.com #123456"
+        );
+        for template in [Template::SignInCodeText, Template::PhoneVerificationText] {
+            assert_eq!(template.channel(), Channel::TextMessage);
+            for locale in ["en", "pt-BR"] {
+                let text = template
+                    .render_text(locale, &text_variables("654321", "Acme", "id.example.com"))
+                    .expect("renders");
+                assert!(text.ends_with("\n\n@id.example.com #654321"), "{text}");
+            }
+        }
+        assert_eq!(Template::PhoneNumberAdded.channel(), Channel::Email);
+    }
+
+    #[test]
+    fn a_text_fits_one_message_with_a_long_tenant_name() {
+        let long_name = "A".repeat(80);
+        for template in [Template::SignInCodeText, Template::PhoneVerificationText] {
+            for locale in ["en", "pt-BR"] {
+                let text = template
+                    .render_text(
+                        locale,
+                        &text_variables("123456", &long_name, "id.example.com"),
+                    )
+                    .expect("renders");
+                assert!(text.contains(&"A".repeat(30)) && !text.contains(&"A".repeat(31)));
+                // Plain ASCII is within the GSM alphabet: one message is
+                // 160 characters.
+                assert!(text.is_ascii(), "{text}");
+                assert!(
+                    text.chars().count() <= 160,
+                    "{} {locale}: {}",
+                    template.key(),
+                    text.len()
+                );
+            }
+        }
+        // A name of characters outside ASCII is cut by characters, not bytes.
+        let text = Template::SignInCodeText
+            .render_text("en", &text_variables("123456", &"é".repeat(40), "h"))
+            .expect("renders");
+        assert!(text.contains(&"é".repeat(30)) && !text.contains(&"é".repeat(31)));
+    }
+
+    #[test]
+    fn channels_read_back() {
+        for channel in [Channel::Email, Channel::TextMessage] {
+            assert_eq!(Channel::from_stored(channel.as_str()).ok(), Some(channel));
+        }
+        assert!(Channel::from_stored("pigeon").is_err());
     }
 
     #[test]

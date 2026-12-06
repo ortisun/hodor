@@ -267,6 +267,14 @@ export interface PersonKey {
 export interface PersonFactors {
   /** `null` when the installation offers no authenticator application. */
   authenticatorApplication: { inUse: boolean } | null;
+  /** `null` when the installation offers no HOTP token. */
+  hotp: { inUse: boolean } | null;
+  /**
+   * The end of the person's verified number, such as `••78`, and whether it
+   * counts as a second factor; `null` when they have none or the tenant has
+   * not turned phone numbers on.
+   */
+  phoneNumber: { hint: string; secondFactor: boolean } | null;
   keys: PersonKey[];
   recoveryCodesRemaining: number;
   secondFactorRequired: boolean;
@@ -1583,6 +1591,18 @@ export interface EmailSignIn {
   link: boolean;
 }
 
+/** The tenant's text message policy (Issue-190). */
+export interface TextMessages {
+  /** Whether a person may add a phone number. */
+  phoneNumbers: boolean;
+  /** Whether a person may sign in with a code texted to their number. */
+  signIn: boolean;
+  /** Whether a code texted to a person's number counts as a second factor. */
+  secondFactor: boolean;
+  /** The country calling codes a number may have, such as `55`. */
+  countries: string[];
+}
+
 export interface AdministratorSessions {
   idleMinutes: number;
   phishingResistantRequired: boolean;
@@ -1867,14 +1887,30 @@ function claimsOf(value: unknown): Pick<User, "claims" | "phoneNumberVerified"> 
   return { claims, phoneNumberVerified: given["phone_number_verified"] === true };
 }
 
+function textMessages(body: Fields): TextMessages {
+  return {
+    phoneNumbers: body["phone_numbers"] === true,
+    signIn: body["sign_in"] === true,
+    secondFactor: body["second_factor"] === true,
+    countries: Array.isArray(body["countries"])
+      ? body["countries"].filter((country): country is string => typeof country === "string")
+      : [],
+  };
+}
+
 function personFactors(body: Fields): PersonFactors {
   const application = body["authenticator_application"];
+  const hotp = body["hotp"];
+  const phone = body["phone_number"];
+  const hint = typeof phone === "object" && phone !== null ? text(fields(phone)["hint"]) : null;
   const remaining = fields(body["recovery_codes"])["remaining"];
   return {
     authenticatorApplication:
       typeof application === "object" && application !== null
         ? { inUse: fields(application)["in_use"] === true }
         : null,
+    hotp: typeof hotp === "object" && hotp !== null ? { inUse: fields(hotp)["in_use"] === true } : null,
+    phoneNumber: hint === null ? null : { hint, secondFactor: fields(phone)["second_factor"] === true },
     keys: list(body["keys"]).map((key) => ({
       id: required(key["id"]),
       name: required(key["name"]),
@@ -2924,6 +2960,14 @@ export class Client {
 
   async removeAuthenticatorApplication(userId: string): Promise<void> {
     await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/factors/authenticator-application`);
+  }
+
+  async removeHotp(userId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/factors/hotp`);
+  }
+
+  async removePhoneNumber(userId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/phone-number`);
   }
 
   async removePersonKey(userId: string, keyId: string): Promise<void> {
@@ -4257,6 +4301,21 @@ export class Client {
   async changeEmailSignIn(policy: EmailSignIn): Promise<EmailSignIn> {
     const body = await this.#send("PUT", "/email-sign-in", { code: policy.code, link: policy.link });
     return { code: body["code"] === true, link: body["link"] === true };
+  }
+
+  async getTextMessages(): Promise<TextMessages> {
+    return textMessages(await this.#send("GET", "/text-messages"));
+  }
+
+  async changeTextMessages(policy: TextMessages): Promise<TextMessages> {
+    return textMessages(
+      await this.#send("PUT", "/text-messages", {
+        phone_numbers: policy.phoneNumbers,
+        sign_in: policy.signIn,
+        second_factor: policy.secondFactor,
+        countries: policy.countries,
+      }),
+    );
   }
 
   async getAdministratorSessions(): Promise<AdministratorSessions> {
