@@ -16,6 +16,7 @@ use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
+use hodor_adapters_postgres::PgAuthorizationDetailsTypeStore;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
     PgAdministratorSessionStore, PgAlertSettingsStore, PgApiKeyStore, PgApplicationStore,
@@ -1751,6 +1752,13 @@ fn claim_mapping(database: &Database, clock: Arc<SystemClock>) -> ClaimMapping {
     )
 }
 
+/// The types of authorization details of the tenants' resource servers,
+/// which the administration registers and the flows that read
+/// `authorization_details` check requests against.
+fn authorization_details_types() -> Arc<dyn hodor_oauth::api::AuthorizationDetailsTypeStore> {
+    Arc::new(PgAuthorizationDetailsTypeStore)
+}
+
 /// Says whether an origin is one the tenant's enabled clients list, for
 /// the cross-origin headers of the token endpoint, revocation and
 /// UserInfo. It reads clients and applications, never a secret.
@@ -2656,7 +2664,10 @@ fn administration(
     })?))
     // A client is not held to a security profile while the tenant allows
     // open registration.
-    .with_registration_settings(Arc::new(PgClientRegistrationStore));
+    .with_registration_settings(Arc::new(PgClientRegistrationStore))
+    // Types of authorization details are registered on resource servers,
+    // and a client is given only the tenant's.
+    .with_authorization_details_types(authorization_details_types());
     let applications_for_subjects = applications.clone();
     let authority = authority(config, database)?;
     let keys = keys(config, database)?;

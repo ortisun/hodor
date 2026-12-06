@@ -446,6 +446,8 @@ Administration and console handlers, shared by both routers
 | GET, PUT, DELETE | `/assertion-issuers/{issuer}` | `get_issuer`, `replace_issuer` and `remove_issuer`, both with `If-Match` |
 | GET, POST | `/resource-servers` | `list_resource_servers`, `create_resource_server` |
 | GET, PATCH | `/resource-servers/{resource_server}` | `get_resource_server`, `change_resource_server` |
+| GET, POST | `/resource-servers/{resource_server}/authorization-details-types` | `list_types`, `register_type` (`admin/authorization_details_types.rs`, Issue-197) |
+| GET, PUT, DELETE, POST | `/resource-servers/{resource_server}/authorization-details-types/{details_type}` | `get_type`, `change_type` and `remove_type`, both with `If-Match`; `check_type` for `…:check`, which answers `valid` with the summaries, or the first failure by its pointer, and takes `applications:read`: the one `POST` a reader may send. A type of another resource server is `oauth.authorization_details_type_not_found` |
 
 The application routes live in `admin/applications.rs` and are merged into
 `shared_routes`; they need `ApplicationService` in `AdminState.applications`.

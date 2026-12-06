@@ -196,6 +196,7 @@ fn applications(
             random: Arc::new(hodor_oauth::testing::DistinctRandom),
             clock,
         })
+        .with_authorization_details_types(Arc::new(stores.authorization_details_types))
         .with_destinations(Arc::new(hodor_oauth::testing::FakeDestinations))
         .with_sector_documents(Arc::new(sector_documents()));
     (
@@ -1037,6 +1038,7 @@ impl Operation {
                 .replace("{token_id}", &UserId::generate().to_string())
                 .replace("{request_id}", &UserId::generate().to_string())
                 .replace("{grant_id}", &UserId::generate().to_string())
+                .replace("{type_id}", &UserId::generate().to_string())
         )
     }
 }
@@ -1083,7 +1085,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 267);
+    assert_eq!(served.len(), 273);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1369,7 +1371,14 @@ async fn every_operation_is_refused_to_a_user_without_the_permission() {
         if Role::TenantAuditor.allows(operation.permission) {
             assert_ne!(reply.status, StatusCode::FORBIDDEN, "{label}");
             assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "{label}");
-            assert_eq!(operation.method, Method::GET, "{label}");
+            // The one `POST` a reader sends is the check of a sample detail
+            // against a type of authorization details, which changes
+            // nothing.
+            let check = operation.method == Method::POST
+                && operation
+                    .template
+                    .ends_with("/authorization-details-types/{type_id}:check");
+            assert!(operation.method == Method::GET || check, "{label}");
         } else {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
             // The reads an auditor may not make: the requests waiting for
@@ -8537,6 +8546,390 @@ async fn an_administrator_names_changes_and_removes_issuers_of_assertions() {
         "oauth.assertion_issuer_removed",
     ] {
         assert_eq!(said.matches(action).count(), 1, "{action}");
+    }
+}
+
+/// A resource server of a new application of Acme: its identifier.
+async fn payments_server(world: &World, audience: &str) -> String {
+    let application = new_application(world, "Payments", false).await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/resource-servers",
+            Some(serde_json::json!({
+                "application_id": application,
+                "audience": audience,
+                "name": "Payments interface",
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    created.body["id"].as_str().expect("id").to_owned()
+}
+
+fn payment_type(type_name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": type_name,
+        "display": {
+            "en": {
+                "name": "Payment",
+                "summary": "Pay {/instructedAmount/amount} {/instructedAmount/currency} to {/creditorName}"
+            },
+            "pt-BR": {
+                "name": "Pagamento",
+                "summary": "Pagar {/instructedAmount/amount} {/instructedAmount/currency} a {/creditorName}"
+            }
+        },
+        "schema": {
+            "type": "object",
+            "required": ["instructedAmount", "creditorName"],
+            "properties": {
+                "instructedAmount": {
+                    "type": "object",
+                    "required": ["currency", "amount"],
+                    "properties": {
+                        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "maxLength": 3 },
+                        "amount": { "type": "string", "pattern": "^[0-9]{1,12}\\.[0-9]{2}$", "maxLength": 15 }
+                    }
+                },
+                "creditorName": { "type": "string", "minLength": 1, "maxLength": 70 }
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn an_administrator_registers_checks_changes_and_removes_types_of_authorization_details() {
+    let world = world().await;
+    let server = payments_server(&world, "https://payments.example.com").await;
+    let types = format!("/resource-servers/{server}/authorization-details-types");
+    let registered = world
+        .as_administrator(
+            Method::POST,
+            &types,
+            Some(payment_type("payment_initiation")),
+        )
+        .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    assert_eq!(registered.body["type"], "payment_initiation");
+    assert_eq!(registered.body["resource_server_id"], server.as_str());
+    assert_eq!(registered.body["display"]["pt-BR"]["name"], "Pagamento");
+    assert_eq!(
+        registered.body["schema"],
+        payment_type("payment_initiation")["schema"]
+    );
+    assert!(registered.body.get("version").is_none());
+    let id = registered.body["id"].as_str().expect("id").to_owned();
+    let one = format!("{types}/{id}");
+
+    // Taken in the tenant, and refused when it breaks a rule.
+    for (body, status, code) in [
+        (
+            payment_type("payment_initiation"),
+            StatusCode::CONFLICT,
+            "oauth.authorization_details_type_taken",
+        ),
+        (
+            payment_type("payment initiation"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.authorization_details_type_invalid",
+        ),
+        (
+            {
+                let mut body = payment_type("file_access");
+                body["schema"]["anyOf"] = serde_json::json!([]);
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.authorization_details_schema_unsupported",
+        ),
+        (
+            {
+                let mut body = payment_type("file_access");
+                body["display"]["en"]["summary"] = serde_json::json!("Pay {/remittance}");
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.authorization_details_display_invalid",
+        ),
+        (
+            {
+                let mut body = payment_type("file_access");
+                body["display"]["en"]["colour"] = serde_json::json!("red");
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &types, Some(body))
+            .await;
+        assert_eq!(refused.status, status, "{code}: {}", refused.body);
+        assert_eq!(refused.code(), code);
+    }
+
+    let read = world.as_administrator(Method::GET, &one, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body, registered.body);
+    let first = tag(&read);
+    let listed = world.as_administrator(Method::GET, &types, None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([registered.body]));
+
+    // A sample detail, as the consent page would show it.
+    let sample = serde_json::json!({
+        "type": "payment_initiation",
+        "instructedAmount": { "currency": "EUR", "amount": "45.00" },
+        "creditorName": "Merchant A"
+    });
+    let checked = world
+        .as_administrator(
+            Method::POST,
+            &format!("{one}:check"),
+            Some(serde_json::json!({ "detail": sample })),
+        )
+        .await;
+    assert_eq!(checked.status, StatusCode::OK, "{}", checked.body);
+    assert_eq!(
+        checked.body,
+        serde_json::json!({
+            "valid": true,
+            "summaries": {
+                "en": [
+                    { "text": "Pay " },
+                    { "value": "45.00" },
+                    { "text": " " },
+                    { "value": "EUR" },
+                    { "text": " to " },
+                    { "value": "Merchant A" }
+                ],
+                "pt-BR": [
+                    { "text": "Pagar " },
+                    { "value": "45.00" },
+                    { "text": " " },
+                    { "value": "EUR" },
+                    { "text": " a " },
+                    { "value": "Merchant A" }
+                ]
+            }
+        })
+    );
+    let mut wrong = sample.clone();
+    wrong["instructedAmount"]["currency"] = serde_json::json!("euro");
+    let failed = world
+        .as_administrator(
+            Method::POST,
+            &format!("{one}:check"),
+            Some(serde_json::json!({ "detail": wrong })),
+        )
+        .await;
+    assert_eq!(failed.status, StatusCode::OK, "{}", failed.body);
+    assert_eq!(failed.body["valid"], false);
+    assert_eq!(
+        failed.body["error"]["pointer"],
+        "/instructedAmount/currency"
+    );
+    assert!(!failed.body.to_string().contains("euro"), "{}", failed.body);
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            &format!("{one}:inspect"),
+            Some(serde_json::json!({ "detail": sample })),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.code(), "route.not_found");
+
+    // A type of another resource server is not found under this one.
+    let files = payments_server(&world, "https://files.example.com").await;
+    let elsewhere = format!("/resource-servers/{files}/authorization-details-types/{id}");
+    for (method, path, body) in [
+        (Method::GET, elsewhere.clone(), None),
+        (
+            Method::PUT,
+            elsewhere.clone(),
+            Some(serde_json::json!({
+                "display": payment_type("x")["display"],
+                "schema": payment_type("x")["schema"],
+            })),
+        ),
+        (Method::DELETE, elsewhere.clone(), None),
+        (
+            Method::POST,
+            format!("{elsewhere}:check"),
+            Some(serde_json::json!({ "detail": sample })),
+        ),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(
+            reply.code(),
+            "oauth.authorization_details_type_not_found",
+            "{method} {path}"
+        );
+    }
+    let nowhere = world
+        .as_administrator(
+            Method::GET,
+            &format!(
+                "/resource-servers/{}/authorization-details-types",
+                UserId::generate()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+    assert_eq!(nowhere.code(), "oauth.resource_server_not_found");
+
+    // A client asks for the tenant's types only.
+    let application = new_application(&world, "Shop", false).await;
+    let mut client = web_client();
+    client["authorization_details_types"] = serde_json::json!(["file_access"]);
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(client.clone()),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        refused.code(),
+        "oauth.client_authorization_details_types_invalid"
+    );
+    client["authorization_details_types"] = serde_json::json!(["payment_initiation"]);
+    let shop = world
+        .as_administrator(
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(client),
+        )
+        .await;
+    assert_eq!(shop.status, StatusCode::CREATED, "{}", shop.body);
+    assert_eq!(
+        shop.body["authorization_details_types"],
+        serde_json::json!(["payment_initiation"])
+    );
+    let shop = format!("/clients/{}", shop.body["id"].as_str().expect("id"));
+
+    // A change with the tag it was read with; then a stale tag is refused.
+    let mut narrower = payment_type("payment_initiation");
+    narrower["schema"]["properties"]["creditorName"]["maxLength"] = serde_json::json!(40);
+    let settings = serde_json::json!({
+        "display": narrower["display"],
+        "schema": narrower["schema"],
+    });
+    let changed = world
+        .as_administrator_with(
+            Method::PUT,
+            &one,
+            &[("if-match", first.as_str())],
+            Some(settings.clone()),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["schema"], narrower["schema"]);
+    assert_ne!(tag(&changed), first);
+    let stale = world
+        .as_administrator_with(Method::DELETE, &one, &[("if-match", first.as_str())], None)
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let missing_schema = world
+        .as_administrator(
+            Method::PUT,
+            &one,
+            Some(serde_json::json!({ "display": narrower["display"] })),
+        )
+        .await;
+    assert_eq!(missing_schema.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing_schema.code(), "request.body_invalid");
+
+    let removed = world.as_administrator(Method::DELETE, &one, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let gone = world.as_administrator(Method::GET, &one, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "oauth.authorization_details_type_not_found");
+    let client = world.as_administrator(Method::GET, &shop, None).await;
+    assert_eq!(
+        client.body["authorization_details_types"],
+        serde_json::json!([])
+    );
+
+    world.record_audit().await;
+    let records = world
+        .as_administrator(Method::GET, "/audit-records?limit=200", None)
+        .await;
+    let said = records.body.to_string();
+    for action in [
+        "oauth.authorization_details_type_created",
+        "oauth.authorization_details_type_changed",
+        "oauth.authorization_details_type_removed",
+    ] {
+        assert_eq!(said.matches(action).count(), 1, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn an_auditor_reads_and_checks_types_of_authorization_details_and_changes_none() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let server = payments_server(&world, "https://payments.example.com").await;
+    let types = format!("/resource-servers/{server}/authorization-details-types");
+    let registered = world
+        .as_administrator(
+            Method::POST,
+            &types,
+            Some(payment_type("payment_initiation")),
+        )
+        .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    let one = format!("{types}/{}", registered.body["id"].as_str().expect("id"));
+    let bearer = format!("Bearer {auditor}");
+    let path = |path: &str| format!("/t/acme/api/v1/admin{path}");
+    for (method, at, body) in [
+        (Method::GET, types.clone(), None),
+        (Method::GET, one.clone(), None),
+        (
+            Method::POST,
+            format!("{one}:check"),
+            Some(serde_json::json!({ "detail": { "type": "payment_initiation" } })),
+        ),
+    ] {
+        let reply = world
+            .send(method.clone(), &path(&at), Some(&bearer), body)
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::OK,
+            "{method} {at}: {}",
+            reply.body
+        );
+    }
+    for (method, at, body) in [
+        (
+            Method::POST,
+            types.clone(),
+            Some(payment_type("file_access")),
+        ),
+        (Method::DELETE, one.clone(), None),
+    ] {
+        let reply = world
+            .send(method.clone(), &path(&at), Some(&bearer), body)
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {at}");
     }
 }
 
