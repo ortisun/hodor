@@ -531,7 +531,7 @@ A **simulation** says what a version, and the flow in force beside it, would dec
 
 | Part of a case | What it is |
 |---|---|
-| The person | A user of the tenant by identifier, whose means are read as they are now: whether they have a password, an authenticator application in use, security keys, passkeys, recovery codes, identities linked to an enabled provider, and their groups. Or a person described by their means and groups alone, who has no account |
+| The person | A user of the tenant by identifier, whose means are read as they are now: whether they have a password, an authenticator application in use, an HOTP token in use, a verified phone number, security keys, passkeys, recovery codes, identities linked to an enabled provider, and their groups. Or a person described by their means and groups alone, who has no account |
 | The context | The application, the address, the levels asked for in `acr_values`, `max_age`, whether it is a step-up and the methods the session carries, and the alternative the person uses, if any |
 
 For each case, for the version and for the flow in force, the answer gives:

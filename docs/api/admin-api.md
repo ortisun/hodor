@@ -1811,7 +1811,7 @@ The document is the one [the authentication context](../architecture/contexts/au
 }
 ```
 
-A person is a user of the tenant by `user_id`, or `means` and `groups` with no account: the means are `password`, `totp`, `webauthn`, `passkey`, `recovery_code` and `external`. A context may hold `application_id`, `address`, `acr_values`, `max_age`, `step_up`, `carried`, the methods a step-up's session carries, and `alternative`, the one the person uses. What is left out is no application, no address, no level, not a step-up, and the steps rather than an alternative.
+A person is a user of the tenant by `user_id`, or `means` and `groups` with no account: the means are `password`, `totp`, `hotp`, `text_message` (a verified phone number, which a code by text message also needs), `webauthn`, `passkey`, `recovery_code` and `external`. A context may hold `application_id`, `address`, `acr_values`, `max_age`, `step_up`, `carried`, the methods a step-up's session carries, and `alternative`, the one the person uses. What is left out is no application, no address, no level, not a step-up, and the steps rather than an alternative.
 
 ```json
 {
