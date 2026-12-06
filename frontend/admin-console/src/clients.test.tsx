@@ -535,4 +535,48 @@ describe("the general form of a client", () => {
     expect(sent.at(-1)?.body).not.toHaveProperty("principal");
     expect(sent.at(-1)?.body).not.toHaveProperty("secret_lifetime_days");
   });
+
+  it("offers the JWT bearer grant only to a confidential client without a principal or a security profile", async () => {
+    const JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+    const { sent, user } = show(APPLICATION, {
+      ...opened(),
+      [`POST /console/api/applications/${BILLING}/clients`]: [
+        json(201, { ...clientBody({ grant_types: [JWT_BEARER] }), client_secret: "hodor_cs_first" }),
+      ],
+    });
+    await user.click(await screen.findByRole("button", { name: en.addClient }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(en.clientNameLabel), "Partner pipeline");
+    const grant = () => within(dialog).queryByRole("checkbox", { name: en.grants[JWT_BEARER] ?? "" });
+    await user.click(within(dialog).getByRole("checkbox", { name: en.grants["authorization_code"] ?? "" }));
+    expect(within(dialog).queryByText(en.jwtBearerGrantHint)).toBeNull();
+    await user.click(grant() as HTMLElement);
+    // Beside it: the client presents only the assertions of the issuers that list it.
+    expect(within(dialog).getByText(en.jwtBearerGrantHint)).toBeTruthy();
+
+    // Not for a client acting as a service account or an agent.
+    const principal = within(dialog).getByLabelText(en.principalServiceAccountLabel);
+    await user.click(principal);
+    await user.paste(EXPORT);
+    expect(grant()).toBeNull();
+    await user.clear(principal);
+    expect(grant()).toBeTruthy();
+
+    // Not under a security profile.
+    await user.click(within(dialog).getByRole("radio", { name: en.securityProfiles["fapi2_security"] ?? "" }));
+    expect(grant()).toBeNull();
+    await user.click(within(dialog).getByRole("radio", { name: en.securityProfiles["none"] ?? "" }));
+    expect(grant()).toBeTruthy();
+
+    // Never for a public client.
+    await user.click(within(dialog).getByRole("radio", { name: en.clientTypes["public"] ?? "" }));
+    expect(grant()).toBeNull();
+    await user.click(within(dialog).getByRole("radio", { name: en.clientTypes["confidential"] ?? "" }));
+    expect((grant() as HTMLInputElement).checked).toBe(true);
+
+    await user.click(within(dialog).getByRole("button", { name: en.addClient }));
+    await waitFor(() => expect(sent.some((request) => request.method === "POST")).toBe(true));
+    expect(sent.at(-1)?.body).toMatchObject({ type: "confidential", grant_types: [JWT_BEARER], security_profile: null });
+    expect(sent.at(-1)?.body).not.toHaveProperty("principal");
+  });
 });
