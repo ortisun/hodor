@@ -101,11 +101,11 @@ pub const KEPT_TABLES: [(&str, &str); 36] = [
     ),
     (
         "oauth.authorization_grant",
-        "revoked; its own cleanup removes it",
+        "revoked, without its authorization details; its own cleanup removes it",
     ),
     (
         "oauth.refresh_token_family",
-        "revoked; its own cleanup removes it",
+        "revoked, without its authorization details; its own cleanup removes it",
     ),
     (
         "oauth.logout_delivery",
@@ -186,7 +186,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 28] = [
+const BY_PERSON: [&str; 30] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -222,6 +222,12 @@ const BY_PERSON: [&str; 28] = [
     "DELETE FROM oauth.backchannel_authentication_request WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.device_authorization WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.authorization_request WHERE tenant_id = $1 AND consent_user_id = $2",
+    // What the person agreed to in authorization details: the grants and
+    // the families stay, revoked, until their own cleanup.
+    "UPDATE oauth.authorization_grant SET authorization_details = NULL \
+     WHERE tenant_id = $1 AND user_id = $2",
+    "UPDATE oauth.refresh_token_family SET moved_authorization_details = NULL \
+     WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM identity.break_glass_account WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND accepted_by = $2",
     "DELETE FROM provisioning.user_attribute WHERE tenant_id = $1 AND user_id = $2",

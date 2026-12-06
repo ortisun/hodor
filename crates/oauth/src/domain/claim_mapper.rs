@@ -53,7 +53,7 @@ const IDENTIFIER_LENGTH: usize = 36;
 /// token, an access token or an answer of UserInfo, and those the
 /// specifications Hodor follows give a meaning to there. Compared without
 /// regard to case.
-pub const RESERVED_CLAIMS: [&str; 46] = [
+pub const RESERVED_CLAIMS: [&str; 47] = [
     // JSON Web Token (RFC 7519).
     "iss",
     "sub",
@@ -82,6 +82,8 @@ pub const RESERVED_CLAIMS: [&str; 46] = [
     "may_act",
     "cnf",
     "events",
+    // Rich authorization requests (RFC 9396).
+    "authorization_details",
     // Hodor's own.
     "org_id",
     "groups",

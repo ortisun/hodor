@@ -115,7 +115,7 @@ fn pushed_request(setting: &Setting) -> AuthorizationRequest {
         parameters(&pushed_form()),
         &setting.client,
         &setting.application,
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(),
     )
     .expect("a good request")
@@ -465,7 +465,7 @@ fn a_pushed_request_is_checked_at_once_and_answered_as_json() {
             parameters(&naming_itself),
             &setting.client,
             &setting.application,
-            &setting.servers,
+            (&setting.servers, &[]),
             objects(),
         )
         .is_ok()
@@ -476,7 +476,7 @@ fn a_pushed_request_is_checked_at_once_and_answered_as_json() {
             parameters(&given),
             client,
             &setting.application,
-            &setting.servers,
+            (&setting.servers, &[]),
             objects(),
         )
         .expect_err("refused")
@@ -618,7 +618,7 @@ fn a_pushed_request_is_answered_in_its_own_mode_and_a_refused_reference_in_the_m
         parameters(&form),
         &setting.client,
         &setting.application,
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(),
     )
     .expect("a good request");
@@ -705,7 +705,7 @@ fn a_pushed_request_keeps_its_response_type_and_the_fragment() {
         parameters(&form),
         &setting.client,
         &setting.application,
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(),
     )
     .expect("a hybrid request");
@@ -772,7 +772,7 @@ fn a_client_of_message_signing_pushes_a_signed_request_object() {
             parameters(&pushed_form()),
             client,
             &setting.application,
-            &setting.servers,
+            (&setting.servers, &[]),
             objects(),
         )
     };

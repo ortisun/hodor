@@ -81,7 +81,7 @@ fn check(
         &AuthorizationParameters::from_pairs(pairs),
         Some(&setting.client),
         Some(&setting.application),
-        &[],
+        (&[], &[]),
         RequestObjectCheck {
             issuer: "https://hodor.example.com/t/acme",
             now: MOMENT,

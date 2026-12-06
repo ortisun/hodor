@@ -235,6 +235,10 @@ pub enum OauthEvent {
         user_id: UserId,
         /// The scopes the consent now holds.
         scopes: Vec<String>,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A person refused what a client asked for.
     ConsentRefused {
@@ -242,6 +246,10 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A consent was withdrawn, and the grants made under it revoked.
     ConsentWithdrawn {
@@ -275,6 +283,10 @@ pub enum OauthEvent {
         /// When it expires.
         #[serde(with = "time::serde::rfc3339")]
         expires_at: Timestamp,
+        /// The types of the token's authorization details, when it has
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// An access token was issued through the browser, by the
     /// authorization endpoint, to a marked client. Never carries the token.
@@ -356,6 +368,10 @@ pub enum OauthEvent {
         /// When it expires.
         #[serde(with = "time::serde::rfc3339")]
         expires_at: Timestamp,
+        /// The types of the new token's authorization details, when it
+        /// has any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A claim mapper was created.
     ClaimMapperCreated {
@@ -531,6 +547,10 @@ pub enum OauthEvent {
         user_id: UserId,
         /// Where the answer came from: `account_page` or `device_service`.
         through: &'static str,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// The person denied a backchannel authentication request.
     BackchannelAuthenticationDenied {
@@ -562,6 +582,10 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A person denied a device authorization request on the device page.
     DeviceAuthorizationDenied {

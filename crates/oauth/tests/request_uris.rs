@@ -239,7 +239,7 @@ fn refused(
         client_id,
         redirect_uri: REDIRECT.to_owned(),
         error,
-        description,
+        description: description.into(),
         state: Some("outside".to_owned()),
         mode: ResponseMode::Query,
     })
@@ -369,7 +369,7 @@ async fn a_refused_address_is_answered_in_the_response_mode_named_beside_it() {
             client_id: client,
             redirect_uri: REDIRECT.to_owned(),
             error: "invalid_request_uri",
-            description: "the request_uri is not at an address the client registered",
+            description: "the request_uri is not at an address the client registered".into(),
             state: Some("outside".to_owned()),
             mode: ResponseMode::FormPost,
         }))

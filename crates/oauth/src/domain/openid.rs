@@ -5,6 +5,9 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "OpenID Provider".
 
 use crate::domain::authorization::AuthorizationCode;
+use crate::domain::authorization_details::{
+    AUTHORIZATION_DETAILS, AuthorizationDetails, read_details_claim,
+};
 use crate::domain::binding::{
     CONFIRMATION_CLAIM, CertificateThumbprint, Presented, check_binding, check_confirmation,
 };
@@ -405,6 +408,9 @@ pub struct ReadAccessToken {
     /// not an object is kept too, so that it is refused rather than taken
     /// for no binding.
     pub confirmation: Option<Value>,
+    /// Its `authorization_details`: none without the claim, or with one
+    /// Hodor would not have written.
+    pub authorization_details: AuthorizationDetails,
 }
 
 impl ReadAccessToken {
@@ -531,6 +537,10 @@ pub fn read_access_token(
         }),
         organization: text("org_id").and_then(|organization| organization.parse().ok()),
         confirmation: claims.get(CONFIRMATION_CLAIM).cloned(),
+        authorization_details: claims
+            .get(AUTHORIZATION_DETAILS)
+            .and_then(|claim| read_details_claim(claim).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -816,6 +826,22 @@ pub fn with_check_session_iframe(mut document: Value, issuer: &str, enabled: boo
         members.insert(
             "check_session_iframe".to_owned(),
             json!(format!("{issuer}/oauth2/check-session")),
+        );
+    }
+    document
+}
+
+/// `document` naming the tenant's types of authorization details, `names`,
+/// ordered by type, as `authorization_details_types_supported` (RFC 9396,
+/// section 10); left out when the tenant has none.
+#[must_use]
+pub fn with_authorization_details_types(mut document: Value, names: &[String]) -> Value {
+    if !names.is_empty()
+        && let Some(members) = document.as_object_mut()
+    {
+        members.insert(
+            "authorization_details_types_supported".to_owned(),
+            json!(names),
         );
     }
     document

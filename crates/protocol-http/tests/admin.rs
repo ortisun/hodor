@@ -5493,6 +5493,7 @@ async fn the_factors_of_a_person_do_not_exist_for_another_tenants_administrator(
 /// Ana agrees, as the consent page would, to what `client` asks for.
 async fn agreed(world: &World, user: UserId, client: &str) {
     let request = hodor_oauth::api::AuthorizationRequest {
+        authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
         client_id: client.parse().expect("client"),
         redirect_uri: "https://billing.example.com/callback".to_owned(),
         scopes: vec!["openid".to_owned(), "email".to_owned()],

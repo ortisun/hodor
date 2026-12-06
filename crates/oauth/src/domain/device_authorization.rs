@@ -11,6 +11,7 @@ use crate::domain::authorization::{
     AuthorizationCode, AuthorizationParameters, CodeHash, Grant, GrantId, GrantStatus,
     SignedInPerson, TOKEN_LENGTH, is_base64url, random_token,
 };
+use crate::domain::authorization_details::AuthorizationDetails;
 use crate::domain::backchannel_authentication::{
     ApprovingSignIn, BackchannelForm, LONGEST_INTERVAL, SLOW_DOWN_STEP,
 };
@@ -253,6 +254,9 @@ pub struct DeviceAuthorizationSnapshot {
     pub scopes: Vec<String>,
     /// The audiences the access token will be for.
     pub audiences: Vec<String>,
+    /// The authorization details asked for, checked: none when the
+    /// request had none.
+    pub authorization_details: AuthorizationDetails,
     /// Where it is.
     pub status: DeviceAuthorizationStatus,
     /// How long the device waits between two polls.
@@ -284,6 +288,8 @@ pub struct NewDeviceAuthorization {
     pub scopes: Vec<String>,
     /// The audiences.
     pub audiences: Vec<String>,
+    /// The authorization details, checked.
+    pub authorization_details: AuthorizationDetails,
 }
 
 /// What a poll of the token endpoint finds.
@@ -371,6 +377,7 @@ impl DeviceAuthorization {
                 client_id: new.client_id,
                 scopes: new.scopes,
                 audiences: new.audiences,
+                authorization_details: new.authorization_details,
                 status: DeviceAuthorizationStatus::Pending,
                 interval: DEVICE_POLLING_INTERVAL,
                 last_polled_at: None,
@@ -467,6 +474,7 @@ impl DeviceAuthorization {
             request_id: self.state.id,
             client_id: self.state.client_id,
             user_id: person.user_id,
+            authorization_details_types: self.state.authorization_details.types(),
         })
     }
 
@@ -553,6 +561,7 @@ impl DeviceAuthorization {
             audiences: self.state.audiences.clone(),
             organization: None,
             claims: GrantClaims::default(),
+            authorization_details: self.state.authorization_details.clone(),
             status: GrantStatus::Active,
             created_at: now,
             revoked_at: None,

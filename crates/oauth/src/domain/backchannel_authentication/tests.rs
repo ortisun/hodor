@@ -67,6 +67,8 @@ fn request(client: ClientId, lifetime: i64) -> (BackchannelRequest, AuthRequestI
             user_id: UserId::generate(),
             scopes: vec!["openid".to_owned()],
             audiences: Vec::new(),
+            authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(
+            ),
             acr_values: None,
             binding_message: Some("Order 4711".to_owned()),
             lifetime: Duration::seconds(lifetime),
@@ -927,6 +929,8 @@ fn request_in(mode: BackchannelDeliveryMode) -> (BackchannelRequest, UserId) {
             user_id: user,
             scopes: vec!["openid".to_owned()],
             audiences: Vec::new(),
+            authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(
+            ),
             acr_values: None,
             binding_message: None,
             lifetime: Duration::seconds(120),

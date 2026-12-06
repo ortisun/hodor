@@ -215,7 +215,7 @@ fn check(
         parameters,
         Some(&setting.client),
         Some(&setting.application),
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(&setting.client.snapshot().keys),
         false,
     )
@@ -228,7 +228,7 @@ fn redirected(
     match result {
         Err(AuthorizationRefusal::Redirect(error)) => (
             error.error,
-            error.description,
+            crate::domain::authorization::static_text(&error.description),
             error.redirect_uri,
             error.state,
         ),
@@ -848,7 +848,7 @@ fn an_object_for_an_unknown_client_is_never_checked() {
             &outside(&setting.client, &object, &[("redirect_uri", REDIRECT)]),
             None,
             None,
-            &[],
+            (&[], &[]),
             objects(&[]),
             false,
         ),
@@ -865,7 +865,7 @@ fn an_object_for_an_unknown_client_is_never_checked() {
             &parameters,
             Some(&other),
             Some(&application),
-            &[],
+            (&[], &[]),
             objects(&other.snapshot().keys),
             false,
         ),
@@ -874,7 +874,7 @@ fn an_object_for_an_unknown_client_is_never_checked() {
                 client_id: other.id(),
                 redirect_uri: REDIRECT.to_owned(),
                 error: "invalid_request_object",
-                description: "the request object's signature does not verify",
+                description: "the request object's signature does not verify".into(),
                 state: None,
                 mode: crate::domain::response::ResponseMode::Query,
             }
@@ -939,7 +939,7 @@ fn how_an_object_arrived_is_checked_against_what_the_client_chose() {
             &parameters,
             Some(client),
             Some(&setting.application),
-            &setting.servers,
+            (&setting.servers, &[]),
             RequestObjectCheck {
                 encryption,
                 ..objects(&keys)

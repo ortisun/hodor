@@ -1,6 +1,7 @@
 //! The use cases of the OAuth context and the ports they need.
 
 pub(crate) mod authorization;
+pub(crate) mod authorization_details;
 pub(crate) mod backchannel;
 pub(crate) mod backchannel_authentication;
 pub(crate) mod backchannel_notification;

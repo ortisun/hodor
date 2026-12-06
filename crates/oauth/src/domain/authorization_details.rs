@@ -18,7 +18,8 @@ pub use details_type::{
     MAX_TYPES_PER_TENANT, check_client_types, is_type_name,
 };
 pub use display::{
-    DISPLAY_LANGUAGES, DetailMember, LanguageDisplay, SummaryPart, TypeDisplay, members_of,
+    DISPLAY_LANGUAGES, DetailMember, LanguageDisplay, ShownDetail, ShownWords, SummaryPart,
+    TypeDisplay, members_of,
 };
 pub use schema::{DRAFT_2020_12, DetailsSchema, SchemaFailure};
 
@@ -225,6 +226,54 @@ impl AuthorizationDetails {
                 .map_err(|failure| DetailsFailure::of(index, failure.pointer, failure.reason))?;
         }
         Ok(())
+    }
+
+    /// The details an access token for `audiences` carries: those whose
+    /// type is one of `types`, of one of `servers` whose audience is among
+    /// `audiences`. A detail of a type the tenant removed is left out.
+    #[must_use]
+    pub fn for_audiences(
+        &self,
+        types: &[AuthorizationDetailsType],
+        servers: &[crate::domain::resource_server::ResourceServer],
+        audiences: &[String],
+    ) -> Self {
+        self.of_types(|name| {
+            types.iter().any(|kind| {
+                kind.type_name() == name
+                    && servers.iter().any(|server| {
+                        server.id() == kind.resource_server_id()
+                            && audiences
+                                .iter()
+                                .any(|audience| audience == server.audience().as_str())
+                    })
+            })
+        })
+    }
+
+    /// The details as the pages show them, in order, with the words of
+    /// their types in `types` and the names of their resource servers in
+    /// `servers`. A detail whose type the tenant removed since is left
+    /// out: no token will carry it.
+    #[must_use]
+    pub fn shown(
+        &self,
+        types: &[AuthorizationDetailsType],
+        servers: &[crate::domain::resource_server::ResourceServer],
+    ) -> Vec<ShownDetail> {
+        self.0
+            .iter()
+            .filter_map(|detail| {
+                let name = type_of(detail)?;
+                let kind = types.iter().find(|kind| kind.type_name() == name)?;
+                let server = servers
+                    .iter()
+                    .find(|server| server.id() == kind.resource_server_id())
+                    .map(|server| server.snapshot().settings.name.clone())
+                    .unwrap_or_default();
+                Some(kind.display().shown(detail, name, &server))
+            })
+            .collect()
     }
 
     /// The resource servers of the details' types, each once, in the order
@@ -559,6 +608,27 @@ pub fn read_details_claim(value: &Value) -> Result<AuthorizationDetails, Details
         return Err(DetailsFailure::whole("nests more than 10 levels deep"));
     }
     shaped(value.clone())
+}
+
+/// What a request object's `authorization_details` that is not an array
+/// becomes among the request's parameters: never a value a form could
+/// hold as JSON, so that the check refuses it as a request object's.
+pub(crate) const NOT_AN_ARRAY: &str = "\u{0}not an array";
+
+/// Reads the parameter among a request's parameters: as a form or a query
+/// gives it, or as a checked request object gave it, written compactly,
+/// [`NOT_AN_ARRAY`] when it was not an array there.
+///
+/// # Errors
+///
+/// Returns the first failure, as [`read_details`] does.
+pub(crate) fn read_parameter(value: &str) -> Result<AuthorizationDetails, DetailsFailure> {
+    if value == NOT_AN_ARRAY {
+        return Err(DetailsFailure::whole(
+            "is not a JSON array: a request object holds it as one",
+        ));
+    }
+    read_details(value)
 }
 
 /// What the check of a sample detail against a type answers: the summary

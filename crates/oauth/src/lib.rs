@@ -22,6 +22,7 @@ pub mod api {
         AuthorizationAnswer, AuthorizationCodePorts, AuthorizationCodeService, RedeemedCode,
         ResumedRequest,
     };
+    pub use crate::application::authorization_details::AuthorizationDetailsTypeNames;
     pub use crate::application::backchannel::fan_out::BackChannelLogoutFanOut;
     pub use crate::application::backchannel::ports::{
         DueLogoutDeliveries, LogoutDeliveryStore, SessionClients, TenantIssuer,
@@ -116,9 +117,10 @@ pub mod api {
         AuthorizationDetailsTypeSnapshot, DISPLAY_LANGUAGES, DRAFT_2020_12, DetailMember,
         DetailsFailure, DetailsSchema, INVALID_AUTHORIZATION_DETAILS, LanguageDisplay,
         MAX_CLIENT_DETAILS_TYPES, MAX_DETAILS, MAX_DETAILS_BYTES, MAX_DETAILS_DEPTH,
-        MAX_TYPES_PER_RESOURCE_SERVER, MAX_TYPES_PER_TENANT, SchemaFailure, Summaries, SummaryPart,
-        TypeDisplay, check_client_types, check_sample, covers, is_formatting, is_type_name,
-        json_equal, members_of, read_details, read_details_claim, type_of,
+        MAX_TYPES_PER_RESOURCE_SERVER, MAX_TYPES_PER_TENANT, SchemaFailure, ShownDetail,
+        ShownWords, Summaries, SummaryPart, TypeDisplay, check_client_types, check_sample, covers,
+        is_formatting, is_type_name, json_equal, members_of, read_details, read_details_claim,
+        type_of,
     };
     pub use crate::domain::backchannel::{
         APPLICATION_SIGNED_OUT, BACKCHANNEL_LOGOUT_EVENT, LOGOUT_TOKEN_LIFETIME, LOGOUT_TOKEN_TYPE,
@@ -263,8 +265,8 @@ pub mod api {
         scope_of_claim, userinfo_claims, userinfo_claims_with,
     };
     pub use crate::domain::openid::{
-        prompt_values_supported, with_backchannel_authentication, with_check_session_iframe,
-        with_registration, with_registration_endpoint,
+        prompt_values_supported, with_authorization_details_types, with_backchannel_authentication,
+        with_check_session_iframe, with_registration, with_registration_endpoint,
     };
     pub use crate::domain::origin::{
         MAX_ALLOWED_ORIGIN_LENGTH, MAX_ALLOWED_ORIGINS, read_allowed_origin,

@@ -71,6 +71,31 @@ pub enum SummaryPart {
     },
 }
 
+/// The words of a type in one language, for one detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownWords {
+    /// The type's name.
+    pub name: String,
+    /// The summary, filled with the detail's values.
+    pub summary: Vec<SummaryPart>,
+}
+
+/// A detail as the consent page, the device page and the account page
+/// show it: see `docs/api/interaction-api.md`, "What the request asks
+/// for".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownDetail {
+    /// Its `type`.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// The name of the resource server of its type.
+    pub resource_server: String,
+    /// Its words in each language of the type, English always.
+    pub display: BTreeMap<String, ShownWords>,
+    /// Every scalar it holds, by its JSON pointer.
+    pub members: Vec<DetailMember>,
+}
+
 /// A member a detail holds, for the list the page shows folded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DetailMember {
@@ -226,6 +251,30 @@ impl TypeDisplay {
             .get(language)
             .or_else(|| self.0.get(REQUIRED_LANGUAGE))
             .map(|words| words.name.as_str())
+    }
+
+    /// The detail as the pages show it, its type's resource server being
+    /// `resource_server`.
+    #[must_use]
+    pub fn shown(&self, detail: &Value, type_name: &str, resource_server: &str) -> ShownDetail {
+        ShownDetail {
+            type_name: type_name.to_owned(),
+            resource_server: resource_server.to_owned(),
+            display: self
+                .0
+                .iter()
+                .map(|(language, words)| {
+                    (
+                        language.clone(),
+                        ShownWords {
+                            name: words.name.clone(),
+                            summary: summary_of(&words.summary, detail),
+                        },
+                    )
+                })
+                .collect(),
+            members: members_of(detail),
+        }
     }
 
     /// The summary of each language for `detail`, as parts: the

@@ -680,6 +680,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                     identity_header: proxies.identity_header(),
                     mtls_public_url: mtls_public_url.clone(),
                     client_registration: Some(client_registration(&database)),
+                    authorization_details_types: None,
                 }));
         }
         None => tracing::warn!(

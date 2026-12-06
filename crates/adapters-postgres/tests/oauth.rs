@@ -332,6 +332,7 @@ async fn of_two_moves_of_one_family_at_the_same_moment_exactly_one_moves_it() {
         .await
         .expect("client");
     let grant = Grant {
+        authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
         id: GrantId::generate(),
         client_id: client.id(),
         user_id: UserId::generate(),

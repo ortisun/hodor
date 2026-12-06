@@ -5,16 +5,18 @@ use crate::application::client_keys::{ClientKeySets, keys_of};
 use crate::application::logout::opened_hint;
 use crate::application::pairwise::{PairwiseSubjects, subject_for};
 use crate::application::ports::{
-    ApplicationStore, AuthorizationCodeStore, AuthorizationRequestStore, ClientStore, GrantStore,
-    PersonMemberships, ResourceServerStore,
+    ApplicationStore, AuthorizationCodeStore, AuthorizationDetailsTypeStore,
+    AuthorizationRequestStore, ClientStore, GrantStore, PersonMemberships, ResourceServerStore,
 };
 use crate::application::userinfo::published_keys;
 use crate::domain::application::ApplicationId;
 use crate::domain::authorization::{
     AuthorizationCode, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
-    AuthorizationRequest, BrowserSecret, CodeHash, CodePresentation, CodeRefusal, CodeValue, Grant,
-    PendingAuthorization, PendingAuthorizationId, SignedInPerson, check_request, trusted_client,
+    AuthorizationRequest, BrowserSecret, CodeHash, CodePresentation, CodeRefusal, CodeValue, Given,
+    Grant, PendingAuthorization, PendingAuthorizationId, SignedInPerson, check_request,
+    trusted_client,
 };
+use crate::domain::authorization_details::{AUTHORIZATION_DETAILS, AuthorizationDetailsType};
 use crate::domain::client::Client;
 use crate::domain::client::EncryptionChoice;
 use crate::domain::consent::ConsentWait;
@@ -145,6 +147,7 @@ pub struct AuthorizationCodeService {
     fetch: Option<RequestObjectFetch>,
     client_keys: Option<ClientKeySets>,
     decryption: Option<(KeyService, Arc<dyn JsonWebEncryption>)>,
+    details_types: Option<Arc<dyn AuthorizationDetailsTypeStore>>,
 }
 
 impl std::fmt::Debug for AuthorizationCodeService {
@@ -165,6 +168,36 @@ impl AuthorizationCodeService {
             fetch: None,
             client_keys: None,
             decryption: None,
+            details_types: None,
+        }
+    }
+
+    /// Checks the `authorization_details` of a request against the
+    /// tenant's types of authorization details in `types`. Without them,
+    /// the tenant has no types, and every detail is refused as one of an
+    /// unknown type.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        types: Arc<dyn AuthorizationDetailsTypeStore>,
+    ) -> Self {
+        self.details_types = Some(types);
+        self
+    }
+
+    /// The tenant's types of authorization details, read only when
+    /// `parameters` give details or a request object that may hold them.
+    async fn details_types(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        parameters: &AuthorizationParameters,
+    ) -> Result<Vec<AuthorizationDetailsType>, DomainError> {
+        let mentioned = [AUTHORIZATION_DETAILS, "request", "request_uri"]
+            .iter()
+            .any(|name| !matches!(parameters.given(name), Given::Absent));
+        match &self.details_types {
+            Some(types) if mentioned => types.list(uow).await,
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -413,6 +446,7 @@ impl AuthorizationCodeService {
                 (reference, &self.fetch, &application)
             {
                 let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
+                let types = self.details_types(uow.as_mut(), parameters).await?;
                 // Nothing is held in the database while the address is fetched.
                 uow.commit().await?;
                 return Ok(self
@@ -421,7 +455,7 @@ impl AuthorizationCodeService {
                         fetch,
                         parameters,
                         (client, application),
-                        &servers,
+                        (&servers, &types),
                         policy.requires(Some(client)),
                     )
                     .await);
@@ -445,10 +479,13 @@ impl AuthorizationCodeService {
             uow.commit().await?;
             return Ok(check_reference(parameters, client, taken, now));
         }
-        let servers = if client.is_some() {
-            self.ports.resource_servers.list(uow.as_mut()).await?
+        let (servers, types) = if client.is_some() {
+            (
+                self.ports.resource_servers.list(uow.as_mut()).await?,
+                self.details_types(uow.as_mut(), parameters).await?,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         // Nothing was written: the reads end here, before a key set address
         // is fetched.
@@ -458,7 +495,7 @@ impl AuthorizationCodeService {
             parameters,
             client.as_ref(),
             application.as_ref(),
-            &servers,
+            (&servers, &types),
             RequestObjectCheck {
                 issuer,
                 now,
@@ -558,7 +595,7 @@ impl AuthorizationCodeService {
         fetch: &RequestObjectFetch,
         parameters: &AuthorizationParameters,
         (client, application): (&Client, &crate::domain::application::Application),
-        servers: &[ResourceServer],
+        targets: (&[ResourceServer], &[AuthorizationDetailsType]),
         pushed_only: bool,
     ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
         let address = address_to_fetch(parameters, client, pushed_only)?;
@@ -588,7 +625,7 @@ impl AuthorizationCodeService {
             &parameters,
             Some(client),
             Some(application),
-            servers,
+            targets,
             RequestObjectCheck {
                 issuer,
                 now: self.ports.clock.now(),
@@ -629,6 +666,7 @@ impl AuthorizationCodeService {
             return Ok(Err(TokenError::invalid_client("the client is unknown")));
         };
         let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
+        let types = self.details_types(uow.as_mut(), &parameters).await?;
         // Nothing was written: the reads end here, before a key set address
         // is fetched, and the hint is checked after every other check, since
         // the pushed request keeps only the `sub` it names.
@@ -639,7 +677,7 @@ impl AuthorizationCodeService {
             parameters,
             client,
             &application,
-            &servers,
+            (&servers, &types),
             RequestObjectCheck {
                 issuer,
                 now,
@@ -657,7 +695,7 @@ impl AuthorizationCodeService {
                 let (error, description) = match refusal {
                     AuthorizationRefusal::Redirect(error) => (error.error, error.description),
                     AuthorizationRefusal::NotRedirectable(_) => {
-                        ("invalid_request", "the id_token_hint is refused")
+                        ("invalid_request", "the id_token_hint is refused".into())
                     }
                 };
                 return Ok(Err(TokenError {

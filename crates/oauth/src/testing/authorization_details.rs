@@ -164,3 +164,13 @@ impl AuthorizationDetailsTypeStore for InMemoryAuthorizationDetailsTypes {
         Ok(self.of_tenant(uow.tenant().tenant_id()))
     }
 }
+
+/// Details a contract writes and reads back, member for member.
+pub(crate) fn a_payment() -> crate::api::AuthorizationDetails {
+    crate::api::AuthorizationDetails::from_checked(vec![serde_json::json!({
+        "type": "payment_initiation",
+        "instructedAmount": {"currency": "EUR", "amount": "123.50"},
+        "creditorName": "Merchant A",
+        "remittance": ["invoice 1", "invoice 2"],
+    })])
+}

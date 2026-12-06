@@ -56,7 +56,11 @@ fn redirected(refusal: AuthorizationRefusal) -> (&'static str, &'static str, Opt
     match refusal {
         AuthorizationRefusal::Redirect(error) => {
             assert_eq!(error.redirect_uri, REDIRECT);
-            (error.error, error.description, error.state)
+            (
+                error.error,
+                crate::domain::authorization::static_text(&error.description),
+                error.state,
+            )
         }
         AuthorizationRefusal::NotRedirectable(page) => panic!("a page: {page}"),
     }

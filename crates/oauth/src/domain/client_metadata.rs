@@ -186,6 +186,15 @@ pub fn read_client_metadata(
             "`jwks` and `jwks_uri` are never given together",
         ));
     }
+    // The types of authorization details a client may ask for are an
+    // administrator's to give, never a registration's (RFC 9396, section
+    // 10).
+    if members.get("authorization_details_types").is_some() {
+        return Err(metadata_invalid(
+            "`authorization_details_types` is not registered: an administrator gives a client \
+             the types of authorization details it may ask for",
+        ));
+    }
 
     // `implicit`, which OpenID Connect Registration names for a client of
     // `id_token`, is read as `authorization_code`: no request to the token

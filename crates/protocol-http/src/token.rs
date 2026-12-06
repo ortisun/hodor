@@ -75,6 +75,8 @@ struct TokenAnswer<'a> {
     id_token: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     issued_token_type: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_details: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -125,7 +127,7 @@ pub(crate) fn backchannel_bounds(settings: &TenantSettings) -> Option<Backchanne
 #[derive(Serialize)]
 struct ErrorAnswer {
     error: &'static str,
-    error_description: &'static str,
+    error_description: std::borrow::Cow<'static, str>,
 }
 
 /// No answer of the token endpoint may be kept by a cache (RFC 6749,
@@ -154,7 +156,7 @@ fn refused(error: TokenError, used_basic: bool, issuer: &str) -> Response {
         status,
         Json(ErrorAnswer {
             error: error.error,
-            error_description: error.description,
+            error_description: error.description.clone(),
         }),
     )
         .into_response();
@@ -178,8 +180,9 @@ async fn refused_by(
     used_basic: bool,
     issuer: &str,
 ) -> Response {
+    let nonce_asked = error.is_use_dpop_nonce();
     let response = refused(error, used_basic, issuer);
-    if !error.is_use_dpop_nonce() {
+    if !nonce_asked {
         return response;
     }
     match state.tokens.dpop_nonce(tenant).await {
@@ -207,6 +210,7 @@ fn answered(tokens: &IssuedTokens) -> Response {
                 .as_ref()
                 .map(|token| token.expose().as_str()),
             issued_token_type: tokens.issued_token_type,
+            authorization_details: tokens.authorization_details.to_optional_value(),
         })
         .into_response(),
     )

@@ -6,6 +6,10 @@
 //! endpoint".
 
 use crate::domain::application::Application;
+use crate::domain::authorization_details::{
+    AUTHORIZATION_DETAILS, AuthorizationDetails, AuthorizationDetailsType,
+    INVALID_AUTHORIZATION_DETAILS, read_parameter,
+};
 use crate::domain::claims_parameter::{ClaimsRequest, GrantClaims, read_claims};
 use crate::domain::client::{Client, ClientId, GrantType};
 use crate::domain::consent::ConsentWait;
@@ -25,6 +29,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_kernel::{Digest, DomainError, OrganizationId, RandomSource, Secret, Timestamp, UserId};
 use hodor_session::api::SessionId;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::fmt;
 use time::Duration;
 
@@ -267,6 +272,10 @@ pub struct AuthorizationRequest {
     /// the pushed request. The code is redeemed only with a proof of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dpop_key: Option<KeyThumbprint>,
+    /// The details the request asks for (RFC 9396), checked against their
+    /// types and as Hodor wrote them. None without `authorization_details`.
+    #[serde(default, skip_serializing_if = "AuthorizationDetails::is_empty")]
+    pub authorization_details: AuthorizationDetails,
 }
 
 /// An error that may be sent back to the client at its redirect address.
@@ -280,7 +289,7 @@ pub struct AuthorizationError {
     /// The `error` of RFC 6749.
     pub error: &'static str,
     /// The `error_description`.
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
     /// The `state` of the request, when it had one that could be read.
     pub state: Option<String>,
     /// Where the parameters go: the mode the answer would have had.
@@ -312,7 +321,10 @@ pub(crate) fn requested_scopes(
         }
     }
     let allowed = &client.snapshot().settings.allowed_scopes;
-    if scopes.is_empty()
+    // Scopes and details are independent (RFC 9396, section 3.1): a
+    // request with details may name no scope.
+    let details_given = parameters.once(AUTHORIZATION_DETAILS).is_some();
+    if (scopes.is_empty() && !details_given)
         || scopes
             .iter()
             .any(|scope| !is_scope(scope) || !allowed.contains(scope))
@@ -510,7 +522,7 @@ fn refused_object(
             client_id: client.id(),
             redirect_uri,
             error: refusal.error(),
-            description: refusal.description(),
+            description: refusal.description().into(),
             state,
             mode,
         }),
@@ -520,8 +532,9 @@ fn refused_object(
 
 /// Checks a request in the order the specification gives, the first
 /// failure deciding the answer. `client` is the client its `client_id`
-/// names in this tenant, `application` that client's application, and
-/// `servers` the tenant's resource servers. A request object in `request`
+/// names in this tenant, `application` that client's application,
+/// `servers` the tenant's resource servers and `types` its types of
+/// authorization details. A request object in `request`
 /// is checked first, with `objects`, and its parameters are then the
 /// request. With `pushed_only`, the client or its tenant requires pushed
 /// requests, and a request that was not pushed is refused once its
@@ -535,7 +548,7 @@ pub fn check_request(
     parameters: &AuthorizationParameters,
     client: Option<&Client>,
     application: Option<&Application>,
-    servers: &[ResourceServer],
+    (servers, types): (&[ResourceServer], &[AuthorizationDetailsType]),
     objects: RequestObjectCheck<'_>,
     pushed_only: bool,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
@@ -543,7 +556,7 @@ pub fn check_request(
         parameters,
         client,
         application,
-        servers,
+        (servers, types),
         objects,
         Arrival {
             pushed_only,
@@ -571,13 +584,13 @@ pub(crate) fn check_arrived(
     parameters: &AuthorizationParameters,
     client: Option<&Client>,
     application: Option<&Application>,
-    servers: &[ResourceServer],
+    targets: (&[ResourceServer], &[AuthorizationDetailsType]),
     objects: RequestObjectCheck<'_>,
     arrival: Arrival,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let object = match parameters.given("request") {
         Given::Absent => {
-            return check_parameters(parameters, client, application, servers, arrival);
+            return check_parameters(parameters, client, application, targets, arrival);
         }
         Given::Once(object) => Some(object),
         Given::Repeated => None,
@@ -594,7 +607,7 @@ pub(crate) fn check_arrived(
             &inside,
             Some(client),
             Some(application),
-            servers,
+            targets,
             Arrival {
                 object: true,
                 ..arrival
@@ -660,11 +673,43 @@ pub fn still_answerable(
             client_id: request.client_id,
             redirect_uri: request.redirect_uri.clone(),
             error,
-            description,
+            description: description.into(),
             state: request.state.clone(),
             mode: request.response_mode,
         },
     )
+}
+
+/// The `authorization_details` of `parameters`, if given, checked against
+/// the tenant's `types` and those `client` may ask for; the resource server
+/// of each detail's type is added to `targets`, the request's resource
+/// servers, from `servers`. None without the parameter.
+///
+/// # Errors
+///
+/// Returns the first failure, for `invalid_authorization_details`.
+pub(crate) fn requested_details<'a>(
+    parameters: &AuthorizationParameters,
+    client: &Client,
+    (servers, types): (&'a [ResourceServer], &[AuthorizationDetailsType]),
+    targets: &mut Vec<&'a ResourceServer>,
+) -> Result<AuthorizationDetails, crate::domain::authorization_details::DetailsFailure> {
+    let Some(given) = parameters.once(AUTHORIZATION_DETAILS) else {
+        return Ok(AuthorizationDetails::none());
+    };
+    let details = read_parameter(given)?;
+    details.check(
+        &client.snapshot().settings.authorization_details_types,
+        types,
+    )?;
+    for server_id in details.resource_servers(types) {
+        if let Some(server) = servers.iter().find(|server| server.id() == server_id)
+            && !targets.iter().any(|known| known.id() == server_id)
+        {
+            targets.push(server);
+        }
+    }
+    Ok(details)
 }
 
 /// Checks the parameters of a request, without a request object: those
@@ -673,7 +718,7 @@ fn check_parameters(
     parameters: &AuthorizationParameters,
     client: Option<&Client>,
     application: Option<&Application>,
-    servers: &[ResourceServer],
+    (servers, types): (&[ResourceServer], &[AuthorizationDetailsType]),
     arrival: Arrival,
 ) -> Result<AuthorizationRequest, AuthorizationRefusal> {
     let (client, application) = trusted_client(parameters, client, application)?;
@@ -706,7 +751,7 @@ fn check_parameters(
             client_id: client.id(),
             redirect_uri: redirect_uri.clone(),
             error,
-            description,
+            description: description.into(),
             state: state.clone(),
             mode,
         })
@@ -919,8 +964,29 @@ fn check_parameters(
     if let Some((error, description)) = browser_access_refusal(client, response_type, &scopes) {
         return Err(refuse(error, description));
     }
-    let targets = requested_targets(parameters, servers, &scopes)
+    let details_given = parameters.once(AUTHORIZATION_DETAILS);
+    if details_given.is_some() && response_type.returns_access_token() {
+        return Err(invalid(
+            "authorization_details is not asked for with a response type that returns an \
+             access token",
+        ));
+    }
+    let mut targets = requested_targets(parameters, servers, &scopes)
         .map_err(|(error, why)| refuse(error, why))?;
+    let authorization_details =
+        match requested_details(parameters, client, (servers, types), &mut targets) {
+            Ok(details) => details,
+            Err(failure) => {
+                return Err(AuthorizationRefusal::Redirect(AuthorizationError {
+                    client_id: client.id(),
+                    redirect_uri: redirect_uri.clone(),
+                    error: INVALID_AUTHORIZATION_DETAILS,
+                    description: Cow::Owned(failure.description()),
+                    state: state.clone(),
+                    mode,
+                }));
+            }
+        };
 
     // The rules of the client's profile about each request come last.
     if let Some((error, description)) = profile.and_then(|profile| {
@@ -965,7 +1031,18 @@ fn check_parameters(
         claims,
         claims_locales,
         response_type,
+        authorization_details,
     })
+}
+
+/// The text of a description written before the request arrived, for
+/// tests that compare it with a literal.
+#[cfg(test)]
+pub(crate) fn static_text(description: &Cow<'static, str>) -> &'static str {
+    match description {
+        Cow::Borrowed(text) => text,
+        Cow::Owned(_) => panic!("a description written for the request: {description}"),
+    }
 }
 
 /// A person signed in to the tenant, as the session context says, with
@@ -1041,8 +1118,9 @@ impl AuthorizationRequest {
             client_id: self.client_id,
             redirect_uri: self.redirect_uri.clone(),
             error: "invalid_request",
-            description: "prompt=create is not supported: this tenant does not accept \
-                          registrations",
+            description: Cow::Borrowed(
+                "prompt=create is not supported: this tenant does not accept registrations",
+            ),
             state: self.state.clone(),
             mode: self.response_mode,
         })
@@ -1073,7 +1151,9 @@ impl AuthorizationRequest {
                 client_id: self.client_id,
                 redirect_uri: self.redirect_uri,
                 error: "invalid_request",
-                description: "id_token_hint is not an ID token this tenant issued to this client",
+                description: Cow::Borrowed(
+                    "id_token_hint is not an ID token this tenant issued to this client",
+                ),
                 state: self.state,
                 mode: self.response_mode,
             }),
@@ -1313,6 +1393,9 @@ pub struct Grant {
     pub organization: Option<OrganizationId>,
     /// The claims asked through the `claims` parameter that it gives.
     pub claims: GrantClaims,
+    /// The authorization details the person agreed to, in full: none
+    /// when the request had none.
+    pub authorization_details: AuthorizationDetails,
     /// Whether it stands.
     pub status: GrantStatus,
     /// When it was made.
@@ -1336,6 +1419,7 @@ impl Grant {
             audiences: request.audiences.clone(),
             organization: request.organization,
             claims: GrantClaims::default(),
+            authorization_details: request.authorization_details.clone(),
             status: GrantStatus::Active,
             created_at: now,
             revoked_at: None,

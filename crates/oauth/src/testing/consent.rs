@@ -244,6 +244,7 @@ fn asked(client: ClientId) -> AuthorizationRequest {
         response_type: crate::api::ResponseType::Code,
         response_mode: crate::api::ResponseMode::Query,
         dpop_key: None,
+        authorization_details: crate::api::AuthorizationDetails::none(),
     }
 }
 
@@ -361,6 +362,7 @@ async fn the_history_keeps_what_happened(ports: ConsentStorePorts<'_>) {
         action: ConsentAction::Refused,
         scopes: vec!["openid".to_owned()],
         audiences: Vec::new(),
+        authorization_details: super::authorization_details::a_payment(),
         by: ConsentActor::Person,
         at: moment(),
     };
@@ -388,6 +390,12 @@ async fn the_history_of_a_person_is_read_newest_first_and_limited(ports: Consent
         action,
         scopes: vec!["openid".to_owned(), "email".to_owned()],
         audiences: vec!["https://api.example.com".to_owned()],
+        // Kept in full with the answer, and read back member for member.
+        authorization_details: if action == ConsentAction::Withdrawn {
+            crate::api::AuthorizationDetails::none()
+        } else {
+            super::authorization_details::a_payment()
+        },
         by,
         at,
     };

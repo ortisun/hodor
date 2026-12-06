@@ -434,6 +434,7 @@ async fn a_grant(
         audiences: Vec::new(),
         organization: None,
         claims: crate::api::GrantClaims::default(),
+        authorization_details: crate::api::AuthorizationDetails::none(),
         status: GrantStatus::Active,
         created_at: moment(),
         revoked_at: None,

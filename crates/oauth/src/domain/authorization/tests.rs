@@ -155,7 +155,7 @@ fn check(
         &AuthorizationParameters::from_pairs(pairs),
         Some(&setting.client),
         Some(&setting.application),
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(),
         false,
     )
@@ -198,7 +198,7 @@ fn a_client_that_must_push_its_requests_is_refused_without_one() {
             &AuthorizationParameters::from_pairs(pairs),
             Some(&setting.client),
             Some(&setting.application),
-            &setting.servers,
+            (&setting.servers, &[]),
             objects(),
             true,
         )
@@ -255,7 +255,7 @@ fn nothing_is_sent_to_an_address_that_is_not_trusted() {
             &AuthorizationParameters::from_pairs(good(&setting.client)),
             None,
             None,
-            &[],
+            (&[], &[]),
             objects(),
             false,
         )),
@@ -270,7 +270,7 @@ fn nothing_is_sent_to_an_address_that_is_not_trusted() {
         &AuthorizationParameters::from_pairs(good(&setting.client)),
         Some(&disabled),
         Some(&setting.application),
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(),
         false,
     );
@@ -281,7 +281,7 @@ fn nothing_is_sent_to_an_address_that_is_not_trusted() {
         &AuthorizationParameters::from_pairs(good(&setting.client)),
         Some(&setting.client),
         Some(&application),
-        &setting.servers,
+        (&setting.servers, &[]),
         objects(),
         false,
     );
@@ -1698,4 +1698,208 @@ fn a_kept_request_is_answered_only_while_the_client_is_still_marked_for_it() {
     // A request that returns no access token is never held to the mark.
     let id_token = check(&setting, asking(&setting, "id_token")).expect("still registered");
     assert_eq!(still_answerable(&setting.client, &id_token), None);
+}
+
+// Rich authorization requests (Issue-197): `authorization_details` at the
+// authorization endpoint.
+
+const PAYMENTS: &str = "https://api.payments.example.com";
+
+fn payment_type(server: &ResourceServer) -> AuthorizationDetailsType {
+    use crate::domain::authorization_details::{
+        AuthorizationDetailsTypeSettings, LanguageDisplay, TypeDisplay,
+    };
+    AuthorizationDetailsType::create(
+        server.id(),
+        "payment_initiation",
+        AuthorizationDetailsTypeSettings {
+            display: TypeDisplay::new(std::collections::BTreeMap::from([(
+                "en".to_owned(),
+                LanguageDisplay {
+                    name: "Payment".to_owned(),
+                    summary: "Pay {/amount} to {/creditorName}".to_owned(),
+                },
+            )])),
+            schema: serde_json::json!({
+                "type": "object",
+                "required": ["amount", "creditorName"],
+                "properties": {
+                    "amount": { "type": "string", "pattern": "^[0-9]{1,6}\\.[0-9]{2}$", "maxLength": 9 },
+                    "creditorName": { "type": "string", "maxLength": 70 }
+                }
+            }),
+        },
+        MOMENT,
+    )
+    .expect("a type")
+}
+
+/// A client allowed `allowed`, a resource server of payments with its
+/// type, and the payroll interface.
+fn details_setting(allowed: &[&str]) -> (Setting, Vec<AuthorizationDetailsType>) {
+    let application = application(false);
+    let mut settings = ClientSettings::new(
+        "Payroll web",
+        ClientType::Public,
+        vec![GrantType::AuthorizationCode],
+        vec![REDIRECT.to_owned()],
+    );
+    settings.allowed_scopes = vec!["openid".to_owned(), "read".to_owned()];
+    settings.authorization_details_types = allowed.iter().map(|name| (*name).to_owned()).collect();
+    let client = Client::create(
+        application.id(),
+        ClientType::Public,
+        settings,
+        ClientSecret::DEFAULT_LIFETIME,
+        MOMENT,
+        &random(),
+        &FakeDigest,
+    )
+    .expect("client")
+    .0;
+    let payments = server(&application, PAYMENTS, &[]);
+    let types = vec![payment_type(&payments)];
+    let servers = vec![server(&application, AUDIENCE, &["read"]), payments];
+    (
+        Setting {
+            application,
+            client,
+            servers,
+        },
+        types,
+    )
+}
+
+fn check_with_types(
+    setting: &Setting,
+    types: &[AuthorizationDetailsType],
+    pairs: Vec<(String, String)>,
+) -> Result<AuthorizationRequest, AuthorizationRefusal> {
+    check_request(
+        &AuthorizationParameters::from_pairs(pairs),
+        Some(&setting.client),
+        Some(&setting.application),
+        (&setting.servers, types),
+        objects(),
+        false,
+    )
+}
+
+const A_PAYMENT: &str =
+    r#"[{"type":"payment_initiation","amount":"45.00","creditorName":"Merchant A"}]"#;
+
+fn description_of(result: Result<AuthorizationRequest, AuthorizationRefusal>) -> String {
+    match result {
+        Err(AuthorizationRefusal::Redirect(error)) => {
+            assert_eq!(error.error, "invalid_authorization_details");
+            error.description.into_owned()
+        }
+        other => panic!("expected invalid_authorization_details, got {other:?}"),
+    }
+}
+
+#[test]
+fn details_are_kept_and_add_the_resource_server_of_their_type() {
+    let (setting, types) = details_setting(&["payment_initiation"]);
+    let pairs = with(
+        good(&setting.client),
+        "authorization_details",
+        Some(A_PAYMENT),
+    );
+    let request = check_with_types(&setting, &types, pairs).expect("accepted");
+    assert_eq!(request.audiences, [AUDIENCE, PAYMENTS]);
+    assert_eq!(
+        request.authorization_details.types(),
+        ["payment_initiation"]
+    );
+    assert_eq!(
+        request.authorization_details.as_slice()[0]["creditorName"],
+        "Merchant A"
+    );
+}
+
+#[test]
+fn scope_may_be_left_out_when_details_are_given() {
+    let (setting, types) = details_setting(&["payment_initiation"]);
+    let pairs = with(
+        with(good(&setting.client), "scope", None),
+        "authorization_details",
+        Some(A_PAYMENT),
+    );
+    let request = check_with_types(&setting, &types, pairs).expect("accepted");
+    assert!(request.scopes.is_empty());
+    assert_eq!(request.audiences, [PAYMENTS]);
+    // Without details, a request without scopes is refused as before.
+    let bare = with(good(&setting.client), "scope", None);
+    assert_eq!(
+        error_of(check_with_types(&setting, &types, bare)),
+        "invalid_scope"
+    );
+}
+
+#[test]
+fn a_type_the_client_may_not_ask_for_is_refused_as_an_unknown_one() {
+    let (allowed, types) = details_setting(&["payment_initiation"]);
+    let unknown = r#"[{"type":"file_access","path":"/a"}]"#;
+    let refused = description_of(check_with_types(
+        &allowed,
+        &types,
+        with(
+            good(&allowed.client),
+            "authorization_details",
+            Some(unknown),
+        ),
+    ));
+    let (not_allowed, types) = details_setting(&[]);
+    let also = description_of(check_with_types(
+        &not_allowed,
+        &types,
+        with(
+            good(&not_allowed.client),
+            "authorization_details",
+            Some(A_PAYMENT),
+        ),
+    ));
+    assert!(refused.starts_with("authorization_details[0]"), "{refused}");
+    assert_eq!(
+        refused.split_once(' ').map(|(_, why)| why.to_owned()),
+        also.split_once(' ').map(|(_, why)| why.to_owned()),
+        "answered alike"
+    );
+}
+
+#[test]
+fn details_that_fail_a_check_are_refused_without_their_values() {
+    let (setting, types) = details_setting(&["payment_initiation"]);
+    for (given, names) in [
+        (r#"{"type":"payment_initiation"}"#, ""),
+        ("[]", ""),
+        (
+            r#"[{"type":"payment_initiation","amount":"45.00","amount":"9.00","creditorName":"A"}]"#,
+            "",
+        ),
+        (
+            r#"[{"type":"payment_initiation","amount":"lots","creditorName":"A"}]"#,
+            "/amount",
+        ),
+        (
+            "[{\"type\":\"payment_initiation\",\"amount\":\"45.00\",\"creditorName\":\"A\u{202e}B\"}]",
+            "/creditorName",
+        ),
+        (
+            r#"[{"type":"payment_initiation","amount":"45.00","creditorName":"A","extra":1}]"#,
+            "",
+        ),
+    ] {
+        let description = description_of(check_with_types(
+            &setting,
+            &types,
+            with(good(&setting.client), "authorization_details", Some(given)),
+        ));
+        assert!(description.contains(names), "{given}: {description}");
+        assert!(
+            !description.contains("lots"),
+            "never a value: {description}"
+        );
+    }
 }

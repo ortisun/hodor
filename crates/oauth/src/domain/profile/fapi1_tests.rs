@@ -455,7 +455,7 @@ impl Setting {
             &AuthorizationParameters::from_pairs(all),
             Some(&self.client),
             Some(&self.application),
-            &[],
+            (&[], &[]),
             self.objects(),
             false,
         )
@@ -496,10 +496,15 @@ impl Setting {
             AuthorizationParameters::from_pairs(pairs),
             &self.client,
             &self.application,
-            &[],
+            (&[], &[]),
             self.objects(),
         )
-        .map_err(|error| (error.error, error.description))
+        .map_err(|error| {
+            (
+                error.error,
+                crate::domain::authorization::static_text(&error.description),
+            )
+        })
     }
 }
 
@@ -510,7 +515,7 @@ fn redirected(
     match result {
         Err(AuthorizationRefusal::Redirect(error)) => {
             assert_eq!(error.redirect_uri, REDIRECT);
-            (error.error, error.description.to_owned())
+            (error.error, error.description.to_string())
         }
         other => panic!("not an error at the redirect address: {other:?}"),
     }

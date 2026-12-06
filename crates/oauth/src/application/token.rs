@@ -9,14 +9,15 @@ use crate::application::client_keys::{ClientKeySets, encrypted_to_client, keys_o
 use crate::application::dpop::{DpopProofs, PROOFS_NOT_CHECKED, ProofRequest};
 use crate::application::pairwise::{PairwiseSubjects, session_for, subject_for};
 use crate::application::ports::{
-    AccessTokenRecordStore, ApplicationStore, CertificateCheck, ClientAssertionStore,
-    ClientCertificateAuthorityStore, ClientStore, GrantStore, PersonMemberships, PersonStanding,
-    RefreshTokenStore, ResourceServerStore,
+    AccessTokenRecordStore, ApplicationStore, AuthorizationDetailsTypeStore, CertificateCheck,
+    ClientAssertionStore, ClientCertificateAuthorityStore, ClientStore, GrantStore,
+    PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
 };
 use crate::domain::authorization::{
     AuthorizationCode, AuthorizationRequest, Grant, SignedInPerson, still_answerable,
 };
 use crate::domain::authorization::{CodePresentation, GrantStatus};
+use crate::domain::authorization_details::{AuthorizationDetails, INVALID_AUTHORIZATION_DETAILS};
 use crate::domain::backchannel_notification::{AUTH_REQ_ID_CLAIM, REFRESH_TOKEN_HASH_CLAIM};
 use crate::domain::binding::{Binding, CONFIRMATION_CLAIM, CertificateThumbprint, Presented};
 use crate::domain::browser_access::{browser_access_token_lifetime, browser_access_token_scopes};
@@ -154,6 +155,9 @@ pub struct IssuedTokens {
     pub id_token: Option<Secret<String>>,
     /// What was issued, for a token exchange (RFC 8693, section 2.2.1).
     pub issued_token_type: Option<&'static str>,
+    /// The access token's authorization details, which the response
+    /// carries whenever it has any (RFC 9396, section 7).
+    pub authorization_details: AuthorizationDetails,
 }
 
 impl fmt::Debug for IssuedTokens {
@@ -221,6 +225,7 @@ pub struct TokenService {
         Option<Arc<dyn crate::application::device_authorization::DeviceAuthorizationStore>>,
     pub(crate) encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
     pub(crate) jwt_bearer: Option<crate::application::jwt_bearer::JwtBearerPorts>,
+    pub(crate) details_types: Option<Arc<dyn AuthorizationDetailsTypeStore>>,
 }
 
 /// The second public address the web server in front asks for client
@@ -301,7 +306,71 @@ impl TokenService {
             device: None,
             encryption: None,
             jwt_bearer: None,
+            details_types: None,
         }
+    }
+
+    /// Reads the tenant's types of authorization details from `types`, so
+    /// that a token carries the details of its audiences' types. Without
+    /// them, no token carries any.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        types: Arc<dyn AuthorizationDetailsTypeStore>,
+    ) -> Self {
+        self.details_types = Some(types);
+        self
+    }
+
+    /// The `authorization_details` of a device or backchannel request,
+    /// checked against the tenant's types and the client's; the resource
+    /// server of each detail's type is added to `targets`. The types are
+    /// read only when the request gives details.
+    pub(crate) async fn requested_details<'a>(
+        &self,
+        tenant: &TenantContext,
+        parameters: &crate::domain::authorization::AuthorizationParameters,
+        client: &Client,
+        servers: &'a [crate::domain::resource_server::ResourceServer],
+        targets: &mut Vec<&'a crate::domain::resource_server::ResourceServer>,
+    ) -> Result<Result<AuthorizationDetails, TokenError>, DomainError> {
+        let types = match &self.details_types {
+            Some(store)
+                if parameters
+                    .once(crate::domain::authorization_details::AUTHORIZATION_DETAILS)
+                    .is_some() =>
+            {
+                let mut uow = self.ports.units_of_work.begin(tenant).await?;
+                store.list(uow.as_mut()).await?
+            }
+            _ => Vec::new(),
+        };
+        Ok(crate::domain::authorization::requested_details(
+            parameters,
+            client,
+            (servers, &types),
+            targets,
+        )
+        .map_err(|failure| TokenError::invalid_authorization_details(&failure)))
+    }
+
+    /// The details of `details` an access token for `audiences` carries:
+    /// those of a type of the tenant whose resource server is one of the
+    /// audiences. Nothing is read for none.
+    pub(crate) async fn details_for(
+        &self,
+        tenant: &TenantContext,
+        details: &AuthorizationDetails,
+        audiences: &[String],
+    ) -> Result<AuthorizationDetails, DomainError> {
+        let Some(store) = self.details_types.as_ref().filter(|_| !details.is_empty()) else {
+            return Ok(AuthorizationDetails::none());
+        };
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let types = store.list(uow.as_mut()).await?;
+        let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
+        drop(uow);
+        Ok(details.for_audiences(&types, &servers, audiences))
     }
 
     /// Encrypts the ID tokens of a client that asks for them encrypted to
@@ -494,6 +563,7 @@ impl TokenService {
             )));
         }
         let bound = Binding { certificate, key };
+        let asked = request.authorization_details.as_ref();
         match request.grant {
             GrantRequest::AuthorizationCode {
                 code,
@@ -507,7 +577,7 @@ impl TokenService {
                     &code,
                     &redirect_uri,
                     verifier.as_deref(),
-                    bound,
+                    (bound, asked),
                     correlation_id,
                 )
                 .await
@@ -522,8 +592,7 @@ impl TokenService {
                     issuer,
                     &client,
                     &refresh_token,
-                    scope.as_deref(),
-                    resource.as_deref(),
+                    (scope.as_deref(), resource.as_deref(), asked),
                     presented,
                     bound,
                     correlation_id,
@@ -598,6 +667,7 @@ impl TokenService {
                         actor_token: actor_token.expose(),
                         audience: &audience,
                         scope: scope.as_deref(),
+                        authorization_details: asked,
                         presented: presented.as_ref(),
                         bound,
                     },
@@ -1056,6 +1126,9 @@ impl TokenService {
             principal_kind: None,
             act: None,
             amr: None,
+            // A response type that returns an access token is never asked
+            // with details.
+            authorization_details: AuthorizationDetails::none(),
         };
         let mapped = self
             .ports
@@ -1353,7 +1426,7 @@ impl TokenService {
         code: &str,
         redirect_uri: &str,
         verifier: Option<&str>,
-        bound: Binding,
+        (bound, asked): (Binding, Option<&AuthorizationDetails>),
         correlation_id: CorrelationId,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
@@ -1404,7 +1477,7 @@ impl TokenService {
             client,
             &redeemed,
             &grant,
-            bound,
+            (bound, asked),
             correlation_id,
             None,
         )
@@ -1414,7 +1487,9 @@ impl TokenService {
     /// Issues the tokens of `redeemed`, a code redeemed under `grant`, or
     /// what an approved backchannel authentication request stands for: an
     /// access token, an ID token when the scopes hold `openid`, and a
-    /// refresh token for a client allowed one.
+    /// refresh token for a client allowed one. The access token carries
+    /// `asked`, the details the redemption asked for, each covered by one
+    /// of the grant's, or else every detail of the grant.
     #[allow(
         clippy::too_many_arguments,
         reason = "each is one part of what is issued; grouping them would only rename them"
@@ -1426,11 +1501,18 @@ impl TokenService {
         client: &Client,
         redeemed: &AuthorizationCode,
         grant: &Grant,
-        bound: Binding,
+        (bound, asked): (Binding, Option<&AuthorizationDetails>),
         correlation_id: CorrelationId,
         pushed: Option<&str>,
     ) -> Result<Result<IssuedTokens, TokenError>, DomainError> {
         let settings = &client.snapshot().settings;
+        let agreed = &grant.authorization_details;
+        if asked.is_some_and(|asked| !asked.covered_by(agreed)) {
+            return Ok(Err(not_agreed()));
+        }
+        let details = self
+            .details_for(tenant, asked.unwrap_or(agreed), &redeemed.audiences)
+            .await?;
         // The person as the client knows them: pairwise for a pairwise
         // client, in the access token as in the ID token.
         let known_as =
@@ -1438,6 +1520,7 @@ impl TokenService {
         let mut subject = TokenSubject::of_code(redeemed);
         subject.subject.clone_from(&known_as);
         subject.organization = grant.organization;
+        subject.authorization_details = details.clone();
         subject.groups = self
             .groups_for(tenant, redeemed.user_id, &redeemed.scopes)
             .await?;
@@ -1580,6 +1663,7 @@ impl TokenService {
             user_id: redeemed.user_id,
             token_id: signed.token_id.clone(),
             expires_at: signed.expires_at,
+            authorization_details_types: details.types(),
         };
         self.record(uow.as_mut(), tenant, caller, &event)?;
         uow.commit().await?;
@@ -1592,6 +1676,7 @@ impl TokenService {
             refresh_token: family.map(|(_, first)| first.into_secret()),
             id_token,
             issued_token_type: None,
+            authorization_details: details,
         }))
     }
 
@@ -1631,8 +1716,7 @@ impl TokenService {
         tenant: &TenantContext,
         hash: &RefreshTokenHash,
         client: ClientId,
-        scope: Option<&str>,
-        resource: Option<&str>,
+        (scope, resource, details): (Option<&str>, Option<&str>, Option<&AuthorizationDetails>),
         presented: Presented<'_>,
         caller: Caller,
     ) -> Result<Result<(RefreshFamily, RefreshDecision), TokenError>, DomainError> {
@@ -1656,14 +1740,17 @@ impl TokenService {
             )));
         }
         let now = self.ports.clock.now();
-        match family.decide(
-            record.generation,
-            client,
-            scope,
-            resource,
-            now,
-            self.retry_window,
-        ) {
+        match family
+            .decide(
+                record.generation,
+                client,
+                scope,
+                resource,
+                now,
+                self.retry_window,
+            )
+            .and_then(|decision| family.with_details(decision, details))
+        {
             Ok(decision) => Ok(Ok((family, decision))),
             Err(refusal) => {
                 if refusal.revokes_the_family() {
@@ -1678,12 +1765,12 @@ impl TokenService {
 
     /// Whether the grant, the person, their membership of the grant's
     /// organization and, without offline access, the session of `family`
-    /// still stand. Answers the grant's organization when they do.
+    /// still stand. Answers the grant when they do.
     async fn still_stands(
         &self,
         tenant: &TenantContext,
         family: &RefreshFamily,
-    ) -> Result<Result<Option<OrganizationId>, TokenError>, DomainError> {
+    ) -> Result<Result<Grant, TokenError>, DomainError> {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let grant = self.ports.grants.get(uow.as_mut(), family.grant_id).await?;
         drop(uow);
@@ -1722,7 +1809,7 @@ impl TokenService {
                 "the session the refresh token belongs to has ended",
             )));
         }
-        Ok(Ok(grant.organization))
+        Ok(Ok(grant))
     }
 
     /// The effective groups of `user` when `scopes` hold `groups`, read
@@ -1755,8 +1842,7 @@ impl TokenService {
         issuer: Issuer<'_>,
         client: &Client,
         presented: &Secret<String>,
-        scope: Option<&str>,
-        resource: Option<&str>,
+        asking: (Option<&str>, Option<&str>, Option<&AuthorizationDetails>),
         certificate: Option<CertificateThumbprint>,
         bound: Binding,
         correlation_id: CorrelationId,
@@ -1787,8 +1873,7 @@ impl TokenService {
                     tenant,
                     &hash,
                     client.id(),
-                    scope,
-                    resource,
+                    asking,
                     Presented {
                         certificate: certificate.as_ref(),
                         key: bound.key.as_ref(),
@@ -1800,10 +1885,19 @@ impl TokenService {
                 Ok(decided) => decided,
                 Err(refusal) => return Ok(Err(refusal)),
             };
-            let organization = match self.still_stands(tenant, &family).await? {
-                Ok(organization) => organization,
+            let grant = match self.still_stands(tenant, &family).await? {
+                Ok(grant) => grant,
                 Err(refusal) => return Ok(Err(refusal)),
             };
+            let organization = grant.organization;
+            // The family's details are its grant's, all of them, so that a
+            // later refresh can ask for any of them again.
+            if asking
+                .2
+                .is_some_and(|asked| !asked.covered_by(&grant.authorization_details))
+            {
+                return Ok(Err(not_agreed()));
+            }
             let secret = FamilySecret::from_opened(
                 self.ports
                     .secrets
@@ -1890,13 +1984,24 @@ impl TokenService {
                 asked.scopes
             };
             let groups = self.groups_for(tenant, family.user_id, &scopes).await?;
+            let audiences = asked
+                .resource
+                .map_or_else(|| family.audiences.clone(), |resource| vec![resource]);
+            let details = self
+                .details_for(
+                    tenant,
+                    asked
+                        .authorization_details
+                        .as_ref()
+                        .unwrap_or(&grant.authorization_details),
+                    &audiences,
+                )
+                .await?;
             let subject = TokenSubject {
                 subject: subject_for(self.pairwise.as_ref(), tenant, client, family.user_id)
                     .await?,
                 scopes,
-                audiences: asked
-                    .resource
-                    .map_or_else(|| family.audiences.clone(), |resource| vec![resource]),
+                audiences,
                 signed_in_at: Some(family.signed_in_at),
                 acr: family.acr.clone(),
                 methods: family.methods.clone(),
@@ -1905,6 +2010,7 @@ impl TokenService {
                 principal_kind: None,
                 act: None,
                 amr: None,
+                authorization_details: details,
             };
             // Read again at every refresh, as the groups are.
             let mapped = self
@@ -1954,6 +2060,7 @@ impl TokenService {
                 user_id: family.user_id,
                 token_id: signed.token_id.clone(),
                 expires_at: signed.expires_at,
+                authorization_details_types: subject.authorization_details.types(),
             };
             self.record(uow.as_mut(), tenant, caller, &event)?;
             uow.commit().await?;
@@ -1969,6 +2076,7 @@ impl TokenService {
                 }),
                 id_token: None,
                 issued_token_type: None,
+                authorization_details: subject.authorization_details,
             }));
         }
         // Lost the race every time: answered as if the token were reused,
@@ -2091,6 +2199,7 @@ impl TokenService {
             principal_kind: principal.map(|(_, kind)| kind.to_owned()),
             act: None,
             amr: None,
+            authorization_details: AuthorizationDetails::none(),
         };
         // Nobody signed in: no mapper applies.
         let signed = match self
@@ -2135,6 +2244,15 @@ impl TokenService {
             refresh_token: None,
             id_token: None,
             issued_token_type: None,
+            authorization_details: AuthorizationDetails::none(),
         }))
     }
+}
+
+/// The answer to details that ask for more than the person agreed to.
+const fn not_agreed() -> TokenError {
+    TokenError::refused(
+        INVALID_AUTHORIZATION_DETAILS,
+        "authorization_details asks for more than the person agreed to",
+    )
 }
