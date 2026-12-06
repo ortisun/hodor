@@ -114,6 +114,14 @@ Routers, as assembled in `run`:
   the person's verified primary email address in the person's language,
   with the tenant's name, the application's name, the expiry and a link to
   `{public_url}/t/{slug}/account`, never the hint (Issue-155, Decision 0100).
+- `assertion_subjects` builds `ServerAssertionSubjects`
+  (`assertion_subjects.rs`) as `AssertionSubjects`: a person by identifier,
+  a deleted user being nobody; a person through the link of an enabled
+  provider, its subject compared exactly; a workload, a service account or
+  an agent. The token service is given `PgAssertionIssuerStore`,
+  `PgJwtBearerAssertionStore` and these subjects with `with_jwt_bearer`,
+  and the administration interface an `AssertionIssuerService` whose key
+  set addresses the guarded outbound client checks (Issue-196).
 - `device_answers` builds `DeviceAnswers` over the PostgreSQL stores, given
   to `device_routes`, which is merged into `/interaction`; the token
   service is given `PgDeviceAuthorizationStore` with

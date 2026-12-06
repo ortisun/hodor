@@ -361,6 +361,35 @@ and records `oauth.client_certificate_authority_added`; `list`, `get`
 (`oauth.client_certificate_authority_not_found`) and `remove`, which
 records `oauth.client_certificate_authority_removed` (Decision 0087).
 
+### The JWT bearer grant (`jwt_bearer.rs`)
+
+Issue-196, Decision 0133. The ports: `AssertionIssuerStore` (`lock`, a
+transaction-scoped advisory lock on the tenant's issuers; `insert` and
+`replace`, `oauth.assertion_issuer_client_invalid` for a client the tenant
+does not have; `get`, `get_for_update`, `find(issuer)` compared exactly,
+`list` newest first, `remove`, which removes the access token records the
+issuer's assertions were traded for); `JwtBearerAssertionStore`
+(`remember(issuer, jti, until)`, answering whether this call was the
+first); and `AssertionSubjects` (`person`, `linked_person`, `workload`,
+`identity_provider`), answered by the identity and federation contexts as
+a `FoundSubject`. `TokenService::with_jwt_bearer(JwtBearerPorts)` answers
+the grant: the client proves who it is and holds the grant, the assertion
+is checked by `check_bearer_assertion` against an issuer that lists the
+client, its `jti` remembered before the subject is mapped, the scopes
+narrowed, and an access token issued alone, its record naming the issuer;
+every refusal is `invalid_grant`, those after the signature recorded as
+`oauth.jwt_bearer_assertion_refused`. `AssertionIssuerService::new(
+AssertionIssuerPorts { units_of_work, issuers, clients, subjects,
+destinations, clock })`: `add(tenant, tenant_issuer, issuer, settings,
+caller)`, refusing the tenant's own issuer, an address Hodor may not call
+(`oauth.client_jwks_uri_forbidden`), a client that is not confidential,
+lacks the grant or has a principal, an issuer named already
+(`oauth.assertion_issuer_taken`) and a twenty-first
+(`oauth.too_many_assertion_issuers`); `replace`, `remove`, `issuer` and
+`issuers`, with the events `oauth.assertion_issuer_added`, `_changed` and
+`_removed`. Keys at an issuer's address are fetched and kept as a
+client's are (`client_keys.rs`).
+
 ### Claim mappers (`claim_mapper.rs`)
 
 `ClaimMapperService::new(ClaimMapperPorts { units_of_work, clients,

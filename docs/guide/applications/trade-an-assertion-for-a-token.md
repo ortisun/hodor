@@ -3,7 +3,7 @@
 Some systems already know who someone is and can say so in a signed JSON Web Token: a partner's token service, a system of your own that holds your people's accounts, or a platform of continuous integration that gives each job a token of its identity. With the JWT bearer grant ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523#section-2.1)), a client of the tenant trades such a token, an **assertion**, for an access token of Hodor for the person or the workload it names, without a browser and without anyone signing in. This page is for the administrator who decides which issuers the tenant trusts, and the developer of the client that presents their assertions.
 
 > [!NOTE]
-> Specified for Issue-196 of [Milestone 27](../../product/epics.md#milestone-27-devices-assertions-and-detailed-requests), not built yet: until it is, the token endpoint answers the grant `unsupported_grant_type`, and the routes and commands below do not exist. Why it is built this way is [Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md).
+> Built by Issue-196 of [Milestone 27](../../product/epics.md#milestone-27-devices-assertions-and-detailed-requests). Why it is built this way is [Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md).
 
 ## Before you begin
 
