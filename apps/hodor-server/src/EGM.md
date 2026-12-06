@@ -296,8 +296,10 @@ and `AwsLcHmacSha1`, built only when `HODOR_SECRET_KEYS` is set) and a
 (`AssuranceNotReached`), whose `EnrollmentAuthenticator` uses the same
 `FactorService` as the factor routes, built earlier for it by
 `factor_service`, `with_notices` over a `Notifier` on `PgMessageQueue`, so
-that a second factor a person adds is told to them by email, and, with an
-`HotpService`, `with_hotp` and `with_attempt_guard`, and the
+that a second factor a person adds is told to them by email, with
+`with_totp` and `with_hotp` when `HODOR_SECRET_KEYS` is set (so the
+administration interface and the export see HOTP tokens too), then
+`with_attempt_guard` for the interaction routes, and the
 alternatives `passkey`, `email_code`, `email_link` and `text_message_code`, the
 email ones `EmailAuthenticator`s over `PgEmailSignInStore` and the message queue, offered
 where the tenant turned them on; both text message authenticators share

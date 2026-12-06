@@ -954,10 +954,9 @@ fn interaction(
     }
     // An HOTP token, which counts presses, comes after the application, and
     // likewise needs an installation that can keep secrets.
-    let hotp = hotp_service(config, database, random.clone())?;
-    if let Some(hotp) = &hotp {
+    if let Some(hotp) = hotp_service(config, database, random.clone())? {
         engine = engine.with(Arc::new(HotpAuthenticator::new(
-            hotp.clone(),
+            hotp,
             tenants.clone(),
             guard.clone(),
         )));
@@ -1015,13 +1014,8 @@ fn interaction(
     // one up at the last step, after the first factor, through the use
     // cases of their own pages. Never in a step-up, never for a person who
     // has a factor: they are asked for it by the steps before.
-    let factors = factor_service(config, database, &identity, &tenants, webauthn)?;
-    let factors = match hotp {
-        Some(hotp) => factors
-            .with_hotp(hotp)
-            .with_attempt_guard(guard.clone(), digest.clone()),
-        None => factors,
-    };
+    let factors = factor_service(config, database, &identity, &tenants, webauthn)?
+        .with_attempt_guard(guard.clone(), digest.clone());
     let phone_numbers = PhoneNumberService::new(texts, factors.clone());
     engine = engine.with(Arc::new(EnrollmentAuthenticator::new(
         factors.clone(),
@@ -2451,9 +2445,10 @@ fn secret_box(setting: &str, database: &Database) -> Result<Arc<dyn SecretBox>, 
     )))
 }
 
-/// People's own factors, with authenticator applications when the
-/// installation can keep secrets. A second factor a person adds is told to
-/// them by email.
+/// People's own factors, with authenticator applications and HOTP tokens
+/// when the installation can keep secrets. A second factor a person adds is
+/// told to them by email. The person's pages, the administration interface
+/// and the export of personal data all see the same factors.
 fn factor_service(
     config: &Config,
     database: &Database,
@@ -2478,8 +2473,12 @@ fn factor_service(
         Arc::new(database.clone()),
         Arc::new(SystemClock),
     );
-    Ok(match totp_service(config, database, Arc::new(OsRandom))? {
+    let factors = match totp_service(config, database, Arc::new(OsRandom))? {
         Some(totp) => factors.with_totp(totp),
+        None => factors,
+    };
+    Ok(match hotp_service(config, database, Arc::new(OsRandom))? {
+        Some(hotp) => factors.with_hotp(hotp),
         None => factors,
     })
 }
