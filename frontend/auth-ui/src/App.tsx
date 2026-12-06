@@ -75,8 +75,8 @@ export function App({
   continuesSessions = false,
   userCode = null,
 }: AppProps) {
-  const { tenant } = place;
-  const page = { tenant, client, text, go, leave, path: (name: PageName) => pathOf(tenant, name) };
+  const { tenant, base } = place;
+  const page = { tenant, base, client, text, go, leave, path: (name: PageName) => pathOf(base, name) };
 
   switch (place.page) {
     case "sign-in":
@@ -134,7 +134,7 @@ export function App({
           <Words>{text.pageNotFound}</Words>
           <Ways>
             <li>
-              <PageLink href={pathOf(tenant, "sign-in")}>{text.goToSignIn}</PageLink>
+              <PageLink href={pathOf(base, "sign-in")}>{text.goToSignIn}</PageLink>
             </li>
           </Ways>
         </Frame>

@@ -394,6 +394,7 @@ export const ptBR: Messages = {
     return system !== null ? `Um navegador no ${system}` : "Um dispositivo desconhecido";
   },
   sessionFrom: (address) => `De ${address}`,
+  sessionAt: (host) => `Conectado em ${host}`,
   sessionStarted: (when) => `Começou em ${when}`,
   sessionLastUsed: (when) => `Usada pela última vez em ${when}`,
   sessionApplications: "Aplicativos em que você entrou com ela",

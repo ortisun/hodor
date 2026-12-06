@@ -14,9 +14,9 @@ its header); the pages see plain values.
 
 - `main.tsx` (entry, loaded by `../index.html`) - imports the IBM Plex Sans
   font files, `@astryxdesign/core/reset.css`, `@astryxdesign/core/astryx.css`
-  and `auth-ui.css`. When `#root` exists and `placeOf(location.pathname)` is
-  not `null`, it reads `noticeOf`, `providerAnswerOf` and `tokenOf`, keeps
-  the query string as it arrived, makes one `Client(place.tenant)`, reads
+  and `auth-ui.css`. When `#root` exists and
+  `placeOf(location.pathname, location.hostname)` is not `null`, it reads `noticeOf`, `providerAnswerOf` and `tokenOf`, keeps
+  the query string as it arrived, makes one `Client(place.base)`, reads
   the tenant's description with `brand.ts:describeTenant`, adds its theme's
   sheet with `brand.ts:loadTheme` and waits for it when there is one, then
   renders the root component `Pages` with them (Decision 0129).
@@ -79,7 +79,7 @@ its header); the pages see plain values.
     `signed-out`, `confirm-email`, `sessions`, `identities`, `data`, `device`.
   - `continuesDevice(search)` - whether `?continue=device` asks a sign-in to
     go back to the device page (`main.tsx` gives `afterSignIn` `device`);
-    `deviceSignInPath(tenant)` is `/t/{tenant}/account/sign-in?continue=device`;
+    `deviceSignInPath(base)` is `{base}/account/sign-in?continue=device`;
     `userCodeOf(search)` reads `?user_code=`, at most 64 letters, hyphens
     and spaces, which `main.tsx` gives the device page and takes out of the
     address.
@@ -88,21 +88,25 @@ its header); the pages see plain values.
   - `continuationOf(search)` - `"authorization"`, `"security"`,
     `"profile"`, `"identities"`, `"data"`, `"account"` (a step-up started by
     approving a backchannel request on the account page) or `null`, from
-    `?continue=`; `signInAgainPath(tenant, back = "security")` is
-    `/t/{tenant}/account/sign-in?continue={back}`, `back` being a
+    `?continue=`; `signInAgainPath(base, back = "security")` is
+    `{base}/account/sign-in?continue={back}`, `back` being a
     `SignInAgainFor`; `main.tsx` gives the profile page `profile` and the
     linked identities page `identities` and the data page `data`.
   - `NOTICES` / `NoticeName` - `registered`, `password-changed`, `signed-out`,
     `provider-refused`, `provider-cancelled`, `application-signed-out`,
     `identity-linked`, `identity-already-linked`, `link-refused`.
-  - `Place` - `{ tenant, page: PageName | "provider-callback" | null,
-    provider? }`.
-  - `placeOf(pathname): Place | null` - understands
+  - `Place` - `{ tenant, base, page: PageName | "provider-callback" | null,
+    provider? }`: `base` is what every path of the tenant starts with at
+    this address, `/t/{tenant}` on the installation's, `""` on the
+    tenant's own host, where `tenant` is the host's name until the brand is
+    read (Decision 0131).
+  - `placeOf(pathname, hostname = ""): Place | null` - understands
     `/t/{tenant}/account[/{page}]` and
-    `/t/{tenant}/account/providers/{alias}/callback`; a tenant is
+    `/t/{tenant}/account/providers/{alias}/callback`, and the same paths
+    without `/t/{tenant}` on a tenant's own host `hostname`; a tenant is
     `[a-z0-9][a-z0-9-]{1,62}`, a provider alias `[a-z0-9][a-z0-9-]{1,31}`.
-  - `pathOf(tenant, page, notice?)` - `/t/{tenant}/account` or
-    `/t/{tenant}/account/{page}`, with `?notice={notice}` when given.
+  - `pathOf(base, page, notice?)` - `{base}/account` or
+    `{base}/account/{page}`, with `?notice={notice}` when given.
   - `noticeOf(search)` - the `notice` query parameter if it is in `NOTICES`.
   - `continuesAuthorization(search)` - whether `continue=authorization`.
   - `signedOutContinuation(search)` - `"logout"`, `"sessions"` or `null`,
@@ -146,8 +150,10 @@ its header); the pages see plain values.
   - The types of the account pages:
     - `ListedSession` - one of the person's sessions: `sessionId`,
       `current` (the session of this browser), `startedAt`,
-      `lastActivityAt`, `address` and `description` (the browser's
-      description when the session started), each `null` when unknown, and
+      `lastActivityAt`, `address`, `description` (the browser's
+      description when the session started) and `host` (the tenant's host
+      it was started on, `null` at the installation's address, shown as
+      "Signed in at {host}"), each `null` when unknown, and
       `applications`, a list of `SignedInApplication` (`clientId`,
       `application`). An entry without an identifier or a time is left out,
       and so is an application without a client or a name.
@@ -172,7 +178,8 @@ its header); the pages see plain values.
     `displayName`, `type`, `maxLength`, `allowedValues`, `minimum`,
     `maximum`, `required`, `editable`, and `value` as text, empty when the
     person has none.
-  - `Client(tenant, fetch?)` - base path `/t/{tenant}/interaction`; methods
+  - `Client(base, fetch?)` - base path `{base}/interaction`, `base` being
+    the `Place`'s; methods
     and the requests they send:
 
     | Method | Request |

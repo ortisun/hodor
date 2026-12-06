@@ -1,5 +1,8 @@
 // Where a page is: which tenant, which page. The tenant comes from the
-// address and from nothing else, as on the server.
+// address and from nothing else, as on the server: from `/t/{slug}` on the
+// installation's address, from the host on the tenant's own host, where
+// every path is the same without `/t/{slug}`. See
+// docs/architecture/hosted-pages.md, "The pages".
 
 export const PAGES = [
   "sign-in",
@@ -41,41 +44,51 @@ export const NOTICES = [
 export type NoticeName = (typeof NOTICES)[number];
 
 export interface Place {
+  /** What names the tenant until its brand is read: its slug, or the host on the tenant's own host. */
   tenant: string;
+  /**
+   * What every path of the tenant starts with at this address, its base:
+   * `/t/{slug}` on the installation's address, nothing on the tenant's own
+   * host.
+   */
+  base: string;
   /** `null` when the address is under `/account` but names no page. */
   page: PageName | "provider-callback" | null;
   /** The alias of the identity provider, on the page it sends people back to. */
   provider?: string;
 }
 
-const CALLBACK = /^\/t\/([a-z0-9][a-z0-9-]{1,62})\/account\/providers\/([a-z0-9][a-z0-9-]{1,31})\/callback\/?$/;
+const CALLBACK = /^(?:\/t\/([a-z0-9][a-z0-9-]{1,62}))?\/account\/providers\/([a-z0-9][a-z0-9-]{1,31})\/callback\/?$/;
 
-const PATH = /^\/t\/([a-z0-9][a-z0-9-]{1,62})\/account(?:\/([a-z-]+))?\/?$/;
+const PATH = /^(?:\/t\/([a-z0-9][a-z0-9-]{1,62}))?\/account(?:\/([a-z-]+))?\/?$/;
 
-/** Reads the tenant and the page from a path such as `/t/acme/account/sign-in`. */
-export function placeOf(pathname: string): Place | null {
+/**
+ * Reads the tenant and the page from a path such as `/t/acme/account/sign-in`
+ * on the installation's address, or `/account/sign-in` on the tenant's own
+ * host `hostname`, which the server resolved the tenant from.
+ */
+export function placeOf(pathname: string, hostname = ""): Place | null {
+  const named = (slug: string | undefined) =>
+    slug === undefined ? { tenant: hostname, base: "" } : { tenant: slug, base: `/t/${slug}` };
   const back = CALLBACK.exec(pathname);
-  if (back?.[1] !== undefined && back[2] !== undefined) {
-    return { tenant: back[1], page: "provider-callback", provider: back[2] };
+  if (back?.[2] !== undefined) {
+    return { ...named(back[1]), page: "provider-callback", provider: back[2] };
   }
   const match = PATH.exec(pathname);
   if (!match) {
     return null;
   }
-  const [, tenant, name] = match;
-  if (tenant === undefined) {
-    return null;
-  }
+  const [, slug, name] = match;
   if (name === undefined) {
-    return { tenant, page: "account" };
+    return { ...named(slug), page: "account" };
   }
   const page = PAGES.find((known) => known === name && known !== "account");
-  return { tenant, page: page ?? null };
+  return { ...named(slug), page: page ?? null };
 }
 
-/** The path of a page of a tenant. */
-export function pathOf(tenant: string, page: PageName, notice?: NoticeName): string {
-  const path = page === "account" ? `/t/${tenant}/account` : `/t/${tenant}/account/${page}`;
+/** The path of a page of the tenant whose paths start with `base`. */
+export function pathOf(base: string, page: PageName, notice?: NoticeName): string {
+  const path = page === "account" ? `${base}/account` : `${base}/account/${page}`;
   return notice ? `${path}?notice=${notice}` : path;
 }
 
@@ -107,8 +120,8 @@ export function continuesDevice(search: string): boolean {
 }
 
 /** Where the device page sends a person who is not signed in. */
-export function deviceSignInPath(tenant: string): string {
-  return `/t/${tenant}/account/sign-in?continue=device`;
+export function deviceSignInPath(base: string): string {
+  return `${base}/account/sign-in?continue=device`;
 }
 
 /**
@@ -153,8 +166,8 @@ export function continuesAuthorization(search: string): boolean {
  * page that asked: the security, the profile, the linked identities or the
  * data page.
  */
-export function signInAgainPath(tenant: string, back: SignInAgainFor = "security"): string {
-  return `/t/${tenant}/account/sign-in?continue=${back}`;
+export function signInAgainPath(base: string, back: SignInAgainFor = "security"): string {
+  return `${base}/account/sign-in?continue=${back}`;
 }
 
 /**

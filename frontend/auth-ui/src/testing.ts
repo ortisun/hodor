@@ -56,5 +56,5 @@ export function scripted(script: Record<string, Answer[]>) {
     }
     return typeof answer === "function" ? answer() : answer;
   };
-  return { client: new Client("acme", fetch), sent };
+  return { client: new Client("/t/acme", fetch), sent };
 }

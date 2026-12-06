@@ -31,7 +31,7 @@ const GONE = ["session.not_found", "oauth.application_not_signed_in"];
  * one session, ends another session, or ends every other session. This
  * browser's own session is ended by signing out, on the account page.
  */
-export function SessionsPage({ tenant, client, text, go, leave, path, notice }: SessionsPageProps) {
+export function SessionsPage({ tenant, base, client, text, go, leave, path, notice }: SessionsPageProps) {
   const [sessions, setSessions] = useState<ListedSession[] | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,7 +113,7 @@ export function SessionsPage({ tenant, client, text, go, leave, path, notice }: 
         // comes back here.
         const frames = await client.signedOutFrames().catch((): string[] => []);
         if (frames.length > 0) {
-          leave(`/t/${tenant}/account/signed-out?continue=sessions`);
+          leave(`${base}/account/signed-out?continue=sessions`);
           return "left";
         }
       }
@@ -205,6 +205,7 @@ function SessionItem({ session, text, busy, signOutOf, end }: SessionItemProps) 
           <strong>{device}</strong>
           {session.current ? ` · ${text.thisBrowser}` : null}
         </Words>
+        {session.host !== null ? <Words quiet>{text.sessionAt(session.host)}</Words> : null}
         {session.address !== null ? <Words quiet>{text.sessionFrom(session.address)}</Words> : null}
         <Words quiet>{text.sessionStarted(when(session.startedAt))}</Words>
         <Words quiet>{text.sessionLastUsed(when(session.lastActivityAt))}</Words>

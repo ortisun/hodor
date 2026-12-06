@@ -17,7 +17,7 @@ type Answered = { application: string; decision: "approved" | "denied" };
  * Where a signed-in person lands: who they are to the server, the sign-ins
  * waiting for their answer, the applications they let in, and the way out.
  */
-export function AccountPage({ tenant, client, text, go, leave, path }: PageProps) {
+export function AccountPage({ tenant, base, client, text, go, leave, path }: PageProps) {
   const [session, setSession] = useState<Session | null>(null);
   const [consents, setConsents] = useState<GivenConsent[]>([]);
   const [requests, setRequests] = useState<BackchannelRequest[]>([]);
@@ -73,7 +73,7 @@ export function AccountPage({ tenant, client, text, go, leave, path }: PageProps
       // goes on to the sign-in page; otherwise the person goes there at once.
       const frames = await client.signedOutFrames().catch((): string[] => []);
       if (frames.length > 0) {
-        leave(`/t/${tenant}/account/signed-out`);
+        leave(`${base}/account/signed-out`);
       } else {
         go("sign-in", "signed-out");
       }

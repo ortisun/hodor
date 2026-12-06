@@ -4,7 +4,10 @@ import type { Messages } from "../messages";
 
 /** What every page is given. */
 export interface PageProps {
+  /** What names the tenant until its brand is read: its slug, or its host. */
   tenant: string;
+  /** What every path of the tenant starts with: `/t/{slug}`, or nothing on its own host. */
+  base: string;
   client: Client;
   text: Messages;
   /** Sends the person to another page of the tenant. */

@@ -76,7 +76,7 @@ export interface DevicePageProps extends PageProps {
  * what it is for, and allows or denies it. A code in the address is only
  * filled in: nothing is answered until a button is pressed.
  */
-export function DevicePage({ tenant, client, text, leave, userCode }: DevicePageProps) {
+export function DevicePage({ tenant, base, client, text, leave, userCode }: DevicePageProps) {
   const words = useMemo(() => deviceMessagesFor(text.locale), [text.locale]);
   const [view, setView] = useState<View>({ kind: "loading" });
   const [code, setCode] = useState("");
@@ -97,7 +97,7 @@ export function DevicePage({ tenant, client, text, leave, userCode }: DevicePage
           if (userCode !== null) {
             keep(userCode);
           }
-          leave(deviceSignInPath(tenant));
+          leave(deviceSignInPath(base));
           return;
         }
         const filled = userCode ?? kept();
@@ -115,7 +115,7 @@ export function DevicePage({ tenant, client, text, leave, userCode }: DevicePage
     return () => {
       current = false;
     };
-  }, [client, leave, tenant, userCode]);
+  }, [base, client, leave, userCode]);
 
   async function lookUp(event: FormEvent) {
     event.preventDefault();

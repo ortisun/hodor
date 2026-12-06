@@ -112,9 +112,9 @@ function Pages({ place, client, brand, notice, token, providerAnswer, search }: 
 
   const go = useCallback(
     (page: PageName, told?: NoticeName) => {
-      window.location.assign(pathOf(place.tenant, page, told));
+      window.location.assign(pathOf(place.base, page, told));
     },
-    [place.tenant],
+    [place.base],
   );
   const leave = useCallback((url: string) => window.location.assign(url), []);
 
@@ -156,7 +156,7 @@ function Pages({ place, client, brand, notice, token, providerAnswer, search }: 
             reauthenticate={() =>
               window.location.assign(
                 signInAgainPath(
-                  place.tenant,
+                  place.base,
                   place.page === "profile" || place.page === "identities" || place.page === "data"
                     ? place.page
                     : "security",
@@ -174,7 +174,7 @@ function Pages({ place, client, brand, notice, token, providerAnswer, search }: 
 }
 
 const root = document.getElementById("root");
-const place = placeOf(window.location.pathname);
+const place = placeOf(window.location.pathname, window.location.hostname);
 
 // The server serves this application only at addresses `placeOf`
 // understands; anything else is left as an empty page.
@@ -200,7 +200,7 @@ if (root !== null && place !== null) {
 
   // The tenant's description comes first: the page shows the tenant as
   // its brand says from the start, in its theme's colors.
-  const client = new Client(place.tenant);
+  const client = new Client(place.base);
   void describeTenant(client).then(async (brand) => {
     if (brand?.theme) {
       await loadTheme(brand.theme);
