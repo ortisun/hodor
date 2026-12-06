@@ -14334,6 +14334,116 @@ async fn a_pending_link_of_one_tenant_is_never_seen_used_or_completed_in_another
 }
 
 #[tokio::test]
+async fn a_providers_group_mappings_and_what_they_gave_stay_in_their_tenant() {
+    use hodor_adapters_postgres::PgMappedMembershipStore;
+    use hodor_federation::api::{MappedMembership, MappedMembershipStore as _};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let finance = serde_json::json!({ "name": "Finance" });
+    let acme_group = created(&world, acme, "/groups", finance.clone()).await;
+    let globex_group = created(&world, globex, "/groups", finance).await;
+    let provider = |group: &str| {
+        serde_json::json!({
+            "alias": "corporate", "display_name": "Corporate",
+            "issuer": "https://login.corporate.example", "client_id": "hodor",
+            "client_secret": "a secret of the provider",
+            "group_mappings": [{ "claim": "groups", "value": "finance", "group_id": group }],
+        })
+    };
+
+    // Globex cannot map to Acme's group: it has no such group.
+    let (status, refused) = call(
+        &world,
+        globex,
+        Method::POST,
+        "/identity-providers".to_owned(),
+        Some(provider(&acme_group)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(refused["code"], "federation.group_mappings_invalid");
+    let acme_provider = created(&world, acme, "/identity-providers", provider(&acme_group)).await;
+    created(
+        &world,
+        globex,
+        "/identity-providers",
+        provider(&globex_group),
+    )
+    .await;
+    // Nor change Acme's provider to give its own.
+    let (status, _) = call(
+        &world,
+        globex,
+        Method::PATCH,
+        format!("/identity-providers/{acme_provider}"),
+        Some(serde_json::json!({ "group_mappings": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // What Acme's provider gave Acme's Ana is recorded in Acme alone.
+    let store = PgMappedMembershipStore;
+    let given = MappedMembership {
+        provider_id: acme_provider.parse().expect("a provider"),
+        user_id: acme.ana,
+        group_id: acme_group.parse().expect("a group"),
+        given_at: SystemClock.now(),
+    };
+    let mut uow = hodor_kernel::UnitOfWorkFactory::begin(world.database.app(), &acme.context)
+        .await
+        .expect("begin");
+    store.insert(uow.as_mut(), &given).await.expect("given");
+    uow.commit().await.expect("commit");
+
+    let mut uow = hodor_kernel::UnitOfWorkFactory::begin(world.database.app(), &globex.context)
+        .await
+        .expect("begin");
+    assert!(
+        store
+            .of_person(uow.as_mut(), acme.ana)
+            .await
+            .expect("read")
+            .is_empty()
+    );
+    let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM federation.mapped_membership")
+        .fetch_one(hodor_adapters_postgres::connection(uow.as_mut()).expect("connection"))
+        .await
+        .expect("count");
+    assert_eq!(seen, 0, "Globex reads Acme's records");
+    assert!(
+        !store
+            .remove(
+                uow.as_mut(),
+                given.provider_id,
+                given.user_id,
+                given.group_id
+            )
+            .await
+            .expect("remove")
+    );
+    let refused = store
+        .insert(
+            uow.as_mut(),
+            &MappedMembership {
+                user_id: globex.ana,
+                ..given
+            },
+        )
+        .await
+        .expect_err("Acme's provider, from Globex");
+    assert_eq!(refused.code(), "federation.provider_not_found");
+    drop(uow);
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM federation.mapped_membership WHERE tenant_id = $1",
+    )
+    .bind(acme.context.tenant_id().as_uuid())
+    .fetch_one(world.database.owner())
+    .await
+    .expect("count");
+    assert_eq!(kept, 1, "still Acme's");
+}
+
+#[tokio::test]
 async fn automatic_linking_needs_the_tenants_own_provider_and_its_own_verified_domain() {
     const SUBJECT: &str = "the-same-person-at-the-provider";
     let provider = CorporateProvider::start().await;

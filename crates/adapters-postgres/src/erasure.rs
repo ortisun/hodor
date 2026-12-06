@@ -14,7 +14,7 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 27] = [
+pub const ERASED_TABLES: [&str; 28] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
     "authentication.transaction",
@@ -29,6 +29,7 @@ pub const ERASED_TABLES: [&str; 27] = [
     "credential.webauthn_credential",
     "credential.webauthn_registration",
     "federation.external_identity",
+    "federation.mapped_membership",
     "federation.pending_authorization",
     "federation.pending_link",
     "identity.break_glass_account",
@@ -174,7 +175,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 24] = [
+const BY_PERSON: [&str; 25] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -191,6 +192,7 @@ const BY_PERSON: [&str; 24] = [
      AS linked WHERE linked.tenant_id = $1 AND linked.user_id = $2 \
      AND linked.provider_id = pending.provider_id AND linked.subject = pending.answer_subject)",
     "DELETE FROM federation.external_identity WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM federation.mapped_membership WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND link_user_id = $2",
     "DELETE FROM federation.pending_link WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM session.administrator_session WHERE tenant_id = $1 AND user_id = $2",

@@ -145,7 +145,10 @@ These are more public methods of `ExternalSignIn`:
   - `ProviderCreated`: `create_provider`.
   - `ProviderChanged`: `change_provider`.
   - `ProviderSecretChanged`: `change_provider_secret`.
-  - `ProviderEnabled` and `ProviderDisabled`: `set_provider_status`.
+  - `ProviderEnabled` and `ProviderDisabled`: `set_provider_status`, `disable_provider(tenant, id, policy, caller)`, which applies the provider's `on_disable` when no policy is given, and `enable_provider`, which first records `ProviderPolicyApplied` with `complete` = `false` when it stopped a run.
+  - `ProviderPolicyApplied` with `complete` = `true`, and `IdentityUnlinked` with `through` = `provider_disabled` and `proof` = `administrator`: `apply_policy(tenant, id)` (`service/lifecycle.rs`), the worker's job `provider_policies`, which takes the provider with `take_for_run`, ends the sessions of the next 100 people through `PersonSessions`, under `unlink` removes their links and the groups the provider gave, and moves or finishes the run in one unit of work.
+  - `GroupsSynchronized`: `synchronize_groups` at each sign-in through a provider (`through` = `sign_in`), `take_away_given` when a person's last link to a provider goes (`unlink`), and `take_away_unbacked(tenant)`, the worker's job `mapped_groups` (`mapping_changed`). Groups are given and taken through the identity context's `GroupService`, wired with `with_mapped_groups(memberships, groups)`; each provider takes away only what its records say it gave, and a membership another provider's record holds stays.
+  - `ProfileSynchronized`: `ExternalSignIn::keep_up_to_date`, at each sign-in of a linked person, when a field the precedence names changed.
   - `IdentityLinked`: `link`, with `through` = `sign_in` and `proof` = `new_person`, and `link_through`, with the `through` and the `proof` it is given.
   - `IdentityUnlinked`: `unlink_own`, with `through` = `account_page` and `proof` = `recent_sign_in`.
   - `SignInRefused`: `ExternalSignIn::record_refusal`.

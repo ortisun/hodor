@@ -360,7 +360,7 @@ async fn world_with_keys(with_keys: bool) -> World {
     let federation = FederationService::new(
         units(),
         Arc::new(providers.clone()),
-        Arc::new(providers),
+        Arc::new(providers.clone()),
         Arc::new(FakeSecretBox),
         clock.clone(),
     )
@@ -425,6 +425,9 @@ async fn world_with_keys(with_keys: bool) -> World {
         &identity,
         &tenants,
     );
+    // The groups a provider's mappings give are the tenant's own.
+    let federation =
+        federation.with_mapped_groups(Arc::new(providers), groups_and_organizations.0.clone());
     let webhook_rows = hodor_webhooks::testing::InMemoryWebhooks::default();
     let webhooks = with_keys.then(|| {
         hodor_webhooks::api::WebhookService::new(
@@ -2314,6 +2317,239 @@ async fn a_provider_names_the_domains_it_links_by_itself_and_a_change_replaces_t
         added.body["automatic_linking_domains"],
         serde_json::json!(["example.com"])
     );
+}
+
+#[tokio::test]
+async fn a_provider_says_what_it_keeps_up_to_date_what_it_gives_and_how_it_is_disabled() {
+    let world = world().await;
+    let finance = world
+        .as_administrator(
+            Method::POST,
+            "/groups",
+            Some(serde_json::json!({ "name": "Finance" })),
+        )
+        .await;
+    assert_eq!(finance.status, StatusCode::CREATED, "{}", finance.body);
+    let finance = finance.body["id"].as_str().expect("id").to_owned();
+
+    let mut given = new_provider("corporate");
+    given["custom_attributes"] = serde_json::json!({ "department": "dept" });
+    given["precedence"] =
+        serde_json::json!({ "given_name": "provider", "custom_attributes.department": "person" });
+    given["group_mappings"] =
+        serde_json::json!([{ "claim": "groups", "value": "finance-staff", "group_id": finance }]);
+    given["on_disable"] = serde_json::json!("end_sessions");
+    let created = world
+        .as_administrator(Method::POST, "/identity-providers", Some(given))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["precedence"],
+        serde_json::json!({ "custom_attributes.department": "person", "given_name": "provider" })
+    );
+    assert_eq!(
+        created.body["group_mappings"][0]["group_id"],
+        finance.as_str()
+    );
+    assert_eq!(created.body["on_disable"], "end_sessions");
+    assert_eq!(created.body["policy_run"], serde_json::Value::Null);
+    let path = format!(
+        "/identity-providers/{}",
+        created.body["id"].as_str().expect("id")
+    );
+
+    // A change replaces what it gives, whole, and leaves the rest.
+    let changed = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({ "precedence": { "name": "once" }, "on_disable": "unlink" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(
+        changed.body["precedence"],
+        serde_json::json!({ "name": "once" })
+    );
+    assert_eq!(changed.body["on_disable"], "unlink");
+    assert_eq!(
+        changed.body["group_mappings"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Disabled with its own policy, or with the one of this time.
+    let disabled = world
+        .as_administrator(Method::POST, &format!("{path}:disable"), None)
+        .await;
+    assert_eq!(disabled.status, StatusCode::OK, "{}", disabled.body);
+    assert_eq!(disabled.body["policy_run"]["policy"], "unlink");
+    assert_eq!(disabled.body["policy_run"]["people"], 0);
+    assert!(disabled.body["policy_run"]["started_at"].is_string());
+    let again = world
+        .as_administrator(
+            Method::POST,
+            &format!("{path}:disable"),
+            Some(serde_json::json!({ "policy": "end_sessions" })),
+        )
+        .await;
+    assert_eq!(again.body["policy_run"]["policy"], "end_sessions");
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            &format!("{path}:disable"),
+            Some(serde_json::json!({ "policy": "forget" })),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "federation.disable_policy_invalid"
+        )
+    );
+    let enabled = world
+        .as_administrator(Method::POST, &format!("{path}:enable"), None)
+        .await;
+    assert_eq!(enabled.body["policy_run"], serde_json::Value::Null);
+    let said = format!("{:?}", world.units_of_work.committed_events());
+    assert!(
+        said.contains("federation.provider_policy_applied"),
+        "{said}"
+    );
+
+    // What breaks a rule is refused with its code.
+    for (body, code) in [
+        (
+            serde_json::json!({ "precedence": { "email": "provider" } }),
+            "federation.precedence_invalid",
+        ),
+        (
+            serde_json::json!({ "precedence": { "name": "always" } }),
+            "federation.precedence_invalid",
+        ),
+        (
+            serde_json::json!({ "on_disable": "forget" }),
+            "federation.disable_policy_invalid",
+        ),
+        (
+            serde_json::json!({ "group_mappings": [
+                { "claim": "groups", "value": "sales", "group_id": UserId::generate().to_string() }
+            ] }),
+            "federation.group_mappings_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PATCH, &path, Some(body.clone()))
+            .await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (StatusCode::UNPROCESSABLE_ENTITY, code),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn giving_group_mappings_needs_the_permission_to_give_groups() {
+    let world = world().await;
+    let finance = world
+        .as_administrator(
+            Method::POST,
+            "/groups",
+            Some(serde_json::json!({ "name": "Finance" })),
+        )
+        .await;
+    let finance = finance.body["id"].as_str().expect("id").to_owned();
+    let (ana, _) = world.person(&world.acme, "ana@example.com", &[]).await;
+    let account = world
+        .as_administrator(
+            Method::POST,
+            "/service-accounts",
+            Some(serde_json::json!({ "name": "Provisioner", "owners": [ana.to_string()] })),
+        )
+        .await;
+    let account = account.body["id"].as_str().expect("id").to_owned();
+    let key = world
+        .as_administrator(
+            Method::POST,
+            &format!("/service-accounts/{account}/api-keys"),
+            Some(serde_json::json!({
+                "name": "Providers only",
+                "scopes": ["identity-providers:read", "identity-providers:write"]
+            })),
+        )
+        .await;
+    assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
+    let bearer = format!("Bearer {}", key.body["api_key"].as_str().expect("the key"));
+    world
+        .authorization
+        .assign(
+            &world.acme,
+            account.parse().expect("an identifier"),
+            Role::TenantAdministrator,
+            Caller::system(),
+        )
+        .await
+        .expect("a role");
+    let mapped = |alias: &str| {
+        let mut given = new_provider(alias);
+        given["group_mappings"] = serde_json::json!([
+            { "claim": "groups", "value": "finance-staff", "group_id": finance }
+        ]);
+        given
+    };
+
+    let refused = world
+        .send(
+            Method::POST,
+            "/t/acme/api/v1/admin/identity-providers",
+            Some(&bearer),
+            Some(mapped("corporate")),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (StatusCode::FORBIDDEN, "admin.forbidden")
+    );
+    let created = world
+        .send(
+            Method::POST,
+            "/t/acme/api/v1/admin/identity-providers",
+            Some(&bearer),
+            Some(new_provider("corporate")),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let path = format!(
+        "/t/acme/api/v1/admin/identity-providers/{}",
+        created.body["id"].as_str().expect("id")
+    );
+    let refused = world
+        .send(
+            Method::PATCH,
+            &path,
+            Some(&bearer),
+            Some(serde_json::json!({ "group_mappings": [] })),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, refused.code()),
+        (StatusCode::FORBIDDEN, "admin.forbidden")
+    );
+    let changed = world
+        .send(
+            Method::PATCH,
+            &path,
+            Some(&bearer),
+            Some(serde_json::json!({ "on_disable": "unlink" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    // The administrator holds both.
+    let created = world
+        .as_administrator(Method::POST, "/identity-providers", Some(mapped("partner")))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 }
 
 #[tokio::test]

@@ -5,6 +5,7 @@
 //! Connect provider who somebody is". Nothing in an ID token is believed
 //! before every check there has passed.
 
+use crate::domain::lifecycle::{GroupClaim, GroupClaims, GroupMapping, mapped_claims};
 use crate::domain::link::Subject;
 use crate::domain::provider::{
     CustomAttributes, IdentityProvider, LONGEST_CLAIM_VALUE, MicrosoftSettings, ProviderKind,
@@ -109,6 +110,9 @@ pub struct VerifiedIdentity {
     /// provider gave them: checked, leniently, against the tenant's schema
     /// when the person is created.
     pub custom: BTreeMap<String, serde_json::Value>,
+    /// The claims the provider's group mappings name, as the provider gave
+    /// them. Empty for a provider without mappings.
+    pub groups: GroupClaims,
 }
 
 /// What a provider's description and tokens are checked against.
@@ -591,7 +595,7 @@ impl OpenIdClient {
         self.check(
             &expected,
             &settings.client_id,
-            &settings.custom_attributes,
+            (&settings.custom_attributes, &settings.group_mappings),
             &known,
             token,
             nonce,
@@ -605,7 +609,7 @@ impl OpenIdClient {
         &self,
         expected: &Expected<'_>,
         client_id: &str,
-        custom: &CustomAttributes,
+        (custom, mappings): (&CustomAttributes, &[GroupMapping]),
         known: &Kept,
         token: &str,
         nonce: &str,
@@ -785,6 +789,18 @@ impl OpenIdClient {
                 .map(standard_claims_of)
                 .unwrap_or_default(),
             custom: custom_values_from(custom, |claim| claims.get(claim).cloned()),
+            groups: claims
+                .as_object()
+                .map(|token| {
+                    mapped_claims(mappings)
+                        .into_iter()
+                        .map(|claim| {
+                            let read = GroupClaim::of_token(token, &claim);
+                            (claim, read)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 }

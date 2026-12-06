@@ -376,7 +376,7 @@ export const ptBR: Messages = {
   disableConsequenceOfferedValue: "Não mais",
   disableConsequenceSignIn: "As pessoas podem entrar por ele",
   disableConsequenceSignInValue: "Não, até ser ativado",
-  disableConsequenceAccounts: "Contas e vínculos de quem entrou por ele",
+  disableConsequenceAccounts: "Contas de quem entrou por ele",
   disableConsequenceAccountsValue: "Mantidos",
   enableProvider: "Ativar provedor",
   enableProviderTitle: (name) => `Ativar ${name}`,

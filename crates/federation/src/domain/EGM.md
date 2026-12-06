@@ -60,12 +60,15 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 | Variant | Fields | `event_type()` |
 | --- | --- | --- |
 | `ProviderCreated` | `provider_id`, `alias`, `kind` | `federation.provider_created` |
-| `ProviderChanged` | `provider_id`, `alias` | `federation.provider_changed` |
+| `ProviderChanged` | `provider_id`, `alias`, `settings: Vec<&'static str>` (the names of the settings that changed, in `SETTING_NAMES` order) | `federation.provider_changed` |
 | `ProviderSecretChanged` | `provider_id`, `alias` | `federation.provider_secret_changed` |
-| `ProviderDisabled` | `provider_id`, `alias` | `federation.provider_disabled` |
+| `ProviderDisabled` | `provider_id`, `alias`, `policy: &'static str` (`keep`, `end_sessions` or `unlink`) | `federation.provider_disabled` |
+| `ProviderPolicyApplied` | `provider_id`, `alias`, `policy`, `people: u32`, `complete: bool` (`false` when enabling stopped the run) | `federation.provider_policy_applied` |
+| `ProfileSynchronized` | `provider_id`, `user_id`, `changed: u32`, `left_out: u32` | `federation.profile_synchronized` |
+| `GroupsSynchronized` | `provider_id`, `user_id`, `added: Vec<GroupId>`, `removed: Vec<GroupId>`, `unknown_claims: u32`, `through: &'static str` (`sign_in`, `unlink` or `mapping_changed`) | `federation.groups_synchronized` |
 | `ProviderEnabled` | `provider_id`, `alias` | `federation.provider_enabled` |
 | `IdentityLinked` | `provider_id`, `user_id`, `through: &'static str` (`sign_in` or `account_page`), `proof: &'static str` (`new_person`, `password`, `passkey`, `another_provider`, `trusted_domain` or `recent_sign_in`) | `federation.identity_linked` |
-| `IdentityUnlinked` | `provider_id`, `user_id`, `through: &'static str` (`account_page`), `proof: &'static str` (`recent_sign_in`) | `federation.identity_unlinked` |
+| `IdentityUnlinked` | `provider_id`, `user_id`, `through: &'static str` (`account_page` or `provider_disabled`), `proof: &'static str` (`recent_sign_in` or `administrator`) | `federation.identity_unlinked` |
 | `LinkRefused` | `provider_id: Option<ProviderId>`, `user_id`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.link_refused` |
 | `SignInRefused` | `provider_id: Option<ProviderId>`, `reason: &'static str`, `detail: Option<String>` (skipped when `None`) | `federation.sign_in_refused` |
 | `RoutingRuleCreated` | `rule_id`, `name` | `federation.routing_rule_created` |
@@ -73,6 +76,9 @@ Each type below is re-exported in `hodor_federation::api` unless marked crate-pr
 | `RoutingRuleRemoved` | `rule_id`, `name` | `federation.routing_rule_removed` |
 
 ## Invariants
+
+- `lifecycle.rs` holds a provider's lifecycle: `DisablePolicy` (`keep` by default, `end_sessions`, `unlink`; another name is `federation.disable_policy_invalid`), `PolicyRun` (the policy, the last person done, the people reached, the start; `PEOPLE_PER_BATCH` = 100), `Precedence` (`provider`, `person`, `once`) with the fields each kind gives (at most `MAX_PRECEDENCE_FIELDS` = 64; none for Apple; a broken one is `federation.precedence_invalid` naming the field), `GroupMapping` (claim, exact value, group; at most `MAX_GROUP_MAPPINGS` = 50, values of 1 to `LONGEST_MAPPED_VALUE` = 1024 characters, only for `openid_connect`, `microsoft` of listed organizations, `ldap` and `saml`; a broken one is `federation.group_mappings_invalid` naming its place from 1), `GroupClaim` (the values a claim carries, or unknown: named in `_claim_names`, more than `MOST_CLAIM_VALUES` = 1000 values, or neither a text nor a list), and the pure rules of a sign-in after the first: `synchronized_profile`, `mapped_groups` and `group_changes`, which takes away only what the provider gave and nothing a claim that could not be read decides.
+- `IdentityProvider::disable(policy, now)` keeps a run of `end_sessions` or `unlink` on the snapshot (`policy_run`); disabling a disabled provider again starts a run only of another policy that runs. `enable` removes the run and answers it, `advance_run` and `finish_run` move it.
 
 - No event carries a secret or a subject (`event.rs` module doc comment). None of the variant fields above is a secret or a `Subject`.
 - A routing rule offers a provider or Hodor's own ways; each part keeps its limit, a provider is named once, and a refusal is `federation.routing_rule_invalid` whose detail starts with the part (`name:`, `priority:`, `domains:`, `networks:`, `providers:`). Its times are kept to the microsecond (`to_the_microsecond`).

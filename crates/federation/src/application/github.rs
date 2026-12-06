@@ -256,6 +256,9 @@ impl GitHubClient {
             custom: custom_values_from(&settings.custom_attributes, |member| {
                 user.get(member).cloned()
             }),
+            // GitHub vouches for no group: everything it says is typed by
+            // the person.
+            groups: crate::domain::lifecycle::GroupClaims::new(),
         })
     }
 }

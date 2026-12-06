@@ -13,7 +13,9 @@ pub mod testing;
 
 /// What other crates may use from this context.
 pub mod api {
-    pub use crate::application::attributes::{AttributeChange, AttributeService, Defined};
+    pub use crate::application::attributes::{
+        AttributeChange, AttributeService, Defined, Synchronized,
+    };
     pub use crate::application::break_glass::BreakGlassService;
     pub use crate::application::groups::GroupService;
     pub use crate::application::organizations::{InvitationFound, OrganizationService};

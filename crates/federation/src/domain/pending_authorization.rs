@@ -56,6 +56,9 @@ pub enum KeptAnswer {
         /// The standard claims the provider's claim attributes gave, by the
         /// claim's name, as given.
         claims: std::collections::BTreeMap<String, String>,
+        /// The attributes the provider's group mappings name, each with
+        /// every value it carried.
+        groups: crate::domain::lifecycle::GroupClaims,
     },
     /// It was refused, for this reason.
     Refused {

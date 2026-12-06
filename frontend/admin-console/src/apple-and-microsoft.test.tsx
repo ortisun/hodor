@@ -106,6 +106,8 @@ describe("adding Apple", () => {
       client_secret: KEY,
       trusts_email: false,
       apple: { team_id: "TEAM123456", key_id: "KEY1234567" },
+      automatic_linking_domains: [],
+      on_disable: "keep",
       custom_attributes: {},
     });
     expect(screen.queryByText(KEY, { normalizer: (text) => text })).toBeNull();
@@ -140,6 +142,9 @@ describe("adding Microsoft", () => {
       client_secret: "the secret",
       trusts_email: false,
       microsoft: { allowed_tenants: [CONTOSO, FABRIKAM] },
+      automatic_linking_domains: [],
+      precedence: {},
+      on_disable: "keep",
       custom_attributes: {},
     });
   });

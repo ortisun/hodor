@@ -3,13 +3,15 @@
 use hodor_adapters_crypto::{LocalKeyProvider, OsRandom, SecretKeys};
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    PgKeyStore, PgLinkStore, PgPendingAuthorizationStore, PgPendingLinkStore, PgProviderStore,
-    PgSealingStateStore,
+    PgKeyStore, PgLinkStore, PgMappedMembershipStore, PgPendingAuthorizationStore,
+    PgPendingLinkStore, PgProviderStore, PgSealingStateStore, ProviderLifecycleWork,
 };
 use hodor_federation::api::{
     CreateProvider, FederationService, ProviderKind, ProviderSettings, Subject,
 };
-use hodor_federation::testing::{Ports, run_contract, run_pending_link_contract};
+use hodor_federation::testing::{
+    Ports, run_contract, run_lifecycle_contract, run_pending_link_contract,
+};
 use hodor_kernel::{
     Caller, Secret, SystemClock, TenantContext, TenantId, UnitOfWorkFactory, UserId,
 };
@@ -29,6 +31,122 @@ async fn the_postgres_stores_pass_the_contract() {
     })
     .await;
     run_pending_link_contract(database.app(), &PgProviderStore, &PgPendingLinkStore).await;
+    run_lifecycle_contract(
+        database.app(),
+        &PgProviderStore,
+        &PgLinkStore,
+        &PgMappedMembershipStore,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_worker_finds_runs_in_every_tenant_and_one_worker_holds_a_run() {
+    use hodor_federation::api::{DisablePolicy, ProviderStore as _};
+
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let mut running = Vec::new();
+    for policy in [
+        DisablePolicy::EndSessions,
+        DisablePolicy::Keep,
+        DisablePolicy::Unlink,
+    ] {
+        let tenant = TenantContext::assume(TenantId::generate());
+        let provider = service
+            .create_provider(&tenant, create("example"), Caller::system())
+            .await
+            .expect("a provider");
+        service
+            .disable_provider(&tenant, provider.id(), Some(policy), Caller::system())
+            .await
+            .expect("disable");
+        if policy != DisablePolicy::Keep {
+            running.push((tenant.tenant_id(), provider.id()));
+        }
+    }
+    let work = ProviderLifecycleWork::new(database.platform().clone());
+    let mut found: Vec<_> = work
+        .policy_runs()
+        .await
+        .expect("runs")
+        .into_iter()
+        .map(|(tenant, provider)| (tenant.tenant_id(), provider))
+        .collect();
+    found.sort();
+    running.sort();
+    assert_eq!(found, running);
+
+    // While one worker holds a provider, another passes it over.
+    let (tenant, provider) = running[0];
+    let tenant = TenantContext::assume(tenant);
+    let mut first = UnitOfWorkFactory::begin(database.app(), &tenant)
+        .await
+        .expect("begin");
+    assert!(
+        PgProviderStore
+            .take_for_run(first.as_mut(), provider)
+            .await
+            .expect("take")
+            .is_some()
+    );
+    let mut second = UnitOfWorkFactory::begin(database.app(), &tenant)
+        .await
+        .expect("begin");
+    assert!(
+        PgProviderStore
+            .take_for_run(second.as_mut(), provider)
+            .await
+            .expect("take")
+            .is_none()
+    );
+    drop(second);
+    drop(first);
+}
+
+#[tokio::test]
+async fn the_worker_finds_the_tenants_whose_memberships_no_mapping_backs() {
+    use hodor_federation::api::{MappedMembership, MappedMembershipStore as _};
+    use hodor_kernel::{GroupId, Timestamp};
+
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let mut unbacked = Vec::new();
+    for _ in 0..2 {
+        let tenant = TenantContext::assume(TenantId::generate());
+        let provider = service
+            .create_provider(&tenant, create("example"), Caller::system())
+            .await
+            .expect("a provider");
+        let mut unit = UnitOfWorkFactory::begin(database.app(), &tenant)
+            .await
+            .expect("begin");
+        PgMappedMembershipStore
+            .insert(
+                unit.as_mut(),
+                &MappedMembership {
+                    provider_id: provider.id(),
+                    user_id: UserId::generate(),
+                    group_id: GroupId::generate(),
+                    given_at: Timestamp::now_utc(),
+                },
+            )
+            .await
+            .expect("record");
+        unit.commit().await.expect("commit");
+        unbacked.push(tenant.tenant_id());
+    }
+    let work = ProviderLifecycleWork::new(database.platform().clone());
+    let mut found: Vec<_> = work
+        .tenants_with_unbacked()
+        .await
+        .expect("tenants")
+        .into_iter()
+        .map(|tenant| tenant.tenant_id())
+        .collect();
+    found.sort();
+    unbacked.sort();
+    assert_eq!(found, unbacked);
 }
 
 #[tokio::test]
@@ -219,6 +337,9 @@ fn create(alias: &str) -> CreateProvider {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         client_secret: Secret::from(SECRET.to_owned()),
     }
@@ -410,10 +531,48 @@ async fn the_database_itself_refuses_what_the_rules_forbid() {
         "UPDATE federation.identity_provider SET issuer = 'ftp://files.example.com'",
         "UPDATE federation.identity_provider SET issuer = 'accounts.example.com'",
         "UPDATE federation.identity_provider SET client_secret = ''",
+        // The lifecycle: a policy, a precedence and mappings of their shapes,
+        // and a run only whole and only while disabled.
+        "UPDATE federation.identity_provider SET on_disable = 'forget'",
+        "UPDATE federation.identity_provider SET precedence = '{\"name\": \"always\"}'",
+        "UPDATE federation.identity_provider SET precedence = '[]'",
+        "UPDATE federation.identity_provider SET precedence = (SELECT jsonb_object_agg(
+             'custom_attributes.a' || i, 'person') FROM generate_series(1, 65) AS i)",
+        "UPDATE federation.identity_provider SET group_mappings = '{}'",
+        "UPDATE federation.identity_provider SET group_mappings = (SELECT jsonb_agg(
+             jsonb_build_object('claim', 'groups', 'value', i::text,
+                                'group_id', gen_random_uuid())) FROM generate_series(1, 51) AS i)",
+        "UPDATE federation.identity_provider SET policy_run = 'end_sessions',
+             policy_run_people = 0, policy_run_started_at = now()",
+        "UPDATE federation.identity_provider SET status = 'disabled', policy_run = 'keep',
+             policy_run_people = 0, policy_run_started_at = now()",
+        "UPDATE federation.identity_provider SET status = 'disabled', policy_run = 'unlink'",
+        "UPDATE federation.identity_provider SET status = 'disabled',
+             policy_run_after = gen_random_uuid()",
     ] {
         let refused = sqlx::query(statement).execute(database.owner()).await;
         assert!(refused.is_err(), "{statement}");
     }
+    // What the rules allow, the database allows.
+    for statement in [
+        "UPDATE federation.identity_provider SET precedence = '{\"name\": \"once\"}',
+             group_mappings = '[{\"claim\": \"groups\", \"value\": \"staff\",
+                 \"group_id\": \"0b8e8a52-5d0e-4c0e-9d43-7e4d8f6a2c11\"}]'",
+        "UPDATE federation.identity_provider SET status = 'disabled', policy_run = 'unlink',
+             policy_run_people = 0, policy_run_started_at = now()",
+    ] {
+        sqlx::query(statement)
+            .execute(database.owner())
+            .await
+            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+    }
+    sqlx::query(
+        "UPDATE federation.identity_provider SET status = 'enabled', policy_run = NULL,
+             policy_run_people = NULL, policy_run_started_at = NULL",
+    )
+    .execute(database.owner())
+    .await
+    .expect("enabled again");
     // A provider that has links cannot be deleted from under them.
     let mut uow = UnitOfWorkFactory::begin(database.app(), &tenant)
         .await
@@ -472,6 +631,9 @@ async fn a_directory_comes_back_with_its_own_settings() {
                     apple: None,
                     microsoft: None,
                     custom_attributes: Default::default(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                 },
                 client_secret: Secret::from("the bind password".to_owned()),
             },
@@ -539,6 +701,9 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
                     apple: None,
                     microsoft: None,
                     custom_attributes: Default::default(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                 },
                 client_secret: Secret::from(String::new()),
             },
@@ -906,6 +1071,10 @@ async fn facebook_and_linkedin_come_back_and_the_database_holds_them_to_their_wo
         "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'facebook'",
         "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'linkedin'",
         "UPDATE federation.identity_provider SET kind = 'instagram' WHERE kind = 'facebook'",
+        // Neither vouches for a group.
+        "UPDATE federation.identity_provider SET group_mappings = '[{\"claim\": \"groups\",
+             \"value\": \"staff\", \"group_id\": \"0b8e8a52-5d0e-4c0e-9d43-7e4d8f6a2c11\"}]'
+         WHERE kind IN ('facebook', 'linkedin')",
     ] {
         let refused = sqlx::query(statement).execute(database.owner()).await;
         assert!(refused.is_err(), "{statement}");

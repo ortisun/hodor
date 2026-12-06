@@ -384,8 +384,34 @@ change sends the tag of what the person saw (Decision 0118).
   (`Confirm` with `replaceClientSecret`, `client.replaceClientSecret`; for
   Apple, "Replace the key" takes the key identifier and the `.p8` file
   together), disable
-  (`Confirm` with `disableProvider`, `client.disableProvider`) and enable
-  (`Confirm` with `enableProvider`, `client.enableProvider`).
+  (`Confirm` with `disableProvider`, `client.disableProvider(id, policy)`,
+  the policy chosen in a `RadioList`, the provider's `onDisable` first) and
+  enable (`Confirm` with `enableProvider`, `client.enableProvider`). It
+  shows the automatic linking domains, each a link to its domain with
+  `domains:read` and marked "links nothing yet" when the tenant does not
+  hold it verified; the precedence of each field the provider gives; the
+  group mappings, each group by name, read with `client.getGroup(id)` with
+  `groups:read`, and a link to it; and the disable policy. While
+  `policyRun` is not `null` it shows `PolicyRunBanner` and reads the
+  provider again every ten seconds.
+- `ProviderLifecycle.tsx` - what the form and the page share of a provider's
+  lifecycle (Issue-184): `linkingAbsence(kind, anyTenant)` and
+  `groupsAbsence(kind, anyTenant)` (the key of the sentence that says why a
+  kind takes no automatic linking or no group, or `null`),
+  `takesPrecedence(kind)` (every kind but Apple),
+  `precedenceFields(kind, claimAttributes, customAttributes)` (the fields a
+  kind gives, `address` whole, `custom_attributes.<name>` for each custom
+  attribute), `precedenceLabel`, `personEdits` (the name and the standard
+  claims, and a custom attribute editable by the person),
+  `precedenceOf(choices, fields)` (the fields still given, `once` left out),
+  `samePrecedence`, `domainsOf` (lowercased, without a final dot, each once),
+  `MappingRow`, `rowsOf`, `mappingsOf` (rows without a claim, a value or a
+  group left out, the value kept exactly), `sameMappings`, and the parts
+  `AbsentPart`, `LinkingMarks`, `AutomaticLinkingField`, `PrecedenceField`,
+  `GroupMappingsField` (read only without `groups:write`; a group chosen
+  with `ChooseByName`), `DisablePolicyField`, `MappingLine` and
+  `PolicyRunBanner`. The form's fields are memoized, so that typing
+  elsewhere in the form does not draw them again.
 - `ProviderForm.tsx:ProviderForm` - the dialog to add a provider or change one;
   `ProviderForm.tsx:scopesOf` splits typed scopes on whitespace,
   `ProviderForm.tsx:tenantsOf` splits typed Microsoft tenant identifiers on
@@ -394,7 +420,15 @@ change sends the tag of what the person saw (Decision 0118).
   team and key identifiers and the `.p8` file, read with `File.text()` into
   the secret's state; for Microsoft the organizations let in, one a line, or
   "Let in any organization", which shows a warning and turns trusting
-  addresses off and disables it.
+  addresses off and disables it. Every kind then has the four parts of
+  `ProviderLifecycle.tsx`, each absent with its sentence for a kind that
+  does not take it. It takes `me`, for the schema (`users:read`), the
+  domains (`domains:read`) and whether it may send group mappings
+  (`groups:write`), and `groupNames` from the page. Adding sends
+  `automatic_linking_domains` and `precedence` for the kinds that take them,
+  `group_mappings` only with `groups:write`, and `on_disable` always;
+  changing sends each only when it changed, and an empty list to take away
+  domains or mappings from a Microsoft provider turned to any organization.
 - `ApplicationsScreen.tsx:ApplicationsScreen` - the application table, loaded
   with `client.listApplications()`; "Register application" (`addApplication`)
   opens `ApplicationForm`, which calls `client.addApplication(settings)`, then

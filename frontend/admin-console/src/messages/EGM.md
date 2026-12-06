@@ -49,7 +49,8 @@ read it from a `Messages` object.
   `en-tenant.ts:enTenant` (the tenant's settings, support grants, the audit
   log's chain and export, and, with Issue-187, the brand and the logos of
   the tenant and its organizations) and `en-providers.ts:enProviders` (identity
-  providers of every kind, choosing members, owners and principals by name,
+  providers of every kind, with their automatic linking domains, precedence,
+  group mappings, disable policy and policy run, choosing members, owners and principals by name,
   rotating API keys and an endpoint's secret) and `en-alerts.ts:enAlerts`
   (security alerts and audit streams), with their `…Invalid` tables. Issue-182
   adds `en-routing.ts:enRouting` (routing rules and domains, with
@@ -116,7 +117,10 @@ read it from a `Messages` object.
   `tenant.posture_finding_not_found`, `tenant.posture_acceptance_not_found`
   and `tenant.posture_acceptances_too_many`) to their text, and
   `federation.routing_rule_invalid` with a `detail` to
-  `routingRuleRefused(detail)`, then tries
+  `routingRuleRefused(detail)`, `federation.precedence_invalid` with a
+  `detail`, the field, to `precedenceRefused(detail)`, and
+  `federation.group_mappings_invalid` with a `detail` in digits, the
+  mapping's place from 1, to `groupMappingRefused(detail)`, then tries
   `text.valueInvalid[code]`, and falls back to `somethingWrong` followed by
   `requestIdentifier(requestId)` when the failure carries a request identifier.
   No HTTP status other than `0` is looked at.

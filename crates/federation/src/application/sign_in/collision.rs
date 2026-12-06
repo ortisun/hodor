@@ -77,7 +77,7 @@ impl ExternalSignIn {
                 .link_through(
                     uow.as_mut(),
                     provider.id(),
-                    identity.subject,
+                    identity.subject.clone(),
                     user.id(),
                     (LINKED_AT_SIGN_IN, PROOF_TRUSTED_DOMAIN),
                     caller,
@@ -92,6 +92,10 @@ impl ExternalSignIn {
                 }
                 Err(error) => return Err(error),
             }
+            // The provider's answer is at hand: the person is brought up to
+            // date as at a later sign-in.
+            self.keep_up_to_date(uow.as_mut(), provider, user.id(), &identity)
+                .await?;
             uow.commit().await?;
             return Ok(Collision::Linked(user.id()));
         }

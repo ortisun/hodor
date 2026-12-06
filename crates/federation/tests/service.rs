@@ -54,6 +54,9 @@ fn settings() -> ProviderSettings {
         apple: None,
         microsoft: None,
         custom_attributes: Default::default(),
+        precedence: Default::default(),
+        group_mappings: Vec::new(),
+        on_disable: Default::default(),
     }
 }
 
@@ -591,6 +594,9 @@ fn saml(certificate: &str, secret: &str) -> CreateProvider {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         client_secret: Secret::from(secret.to_owned()),
     }

@@ -21,7 +21,10 @@ record of decisions, one cutting each tenant's audit chain to its retention,
 one carrying out the deletions persons asked for once they are due,
 and one removing every other kind of row that stopped being useful once its
 retention passed, the anchor loop (`audit_anchor.rs`), which writes the
-latest hash of each tenant's audit chain outside the database, the rotation loop,
+latest hash of each tenant's audit chain outside the database, the provider
+lifecycle loop (`provider_lifecycle.rs`), which carries out the disable
+policies of providers and takes away the groups no mapping backs any more,
+the rotation loop,
 which rotates the tenants' signing keys, and the policy check loop, which
 checks, tests and simulates policy versions with `opa`. It
 holds two PostgreSQL pools: one as the application role, to handle each piece
@@ -179,6 +182,19 @@ Symbols:
   and synced to disk or posted as `application/x-ndjson` through a
   `ServiceHttpClient` limited to the address's origin, and counts
   `hodor.audit.anchor.writes{outcome}` and `hodor.audit.anchor.heads`.
+- `provider_lifecycle::lifecycle_loop` runs two jobs: `provider_policies`
+  every `POLICIES_EVERY` (10 seconds), which finds the providers with a run of
+  a disable policy through `ProviderLifecycleWork::policy_runs` on the
+  platform pool and calls `FederationService::apply_policy` for each, 100
+  people at a time, and `mapped_groups` every `MAPPED_GROUPS_EVERY` (60
+  seconds, every sixth pass), which finds the tenants through
+  `ProviderLifecycleWork::tenants_with_unbacked` and calls
+  `FederationService::take_away_unbacked` for each. Its `FederationService`
+  is wired with `with_mapped_groups` and `with_person_sessions` over
+  `WorkerPersonAccess`, which implements `PersonSessions` through
+  `PersonAccess::revoke_access`. It counts
+  `hodor.providers.lifecycle.passes{job,outcome}` and
+  `hodor.providers.lifecycle.people`.
 - `rotation_loop` calls `KeyRotationJob::run(now)`.
 - `purge_loop` calls `TenantPurgeJob::run()` every
   `HODOR_TENANT_PURGE_INTERVAL_MS` (60 000 by default), at once again after

@@ -791,6 +791,54 @@ impl AttributeSchema {
         values
     }
 
+    /// What an identity provider gave at a sign-in after the first, as its
+    /// precedence says, leniently: each attribute of `provider_wins` is
+    /// replaced by the value given, or removed when none is given; each of
+    /// `person_wins` is set only when the person has no value. A value that
+    /// breaks its attribute is left out and the person's kept; an attribute
+    /// the schema does not have is passed over. Answers the values, how
+    /// many attributes changed and how many values were left out.
+    #[must_use]
+    pub fn synchronized_by_provider(
+        &self,
+        current: &AttributeValues,
+        given: &BTreeMap<String, Value>,
+        provider_wins: &BTreeSet<String>,
+        person_wins: &BTreeSet<String>,
+    ) -> (AttributeValues, u32, u32) {
+        let mut values = current.clone();
+        let (mut changed, mut left_out) = (0, 0);
+        for name in provider_wins.iter().chain(person_wins) {
+            let Some(definition) = self.get(name) else {
+                continue;
+            };
+            let held = current.get(name);
+            if person_wins.contains(name) && held.is_some() {
+                continue;
+            }
+            let wanted = match given
+                .get(name)
+                .map(|value| definition.value_of_provider(value))
+            {
+                None | Some(Ok(None)) => None,
+                Some(Ok(Some(value))) => Some(value),
+                Some(Err(_)) => {
+                    left_out += 1;
+                    continue;
+                }
+            };
+            if wanted.as_ref() == held {
+                continue;
+            }
+            changed += 1;
+            match wanted {
+                Some(value) => values.insert(name.clone(), value),
+                None => values.remove(name),
+            };
+        }
+        (values, changed, left_out)
+    }
+
     /// Checks that every required attribute has a value, as an
     /// administrator's change must leave them.
     ///
@@ -1351,5 +1399,47 @@ mod tests {
                 .any(|kind| kind.name() == *name)
             );
         }
+    }
+
+    #[test]
+    fn a_provider_keeps_its_fields_up_to_date_by_their_precedence() {
+        let schema = schema();
+        let current = given(json!({"department": "Sales", "badge_number": 7}));
+        let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();
+
+        // The provider wins: its value replaces the person's, and nothing
+        // given removes it; an attribute the schema lacks is passed over.
+        let (values, changed, left_out) = schema.synchronized_by_provider(
+            &current,
+            &given(json!({"department": "Support", "unknown": "x"})),
+            &names(&["department", "badge_number", "unknown"]),
+            &BTreeSet::new(),
+        );
+        assert_eq!(values, given(json!({"department": "Support"})));
+        assert_eq!((changed, left_out), (2, 0));
+
+        // The person wins: set only where the person has nothing.
+        let (values, changed, left_out) = schema.synchronized_by_provider(
+            &current,
+            &given(json!({"department": "Support", "contractor": true})),
+            &BTreeSet::new(),
+            &names(&["department", "contractor"]),
+        );
+        assert_eq!(
+            values,
+            given(json!({"department": "Sales", "badge_number": 7, "contractor": true}))
+        );
+        assert_eq!((changed, left_out), (1, 0));
+
+        // A value that breaks its attribute is left out, the person's kept;
+        // the same value again changes nothing.
+        let (values, changed, left_out) = schema.synchronized_by_provider(
+            &current,
+            &given(json!({"department": "Marketing", "badge_number": "7"})),
+            &names(&["department", "badge_number"]),
+            &BTreeSet::new(),
+        );
+        assert_eq!(values, current);
+        assert_eq!((changed, left_out), (0, 1));
     }
 }

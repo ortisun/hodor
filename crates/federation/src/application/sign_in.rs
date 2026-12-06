@@ -17,6 +17,10 @@ use crate::application::ports::{
 use crate::application::saml::{self, SamlClient};
 use crate::application::service::FederationService;
 use crate::domain::event::FederationEvent;
+use crate::domain::lifecycle::{
+    CUSTOM_ATTRIBUTE_FIELD, GroupClaim, GroupClaims, Precedence, Said, attribute_precedence,
+    mapped_claims, synchronized_profile,
+};
 use crate::domain::link::Subject;
 use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
 use crate::domain::provider::{
@@ -489,6 +493,7 @@ impl ExternalSignIn {
                             })
                         }))
                         .collect(),
+                    groups: identity.groups,
                 },
                 Err(reason) => KeptAnswer::Refused { reason },
             },
@@ -588,6 +593,8 @@ impl ExternalSignIn {
                     email_verified: identity.email_verified,
                     name: name.display_name(),
                     claims: name.claims(),
+                    // Apple vouches for no group.
+                    groups: GroupClaims::new(),
                 }
             }
             // Only the reason is kept: the refusal is recorded when the
@@ -790,6 +797,7 @@ impl ExternalSignIn {
                 email_verified,
                 name,
                 claims,
+                groups,
             } => {
                 let mut kept = StandardClaims::default();
                 let mut custom = std::collections::BTreeMap::new();
@@ -808,6 +816,7 @@ impl ExternalSignIn {
                     locale: None,
                     claims: kept,
                     custom,
+                    groups: groups.clone(),
                 })
             }
         }
@@ -884,6 +893,13 @@ impl ExternalSignIn {
             .into_iter()
             .chain(directory.claim_attributes.values())
             .chain(state.settings.custom_attributes.values())
+            .chain(
+                state
+                    .settings
+                    .group_mappings
+                    .iter()
+                    .map(|mapping| &mapping.claim),
+            )
             .cloned()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -929,6 +945,21 @@ impl ExternalSignIn {
                 &provider.snapshot().settings.custom_attributes,
                 |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
             ),
+            // Every value of each attribute the mappings name, as the
+            // directory answers it; a value that is not text matches
+            // nothing.
+            groups: mapped_claims(&state.settings.group_mappings)
+                .into_iter()
+                .map(|attribute| {
+                    let values = entry
+                        .values(&attribute)
+                        .into_iter()
+                        .filter_map(|value| std::str::from_utf8(value).ok())
+                        .map(str::to_owned)
+                        .collect();
+                    (attribute, GroupClaim::of_values(values))
+                })
+                .collect(),
         };
 
         let resolved = self
@@ -971,6 +1002,8 @@ impl ExternalSignIn {
             }
             self.federation
                 .mark_used(uow.as_mut(), provider.id(), &identity.subject)
+                .await?;
+            self.keep_up_to_date(uow.as_mut(), provider, user_id, &identity)
                 .await?;
             uow.commit().await?;
             return Ok(Ok(user_id));
@@ -1064,8 +1097,92 @@ impl ExternalSignIn {
             }
             Err(error) => return Err(error),
         }
+        // A person the sign-in creates is given the mapped groups its
+        // claims name, in the same unit of work.
+        self.federation
+            .synchronize_groups(uow.as_mut(), provider, user.id(), &identity.groups)
+            .await?;
         uow.commit().await?;
         Ok(Ok(user.id()))
+    }
+
+    /// Brings a person a provider signs in up to date, in the unit of work
+    /// of the sign-in, before the session is answered: each field its
+    /// precedence names, through the identity context's use cases,
+    /// leniently, and its mapped groups. See
+    /// `docs/architecture/contexts/federation.md`, "Keeping a person up to
+    /// date". Records `federation.profile_synchronized` when a field
+    /// changed or a value was left out.
+    pub(super) async fn keep_up_to_date(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        provider: &IdentityProvider,
+        user_id: UserId,
+        identity: &VerifiedIdentity,
+    ) -> Result<(), DomainError> {
+        let precedence = &provider.snapshot().settings.precedence;
+        let caller = Caller::system();
+        let (mut changed, mut left_out) = (0, 0);
+        if precedence.iter().any(|(field, wins)| {
+            *wins != Precedence::Once && !field.starts_with(CUSTOM_ATTRIBUTE_FIELD)
+        }) {
+            let now = self.clock.now();
+            let said = Said {
+                name: identity.name.as_deref(),
+                locale: identity.locale.as_deref(),
+                claims: &identity.claims,
+            };
+            let mut counted = (0, 0);
+            self.identity
+                .change_in(uow, user_id, caller, |user| {
+                    let state = user.snapshot();
+                    let synchronized =
+                        synchronized_profile(precedence, &state.profile, &state.claims, said, now);
+                    counted = (synchronized.changed, synchronized.left_out);
+                    let profile_changed = synchronized.profile != state.profile;
+                    let mut event = user.change_claims(synchronized.claims, now)?;
+                    if profile_changed {
+                        let changed = user.change_profile(synchronized.profile, now)?;
+                        event.get_or_insert(changed);
+                    }
+                    Ok(event.into_iter().collect())
+                })
+                .await?;
+            changed += counted.0;
+            left_out += counted.1;
+        }
+        let (provider_wins, person_wins) = attribute_precedence(precedence);
+        if let Some(attributes) = &self.attributes
+            && !(provider_wins.is_empty() && person_wins.is_empty())
+        {
+            let synchronized = attributes
+                .synchronize_from_provider_in(
+                    uow,
+                    user_id,
+                    &identity.custom,
+                    (&provider_wins, &person_wins),
+                    caller,
+                )
+                .await?;
+            changed += synchronized.changed;
+            left_out += synchronized.left_out;
+        }
+        // Recorded when a field changed, with the values left out beside.
+        if changed > 0 {
+            self.federation.record(
+                uow,
+                caller,
+                &FederationEvent::ProfileSynchronized {
+                    provider_id: provider.id(),
+                    user_id,
+                    changed,
+                    left_out,
+                },
+            )?;
+        }
+        self.federation
+            .synchronize_groups(uow, provider, user_id, &identity.groups)
+            .await
     }
 
     /// Records why a sign-in was refused, for whoever reads the audit log.

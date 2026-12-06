@@ -182,6 +182,16 @@ export function describe(failure: Failure, text: Messages): string {
       return failure.detail === null
         ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
         : text.routingRuleRefused(failure.detail);
+    case "federation.precedence_invalid":
+      // The server names the field; without it, the sentence of the whole precedence.
+      return failure.detail === null
+        ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
+        : text.precedenceRefused(failure.detail);
+    case "federation.group_mappings_invalid":
+      // The server names the mapping by its place from 1; without it, the sentence of every mapping.
+      return failure.detail === null || !/^\d+$/.test(failure.detail)
+        ? (text.valueInvalid[failure.code] ?? text.somethingWrong)
+        : text.groupMappingRefused(failure.detail);
     case "oauth.client_security_profile_unkept":
       // The server names the rule; without it, the sentence that says one is broken.
       return failure.detail === null

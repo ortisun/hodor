@@ -30,10 +30,11 @@ use hodor_adapters_crypto::{
 use hodor_adapters_http::{OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_postgres::{
-    Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
-    PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore, PgOrganizationRepository,
-    PgPool, PgProviderStore, PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupPolicy,
+    PgGroupRepository, PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore,
+    PgMappedMembershipStore, PgOrganizationRepository, PgPool, PgProviderStore,
+    PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore, PgSupportGrantStore,
+    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
 use hodor_audit::api::{
@@ -43,17 +44,18 @@ use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
 use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
 use hodor_federation::api::{
-    AppleSettings, CreateProvider, DirectorySettings, FederationService, IdentityProvider,
-    MicrosoftSettings, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
-    callback_address, form_post_address, saml_metadata_address,
+    AppleSettings, ChangeProvider, CreateProvider, DirectorySettings, DisablePolicy,
+    FederationService, GroupMapping, IdentityProvider, MicrosoftSettings, Precedences,
+    ProviderKind, ProviderSettings, ProviderStatus, SamlSettings, callback_address,
+    form_post_address, precedences_from, saml_metadata_address,
 };
 use hodor_identity::api::{
-    BreakGlassUse, CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile,
-    UserKind,
+    BreakGlassUse, CreateUser, GroupName, GroupService, IdentifierKind, IdentityService,
+    NormalizedIdentifier, Profile, UserKind,
 };
 use hodor_kernel::{
-    Actor, Clock as _, CorrelationId, DomainError, HttpClient, Secret, SecretBox, SystemClock,
-    TenantContext,
+    Actor, Clock as _, CorrelationId, DomainError, GroupId, HttpClient, PageRequest, Secret,
+    SecretBox, SystemClock, TenantContext,
 };
 use hodor_keys::api::{
     ImportedKeys, KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse,
@@ -825,6 +827,70 @@ enum ProviderCommand {
         /// of `--allowed-tenant`.
         #[arg(long)]
         any_tenant: bool,
+        /// What happens to the people of the provider when it is disabled:
+        /// `keep`, `end_sessions` or `unlink`.
+        #[arg(long)]
+        on_disable: Option<String>,
+        /// Who wins a field of a person at the sign-ins after the first, as
+        /// `field=provider`, `field=person` or `field=once`, such as
+        /// `given_name=provider` or `custom_attributes.department=person`.
+        /// May be given once per field.
+        #[arg(long = "precedence")]
+        precedence: Vec<String>,
+        /// A claim's value that gives a group, as three arguments: the
+        /// claim or attribute, the value compared exactly, and the group by
+        /// its identifier or its name. May be given once per mapping.
+        #[arg(
+            long = "group-mapping",
+            num_args = 3,
+            value_names = ["CLAIM", "VALUE", "GROUP"],
+            allow_hyphen_values = true
+        )]
+        group_mappings: Vec<String>,
+    },
+    /// Change the automatic linking domains, the disable policy, the
+    /// precedence or the group mappings of a provider: each option given
+    /// replaces its list or its value whole, and nothing else changes.
+    Change {
+        /// The tenant's slug.
+        #[arg(long)]
+        tenant: String,
+        /// The provider's alias.
+        #[arg(long)]
+        alias: String,
+        /// The domains whose people's existing accounts this provider links
+        /// by itself, replacing those it had. May be given once per domain.
+        #[arg(long = "automatic-linking-domain")]
+        automatic_linking_domains: Vec<String>,
+        /// Link no account by its domain any more.
+        #[arg(long, conflicts_with = "automatic_linking_domains")]
+        no_automatic_linking_domains: bool,
+        /// Keep no field of a person up to date any more.
+        #[arg(long, conflicts_with = "precedence")]
+        no_precedence: bool,
+        /// Give no group any more.
+        #[arg(long, conflicts_with = "group_mappings")]
+        no_group_mappings: bool,
+        /// What happens to the people of the provider when it is disabled:
+        /// `keep`, `end_sessions` or `unlink`.
+        #[arg(long)]
+        on_disable: Option<String>,
+        /// Who wins a field of a person at the sign-ins after the first, as
+        /// `field=provider`, `field=person` or `field=once`, such as
+        /// `given_name=provider` or `custom_attributes.department=person`.
+        /// May be given once per field.
+        #[arg(long = "precedence")]
+        precedence: Vec<String>,
+        /// A claim's value that gives a group, as three arguments: the
+        /// claim or attribute, the value compared exactly, and the group by
+        /// its identifier or its name. May be given once per mapping.
+        #[arg(
+            long = "group-mapping",
+            num_args = 3,
+            value_names = ["CLAIM", "VALUE", "GROUP"],
+            allow_hyphen_values = true
+        )]
+        group_mappings: Vec<String>,
     },
     /// List a tenant's providers that the options read.
     List {
@@ -842,6 +908,10 @@ enum ProviderCommand {
         /// The provider's alias.
         #[arg(long)]
         alias: String,
+        /// What happens to its people this time: `keep`, `end_sessions`
+        /// or `unlink`. The provider's own disable policy unless given.
+        #[arg(long)]
+        policy: Option<String>,
     },
     /// Let a provider sign people in again.
     Enable {
@@ -2488,6 +2558,117 @@ fn provider_line(provider: &IdentityProvider, public_url: &str, slug: &str) -> S
     )
 }
 
+/// The lines of a provider's lifecycle under its line in `provider list`:
+/// its disable policy, its precedence, how many group mappings it has,
+/// and the run of a policy being applied.
+fn lifecycle_lines(provider: &IdentityProvider) -> String {
+    let state = provider.snapshot();
+    let precedence = if state.settings.precedence.is_empty() {
+        "-".to_owned()
+    } else {
+        state
+            .settings
+            .precedence
+            .iter()
+            .map(|(field, precedence)| format!("{field}={}", precedence.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut lines = format!(
+        "  on-disable {}\n  precedence {precedence}\n  group-mappings {}",
+        state.settings.on_disable.as_str(),
+        state.settings.group_mappings.len()
+    );
+    if let Some(run) = &state.policy_run {
+        lines.push_str(&format!(
+            "\n  policy-run {} {} since {}",
+            run.policy.as_str(),
+            run.people,
+            written(run.started_at)
+        ));
+    }
+    lines
+}
+
+/// The precedence written as `field=precedence`, once per field.
+fn precedence_of(given: Vec<String>) -> Result<Precedences, DomainError> {
+    let mut written = std::collections::BTreeMap::new();
+    for pair in given {
+        let Some((field, precedence)) = pair.split_once('=') else {
+            return Err(DomainError::invalid(
+                "federation.precedence_invalid",
+                "a precedence is written field=provider, field=person or field=once",
+            )
+            .with_detail(pair));
+        };
+        written.insert(field.trim().to_owned(), precedence.trim().to_owned());
+    }
+    precedences_from(&written)
+}
+
+/// The group mappings given as claim, value and group, three arguments
+/// each, the group by its identifier or its name.
+async fn group_mappings_of(
+    groups: &GroupService,
+    tenant: &TenantContext,
+    given: Vec<String>,
+) -> Result<Vec<GroupMapping>, DomainError> {
+    let mut mappings = Vec::new();
+    for (place, chunk) in given.chunks(3).enumerate() {
+        let [claim, value, group] = chunk else {
+            return Err(DomainError::invalid(
+                "federation.group_mappings_invalid",
+                "a group mapping is given as a claim, a value and a group",
+            ));
+        };
+        let group_id = match group.parse::<GroupId>() {
+            Ok(id) => id,
+            Err(_) => group_named(groups, tenant, group).await?.ok_or_else(|| {
+                DomainError::invalid(
+                    "federation.group_mappings_invalid",
+                    format!(
+                        "group mapping {}: the tenant has no group {group}",
+                        place + 1
+                    ),
+                )
+                .with_detail((place + 1).to_string())
+            })?,
+        };
+        mappings.push(GroupMapping {
+            claim: claim.clone(),
+            value: value.clone(),
+            group_id,
+        });
+    }
+    Ok(mappings)
+}
+
+/// The tenant's group with this name, compared as group names are.
+async fn group_named(
+    groups: &GroupService,
+    tenant: &TenantContext,
+    name: &str,
+) -> Result<Option<GroupId>, DomainError> {
+    let Ok(wanted) = GroupName::parse(name) else {
+        return Ok(None);
+    };
+    let mut page = PageRequest::new(Some(100), None);
+    loop {
+        let found = groups.list(tenant, &page).await?;
+        if let Some(group) = found
+            .items
+            .iter()
+            .find(|group| group.name().normalized() == wanted.normalized())
+        {
+            return Ok(Some(group.id()));
+        }
+        match found.next_cursor {
+            Some(cursor) => page = PageRequest::new(Some(100), Some(cursor)),
+            None => return Ok(None),
+        }
+    }
+}
+
 /// Runs a provider command against a tenant named by its slug.
 async fn run_provider(
     database: &Database,
@@ -2511,6 +2692,13 @@ async fn run_provider(
         Arc::new(PgTenantDirectory::new(database.clone())),
         clock.clone(),
     );
+    let groups = GroupService::new(
+        units(),
+        Arc::new(PgGroupRepository),
+        Arc::new(PgUserRepository),
+        Arc::new(PgGroupPolicy),
+        clock.clone(),
+    );
     let federation = FederationService::new(
         units(),
         Arc::new(PgProviderStore),
@@ -2518,6 +2706,7 @@ async fn run_provider(
         secret_box(database, setting.clone())?,
         clock,
     )
+    .with_mapped_groups(Arc::new(PgMappedMembershipStore), groups.clone())
     .allowing_development_hosts(development_hosts)
     .allowing_directory_hosts(directory_hosts)
     .with_held_keys(Arc::new(held_keys::CliHeldKeys(ImportedKeys::new(
@@ -2525,6 +2714,7 @@ async fn run_provider(
     ))));
     let slug = match &command {
         ProviderCommand::Add { tenant, .. }
+        | ProviderCommand::Change { tenant, .. }
         | ProviderCommand::List { tenant, .. }
         | ProviderCommand::Disable { tenant, .. }
         | ProviderCommand::Enable { tenant, .. } => tenant.clone(),
@@ -2558,8 +2748,18 @@ async fn run_provider(
             key_id,
             allowed_tenants,
             any_tenant,
+            on_disable,
+            precedence,
+            group_mappings,
             ..
         } => {
+            let on_disable = on_disable
+                .as_deref()
+                .map(DisablePolicy::parse)
+                .transpose()?
+                .unwrap_or_default();
+            let precedence = precedence_of(precedence)?;
+            let group_mappings = group_mappings_of(&groups, &tenant, group_mappings).await?;
             let mut custom = hodor_federation::api::CustomAttributes::new();
             for pair in custom_attributes {
                 let Some((name, claim)) = pair.split_once('=') else {
@@ -2681,6 +2881,9 @@ async fn run_provider(
                             apple,
                             microsoft,
                             custom_attributes: custom,
+                            precedence,
+                            group_mappings,
+                            on_disable,
                         },
                         client_secret: Secret::from(client_secret),
                     },
@@ -2718,15 +2921,68 @@ async fn run_provider(
         )
         .await?
         .iter()
-        .map(|provider| provider_line(provider, public_url, &slug))
+        .map(|provider| {
+            format!(
+                "{}\n{}",
+                provider_line(provider, public_url, &slug),
+                lifecycle_lines(provider)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")),
-        ProviderCommand::Disable { alias, .. } => {
+        ProviderCommand::Change {
+            alias,
+            automatic_linking_domains,
+            no_automatic_linking_domains,
+            on_disable,
+            precedence,
+            no_precedence,
+            group_mappings,
+            no_group_mappings,
+            ..
+        } => {
+            let provider = federation.provider_by_alias(&tenant, &alias).await?;
+            let mut settings = provider.snapshot().settings.clone();
+            if no_automatic_linking_domains || !automatic_linking_domains.is_empty() {
+                settings.automatic_linking_domains = automatic_linking_domains;
+            }
+            if let Some(policy) = on_disable {
+                settings.on_disable = DisablePolicy::parse(&policy)?;
+            }
+            if no_precedence || !precedence.is_empty() {
+                settings.precedence = precedence_of(precedence)?;
+            }
+            if no_group_mappings || !group_mappings.is_empty() {
+                settings.group_mappings =
+                    group_mappings_of(&groups, &tenant, group_mappings).await?;
+            }
+            let provider = federation
+                .change_provider(
+                    &tenant,
+                    ChangeProvider {
+                        id: provider.id(),
+                        settings,
+                    },
+                    caller(),
+                )
+                .await?;
+            Ok(format!(
+                "{}\n{}",
+                provider_line(&provider, public_url, &slug),
+                lifecycle_lines(&provider)
+            ))
+        }
+        ProviderCommand::Disable { alias, policy, .. } => {
+            let policy = policy.as_deref().map(DisablePolicy::parse).transpose()?;
             let provider = federation.provider_by_alias(&tenant, &alias).await?;
             let provider = federation
-                .set_provider_status(&tenant, provider.id(), ProviderStatus::Disabled, caller())
+                .disable_provider(&tenant, provider.id(), policy, caller())
                 .await?;
-            Ok(provider_line(&provider, public_url, &slug))
+            Ok(format!(
+                "{}\n{}",
+                provider_line(&provider, public_url, &slug),
+                lifecycle_lines(&provider)
+            ))
         }
         ProviderCommand::Enable { alias, .. } => {
             let provider = federation.provider_by_alias(&tenant, &alias).await?;

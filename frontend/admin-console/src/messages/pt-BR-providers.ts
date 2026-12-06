@@ -121,6 +121,80 @@ export const ptBRProviders: typeof enProviders = {
   newDirectoryPasswordLabel: "Senha nova",
   directoryPasswordReplaced: "Senha substituída",
 
+  automaticLinkingTitle: "Domínios de vinculação automática",
+  automaticLinkingLabel: "Domínios que ele vincula sozinho",
+  automaticLinkingHint:
+    "Um por linha, no máximo 20. Nomear um domínio é a declaração deste tenant de que o provedor é a autoridade sobre os endereços dele: uma pessoa que entra com um endereço do domínio é vinculada à conta existente desse endereço sem provar a conta.",
+  automaticLinkingAbsent: {
+    facebook:
+      "Qualquer pessoa registra qualquer endereço no Facebook, então ele não vincula nenhuma conta sozinho: as pessoas o vinculam na página da conta.",
+    linkedin:
+      "Qualquer pessoa registra qualquer endereço no LinkedIn, então ele não vincula nenhuma conta sozinho: as pessoas o vinculam na página da conta.",
+    microsoft_any:
+      "Qualquer organização na Microsoft dá às pessoas dela qualquer endereço, então um provedor que deixa entrar qualquer organização não vincula nenhuma conta sozinho.",
+  },
+  noAutomaticLinking: "Nenhum: uma conta existente só é vinculada depois que o dono a prova.",
+  linksNothingYet: "Ainda não vincula nada",
+  linksNothingYetHint: "Um domínio só vincula enquanto este tenant o tem verificado, em Domínios.",
+  precedenceTitle: "Manter as pessoas atualizadas",
+  precedenceLead: "Para cada campo que o provedor dá, se uma entrada posterior por ele muda o valor da pessoa.",
+  precedenceNames: {
+    once: "Uma vez",
+    person: "A pessoa vence",
+    provider: "O provedor vence",
+  },
+  precedenceHint:
+    "Uma vez: definido na primeira entrada, e nunca mais. A pessoa vence: definido numa entrada posterior só quando a pessoa não tem valor. O provedor vence: substituído a cada entrada pelo que o provedor dá, e removido quando ele não dá nenhum.",
+  precedenceReplacesTheirs: "As pessoas mudam este campo elas mesmas: o provedor substitui a mudança delas na próxima entrada.",
+  precedenceAppleAbsent:
+    "A Apple dá o nome só na primeira vez que uma pessoa entra, então uma entrada posterior por ela não mantém nada atualizado.",
+  precedenceName: "Nome",
+  precedenceCustomAttribute: (name) => `Atributo personalizado ${name}`,
+  groupMappingsTitle: "Grupos vindos do provedor",
+  groupMappingsHint:
+    "Quem o provedor diz que tem o valor ganha o grupo, e tudo o que é dado ao grupo: os papéis, os acessos e o que ele põe nos tokens. O valor é comparado exatamente. No máximo 50.",
+  groupMappingsAbsent: {
+    github: "Todo campo que o GitHub dá é digitado pela pessoa, então ele não dá nenhum grupo.",
+    facebook: "Todo campo que o Facebook dá é digitado pela pessoa, então ele não dá nenhum grupo.",
+    linkedin: "Todo campo que o LinkedIn dá é digitado pela pessoa, então ele não dá nenhum grupo.",
+    apple: "Todo campo que a Apple dá é digitado pela pessoa, então ela não dá nenhum grupo.",
+    microsoft_any:
+      "Qualquer organização na Microsoft dá às pessoas dela qualquer valor, então um provedor que deixa entrar qualquer organização não dá nenhum grupo.",
+  },
+  groupMappingsReadOnly: "Mudar estes precisa da permissão de mudar grupos.",
+  mappingClaimLabel: (row) => `Declaração ou atributo do mapeamento ${row}`,
+  mappingValueLabel: (row) => `Valor exato do mapeamento ${row}`,
+  mappingGroupLabel: (row) => `Grupo do mapeamento ${row}`,
+  removeMapping: (row) => `Remover o mapeamento ${row}`,
+  addMapping: "Adicionar um mapeamento",
+  mappingGives: "dá",
+  onDisableTitle: "Quando o provedor é desativado",
+  disablePolicyLabel: "O que acontece com as pessoas vinculadas a ele",
+  disablePolicyNames: {
+    keep: "Manter as sessões delas",
+    end_sessions: "Encerrar as sessões delas",
+    unlink: "Desvinculá-las",
+  },
+  disablePolicyHints: {
+    keep: "As pessoas vinculadas a ele continuam conectadas, e mantêm os vínculos com ele e os grupos que ele deu.",
+    end_sessions:
+      "Toda sessão de cada pessoa vinculada a ele termina, seja qual for a forma de entrada, e os tokens dos aplicativos delas são revogados. Os vínculos ficam: reativado, ele volta a fazê-las entrar.",
+    unlink:
+      "As sessões delas terminam como acima, e os vínculos com ele são removidos com os grupos que ele deu. Quem não tinha outra forma de entrar define uma senha pela recuperação.",
+  },
+  disableConsequenceSessions: "Sessões das pessoas vinculadas a ele",
+  disableSessionsValues: { keep: "Mantidas", end_sessions: "Encerradas", unlink: "Encerradas" },
+  disableConsequenceLinks: "Os vínculos com ele e os grupos que ele deu",
+  disableLinksValues: { keep: "Mantidos", end_sessions: "Mantidos", unlink: "Removidos" },
+  disableEndsYours: "Se a sua própria conta estiver vinculada a este provedor, a sua sessão do console também termina.",
+  policyRunBanner: (policy, since, people) =>
+    `${policy}, desde ${since}: ${people === 1 ? "1 pessoa alcançada" : `${people} pessoas alcançadas`} até agora.`,
+  policyRunHint: "Atualizado a cada dez segundos.",
+  precedenceRefused: (field) =>
+    `A precedência de ${field} foi recusada: o provedor não dá este campo, ou a escolha não é uma das três.`,
+  groupMappingRefused: (place) =>
+    `O mapeamento ${place} foi recusado: a declaração ou o valor quebra a regra, o grupo não é deste tenant, o provedor não pode dar grupos, ou o mapeamento foi dado duas vezes.`,
+
   memberChoiceLabel: "Pessoa",
   groupMemberChoiceLabel: "Grupo",
   ownerChoiceLabel: "Adicionar um responsável",
@@ -156,6 +230,13 @@ export const ptBRProvidersInvalid: Record<string, string> = {
   "federation.facebook_invalid":
     "Um provedor do Facebook não cria ninguém nem confia em nenhum endereço, e cada atributo personalizado dele nomeia um campo da interface Graph do Facebook.",
   "federation.linkedin_invalid": "Um provedor do LinkedIn não confia em nenhum endereço que o LinkedIn não garanta.",
+  "federation.automatic_linking_invalid":
+    "Os domínios quebram a regra deles: no máximo 20 nomes de domínio, cada um uma vez, e nenhum para um provedor Microsoft que deixa entrar qualquer organização.",
+  "federation.precedence_invalid":
+    "A precedência quebra a regra dela: cada campo um que o provedor dá, cada um Uma vez, A pessoa vence ou O provedor vence.",
+  "federation.group_mappings_invalid":
+    "Os mapeamentos de grupos quebram as regras deles: no máximo 50, cada um com um nome de declaração, um valor de 1 a 1024 caracteres e um grupo deste tenant, cada um uma vez.",
+  "federation.disable_policy_invalid": "Escolha uma das três: manter as sessões delas, encerrá-las ou desvinculá-las.",
   "credential.api_key_overlap_invalid": "Os dias em que a chave atual continua funcionando vão de 0 a 30.",
   "webhooks.overlap_invalid": "As horas em que o segredo atual continua assinando vão de 0 a 168.",
 };

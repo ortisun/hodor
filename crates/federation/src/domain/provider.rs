@@ -1,8 +1,11 @@
 //! Identity providers: who a tenant trusts to vouch for people.
 
+use crate::domain::lifecycle::{
+    DisablePolicy, GroupMapping, PolicyRun, Precedences, check_group_mappings, check_precedence,
+};
 use crate::domain::routing::RoutedDomain;
 use hodor_identity::api::{ClaimField, StandardClaims, is_attribute_name};
-use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp};
+use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp, UserId};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -728,7 +731,37 @@ pub struct ProviderSettings {
     /// Which of the provider's claims or attributes gives which of the
     /// tenant's custom attributes, for a provider of any kind.
     pub custom_attributes: CustomAttributes,
+    /// For each field of a person the provider gives, whether a later
+    /// sign-in brings it up to date. See `docs/architecture/contexts/
+    /// federation.md`, "Keeping a person up to date".
+    pub precedence: Precedences,
+    /// Which exact value of which claim makes a person a member of which
+    /// group of the tenant. See "Groups from a provider".
+    pub group_mappings: Vec<GroupMapping>,
+    /// What happens to the people linked to it when it is disabled. See
+    /// "Disabling a provider".
+    pub on_disable: DisablePolicy,
 }
+
+/// The names of a provider's settings, as `federation.provider_changed`
+/// names those that changed.
+pub const SETTING_NAMES: [&str; 15] = [
+    "display_name",
+    "issuer",
+    "client_id",
+    "scopes",
+    "creates_users",
+    "trusts_email",
+    "automatic_linking_domains",
+    "directory",
+    "saml",
+    "apple",
+    "microsoft",
+    "custom_attributes",
+    "precedence",
+    "group_mappings",
+    "on_disable",
+];
 
 impl ProviderSettings {
     /// The scopes asked of an OpenID Connect provider unless said
@@ -973,7 +1006,52 @@ impl ProviderSettings {
             .is_some_and(|microsoft| microsoft.any_tenant);
         self.automatic_linking_domains =
             checked_linking_domains(&self.automatic_linking_domains, lets_in_any_organization)?;
+        let claim_attributes = self
+            .directory
+            .as_ref()
+            .map(|directory| &directory.claim_attributes)
+            .or_else(|| self.saml.as_ref().map(|saml| &saml.claim_attributes));
+        check_precedence(
+            kind,
+            &self.precedence,
+            claim_attributes,
+            &self.custom_attributes,
+        )?;
+        check_group_mappings(
+            kind,
+            lets_in_any_organization,
+            &self.group_mappings,
+            is_directory_attribute,
+        )?;
         Ok(self)
+    }
+
+    /// The names of the settings that differ between these and `other`,
+    /// in the order of [`SETTING_NAMES`].
+    #[must_use]
+    pub fn differences(&self, other: &Self) -> Vec<&'static str> {
+        let differs = [
+            self.display_name != other.display_name,
+            self.issuer != other.issuer,
+            self.client_id != other.client_id,
+            self.scopes != other.scopes,
+            self.creates_users != other.creates_users,
+            self.trusts_email != other.trusts_email,
+            self.automatic_linking_domains != other.automatic_linking_domains,
+            self.directory != other.directory,
+            self.saml != other.saml,
+            self.apple != other.apple,
+            self.microsoft != other.microsoft,
+            self.custom_attributes != other.custom_attributes,
+            self.precedence != other.precedence,
+            self.group_mappings != other.group_mappings,
+            self.on_disable != other.on_disable,
+        ];
+        SETTING_NAMES
+            .into_iter()
+            .zip(differs)
+            .filter_map(|(name, differs)| differs.then_some(name))
+            .collect()
     }
 
     /// Whether this provider links the accounts of `domain`, written as
@@ -1131,6 +1209,9 @@ pub struct ProviderSnapshot {
     pub held_key: Option<HeldKey>,
     /// Whether it signs people in.
     pub status: ProviderStatus,
+    /// The run of a disable policy in progress, while the provider is
+    /// disabled and the worker applies it.
+    pub policy_run: Option<PolicyRun>,
     /// When it was added.
     pub created_at: Timestamp,
     /// When it was last changed.
@@ -1170,6 +1251,7 @@ impl IdentityProvider {
                 client_secret,
                 held_key: None,
                 status: ProviderStatus::Enabled,
+                policy_run: None,
                 created_at: now,
                 updated_at: now,
                 version: 0,
@@ -1207,7 +1289,8 @@ impl IdentityProvider {
         self.state.status == ProviderStatus::Enabled
     }
 
-    /// Replaces the settings. Returns whether anything changed.
+    /// Replaces the settings. Returns the names of those that changed,
+    /// none when nothing did.
     ///
     /// # Errors
     ///
@@ -1218,7 +1301,7 @@ impl IdentityProvider {
         settings: ProviderSettings,
         development_hosts: &[String],
         now: Timestamp,
-    ) -> Result<bool, DomainError> {
+    ) -> Result<Vec<&'static str>, DomainError> {
         let settings = settings.checked_for(self.state.kind, development_hosts)?;
         let key_of =
             |settings: &ProviderSettings| settings.apple.as_ref().map(|apple| apple.key_id.clone());
@@ -1227,12 +1310,13 @@ impl IdentityProvider {
                 "Apple's key identifier changes only with its key, by changing the secret",
             ));
         }
-        if settings == self.state.settings {
-            return Ok(false);
+        let changed = settings.differences(&self.state.settings);
+        if changed.is_empty() {
+            return Ok(changed);
         }
         self.state.settings = settings;
         self.state.updated_at = now;
-        Ok(true)
+        Ok(changed)
     }
 
     /// Replaces the sealed client secret.
@@ -1270,14 +1354,59 @@ impl IdentityProvider {
         Ok(())
     }
 
-    /// Sets the status. Returns whether anything changed.
+    /// Sets the status. Returns whether anything changed. Enabling stops
+    /// a run of a policy in progress, as [`IdentityProvider::enable`] does.
     pub fn set_status(&mut self, status: ProviderStatus, now: Timestamp) -> bool {
-        if self.state.status == status {
+        match status {
+            ProviderStatus::Enabled => self.enable(now).is_some(),
+            ProviderStatus::Disabled => self.disable(DisablePolicy::Keep, now),
+        }
+    }
+
+    /// Disables the provider with `policy`, the policy of this time: a run
+    /// starts for `end_sessions` and `unlink`. A disabled provider is
+    /// disabled again only to start a run of another policy than the one
+    /// in progress; `keep` then changes nothing. Returns whether anything
+    /// changed.
+    pub fn disable(&mut self, policy: DisablePolicy, now: Timestamp) -> bool {
+        let was_enabled = self.state.status == ProviderStatus::Enabled;
+        let starts_a_run =
+            policy.runs() && self.state.policy_run.is_none_or(|run| run.policy != policy);
+        if !was_enabled && !starts_a_run {
             return false;
         }
-        self.state.status = status;
+        self.state.status = ProviderStatus::Disabled;
+        if starts_a_run {
+            self.state.policy_run = Some(PolicyRun::start(policy, now));
+        }
         self.state.updated_at = now;
         true
+    }
+
+    /// Enables the provider, and stops a run of a policy in progress.
+    /// Returns `None` when it was enabled already, and otherwise the run
+    /// it stopped, if any.
+    pub fn enable(&mut self, now: Timestamp) -> Option<Option<PolicyRun>> {
+        if self.state.status == ProviderStatus::Enabled {
+            return None;
+        }
+        self.state.status = ProviderStatus::Enabled;
+        self.state.updated_at = now;
+        Some(self.state.policy_run.take())
+    }
+
+    /// Moves the run of the policy past `people`, the batch just done, by
+    /// identifier, last of all `last`.
+    pub fn advance_run(&mut self, last: UserId, people: u32) {
+        if let Some(run) = self.state.policy_run.as_mut() {
+            run.after = Some(last);
+            run.people = run.people.saturating_add(people);
+        }
+    }
+
+    /// Removes the run of the policy, once nobody is left, and answers it.
+    pub fn finish_run(&mut self) -> Option<PolicyRun> {
+        self.state.policy_run.take()
     }
 }
 
@@ -1386,6 +1515,9 @@ mod tests {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         }
     }
 
@@ -1621,10 +1753,11 @@ mod tests {
             team_id: "Z9Y8X7W6V5".to_owned(),
             key_id: "KEY1234567".to_owned(),
         });
-        assert!(
+        assert_eq!(
             provider
                 .change(other_team, &[], Timestamp::UNIX_EPOCH)
-                .expect("the team changes")
+                .expect("the team changes"),
+            ["apple"]
         );
         let key = HeldKey {
             id: HeldKeyId::generate(),
@@ -2017,6 +2150,9 @@ mod tests {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         }
         .checked_for(ProviderKind::Ldap, &["ldap.dev:389".to_owned()])
     }
@@ -2111,6 +2247,9 @@ mod tests {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         }
         .checked_for(ProviderKind::Saml, &[])
     }
@@ -2257,15 +2396,19 @@ mod tests {
         assert!(provider.is_enabled());
 
         assert!(
-            !provider
+            provider
                 .change(settings(), &[], later)
                 .expect("same settings")
+                .is_empty()
         );
         assert_eq!(provider.snapshot().updated_at, now);
 
         let mut renamed = settings();
         renamed.display_name = "Another name".to_owned();
-        assert!(provider.change(renamed, &[], later).expect("change"));
+        assert_eq!(
+            provider.change(renamed, &[], later).expect("change"),
+            ["display_name"]
+        );
         assert_eq!(provider.snapshot().updated_at, later);
 
         let mut broken = settings();
@@ -2276,5 +2419,107 @@ mod tests {
         assert!(provider.set_status(ProviderStatus::Disabled, later));
         assert!(!provider.set_status(ProviderStatus::Disabled, later));
         assert!(!provider.is_enabled());
+    }
+
+    #[test]
+    fn disabling_starts_the_run_of_its_policy_and_enabling_stops_it() {
+        let now = Timestamp::UNIX_EPOCH;
+        let later = now + std::time::Duration::from_secs(60);
+        let mut provider = IdentityProvider::create(
+            Alias::parse("corporate").expect("alias"),
+            ProviderKind::OpenIdConnect,
+            settings(),
+            SealedSecret::from_stored(vec![1]),
+            &[],
+            now,
+        )
+        .expect("provider");
+
+        // Keep: disabled, and no run; again with keep, nothing.
+        assert!(provider.disable(DisablePolicy::Keep, now));
+        assert!(!provider.is_enabled());
+        assert_eq!(provider.snapshot().policy_run, None);
+        assert!(!provider.disable(DisablePolicy::Keep, later));
+
+        // Disabled again with a stronger policy: its run starts.
+        assert!(provider.disable(DisablePolicy::EndSessions, later));
+        assert_eq!(
+            provider.snapshot().policy_run,
+            Some(PolicyRun::start(DisablePolicy::EndSessions, later))
+        );
+        // The policy of the run in progress, or keep, changes nothing.
+        assert!(!provider.disable(DisablePolicy::EndSessions, later));
+        assert!(!provider.disable(DisablePolicy::Keep, later));
+
+        // The run moves past each batch; another policy replaces it from
+        // its first person.
+        let last = UserId::generate();
+        provider.advance_run(last, 100);
+        let run = provider.snapshot().policy_run.expect("a run");
+        assert_eq!((run.after, run.people), (Some(last), 100));
+        assert!(provider.disable(DisablePolicy::Unlink, later));
+        let run = provider.snapshot().policy_run.expect("a run");
+        assert_eq!(
+            (run.policy, run.after, run.people),
+            (DisablePolicy::Unlink, None, 0)
+        );
+
+        // Enabling stops it and answers how far it went.
+        provider.advance_run(last, 3);
+        let stopped = provider.enable(later).expect("it was disabled");
+        assert_eq!(stopped.map(|run| run.people), Some(3));
+        assert!(provider.is_enabled());
+        assert_eq!(provider.snapshot().policy_run, None);
+        assert_eq!(provider.enable(later), None);
+
+        // A run finished is removed.
+        assert!(provider.disable(DisablePolicy::Unlink, later));
+        assert_eq!(
+            provider.finish_run().map(|run| run.policy),
+            Some(DisablePolicy::Unlink)
+        );
+        assert_eq!(provider.snapshot().policy_run, None);
+        assert!(!provider.is_enabled());
+    }
+
+    #[test]
+    fn the_settings_that_changed_are_named_and_the_lifecycle_s_are_checked_with_the_rest() {
+        let mut changed = settings();
+        changed.on_disable = DisablePolicy::Unlink;
+        changed.custom_attributes = [("department".to_owned(), "dept".to_owned())].into();
+        changed.precedence = [(
+            "custom_attributes.department".to_owned(),
+            crate::domain::lifecycle::Precedence::Provider,
+        )]
+        .into();
+        assert_eq!(
+            changed.differences(&settings()),
+            ["custom_attributes", "precedence", "on_disable"]
+        );
+        assert!(changed.clone().checked().is_ok());
+
+        // Removing the custom attribute leaves the precedence naming one
+        // the provider does not give.
+        let mut broken = changed;
+        broken.custom_attributes.clear();
+        assert_eq!(
+            broken.checked().map_err(|error| error.code().to_owned()),
+            Err("federation.precedence_invalid".to_owned())
+        );
+
+        let mut github = settings();
+        github.group_mappings = vec![GroupMapping {
+            claim: "company".to_owned(),
+            value: "Example".to_owned(),
+            group_id: hodor_kernel::GroupId::generate(),
+        }];
+        github.scopes = ProviderSettings::default_scopes_for(ProviderKind::GitHub);
+        github.issuer = "https://github.com".to_owned();
+        assert_eq!(
+            github
+                .checked_for(ProviderKind::GitHub, &[])
+                .map_err(|error| error.code().to_owned()),
+            Err("federation.group_mappings_invalid".to_owned())
+        );
     }
 }

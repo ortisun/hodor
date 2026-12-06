@@ -549,8 +549,44 @@ export interface Provider {
   metadataAddress: string | null;
   /** Which claim or attribute of the provider gives which of the tenant's custom attributes. */
   customAttributes: Record<string, string>;
+  /** The domains for which the provider links an existing account by itself. */
+  automaticLinkingDomains: string[];
+  /** Who wins each field of a person at the sign-ins after the first; a field it does not name is `once`. */
+  precedence: Record<string, Precedence>;
+  /** Which exact value of which claim makes a person a member of which group of the tenant. */
+  groupMappings: GroupMapping[];
+  /** What disabling the provider does to the people linked to it, unless said otherwise. */
+  onDisable: DisablePolicy;
+  /** While a disable policy is being applied: which, since when, and how many people it reached. */
+  policyRun: PolicyRun | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * Who wins a field of a person at a later sign-in: set at the first one
+ * only, the person's value kept, or the provider's value written. See
+ * docs/architecture/contexts/federation.md, "Keeping a person up to date".
+ */
+export const PRECEDENCES = ["once", "person", "provider"] as const;
+export type Precedence = (typeof PRECEDENCES)[number];
+
+/** What disabling a provider does to the people linked to it. */
+export const DISABLE_POLICIES = ["keep", "end_sessions", "unlink"] as const;
+export type DisablePolicy = (typeof DISABLE_POLICIES)[number];
+
+/** A person whose claim or attribute holds the value, exactly, is a member of the group. */
+export interface GroupMapping {
+  claim: string;
+  value: string;
+  groupId: string;
+}
+
+/** A disable policy being applied: the policy, when it started, and how many people it reached. */
+export interface PolicyRun {
+  policy: DisablePolicy;
+  startedAt: string;
+  people: number;
 }
 
 export const PROVIDER_KINDS = ["openid_connect", "github", "apple", "microsoft", "ldap", "saml", "facebook", "linkedin"] as const;
@@ -608,6 +644,11 @@ export interface NewProvider {
   apple?: ProviderApple;
   microsoft?: ProviderMicrosoft;
   customAttributes?: Record<string, string>;
+  automaticLinkingDomains?: string[];
+  precedence?: Record<string, Precedence>;
+  /** Sent only by someone who may change groups: `groups:write`. */
+  groupMappings?: GroupMapping[];
+  onDisable?: DisablePolicy;
 }
 
 /** What an administrator may change of a provider; what is left out stays as it is. */
@@ -625,6 +666,12 @@ export interface ProviderChange {
   /** Replaced whole. */
   microsoft?: ProviderMicrosoft;
   customAttributes?: Record<string, string>;
+  /** Each of these is replaced whole. */
+  automaticLinkingDomains?: string[];
+  precedence?: Record<string, Precedence>;
+  /** Sent only by someone who may change groups: `groups:write`. */
+  groupMappings?: GroupMapping[];
+  onDisable?: DisablePolicy;
 }
 
 /** An application registered in the tenant. */
@@ -1978,6 +2025,43 @@ function samlBody(saml: Partial<ProviderSaml>): Fields {
   return body;
 }
 
+function precedenceOf(value: unknown): Record<string, Precedence> {
+  const found: Record<string, Precedence> = {};
+  for (const [field, given] of Object.entries(fields(value))) {
+    const known = PRECEDENCES.find((precedence) => precedence === given);
+    if (known !== undefined) {
+      found[field] = known;
+    }
+  }
+  return found;
+}
+
+function disablePolicyOf(value: unknown): DisablePolicy {
+  return DISABLE_POLICIES.find((policy) => policy === value) ?? "keep";
+}
+
+function policyRunOf(value: unknown): PolicyRun | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found = fields(value);
+  return { policy: disablePolicyOf(found["policy"]), startedAt: required(found["started_at"]), people: whole(found["people"]) };
+}
+
+function groupMappingsBody(mappings: GroupMapping[]): Fields[] {
+  return mappings.map((mapping) => ({ claim: mapping.claim.trim(), value: mapping.value, group_id: mapping.groupId }));
+}
+
+/** The lifecycle of a provider, as a request gives it: only what is given. */
+function lifecycleBody(given: Pick<NewProvider, "automaticLinkingDomains" | "precedence" | "groupMappings" | "onDisable">): Fields {
+  const body: Fields = {};
+  if (given.automaticLinkingDomains !== undefined) body["automatic_linking_domains"] = given.automaticLinkingDomains;
+  if (given.precedence !== undefined) body["precedence"] = given.precedence;
+  if (given.groupMappings !== undefined) body["group_mappings"] = groupMappingsBody(given.groupMappings);
+  if (given.onDisable !== undefined) body["on_disable"] = given.onDisable;
+  return body;
+}
+
 function provider(body: Fields): Provider {
   return {
     id: required(body["id"]),
@@ -1997,6 +2081,15 @@ function provider(body: Fields): Provider {
     microsoft: microsoftOf(body["microsoft"]),
     metadataAddress: text(body["metadata_address"]),
     customAttributes: pairsOf(body["custom_attributes"]),
+    automaticLinkingDomains: strings(body["automatic_linking_domains"]),
+    precedence: precedenceOf(body["precedence"]),
+    groupMappings: list(body["group_mappings"]).map((mapping) => ({
+      claim: required(mapping["claim"]),
+      value: required(mapping["value"]),
+      groupId: required(mapping["group_id"]),
+    })),
+    onDisable: disablePolicyOf(body["on_disable"]),
+    policyRun: policyRunOf(body["policy_run"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
   };
@@ -2858,6 +2951,7 @@ export class Client {
       body["apple"] = { team_id: added.apple.teamId.trim(), key_id: added.apple.keyId.trim() };
     if (kind === "microsoft" && added.microsoft !== undefined) body["microsoft"] = microsoftBody(added.microsoft);
     if (added.customAttributes !== undefined) body["custom_attributes"] = added.customAttributes;
+    Object.assign(body, lifecycleBody(added));
     return provider(await this.#send("POST", "/identity-providers", body));
   }
 
@@ -2874,6 +2968,7 @@ export class Client {
     if (change.apple !== undefined) body["apple"] = { team_id: change.apple.teamId.trim() };
     if (change.microsoft !== undefined) body["microsoft"] = microsoftBody(change.microsoft);
     if (change.customAttributes !== undefined) body["custom_attributes"] = change.customAttributes;
+    Object.assign(body, lifecycleBody(change));
     return provider(await this.#send("PATCH", `/identity-providers/${encodeURIComponent(id)}`, body));
   }
 
@@ -2888,8 +2983,15 @@ export class Client {
     });
   }
 
-  async disableProvider(id: string): Promise<Provider> {
-    return provider(await this.#send("POST", `/identity-providers/${encodeURIComponent(id)}:disable`));
+  /** Disables a provider; with a policy, that policy this time, and the provider's own without one. */
+  async disableProvider(id: string, policy?: DisablePolicy): Promise<Provider> {
+    return provider(
+      await this.#send(
+        "POST",
+        `/identity-providers/${encodeURIComponent(id)}:disable`,
+        policy === undefined ? undefined : { policy },
+      ),
+    );
   }
 
   async enableProvider(id: string): Promise<Provider> {

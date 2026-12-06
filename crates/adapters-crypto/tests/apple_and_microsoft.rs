@@ -44,6 +44,9 @@ fn settings(issuer: &str, client_id: &str, kind: ProviderKind) -> ProviderSettin
         apple: None,
         microsoft: None,
         custom_attributes: Default::default(),
+        precedence: Default::default(),
+        group_mappings: Vec::new(),
+        on_disable: Default::default(),
     }
 }
 

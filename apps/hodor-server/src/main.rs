@@ -26,13 +26,13 @@ use hodor_adapters_postgres::{
     PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
     PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
     PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
-    PgInvitationRepository, PgKeyStore, PgLinkStore, PgLogoStore, PgMessageQueue,
-    PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore,
-    PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser, PgPolicyVersionStore,
-    PgPostureStore, PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository,
-    PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter,
-    PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore,
-    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgInvitationRepository, PgKeyStore, PgLinkStore, PgLogoStore, PgMappedMembershipStore,
+    PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
+    PgPasswordStore, PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser,
+    PgPolicyVersionStore, PgPostureStore, PgProviderStore, PgProvisionedGroupRepository,
+    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
+    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
+    PgRoutingRuleStore, PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
     PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
     PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
@@ -1013,12 +1013,15 @@ fn personal_data(config: &Config, database: &Database) -> Result<PersonalData, D
         clock.clone(),
     );
     let federation = match &config.secret_keys {
-        Some(setting) => Some(FederationService::new(
-            units(),
-            Arc::new(PgProviderStore),
-            Arc::new(PgLinkStore),
-            secret_box(setting, database)?,
-            clock.clone(),
+        Some(setting) => Some(with_mapped_groups(
+            FederationService::new(
+                units(),
+                Arc::new(PgProviderStore),
+                Arc::new(PgLinkStore),
+                secret_box(setting, database)?,
+                clock.clone(),
+            ),
+            database,
         )),
         None => None,
     };
@@ -2038,12 +2041,15 @@ fn external_sign_in(
         development_hosts: development_hosts.clone(),
         ..OutboundPolicy::default()
     })?);
-    let federation = FederationService::new(
-        units(),
-        Arc::new(PgProviderStore),
-        Arc::new(PgLinkStore),
-        secrets.clone(),
-        clock.clone(),
+    let federation = with_mapped_groups(
+        FederationService::new(
+            units(),
+            Arc::new(PgProviderStore),
+            Arc::new(PgLinkStore),
+            secrets.clone(),
+            clock.clone(),
+        ),
+        database,
     )
     .allowing_development_hosts(&development_hosts)
     .allowing_directory_hosts(&directory_hosts(config))
@@ -2288,6 +2294,23 @@ fn standing(database: &Database) -> ServerStanding {
     }
 }
 
+/// The groups a provider's mappings give and take away, and the record of
+/// which it gave. See `docs/architecture/contexts/federation.md`, "Groups
+/// from a provider".
+fn with_mapped_groups(federation: FederationService, database: &Database) -> FederationService {
+    let units = Arc::new(database.clone());
+    federation.with_mapped_groups(
+        Arc::new(PgMappedMembershipStore),
+        GroupService::new(
+            units,
+            Arc::new(PgGroupRepository),
+            Arc::new(PgUserRepository),
+            Arc::new(PgGroupPolicy),
+            Arc::new(SystemClock),
+        ),
+    )
+}
+
 /// Ends a deprovisioned person's access, and a disabled or deleted
 /// workload's, in the asking context's unit of work.
 fn access_revoker(database: &Database) -> deprovisioning::ServerAccessRevoker {
@@ -2347,12 +2370,15 @@ fn administration(
     // to manage; the routes say so.
     let federation = match &config.secret_keys {
         Some(setting) => Some(
-            FederationService::new(
-                units(),
-                Arc::new(PgProviderStore),
-                Arc::new(PgLinkStore),
-                secret_box(setting, database)?,
-                clock.clone(),
+            with_mapped_groups(
+                FederationService::new(
+                    units(),
+                    Arc::new(PgProviderStore),
+                    Arc::new(PgLinkStore),
+                    secret_box(setting, database)?,
+                    clock.clone(),
+                ),
+                database,
             )
             .allowing_development_hosts(&development_hosts(config))
             .allowing_directory_hosts(&directory_hosts(config))

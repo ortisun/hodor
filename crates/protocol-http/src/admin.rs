@@ -37,9 +37,9 @@ use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
 use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
 use hodor_federation::api::{
     AppleSettings, ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings,
-    FederationService, IdentityProvider, MicrosoftSettings, ProviderId, ProviderKind,
-    ProviderSettings, ProviderStatus, SamlSettings, callback_address, form_post_address,
-    saml_metadata_address,
+    DisablePolicy, FederationService, GroupMapping, IdentityProvider, MicrosoftSettings,
+    Precedences, ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
+    callback_address, form_post_address, precedences_from, saml_metadata_address,
 };
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, User, UserKind};
 use hodor_kernel::{
@@ -59,6 +59,7 @@ use hodor_tenant::api::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 
@@ -2759,6 +2760,32 @@ async fn authorize(
     if let Some(caller) = conventions::authorized(method, path) {
         return Ok(caller);
     }
+    authorize_for(state, tenant, headers, method, path, None).await
+}
+
+/// Checks that the caller of an operation also holds `permission`, which
+/// one of the fields it was given needs beside the operation's own, as
+/// [`authorize`] checks the operation's.
+async fn authorize_also(
+    state: &Shared,
+    tenant: &TenantContext,
+    headers: &HeaderMap,
+    method: &str,
+    path: &str,
+    permission: Permission,
+) -> Result<Caller, Box<Response>> {
+    authorize_for(state, tenant, headers, method, path, Some(permission)).await
+}
+
+/// [`authorize`], for the operation's own permission or for `permission`.
+async fn authorize_for(
+    state: &Shared,
+    tenant: &TenantContext,
+    headers: &HeaderMap,
+    method: &str,
+    path: &str,
+    permission: Option<Permission>,
+) -> Result<Caller, Box<Response>> {
     let (user_id, key, signed_in_at) = match &state.by_session {
         None => {
             let (user_id, key) = by_token(state, tenant, headers).await?;
@@ -2782,11 +2809,14 @@ async fn authorize(
             )
         }
     };
-    let permission = ADMIN_OPERATIONS
-        .iter()
-        .find(|(m, p, _)| *m == method && *p == path)
-        .map(|(_, _, permission)| *permission)
-        .ok_or_else(forbidden)?;
+    let permission = match permission {
+        Some(permission) => permission,
+        None => ADMIN_OPERATIONS
+            .iter()
+            .find(|(m, p, _)| *m == method && *p == path)
+            .map(|(_, _, permission)| *permission)
+            .ok_or_else(forbidden)?,
+    };
     // A key does no more than its scopes, and no more than its holder.
     if key.is_some_and(|key| !key.has_scope(permission.as_str())) {
         return Err(forbidden());
@@ -3963,8 +3993,21 @@ struct ProviderBody {
     apple: Option<AppleBody>,
     microsoft: Option<MicrosoftBody>,
     custom_attributes: hodor_federation::api::CustomAttributes,
+    precedence: BTreeMap<String, &'static str>,
+    group_mappings: Vec<GroupMapping>,
+    on_disable: &'static str,
+    policy_run: Option<PolicyRunBody>,
     created_at: String,
     updated_at: String,
+}
+
+/// The run of a disable policy being applied, as an administrator reads
+/// it.
+#[derive(Debug, Serialize)]
+struct PolicyRunBody {
+    policy: &'static str,
+    started_at: String,
+    people: u32,
 }
 
 /// A provider as an administrator reads it. There is no field for the
@@ -3983,6 +4026,19 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         trusts_email: state.settings.trusts_email,
         automatic_linking_domains: state.settings.automatic_linking_domains.clone(),
         custom_attributes: state.settings.custom_attributes.clone(),
+        precedence: state
+            .settings
+            .precedence
+            .iter()
+            .map(|(field, precedence)| (field.clone(), precedence.as_str()))
+            .collect(),
+        group_mappings: state.settings.group_mappings.clone(),
+        on_disable: state.settings.on_disable.as_str(),
+        policy_run: state.policy_run.as_ref().map(|run| PolicyRunBody {
+            policy: run.policy.as_str(),
+            started_at: written(run.started_at),
+            people: run.people,
+        }),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
         // SAML provider is given Hodor's metadata instead. Apple posts its
@@ -4179,6 +4235,9 @@ struct NewProviderBody {
     apple: Option<AppleInput>,
     microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
+    precedence: Option<BTreeMap<String, String>>,
+    group_mappings: Option<Vec<GroupMapping>>,
+    on_disable: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4196,6 +4255,31 @@ struct ProviderChangesBody {
     apple: Option<AppleChanges>,
     microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
+    precedence: Option<BTreeMap<String, String>>,
+    group_mappings: Option<Vec<GroupMapping>>,
+    on_disable: Option<String>,
+}
+
+/// The optional body of `:disable`: the policy of this time.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisableBody {
+    policy: Option<String>,
+}
+
+/// A precedence as given, its names read.
+fn precedence_given(
+    given: Option<BTreeMap<String, String>>,
+) -> Result<Option<Precedences>, Box<Response>> {
+    given
+        .map(|given| precedences_from(&given))
+        .transpose()
+        .map_err(failed)
+}
+
+/// A disable policy as given, its name read.
+fn disable_policy_given(given: Option<&str>) -> Result<Option<DisablePolicy>, Box<Response>> {
+    given.map(DisablePolicy::parse).transpose().map_err(failed)
 }
 
 /// No `Debug`: this holds a client secret until it is sealed.
@@ -4267,6 +4351,21 @@ async fn create_provider(
             let caller =
                 authorize(&state, &tenant, &headers, "POST", "/identity-providers").await?;
             let new: NewProviderBody = body(&bytes)?;
+            // A mapping gives people groups, so it needs what giving a
+            // group needs.
+            if new.group_mappings.is_some() {
+                authorize_also(
+                    &state,
+                    &tenant,
+                    &headers,
+                    "POST",
+                    "/identity-providers",
+                    Permission::GroupsWrite,
+                )
+                .await?;
+            }
+            let precedence = precedence_given(new.precedence)?.unwrap_or_default();
+            let on_disable = disable_policy_given(new.on_disable.as_deref())?.unwrap_or_default();
             let kind = match new.kind.as_deref() {
                 None | Some("openid_connect") => ProviderKind::OpenIdConnect,
                 Some("github") => ProviderKind::GitHub,
@@ -4320,6 +4419,9 @@ async fn create_provider(
                     }),
                     microsoft: new.microsoft.map(MicrosoftSettings::from),
                     custom_attributes: new.custom_attributes.unwrap_or_default(),
+                    precedence,
+                    group_mappings: new.group_mappings.unwrap_or_default(),
+                    on_disable,
                 },
                 client_secret: Secret::from(new.client_secret),
             };
@@ -4372,6 +4474,19 @@ async fn change_provider(
             let id: ProviderId =
                 parameter(&parameters, "provider").ok_or_else(provider_not_found)?;
             let changes: ProviderChangesBody = body(&bytes)?;
+            if changes.group_mappings.is_some() {
+                authorize_also(
+                    &state,
+                    &tenant,
+                    &headers,
+                    "PATCH",
+                    operation,
+                    Permission::GroupsWrite,
+                )
+                .await?;
+            }
+            let precedence = precedence_given(changes.precedence)?;
+            let on_disable = disable_policy_given(changes.on_disable.as_deref())?;
             let federation = federation(&state)?;
             // What is left out stays as it is.
             let current = federation.provider(&tenant, id).await.map_err(failed)?;
@@ -4416,6 +4531,10 @@ async fn change_provider(
                     .map(MicrosoftSettings::from)
                     .or(now.microsoft),
                 custom_attributes: changes.custom_attributes.unwrap_or(now.custom_attributes),
+                // Each replaced whole when given.
+                precedence: precedence.unwrap_or(now.precedence),
+                group_mappings: changes.group_mappings.unwrap_or(now.group_mappings),
+                on_disable: on_disable.unwrap_or(now.on_disable),
             };
             let provider = federation
                 .change_provider(&tenant, ChangeProvider { id, settings }, caller)
@@ -4458,13 +4577,15 @@ async fn change_provider_secret(
 }
 
 /// `POST /identity-providers/{provider_id}:disable` and `:enable`. The
-/// action is part of the last segment of the path.
+/// action is part of the last segment of the path. Disabling takes an
+/// optional body, the policy of this time.
 async fn provider_action(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     headers: HeaderMap,
     parameters: RawPathParams,
+    bytes: Bytes,
 ) -> Response {
     respond(
         async {
@@ -4501,10 +4622,22 @@ async fn provider_action(
             };
             let caller = authorize(&state, &tenant, &headers, "POST", operation).await?;
             let id: ProviderId = id.parse().map_err(|_| provider_not_found())?;
-            let provider = federation(&state)?
-                .set_provider_status(&tenant, id, status, caller)
-                .await
-                .map_err(failed)?;
+            let federation = federation(&state)?;
+            let provider = match status {
+                ProviderStatus::Disabled => {
+                    let given: DisableBody = if bytes.is_empty() {
+                        DisableBody::default()
+                    } else {
+                        body(&bytes)?
+                    };
+                    let policy = disable_policy_given(given.policy.as_deref())?;
+                    federation
+                        .disable_provider(&tenant, id, policy, caller)
+                        .await
+                }
+                ProviderStatus::Enabled => federation.enable_provider(&tenant, id, caller).await,
+            }
+            .map_err(failed)?;
             Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
         }
         .await,

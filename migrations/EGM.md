@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PostgreSQL schema, as one hundred and thirty-nine numbered SQL files. A number is
+The PostgreSQL schema, as one hundred and forty-one numbered SQL files. A number is
 reserved when a piece of work starts, so a number can be missing until that
 work merges; every file not yet applied is applied, in order. They are
 embedded in the binaries by `static MIGRATOR: Migrator = sqlx::migrate!("../../migrations")`
@@ -147,6 +147,8 @@ Tables created, by file:
 | `0186_oauth_device_authorization.sql` | `oauth.device_authorization`, the requests of the [device authorization grant](../docs/architecture/contexts/oauth.md#the-device-authorization-grant): the SHA-256 of the device code and of the user code, each unique in the tenant, the client, scopes and audiences, the status, the interval and last poll, a life of at most 600 seconds, the person who answered, the approving sign-in and the grant of the redemption, under row-level security |
 | `0187_tenant_request_counter_device_endpoints.sql` | admits the limited endpoints `device_authorization` and `device_verification` to `tenant.request_counter` (`request_counter_endpoint_known`) |
 | `0188_tenant_logo.sql` | `tenant.logo`, the [logos](../docs/architecture/contexts/tenant.md#logos) of the tenant and of its organizations: the organization, null for the tenant's own, one logo for each owner (`logo_owner_unique`, nulls not distinct), a foreign key with `tenant_id` to `identity.organization` that removes the logo with it (`logo_organization_exists`), the SHA-256 of the PNG as 64 lowercase hexadecimal digits (`logo_sha256_written`), the PNG Hodor wrote, starting with PNG's signature (`logo_png_written`), its sides of 1 to 1024 pixels (`logo_size_bounded`), who set it and when; index `logo_sha256_idx` on `(tenant_id, sha256)`; row-level security |
+| `0190_federation_provider_lifecycle.sql` | adds to `federation.identity_provider` the [disable policy](../docs/architecture/contexts/federation.md#disabling-a-provider) `on_disable` (`keep`, `end_sessions` or `unlink`, `keep` for every provider made before: `identity_provider_on_disable_known`), the `precedence`, an object of at most 64 members each `provider`, `person` or `once` (`identity_provider_precedence_shape`), the `group_mappings`, an array of at most 50 (`identity_provider_group_mappings_shape`), empty for `github`, `facebook`, `linkedin` and `apple` (`identity_provider_group_mappings_need_a_vouching_kind`), and the run of a disable policy, `policy_run`, `policy_run_after`, `policy_run_people` and `policy_run_started_at`, whole or absent (`identity_provider_policy_run_whole`) and present only while the provider is disabled (`identity_provider_policy_run_while_disabled`); index `identity_provider_policy_run_idx` on the providers with a run |
+| `0191_federation_mapped_membership.sql` | `federation.mapped_membership`, one row for each group a provider's [mappings](../docs/architecture/contexts/federation.md#groups-from-a-provider) gave a person (key `(tenant_id, provider_id, user_id, group_id)`): the provider, a foreign key within the tenant (`mapped_membership_provider_fk`), the person and the group, deliberately not foreign keys, and when it was given; index `mapped_membership_user_idx` on `(tenant_id, user_id)`; row-level security |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.

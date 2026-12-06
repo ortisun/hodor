@@ -12,11 +12,15 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Plus, X } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
+  type AttributeDefinition,
   CLAIMS,
   type Client,
+  type DisablePolicy,
+  type Me,
   type NewProvider,
+  type Precedence,
   type Provider,
   type ProviderChange,
   PROVIDER_KINDS,
@@ -25,6 +29,25 @@ import {
 import { named, type Messages } from "../messages";
 import { useLoaded } from "../parts/Loaded";
 import { SettingsForm } from "../parts/SettingsForm";
+import {
+  AbsentPart,
+  AutomaticLinkingField,
+  DisablePolicyField,
+  domainsOf,
+  GroupMappingsField,
+  groupsAbsence,
+  linkingAbsence,
+  type MappingRow,
+  mappingsOf,
+  precedenceFields,
+  PrecedenceField,
+  precedenceOf,
+  rowsOf,
+  sameMappings,
+  samePrecedence,
+  takesPrecedence,
+} from "./ProviderLifecycle";
+import { domainsByName, useIfAllowed } from "./routing";
 
 /** The scopes as typed: words separated by spaces. */
 export function scopesOf(typed: string): string[] {
@@ -159,8 +182,15 @@ function PairsField({ title, hint, pairs, onChange, names, nameLabel, text }: Pa
 
 type Props = {
   client: Client;
-  /** Whether the person may read the tenant's schema of custom attributes, to choose among them. */
-  mayReadAttributes: boolean;
+  /**
+   * Who fills the form: whether they may read the tenant's schema of custom
+   * attributes, to choose among them, its domains, to mark those that link
+   * nothing yet, and whether they may change groups, without which the
+   * group mappings are shown read only and never sent.
+   */
+  me: Me;
+  /** The names of the groups the provider's mappings give, by identifier, when they could be read. */
+  groupNames?: ReadonlyMap<string, string> | null;
   onDone: (provider: Provider) => void;
   onClose: () => void;
   text: Messages;
@@ -183,11 +213,16 @@ type Props = {
  * the kind first; changing keeps the alias, the kind and the secret, which
  * have their own ways. A secret or a directory's password is typed into a
  * field that hides it, or for Apple read from the `.p8` file chosen, sent
- * once, and forgotten. Before its button it says
- * who will be able to sign in, which puts both actions on level 1.
+ * once, and forgotten. Every kind then has the parts of what the provider
+ * does after the first sign-in and when it is disabled, each absent, with
+ * the sentence that says why, for a kind that does not take it. Before
+ * its button it says who will be able to sign in, which puts both actions
+ * on level 1.
  */
 export function ProviderForm(props: Props) {
-  const { client, mayReadAttributes, text, onClose, onDone } = props;
+  const { client, me, groupNames = null, text, onClose, onDone } = props;
+  const mayReadAttributes = me.permissions.includes("users:read");
+  const mayMapGroups = me.permissions.includes("groups:write");
   const current = props.adding ? null : props.current;
   const [kind, setKind] = useState<ProviderKind>(
     current === null ? "openid_connect" : ((PROVIDER_KINDS as readonly string[]).includes(current.kind) ? current.kind : "openid_connect") as ProviderKind,
@@ -218,6 +253,10 @@ export function ProviderForm(props: Props) {
   const [keyFile, setKeyFile] = useState<File | null>(null);
   const [tenants, setTenants] = useState(current?.microsoft?.allowedTenants.join("\n") ?? "");
   const [anyTenant, setAnyTenant] = useState(current?.microsoft?.anyTenant ?? false);
+  const [linking, setLinking] = useState(current?.automaticLinkingDomains.join("\n") ?? "");
+  const [choices, setChoices] = useState<Record<string, Precedence>>(current?.precedence ?? {});
+  const [mappingRows, setMappingRows] = useState<MappingRow[]>(rowsOf(current?.groupMappings ?? [], groupNames));
+  const [onDisable, setOnDisable] = useState<DisablePolicy>(current?.onDisable ?? "keep");
 
   /** Apple's key is read from the file chosen into the field the secret is kept in, and nowhere else. */
   function chooseKeyFile(chosen: File | File[] | null) {
@@ -238,17 +277,18 @@ export function ProviderForm(props: Props) {
   }
 
   // The tenant's custom attributes, to choose among; typed when they cannot be read.
-  const [attributes] = useLoaded<string[] | null>(
+  const [attributes] = useLoaded<AttributeDefinition[] | null>(
     useCallback(
-      () =>
-        mayReadAttributes
-          ? client.allAttributeDefinitions().then((found) => found.map((attribute) => attribute.name))
-          : Promise.resolve(null),
+      () => (mayReadAttributes ? client.allAttributeDefinitions() : Promise.resolve(null)),
       [client, mayReadAttributes],
     ),
   );
+  const definitions = attributes.state === "loaded" ? attributes.value : null;
   const attributeNames =
-    attributes.state === "loaded" && attributes.value !== null && attributes.value.length > 0 ? attributes.value : null;
+    definitions !== null && definitions.length > 0 ? definitions.map((attribute) => attribute.name) : null;
+  // The tenant's domains, to mark those that link nothing yet; no marks when they cannot be read.
+  const readDomains = useIfAllowed(me, "domains:read", useCallback(() => client.listDomains(), [client]));
+  const domains = useMemo(() => domainsByName(readDomains), [readDomains]);
 
   function chooseKind(chosen: ProviderKind) {
     // The scopes follow the kind while they are the default of the one before.
@@ -285,6 +325,18 @@ export function ProviderForm(props: Props) {
     nameAttribute,
     claimAttributes: mappingOf(claimPairs),
   };
+
+  // What the provider does after the first sign-in and when it is disabled.
+  const linkingWhyNot = linkingAbsence(kind, microsoft && anyTenant);
+  const groupsWhyNot = groupsAbsence(kind, microsoft && anyTenant);
+  // The same list while the fields it follows are unchanged, so that the rows are not drawn again at each key.
+  const fieldNames = takesPrecedence(kind)
+    ? precedenceFields(kind, takesClaims ? mappingOf(claimPairs) : {}, Object.keys(mappingOf(customPairs))).join(" ")
+    : "";
+  const fields = useMemo(() => fieldNames.split(" ").filter((field) => field !== ""), [fieldNames]);
+  const precedence = precedenceOf(choices, fields);
+  const linkingDomains = linkingWhyNot === null ? domainsOf(linking) : [];
+  const mappings = groupsWhyNot === null ? mappingsOf(mappingRows) : [];
 
   const change: ProviderChange = {};
   if (current !== null) {
@@ -326,6 +378,11 @@ export function ProviderForm(props: Props) {
       // The list is replaced whole.
       change.microsoft = microsoftSettings;
     }
+    // A kind that takes none of a part sends it empty only to take away what it had.
+    if (linkingDomains.join(" ") !== current.automaticLinkingDomains.join(" ")) change.automaticLinkingDomains = linkingDomains;
+    if (takesPrecedence(kind) && !samePrecedence(precedence, current.precedence)) change.precedence = precedence;
+    if (mayMapGroups && !sameMappings(mappings, current.groupMappings)) change.groupMappings = mappings;
+    if (onDisable !== current.onDisable) change.onDisable = onDisable;
   }
 
   const given = (...values: string[]) => values.every((value) => value.trim() !== "");
@@ -362,6 +419,10 @@ export function ProviderForm(props: Props) {
       if (saml) added.saml = samlSettings;
       if (apple) added.apple = { teamId, keyId };
       if (microsoft) added.microsoft = microsoftSettings;
+      if (linkingWhyNot === null) added.automaticLinkingDomains = linkingDomains;
+      if (takesPrecedence(kind)) added.precedence = precedence;
+      if (mayMapGroups && groupsWhyNot === null) added.groupMappings = mappings;
+      added.onDisable = onDisable;
       const done = await client.addProvider(added);
       // The secret, or Apple's key, is not kept a moment longer than needed.
       setSecret("");
@@ -568,6 +629,30 @@ export function ProviderForm(props: Props) {
         nameLabel={text.pairCustomAttribute}
         text={text}
       />
+
+      {linkingWhyNot === null ? (
+        <AutomaticLinkingField value={linking} onChange={setLinking} domains={domains} text={text} />
+      ) : (
+        <AbsentPart title={text.automaticLinkingTitle} why={named(text.automaticLinkingAbsent, linkingWhyNot)} />
+      )}
+      {takesPrecedence(kind) ? (
+        <PrecedenceField fields={fields} choices={choices} onChange={setChoices} definitions={definitions} text={text} />
+      ) : (
+        <AbsentPart title={text.precedenceTitle} why={text.precedenceAppleAbsent} />
+      )}
+      {groupsWhyNot === null ? (
+        <GroupMappingsField
+          rows={mappingRows}
+          onChange={setMappingRows}
+          mayChange={mayMapGroups}
+          client={client}
+          groupNames={groupNames}
+          text={text}
+        />
+      ) : (
+        <AbsentPart title={text.groupMappingsTitle} why={named(text.groupMappingsAbsent, groupsWhyNot)} />
+      )}
+      <DisablePolicyField label={text.onDisableTitle} value={onDisable} onChange={setOnDisable} text={text} />
 
       {shownName !== "" ? (
         <Text color="secondary">{createsUsers ? text.createsUsersOn(shownName) : text.createsUsersOff(shownName)}</Text>

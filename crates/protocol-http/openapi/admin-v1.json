@@ -3104,7 +3104,7 @@
             }
           },
           "403": {
-            "description": "The token is good and its user may not do this.",
+            "description": "The token is good and its user may not do this, or the request gives `group_mappings` and its user may not change groups (`groups:write`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3300,7 +3300,7 @@
             }
           },
           "403": {
-            "description": "The token is good and its user may not do this.",
+            "description": "The token is good and its user may not do this, or the request gives `group_mappings` and its user may not change groups (`groups:write`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3565,6 +3565,16 @@
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderDisable"
+              }
+            }
           }
         }
       }
@@ -22460,7 +22470,11 @@
           "metadata_address",
           "custom_attributes",
           "apple",
-          "microsoft"
+          "microsoft",
+          "precedence",
+          "group_mappings",
+          "on_disable",
+          "policy_run"
         ],
         "properties": {
           "id": {
@@ -22605,6 +22619,53 @@
                 "type": "null"
               }
             ]
+          },
+          "precedence": {
+            "type": "object",
+            "description": "Who wins each field of a person at the sign-ins after the first: `provider`, whose value replaces the person's, or removes it when the provider gives none; `person`, whose value is kept, the provider's filling only an empty field; or `once`, set at the first sign-in only. The fields are `name`, `locale`, the standard claims by their names, `address` whole, and `custom_attributes.<name>` for each of the provider's custom attributes, as far as the provider's kind gives them; the email address never. A field left out is `once`. At most 64; none for Apple.",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "provider",
+                "person",
+                "once"
+              ]
+            },
+            "maxProperties": 64,
+            "examples": [
+              {
+                "given_name": "provider",
+                "custom_attributes.department": "person"
+              }
+            ]
+          },
+          "group_mappings": {
+            "type": "array",
+            "description": "The groups the provider gives, each by a claim's value, given and taken away at each sign-in through it. At most 50, each once; for `openid_connect`, `microsoft` that lists its organizations, `ldap` and `saml` only. Giving this field needs `groups:write` beside `identity-providers:write`.",
+            "items": {
+              "$ref": "#/components/schemas/GroupMapping"
+            },
+            "maxItems": 50
+          },
+          "on_disable": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "end_sessions",
+              "unlink"
+            ],
+            "description": "What happens to the people linked to the provider when it is disabled: `keep` nothing; `end_sessions` ends their sessions and revokes their grants; `unlink` does that and removes their links and the groups it gave. Applied by the worker, 100 people at a time."
+          },
+          "policy_run": {
+            "description": "The run of a disable policy the worker is applying, read only; `null` when none is.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PolicyRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -22702,6 +22763,42 @@
           },
           "microsoft": {
             "$ref": "#/components/schemas/MicrosoftInput"
+          },
+          "precedence": {
+            "type": "object",
+            "description": "Who wins each field of a person at the sign-ins after the first: `provider`, whose value replaces the person's, or removes it when the provider gives none; `person`, whose value is kept, the provider's filling only an empty field; or `once`, set at the first sign-in only. The fields are `name`, `locale`, the standard claims by their names, `address` whole, and `custom_attributes.<name>` for each of the provider's custom attributes, as far as the provider's kind gives them; the email address never. A field left out is `once`. At most 64; none for Apple.",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "provider",
+                "person",
+                "once"
+              ]
+            },
+            "maxProperties": 64,
+            "examples": [
+              {
+                "given_name": "provider",
+                "custom_attributes.department": "person"
+              }
+            ]
+          },
+          "group_mappings": {
+            "type": "array",
+            "description": "The groups the provider gives, each by a claim's value, given and taken away at each sign-in through it. At most 50, each once; for `openid_connect`, `microsoft` that lists its organizations, `ldap` and `saml` only. Giving this field needs `groups:write` beside `identity-providers:write`.",
+            "items": {
+              "$ref": "#/components/schemas/GroupMapping"
+            },
+            "maxItems": 50
+          },
+          "on_disable": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "end_sessions",
+              "unlink"
+            ],
+            "description": "What happens to the people linked to the provider when it is disabled: `keep` nothing; `end_sessions` ends their sessions and revokes their grants; `unlink` does that and removes their links and the groups it gave. Applied by the worker, 100 people at a time."
           }
         }
       },
@@ -22768,6 +22865,42 @@
           },
           "microsoft": {
             "$ref": "#/components/schemas/MicrosoftInput"
+          },
+          "precedence": {
+            "type": "object",
+            "description": "Who wins each field of a person at the sign-ins after the first: `provider`, whose value replaces the person's, or removes it when the provider gives none; `person`, whose value is kept, the provider's filling only an empty field; or `once`, set at the first sign-in only. The fields are `name`, `locale`, the standard claims by their names, `address` whole, and `custom_attributes.<name>` for each of the provider's custom attributes, as far as the provider's kind gives them; the email address never. A field left out is `once`. At most 64; none for Apple.",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "provider",
+                "person",
+                "once"
+              ]
+            },
+            "maxProperties": 64,
+            "examples": [
+              {
+                "given_name": "provider",
+                "custom_attributes.department": "person"
+              }
+            ]
+          },
+          "group_mappings": {
+            "type": "array",
+            "description": "The groups the provider gives, each by a claim's value, given and taken away at each sign-in through it. At most 50, each once; for `openid_connect`, `microsoft` that lists its organizations, `ldap` and `saml` only. Giving this field needs `groups:write` beside `identity-providers:write`.",
+            "items": {
+              "$ref": "#/components/schemas/GroupMapping"
+            },
+            "maxItems": 50
+          },
+          "on_disable": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "end_sessions",
+              "unlink"
+            ],
+            "description": "What happens to the people linked to the provider when it is disabled: `keep` nothing; `end_sessions` ends their sessions and revokes their grants; `unlink` does that and removes their links and the groups it gave. Applied by the worker, 100 people at a time."
           }
         }
       },
@@ -31019,6 +31152,76 @@
               }
             ],
             "description": "The tenant's logo, or `null`."
+          }
+        }
+      },
+      "GroupMapping": {
+        "type": "object",
+        "description": "A person whose claim or attribute holds the value is a member of the group.",
+        "required": [
+          "claim",
+          "value",
+          "group_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "claim": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The provider's name of the claim or attribute, such as `groups` or `memberOf`."
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The value, compared exactly."
+          },
+          "group_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A group of the tenant."
+          }
+        }
+      },
+      "PolicyRun": {
+        "type": "object",
+        "required": [
+          "policy",
+          "started_at",
+          "people"
+        ],
+        "properties": {
+          "policy": {
+            "type": "string",
+            "enum": [
+              "end_sessions",
+              "unlink"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "people": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many people it has reached."
+          }
+        }
+      },
+      "ProviderDisable": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "end_sessions",
+              "unlink"
+            ],
+            "description": "The disable policy of this time; the provider's `on_disable` unless given."
           }
         }
       }
