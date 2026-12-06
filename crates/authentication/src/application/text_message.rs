@@ -189,7 +189,14 @@ impl TextMessagePorts {
         let variables: BTreeMap<String, String> = [
             ("code".to_owned(), code),
             ("tenant_name".to_owned(), tenant_name),
-            ("host".to_owned(), self.host.clone()),
+            // The tenant's own host when the person is on it, so that a
+            // browser offers the code only there.
+            (
+                "host".to_owned(),
+                tenant
+                    .host()
+                    .map_or_else(|| self.host.clone(), str::to_owned),
+            ),
         ]
         .into_iter()
         .collect();

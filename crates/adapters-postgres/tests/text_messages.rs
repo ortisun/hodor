@@ -355,3 +355,51 @@ async fn an_address_asks_for_ten_texts_a_minute_at_most() {
     .expect("count");
     assert!(counted > 0, "the endpoint `text_message` is counted");
 }
+
+#[tokio::test]
+async fn the_text_names_the_host_the_request_reached() {
+    let world = world().await;
+    let (_, _, asked) = world.ask(ANA_PHONE, "203.0.113.3").await;
+    asked.expect("asked at the installation's address");
+    let on_host = world
+        .tenant
+        .clone()
+        .at_host(Some("login.acme.test".to_owned()));
+    let started = world
+        .service
+        .start(
+            &on_host,
+            ClientInfo {
+                address: Some("203.0.113.3".to_owned()),
+                description: None,
+            },
+        )
+        .await
+        .expect("start");
+    world
+        .service
+        .challenge(
+            &on_host,
+            started.transaction_id,
+            started.secret.expose(),
+            ExternalInput {
+                step: TextMessageAuthenticator::SIGN_IN_KIND.to_owned(),
+                fields: vec![(
+                    "phone_number".to_owned(),
+                    Secret::from(ANA_PHONE.to_owned()),
+                )],
+            },
+        )
+        .await
+        .expect("asked at the tenant's host");
+    let hosts: Vec<String> = sqlx::query_scalar(
+        "SELECT variables->>'host' FROM notification.message
+         WHERE tenant_id = $1 AND channel = 'text_message'
+         ORDER BY created_at, id",
+    )
+    .bind(world.tenant.tenant_id().as_uuid())
+    .fetch_all(world.database.owner())
+    .await
+    .expect("the texts");
+    assert_eq!(hosts, ["login.example.com", "login.acme.test"]);
+}

@@ -327,7 +327,8 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
     tenant's limited endpoint `text_message`, counted by the address
     (`counted_address`); a refusal is `RateLimited`
     `authentication.too_many_attempts`. The text (`sign_in_code_text`, with
-    `code`, `tenant_name` and `host`) is queued with `Notifier::enqueue` in
+    `code`, `tenant_name` and `host`, the tenant context's host when the
+    request reached the tenant's own host, otherwise `ports.host`) is queued with `Notifier::enqueue` in
     the unit of work that stores the code, and `TextMessageSent` recorded.
   - `perform` takes the field `code`; `use_up` answers `Accepted` (the
     step also checks the person is the candidate), `AlreadyUsed` (`Conflict`
