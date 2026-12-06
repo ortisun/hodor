@@ -2,11 +2,11 @@
 
 use crate::domain::attempt::{AttemptCounter, AttemptSubject};
 use crate::domain::email::{EmailMethod, EmailSecretHash, EmailSignIn, EmailUse};
-use crate::domain::text_message::{
-    TextMessageCode, TextMessageCodeHash, TextMessageCodeId, TextMessagePurpose, TextMessageUse,
-};
 use crate::domain::flow_version::{
     Comparison, FlowReportRecord, FlowVersion, Publication, TenantFlowSnapshot,
+};
+use crate::domain::text_message::{
+    TextMessageCode, TextMessageCodeHash, TextMessageCodeId, TextMessagePurpose, TextMessageUse,
 };
 use crate::domain::transaction::{AuthTransaction, TransactionId};
 use crate::domain::verification::{TokenPurpose, VerificationToken, VerificationTokenHash};

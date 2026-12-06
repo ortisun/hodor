@@ -20,20 +20,22 @@ use hodor_adapters_crypto::{
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
 use hodor_adapters_postgres::{
     Database, PgAttemptStore, PgEmailSignInStore, PgFlowAdministrators, PgFlowApplications,
-    PgFlowStore, PgGroupPolicy, PgGroupRepository, PgLinkStore, PgMessageQueue, PgPasswordStore,
-    PgPendingAuthorizationStore, PgProviderStore, PgRecoveryCodeStore, PgRoutingRuleStore,
-    PgTotpStore, PgUserRepository, PgVerifiedDomains, PgWebAuthnStore,
+    PgFlowStore, PgGroupPolicy, PgGroupRepository, PgHotpStore, PgLinkStore, PgMessageQueue,
+    PgPasswordStore, PgPendingAuthorizationStore, PgProviderStore, PgRecoveryCodeStore,
+    PgRequestLimiter, PgRoutingRuleStore, PgTenantRepository, PgTextMessageCodeStore, PgTotpStore,
+    PgUserRepository, PgVerifiedDomains, PgWebAuthnStore,
 };
 use hodor_authentication::api::{
     AttemptGuard, AuthFlow, CaseContext, CaseOutcome, CasePerson, Comparison, Condition,
     DraftSource, EmailAuthenticator, EmailSignInPorts, EnrollmentAuthenticator, FactorService,
     FlowDocument, FlowEngine, FlowPorts, FlowProblem, FlowRead, FlowRef, FlowService,
-    IdentifierAuthenticator, PasskeyAuthenticator, PasswordAuthenticator,
+    HotpAuthenticator, IdentifierAuthenticator, PasskeyAuthenticator, PasswordAuthenticator,
     RecoveryCodeAuthenticator, Refusal, Report, Requirement, ResultsFilter, Severity,
-    SignInRouting, SimulationCase, TotpAuthenticator, WebAuthnAuthenticator,
+    SignInRouting, SimulationCase, TextMessageAuthenticator, TextMessagePorts, TotpAuthenticator,
+    WebAuthnAuthenticator,
 };
 use hodor_credential::api::{
-    CredentialService, RecoveryCodeService, RelyingParty, TotpService, WebAuthnService,
+    CredentialService, HotpService, RecoveryCodeService, RelyingParty, TotpService, WebAuthnService,
 };
 use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FacebookClient,
@@ -42,6 +44,7 @@ use hodor_federation::api::{
 use hodor_identity::api::{GroupService, IdentityService};
 use hodor_kernel::{DomainError, PageRequest, SystemClock, TenantContext, UserId};
 use hodor_notification::api::Notifier;
+use hodor_tenant::api::{RequestLimitCeilings, RequestLimits};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -200,6 +203,20 @@ pub(crate) struct Installation<'a> {
     pub(crate) public_url: &'a str,
 }
 
+/// The host of the public address, without its port, as the server reads
+/// it for the last line of a code by text message.
+fn host_of(public_url: &str) -> String {
+    let rest = public_url
+        .split_once("://")
+        .map_or(public_url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    authority
+        .rsplit_once(':')
+        .filter(|(_, port)| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(authority, |(host, _)| host)
+        .to_owned()
+}
+
 /// The authenticators and the built-in flow, as the server builds them
 /// from what the installation offers.
 fn engine_and_flow(
@@ -332,11 +349,74 @@ fn engine_and_flow(
             .with_step(
                 TotpAuthenticator::KIND,
                 TotpAuthenticator::KIND,
-                second_factor,
+                second_factor.clone(),
             )
             .with_substitute(TotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND);
         factors = factors.with_totp(totp);
+        // An HOTP token comes after the application, as on the server.
+        let hotp = HotpService::new(
+            units(),
+            Arc::new(PgHotpStore),
+            secret_box(database, setting.clone())?,
+            Arc::new(AwsLcHmacSha1),
+            random.clone(),
+            clock.clone(),
+        );
+        engine = engine.with(Arc::new(HotpAuthenticator::new(
+            hotp.clone(),
+            tenants.clone(),
+            guard.clone(),
+        )));
+        flow = flow
+            .with_step(
+                HotpAuthenticator::KIND,
+                HotpAuthenticator::KIND,
+                second_factor.clone(),
+            )
+            .with_substitute(HotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND);
+        factors = factors.with_hotp(hotp);
     }
+    // A code by text message, a step and an alternative, each offered where
+    // the tenant turned it on. A flow only asks whether a person has a
+    // number; nothing here sends a text.
+    let texts = Arc::new(TextMessagePorts {
+        units_of_work: units(),
+        codes: Arc::new(PgTextMessageCodeStore),
+        identity: identity.clone(),
+        tenants: tenants.clone(),
+        notifier: Notifier::new(Arc::new(PgMessageQueue), clock.clone()),
+        guard: guard.clone(),
+        limits: RequestLimits::new(
+            units(),
+            Arc::new(PgTenantRepository),
+            Arc::new(PgRequestLimiter),
+            RequestLimitCeilings::default(),
+            clock.clone(),
+        ),
+        digest: digest.clone(),
+        random: random.clone(),
+        clock: clock.clone(),
+        host: host_of(installation.public_url),
+    });
+    engine = engine
+        .with(Arc::new(TextMessageAuthenticator::step(texts.clone())))
+        .with(Arc::new(
+            TextMessageAuthenticator::sign_in(texts).with_routing(held.clone()),
+        ));
+    flow = flow
+        .with_step(
+            TextMessageAuthenticator::STEP_KIND,
+            TextMessageAuthenticator::STEP_KIND,
+            second_factor,
+        )
+        .with_substitute(
+            TextMessageAuthenticator::STEP_KIND,
+            RecoveryCodeAuthenticator::KIND,
+        )
+        .with_alternative(
+            TextMessageAuthenticator::SIGN_IN_KIND,
+            TextMessageAuthenticator::SIGN_IN_KIND,
+        );
     engine = engine.with(Arc::new(EnrollmentAuthenticator::new(
         factors,
         identity.clone(),

@@ -954,7 +954,7 @@ fn interaction(
             .with_step(
                 TotpAuthenticator::KIND,
                 TotpAuthenticator::KIND,
-                second_factor,
+                second_factor.clone(),
             )
             .with_substitute(TotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND);
     }
@@ -970,7 +970,7 @@ fn interaction(
             .with_step(
                 HotpAuthenticator::KIND,
                 HotpAuthenticator::KIND,
-                second_factor,
+                second_factor.clone(),
             )
             .with_substitute(HotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND);
     }

@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use hodor_authentication::api::SignInRouting;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, EmailAuthenticator,
-    EmailSignInPorts, FlowEngine, HotpAuthenticator, IdentifierAuthenticator,
+    EmailSignInPorts, FlowEngine, FlowStep, HotpAuthenticator, IdentifierAuthenticator,
     PasswordAuthenticator, PhoneNumberService, RecoveryCodeAuthenticator, Requirement,
     TextMessageAuthenticator, TextMessagePorts, TotpAuthenticator,
 };
@@ -168,6 +168,16 @@ async fn world() -> World {
 }
 
 async fn world_behind(proxies: TrustedProxies) -> World {
+    world_of(proxies, false).await
+}
+
+/// A world whose flow asks, after the password, for a choice of a code of
+/// an HOTP token or a code by text message, as a tenant's version may.
+async fn world_with_a_choice() -> World {
+    world_of(TrustedProxies::none(), true).await
+}
+
+async fn world_of(proxies: TrustedProxies, choice: bool) -> World {
     let units_of_work = InMemoryUnitOfWorkFactory::default();
     let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
     let digest = Arc::new(FakeDigest);
@@ -367,36 +377,53 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         units(),
         Arc::new(InMemoryTransactions::default()),
         engine,
-        AuthFlow::built_in()
-            .with_step(
-                TotpAuthenticator::KIND,
-                TotpAuthenticator::KIND,
-                Requirement::Optional,
-            )
-            .with_step(
-                HotpAuthenticator::KIND,
-                HotpAuthenticator::KIND,
-                Requirement::Optional,
-            )
-            .with_step(
-                TextMessageAuthenticator::STEP_KIND,
-                TextMessageAuthenticator::STEP_KIND,
-                Requirement::Conditional(
+        if choice {
+            let mut flow = AuthFlow::built_in();
+            flow.steps.push(FlowStep {
+                key: "second_factor".to_owned(),
+                authenticator: String::new(),
+                requirement: Requirement::Conditional(
                     hodor_authentication::api::Condition::MultiFactorNotReached,
                 ),
-            )
-            .with_substitute(TotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND)
-            .with_substitute(HotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND)
-            .with_substitute(
-                TextMessageAuthenticator::STEP_KIND,
-                RecoveryCodeAuthenticator::KIND,
-            )
-            .with_alternative(EmailAuthenticator::CODE_KIND, EmailAuthenticator::CODE_KIND)
-            .with_alternative(EmailAuthenticator::LINK_KIND, EmailAuthenticator::LINK_KIND)
-            .with_alternative(
-                TextMessageAuthenticator::SIGN_IN_KIND,
-                TextMessageAuthenticator::SIGN_IN_KIND,
-            ),
+                substitutes: vec![RecoveryCodeAuthenticator::KIND.to_owned()],
+                options: vec![
+                    HotpAuthenticator::KIND.to_owned(),
+                    TextMessageAuthenticator::STEP_KIND.to_owned(),
+                ],
+            });
+            flow
+        } else {
+            AuthFlow::built_in()
+                .with_step(
+                    TotpAuthenticator::KIND,
+                    TotpAuthenticator::KIND,
+                    Requirement::Optional,
+                )
+                .with_step(
+                    HotpAuthenticator::KIND,
+                    HotpAuthenticator::KIND,
+                    Requirement::Optional,
+                )
+                .with_step(
+                    TextMessageAuthenticator::STEP_KIND,
+                    TextMessageAuthenticator::STEP_KIND,
+                    Requirement::Conditional(
+                        hodor_authentication::api::Condition::MultiFactorNotReached,
+                    ),
+                )
+                .with_substitute(TotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND)
+                .with_substitute(HotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND)
+                .with_substitute(
+                    TextMessageAuthenticator::STEP_KIND,
+                    RecoveryCodeAuthenticator::KIND,
+                )
+                .with_alternative(EmailAuthenticator::CODE_KIND, EmailAuthenticator::CODE_KIND)
+                .with_alternative(EmailAuthenticator::LINK_KIND, EmailAuthenticator::LINK_KIND)
+                .with_alternative(
+                    TextMessageAuthenticator::SIGN_IN_KIND,
+                    TextMessageAuthenticator::SIGN_IN_KIND,
+                )
+        },
         identity.clone(),
         sessions.clone(),
         tenants.clone(),
@@ -3920,6 +3947,44 @@ async fn a_code_by_text_message_signs_in_in_place_of_the_identifier_and_the_pass
         browser.session(&world, "acme").await.body["methods"],
         serde_json::json!(["text_message_code"])
     );
+}
+
+#[tokio::test]
+async fn at_a_choice_a_code_by_text_message_is_sent_and_checked_as_its_own_step() {
+    let world = world_with_a_choice().await;
+    world.give_ana_her_phone().await;
+    world.give_ana_a_token().await;
+    world.use_texts(true, false, true).await;
+    let mut browser = Browser::default();
+    let pending = browser.after_the_password(&world).await;
+    assert_eq!(pending.body["step"], "second_factor", "{}", pending.body);
+    assert_eq!(
+        pending.body["options"],
+        serde_json::json!(["hotp", "text_message"])
+    );
+    let sent = browser.step(&world, "text_message/send", None).await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED, "{}", sent.body);
+    let code = world.newest_to(ANA_PHONE, "code").expect("a text");
+    let done = browser
+        .step(
+            &world,
+            "text_message",
+            Some(serde_json::json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(done.body, serde_json::json!({ "status": "completed" }));
+    assert_eq!(
+        browser.session(&world, "acme").await.body["methods"],
+        serde_json::json!(["password", "text_message"])
+    );
+
+    // With texts off as a second factor, the token alone is offered.
+    world.use_texts(true, false, false).await;
+    let mut browser = Browser::default();
+    let pending = browser.after_the_password(&world).await;
+    assert_eq!(pending.body["options"], serde_json::json!(["hotp"]));
+    let refused = browser.step(&world, "text_message/send", None).await;
+    assert_ne!(refused.status, StatusCode::ACCEPTED, "{}", refused.body);
 }
 
 #[tokio::test]

@@ -1097,6 +1097,38 @@ mod tests {
     }
 
     #[test]
+    fn a_code_of_a_token_and_a_code_by_text_message_are_options_and_off_while_the_tenant_has_them_off()
+     {
+        let document = document(
+            &json!({ "key": "second_factor", "choice": ["webauthn", "hotp", "text_message"],
+                     "requirement": "conditional",
+                     "condition": { "fact": "multi_factor_not_reached" } }),
+            &json!([
+                { "authenticator": "passkey" },
+                { "authenticator": "email_code" },
+                { "authenticator": "email_link" },
+                { "authenticator": "text_message_code" },
+            ]),
+        );
+        assert_eq!(
+            codes_of(&check(&document, &catalog(&[]), &Known::default())),
+            []
+        );
+        let codes = codes_of(&check(
+            &document,
+            &catalog(&["text_message", "text_message_code"]),
+            &Known::default(),
+        ));
+        assert_eq!(
+            codes,
+            [
+                ("not_offered", Some("second_factor".to_owned())),
+                ("not_offered", Some("text_message_code".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
     fn an_authenticator_named_twice_is_a_duplicate_wherever_it_is_named() {
         let catalog = catalog(&[]);
         let document = document(
