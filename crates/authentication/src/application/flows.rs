@@ -325,6 +325,9 @@ impl Means for Described {
         let state = transaction.snapshot();
         Ok(match kind {
             "identifier" | "email_code" | "email_link" => true,
+            // A code by text message in place of the identifier needs the
+            // number a person has.
+            "text_message_code" => self.means.contains("text_message"),
             "enrollment" => {
                 self.enrollable
                     && state.raised_session.is_none()
@@ -1818,4 +1821,46 @@ fn paged<T>(items: &mut Vec<T>, limit: u32, number: impl Fn(&T) -> u32) -> Optio
     items
         .last()
         .map(|last| Cursor::new(number(last).to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Described;
+    use crate::domain::engine::Means as _;
+    use crate::domain::flow::AuthFlow;
+    use crate::domain::transaction::AuthTransaction;
+    use hodor_kernel::Timestamp;
+    use hodor_session::api::ClientInfo;
+
+    #[tokio::test]
+    async fn a_described_person_signs_in_by_text_message_only_with_a_phone_number() {
+        let transaction = AuthTransaction::start(
+            &AuthFlow::built_in(),
+            ClientInfo::default(),
+            [7; 32],
+            Timestamp::UNIX_EPOCH,
+        );
+        let with = |means: &[&str]| Described {
+            means: means.iter().map(|one| (*one).to_owned()).collect(),
+            enrollable: true,
+        };
+        for (means, expected) in [(&["password"][..], false), (&["text_message"][..], true)] {
+            for kind in ["text_message", "text_message_code"] {
+                assert_eq!(
+                    with(means)
+                        .has_means(kind, &transaction)
+                        .await
+                        .expect("means"),
+                    expected,
+                    "{kind} with {means:?}"
+                );
+            }
+        }
+        assert!(
+            with(&["hotp"])
+                .has_means("hotp", &transaction)
+                .await
+                .expect("means")
+        );
+    }
 }
