@@ -714,7 +714,7 @@ These routes are what [the person's own pages](../architecture/hosted-pages.md#a
 
 #### A recent sign-in
 
-Every request below that changes something, and beginning a WebAuthn registration, needs a session signed in to at most five minutes before. Confirming an authenticator application and finishing a WebAuthn registration do not: they finish what was begun with one. Without a recent sign-in the answer is:
+Every request below that changes something, and beginning a WebAuthn registration, needs a session signed in to at most five minutes before. Confirming an authenticator application, an HOTP token or a phone number, and finishing a WebAuthn registration, do not: they finish what was begun with one. Without a recent sign-in the answer is:
 
 | Situation | Status | Code |
 |---|---|---|
@@ -811,7 +811,7 @@ The pages show `uri` as a QR code and `secret` as text, for an application that 
 
 ### One's phone number
 
-These routes are what the security page uses to [add a phone number](../architecture/contexts/authentication.md#adding-a-phone-number), in a tenant that turned phone numbers on. Each needs a recent sign-in, as the factors do.
+These routes are what the security page uses to [add a phone number](../architecture/contexts/authentication.md#adding-a-phone-number), in a tenant that turned phone numbers on. Asking for a code and removing the number need a [recent sign-in](#a-recent-sign-in), as the factors do; typing the code back finishes what asking began, and needs the session and its CSRF token only, so a code that arrives late still makes the number the person's.
 
 `POST /interaction/phone-number` with `{ "phone_number": "+55 11 91234-5678", "locale": "pt-BR" }` texts a code to the number and answers `202` with `{ "status": "accepted" }`, whoever holds the number. Asking again replaces the code.
 
