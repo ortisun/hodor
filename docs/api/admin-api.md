@@ -2563,7 +2563,7 @@ A tenant's versions of the message templates and its sender, specified in [the n
 ```json
 {
   "subject": "Confirme seu endereço em Acme",
-  "text": "Olá,\n\nPara confirmar que este endereço é seu:\n\nConfirmar o endereço\nhttps://login.example.com/t/acme/account/verify#token=preview\n\nO link deixa de funcionar em 2026-12-06 11:00 UTC.\n",
+  "text": "Olá,\n\nPara confirmar que este endereço é seu:\n\nConfirmar o endereço\nhttps://login.example.com/t/acme/account/complete-registration#token=preview\n\nO link deixa de funcionar em 2026-12-06 11:00 UTC.\n",
   "html": "<!DOCTYPE html><html lang=\"pt-BR\">…</html>"
 }
 ```

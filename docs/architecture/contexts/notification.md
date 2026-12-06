@@ -192,7 +192,7 @@ A subject is text with placeholders. A body is written in a small part of [Commo
 
 | Written | Becomes in the HTML | Becomes in the text |
 |---|---|---|
-| Lines of text, separated from the next paragraph by an empty line | A paragraph | The paragraph |
+| Lines of text, separated from the next paragraph by an empty line | A paragraph, each line ending in a line break, `<br>` | The paragraph, its lines as written |
 | `# Words`, `## Words` | A heading of the first or second level | The words, on a line of their own |
 | `*words*`, `**words**` | Emphasis, strong emphasis | The words |
 | Lines that start with `- `, or with `1. ` | A bulleted or numbered list, one level | The same lines |
@@ -243,7 +243,7 @@ A preview writes a subject and a body that are not saved, with sample values, an
 |---|---|
 | `tenant_name` | The tenant's name |
 | `application_name`, `organization_name` | `Example` |
-| `link` | The address of the tenant's account page, with the token `preview` |
+| `link` | The address of the page of the tenant's account the template's link opens, with the token `preview`, such as `https://login.example.com/t/acme/account/complete-registration#token=preview` |
 | `code` | `123456` |
 | `expires_at`, `due_at`, `occurred_at` | One hour from now, written as messages write moments |
 | `alert`, `severity`, `alert_id` | A sample alert of severity `medium` |
@@ -258,6 +258,7 @@ A preview writes a subject and a body that are not saved, with sample values, an
 | `X-Content-Type-Options` | `nosniff` |
 | `Cross-Origin-Resource-Policy` | `same-origin` |
 | `Cache-Control` | `no-store` |
+| `X-Frame-Options` | `SAMEORIGIN`, for browsers that do not read `frame-ancestors`; every other answer of Hodor says `DENY` |
 
 The console shows it in an `iframe` whose `sandbox` attribute is empty, and the console's `index.html` adds `frame-src 'self'` to [its policy](../hosted-pages.md#content-security-policy). Inline style is allowed in that answer alone, which runs no script and has an origin of its own. A preview of another person or another tenant is answered `404`.
 
