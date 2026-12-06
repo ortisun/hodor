@@ -129,9 +129,9 @@ impl RefreshTokenStore for PgRefreshTokenStore {
                   offline, signed_in_at, methods, sealed_secret, generation, current_hash,
                   moved_at, moved_scopes, moved_resource, status, created_at, expires_at,
                   idle_seconds, last_used_at, revoked_at, revocation_reason, acr,
-                  certificate_thumbprint, dpop_key_thumbprint)
+                  certificate_thumbprint, dpop_key_thumbprint, host)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)",
+                     $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)",
         )
         .bind(tenant.as_uuid())
         .bind(family.id.as_uuid())
@@ -170,6 +170,7 @@ impl RefreshTokenStore for PgRefreshTokenStore {
                 .as_ref()
                 .map(|thumbprint| thumbprint.as_bytes().as_slice()),
         )
+        .bind(uow.tenant().host().map(str::to_owned))
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {
@@ -205,10 +206,12 @@ impl RefreshTokenStore for PgRefreshTokenStore {
              FROM oauth.refresh_token AS token
              JOIN oauth.refresh_token_family AS family
                ON family.tenant_id = token.tenant_id AND family.id = token.family_id
-             WHERE token.tenant_id = $1 AND token.token_hash = $2",
+             WHERE token.tenant_id = $1 AND token.token_hash = $2
+               AND family.host IS NOT DISTINCT FROM $3",
         )
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;

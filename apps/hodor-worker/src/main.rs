@@ -304,6 +304,12 @@ struct Config {
     #[arg(long, env = "HODOR_PUBLIC_URL")]
     public_url: Option<String>,
 
+    /// The port the web server in front answers tenants' own hosts at: the
+    /// issuer of a logout token or a notification for something made at a
+    /// host names it when it is not 443.
+    #[arg(long, env = "HODOR_TENANT_HOST_PORT", default_value_t = 443)]
+    tenant_host_port: u16,
+
     /// Attempts before a logout delivery is set aside, 1 to 20.
     #[arg(
         long,
@@ -592,7 +598,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             &database,
             &platform,
             root,
-            public_url,
+            Arc::new(tenant_issuers(
+                &database,
+                public_url,
+                config.tenant_host_port,
+            )),
             logout_settings,
         )?)),
         _ => {
@@ -609,7 +619,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             &database,
             &platform,
             root,
-            public_url,
+            Arc::new(tenant_issuers(
+                &database,
+                public_url,
+                config.tenant_host_port,
+            )),
             logout_settings,
         )?)),
         _ => {
@@ -1891,11 +1905,18 @@ fn backchannel_logout_settings(config: &Config) -> Result<LogoutDeliverySettings
 struct TenantIssuers {
     tenants: TenantService,
     public_url: String,
+    /// The port tenants' hosts are answered at, `HODOR_TENANT_HOST_PORT`.
+    host_port: u16,
 }
 
 #[async_trait::async_trait]
 impl TenantIssuer for TenantIssuers {
     async fn issuer(&self, tenant: &TenantContext) -> Result<String, DomainError> {
+        // A delivery for a session, or a notification for a request, made
+        // at the tenant's host names the host's issuer.
+        if let Some(host) = tenant.host() {
+            return Ok(hodor_tenant::api::origin_of(host, self.host_port));
+        }
         let found = self.tenants.get(tenant).await?;
         Ok(format!(
             "{}/t/{}",
@@ -1913,7 +1934,7 @@ fn logout_sender(
     database: &Database,
     platform: &PgPool,
     root: &Arc<SecretKeys>,
-    public_url: &str,
+    issuers: Arc<TenantIssuers>,
     settings: LogoutDeliverySettings,
 ) -> Result<BackChannelLogoutSender, Box<dyn Error>> {
     let http = GuardedHttpClient::new(OutboundPolicy {
@@ -1934,7 +1955,7 @@ fn logout_sender(
             clients: Arc::new(PgClientStore),
             deliveries: Arc::new(PgLogoutDeliveryStore),
             due: Arc::new(PgDueLogoutDeliveries::new(platform.clone())),
-            issuers: Arc::new(tenant_issuers(database, public_url)),
+            issuers: issuers.clone(),
             keys,
             http: Arc::new(http),
             random: Arc::new(OsRandom),
@@ -1948,8 +1969,9 @@ fn logout_sender(
     .with_pairwise_subjects(pairwise_subjects(database, root)))
 }
 
-/// The issuers of the tenants, under `public_url`.
-fn tenant_issuers(database: &Database, public_url: &str) -> TenantIssuers {
+/// The issuers of the tenants, under `public_url`, and at their hosts,
+/// answered at `host_port`.
+fn tenant_issuers(database: &Database, public_url: &str, host_port: u16) -> TenantIssuers {
     TenantIssuers {
         tenants: TenantService::new(
             Arc::new(database.clone()),
@@ -1958,6 +1980,7 @@ fn tenant_issuers(database: &Database, public_url: &str) -> TenantIssuers {
             Arc::new(SystemClock),
         ),
         public_url: public_url.to_owned(),
+        host_port,
     }
 }
 
@@ -2066,7 +2089,7 @@ fn notification_sender(
     database: &Database,
     platform: &PgPool,
     root: &Arc<SecretKeys>,
-    public_url: &str,
+    issuers: Arc<TenantIssuers>,
     settings: LogoutDeliverySettings,
 ) -> Result<BackchannelNotificationSender, Box<dyn Error>> {
     let http = GuardedHttpClient::new(OutboundPolicy {
@@ -2089,7 +2112,7 @@ fn notification_sender(
             requests: Arc::new(PgBackchannelRequestStore),
             notifications: Arc::new(PgBackchannelNotificationStore),
             due: Arc::new(PgDueBackchannelNotifications::new(platform.clone())),
-            issuers: Arc::new(tenant_issuers(database, public_url)),
+            issuers: issuers.clone(),
             secrets: Arc::new(secret_box(database, root)),
             pushed: Arc::new(push_tokens(database, keys, root)),
             http: Arc::new(http),

@@ -202,6 +202,9 @@ pub struct SessionSnapshot {
     pub revoked_at: Option<Timestamp>,
     /// Why it was ended.
     pub revocation_reason: Option<String>,
+    /// The tenant's host it was made at, `None` for the installation's
+    /// address: its token is good only there.
+    pub host: Option<String>,
 }
 
 /// A browser session of a user.
@@ -268,9 +271,18 @@ impl Session {
                 client: client.trimmed(),
                 revoked_at: None,
                 revocation_reason: None,
+                host: None,
             },
         };
         Ok((session, token, event))
+    }
+
+    /// The same session, made at the tenant's host `host`, or at the
+    /// installation's address for `None`.
+    #[must_use]
+    pub fn at_host(mut self, host: Option<String>) -> Self {
+        self.state.host = host;
+        self
     }
 
     /// Rebuilds a session from stored state.

@@ -300,8 +300,11 @@ async fn admit(
                 tracing::field::display(tenant.context.tenant_id()),
             );
             request.extensions_mut().insert(TenantSlug(slug.to_owned()));
+            // What a client or a browser carries records the address it was
+            // made at, through the context, and is good only there.
+            let context = tenant.context.at_host(address.host().map(str::to_owned));
             request.extensions_mut().insert(address);
-            request.extensions_mut().insert(tenant.context);
+            request.extensions_mut().insert(context);
             next.run(request).await
         }
         TenantStatus::Suspended => Problem::new(

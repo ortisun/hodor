@@ -10,6 +10,7 @@ use crate::api::{
     TokenPolicy,
 };
 use hodor_kernel::random::testing::FakeDigest;
+use hodor_kernel::tenant::testing::RowHosts;
 use hodor_kernel::{
     DomainError, GroupId, OrganizationId, SealedSecret, TenantContext, TenantId, Timestamp,
     UnitOfWork, UnitOfWorkFactory, UserId,
@@ -42,6 +43,8 @@ struct Rows {
 pub struct InMemoryRefreshTokens {
     grants: InMemoryGrants,
     rows: Arc<Mutex<Rows>>,
+    /// The host each family was started at.
+    hosts: RowHosts<(TenantId, RefreshFamilyId)>,
 }
 
 impl InMemoryRefreshTokens {
@@ -51,6 +54,7 @@ impl InMemoryRefreshTokens {
         Self {
             grants: grants.clone(),
             rows: Arc::default(),
+            hosts: RowHosts::default(),
         }
     }
 
@@ -82,6 +86,7 @@ impl RefreshTokenStore for InMemoryRefreshTokens {
         let record = family.first_record();
         rows.tokens
             .insert((tenant, *record.hash.as_bytes()), record);
+        self.hosts.record((tenant, family.id), uow.tenant());
         Ok(())
     }
 
@@ -95,6 +100,7 @@ impl RefreshTokenStore for InMemoryRefreshTokens {
         Ok(rows
             .tokens
             .get(&(tenant, *hash.as_bytes()))
+            .filter(|record| self.hosts.same(&(tenant, record.family_id), uow.tenant()))
             .and_then(|record| {
                 rows.families
                     .get(&(tenant, record.family_id))
@@ -427,6 +433,51 @@ pub async fn run_refresh_token_contract(ports: RefreshStorePorts<'_>) {
     families_belong_to_their_own_tenant(ports).await;
     a_family_is_found_by_its_identifier(ports).await;
     a_kept_family_records_its_use_and_never_moves(ports).await;
+    a_family_is_found_only_at_the_address_it_was_started_at(ports).await;
+}
+
+/// A family started at the tenant's host is unknown by its token at the
+/// installation's address and at another host.
+async fn a_family_is_found_only_at_the_address_it_was_started_at(ports: RefreshStorePorts<'_>) {
+    let installation = tenant();
+    let host = installation
+        .clone()
+        .at_host(Some("login.example.com".to_owned()));
+    let grant = a_grant(ports, &installation).await;
+    let (family, hash) = family_of(&grant, grant.client_id);
+    let mut uow = ports.units_of_work.begin(&host).await.expect("begin");
+    ports
+        .refresh_tokens
+        .start(uow.as_mut(), &family)
+        .await
+        .expect("start");
+    uow.commit().await.expect("commit");
+    for elsewhere in [
+        installation.clone(),
+        installation
+            .clone()
+            .at_host(Some("id.example.com".to_owned())),
+    ] {
+        let mut uow = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+        assert!(
+            ports
+                .refresh_tokens
+                .find(uow.as_mut(), &hash)
+                .await
+                .expect("find")
+                .is_none(),
+            "a token of a family started at the host"
+        );
+    }
+    let mut uow = ports.units_of_work.begin(&host).await.expect("begin");
+    assert!(
+        ports
+            .refresh_tokens
+            .find(uow.as_mut(), &hash)
+            .await
+            .expect("find")
+            .is_some()
+    );
 }
 
 async fn a_kept_family_records_its_use_and_never_moves(ports: RefreshStorePorts<'_>) {

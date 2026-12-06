@@ -108,8 +108,8 @@ impl DeviceAuthorizationStore for PgDeviceAuthorizationStore {
         sqlx::query(
             "INSERT INTO oauth.device_authorization
                  (tenant_id, id, device_code_hash, user_code_hash, client_id, scopes, audiences,
-                  status, interval_seconds, received_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                  status, interval_seconds, received_at, expires_at, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -122,6 +122,7 @@ impl DeviceAuthorizationStore for PgDeviceAuthorizationStore {
         .bind(interval_of(request)?)
         .bind(state.received_at)
         .bind(state.expires_at)
+        .bind(uow.tenant().host().map(str::to_owned))
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {
@@ -149,10 +150,12 @@ impl DeviceAuthorizationStore for PgDeviceAuthorizationStore {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM oauth.device_authorization
              WHERE tenant_id = $1 AND device_code_hash = $2
+               AND host IS NOT DISTINCT FROM $3
              FOR UPDATE"
         )))
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;
@@ -172,11 +175,13 @@ impl DeviceAuthorizationStore for PgDeviceAuthorizationStore {
             "SELECT {COLUMNS} FROM oauth.device_authorization
              WHERE tenant_id = $1 AND user_code_hash = $2
                AND status = 'pending' AND expires_at > $3
+               AND host IS NOT DISTINCT FROM $4
              FOR UPDATE"
         )))
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
         .bind(now)
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;

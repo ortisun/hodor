@@ -149,14 +149,16 @@ Tables created, by file:
 | `0188_tenant_logo.sql` | `tenant.logo`, the [logos](../docs/architecture/contexts/tenant.md#logos) of the tenant and of its organizations: the organization, null for the tenant's own, one logo for each owner (`logo_owner_unique`, nulls not distinct), a foreign key with `tenant_id` to `identity.organization` that removes the logo with it (`logo_organization_exists`), the SHA-256 of the PNG as 64 lowercase hexadecimal digits (`logo_sha256_written`), the PNG Hodor wrote, starting with PNG's signature (`logo_png_written`), its sides of 1 to 1024 pixels (`logo_size_bounded`), who set it and when; index `logo_sha256_idx` on `(tenant_id, sha256)`; row-level security |
 | `0190_federation_provider_lifecycle.sql` | adds to `federation.identity_provider` the [disable policy](../docs/architecture/contexts/federation.md#disabling-a-provider) `on_disable` (`keep`, `end_sessions` or `unlink`, `keep` for every provider made before: `identity_provider_on_disable_known`), the `precedence`, an object of at most 64 members each `provider`, `person` or `once` (`identity_provider_precedence_shape`), the `group_mappings`, an array of at most 50 (`identity_provider_group_mappings_shape`), empty for `github`, `facebook`, `linkedin` and `apple` (`identity_provider_group_mappings_need_a_vouching_kind`), and the run of a disable policy, `policy_run`, `policy_run_after`, `policy_run_people` and `policy_run_started_at`, whole or absent (`identity_provider_policy_run_whole`) and present only while the provider is disabled (`identity_provider_policy_run_while_disabled`); index `identity_provider_policy_run_idx` on the providers with a run |
 | `0191_federation_mapped_membership.sql` | `federation.mapped_membership`, one row for each group a provider's [mappings](../docs/architecture/contexts/federation.md#groups-from-a-provider) gave a person (key `(tenant_id, provider_id, user_id, group_id)`): the provider, a foreign key within the tenant (`mapped_membership_provider_fk`), the person and the group, deliberately not foreign keys, and when it was given; index `mapped_membership_user_idx` on `(tenant_id, user_id)`; row-level security |
+| `0192_tenant_host.sql` | `tenant.host`, the [tenant's own host](../docs/architecture/contexts/tenant.md#a-tenants-host): one a tenant (`host_one_a_tenant`), its domain a foreign key with `tenant_id` to `tenant.domain` that keeps the domain while the host is on it (`host_domain`), its name lowercase, 3 to 253 characters (`host_name_written`), who made it and when, and a version; trigger `host_domain_held`, refusing a host on a domain of another name or not `verified` or `failing`, and trigger `domain_keeps_its_host` on `tenant.domain`, refusing to make unverified a domain a host is on; `platform.tenant_host`, which tenant each host belongs to, outside row-level security, read by `hodor_app` and `hodor_platform`, written only by `platform.sync_tenant_host()`, run with the owner's rights, with trigger `tenant_host_sync` after an insert, a change or a removal of `tenant.host` |
+| `0193_the_host_of_what_is_carried.sql` | adds a nullable `host` to `authentication.transaction`, `session.session`, `oauth.authorization_request`, `oauth.authorization_code`, `oauth.refresh_token_family`, `oauth.device_authorization`, `oauth.backchannel_authentication_request`, `oauth.backchannel_notification`, `oauth.logout_delivery`, `federation.pending_authorization`, `credential.webauthn_credential` and `credential.webauthn_registration`: the [tenant's host](../docs/architecture/contexts/tenant.md#two-issuers) each was made on, null for the installation's address, so that every row made before reads as it was made; a store finds a row by what is presented only at the address it was made at |
 
 No migration creates a type, an extension or seed rows; enumerations are text
 columns with `CHECK ... IN (...)` constraints.
 
 ## Invariants
 
-- Every table except `platform.tenant_directory` and
-  `platform.verified_domain` is put under row-level
+- Every table except `platform.tenant_directory`,
+  `platform.verified_domain` and `platform.tenant_host` is put under row-level
   security by `platform.enable_tenant_rls`: it enables and forces row-level
   security, adds the policy `tenant_isolation` (`tenant_id =
   platform.current_tenant_id()`), adds the policy `platform_access` for
@@ -173,6 +175,12 @@ columns with `CHECK ... IN (...)` constraints.
   roles may only read it; the trigger `verified_domain_sync`, running with
   the owner's rights, is its only writer, and its primary key keeps a name
   with one tenant at a time (`0178_platform_verified_domain.sql`).
+- `platform.tenant_host` is outside row-level security too, because a
+  request is resolved from its host before any tenant is known. The
+  application roles may only read it; the trigger `tenant_host_sync`,
+  running with the owner's rights, is its only writer, and a row is answered
+  only while `platform.verified_domain` gives its name to the same tenant
+  (`0192_tenant_host.sql`).
 - A tenant's slug never changes (trigger `tenant_slug_is_immutable`) and is
   unique across tenants (constraint `tenant_slug_unique`) (`0003_tenant.sql`).
 - Contexts do not reference each other's tables: user identifiers outside

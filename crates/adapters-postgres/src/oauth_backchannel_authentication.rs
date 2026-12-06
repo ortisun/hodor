@@ -145,8 +145,9 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
             "INSERT INTO oauth.backchannel_authentication_request
                  (tenant_id, id, request_hash, client_id, user_id, scopes, audiences,
                   acr_values, binding_message, status, interval_seconds, received_at,
-                  expires_at, delivery_mode, sealed_notification_token, sealed_auth_req_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                  expires_at, delivery_mode, sealed_notification_token, sealed_auth_req_id, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+                     $17)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -164,6 +165,7 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         .bind(state.delivery_mode.as_str())
         .bind(sealed_token(state))
         .bind(sealed_auth_req_id(state))
+        .bind(uow.tenant().host().map(str::to_owned))
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {
@@ -186,10 +188,12 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM oauth.backchannel_authentication_request
              WHERE tenant_id = $1 AND request_hash = $2
+               AND host IS NOT DISTINCT FROM $3
              FOR UPDATE"
         )))
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;

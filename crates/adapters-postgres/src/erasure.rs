@@ -47,7 +47,7 @@ pub const ERASED_TABLES: [&str; 28] = [
 
 /// The tables that can name a person and keep what they hold of them, and
 /// why. See `docs/architecture/contexts/identity.md`, "Erasure".
-pub const KEPT_TABLES: [(&str, &str); 34] = [
+pub const KEPT_TABLES: [(&str, &str); 35] = [
     (
         "identity.user",
         "the person's row: identifier, kind, status Deleted and times",
@@ -139,6 +139,10 @@ pub const KEPT_TABLES: [(&str, &str); 34] = [
     ),
     ("tenant.support_grant", "the operator who asked for a grant"),
     ("tenant.domain", "the administrator who claimed a domain"),
+    (
+        "tenant.host",
+        "the administrator who made the tenant's host",
+    ),
     ("tenant.logo", "the administrator who set a logo"),
     ("tenant.purge", "who asked for the tenant's deletion"),
     ("tenant.tenant", "who asked for the tenant's deletion"),
