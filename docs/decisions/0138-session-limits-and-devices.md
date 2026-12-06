@@ -1,6 +1,6 @@
 # Decision 0138: A tenant limits each person's concurrent sessions, refusing the new one or ending the oldest, decided in the database under a lock of the person; the session a browser held ends when it signs in again; each session keeps its device, address and approximate place, and each sign-in a line of history the person reads
 
-Status: Proposed. It was written for Issue-193 of [Milestone 26](../product/epics.md#milestone-26-adaptive-authentication), the third part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)). It reads the device identifier and the geolocation database of Issue-192 (Decision 0137), and is built after it.
+Status: Accepted (by the project owner's coordinator on 2026-12-06: signing in again in the same browser ends the session it held; the oldest session is the one started first; a refused person is not offered a session to end; no email when the limit ends a session; failed attempts stay out of the history; no limit per group yet; the device is known by the digest of Issue-192's device identifier, written at the first sign-in, and must match what Decision 0137 builds). It was written for Issue-193 of [Milestone 26](../product/epics.md#milestone-26-adaptive-authentication), the third part of 0.8.0 ([Decision 0097](0097-what-0.7.0-to-1.0.0-hold.md)). It reads the device identifier and the geolocation database of Issue-192 (Decision 0137), and is built after it.
 
 ## Context
 
