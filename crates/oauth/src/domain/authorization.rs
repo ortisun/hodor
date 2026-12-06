@@ -1038,7 +1038,7 @@ fn check_parameters(
 /// The text of a description written before the request arrived, for
 /// tests that compare it with a literal.
 #[cfg(test)]
-pub(crate) fn static_text(description: &Cow<'static, str>) -> &'static str {
+pub(crate) fn static_text(description: Cow<'static, str>) -> &'static str {
     match description {
         Cow::Borrowed(text) => text,
         Cow::Owned(_) => panic!("a description written for the request: {description}"),
@@ -1133,11 +1133,11 @@ impl AuthorizationRequest {
     /// # Errors
     ///
     /// Returns the refusal, `invalid_request` at the redirect address, and
-    /// the reason for the logs.
+    /// the reason for the logs, boxed as the refusal is large.
     pub fn hinted(
         mut self,
         checked: Result<IdTokenHint, &'static str>,
-    ) -> Result<Self, (AuthorizationRefusal, &'static str)> {
+    ) -> Result<Self, Box<(AuthorizationRefusal, &'static str)>> {
         let reason = match checked {
             Ok(hint) if hint.client_id == self.client_id => {
                 self.id_token_hint = Some(hint.subject);
@@ -1146,7 +1146,7 @@ impl AuthorizationRequest {
             Ok(_) => "the hint was issued to another client",
             Err(reason) => reason,
         };
-        Err((
+        Err(Box::new((
             AuthorizationRefusal::Redirect(AuthorizationError {
                 client_id: self.client_id,
                 redirect_uri: self.redirect_uri,
@@ -1158,7 +1158,7 @@ impl AuthorizationRequest {
                 mode: self.response_mode,
             }),
             reason,
-        ))
+        )))
     }
 
     /// Whether the person the client knows as `subject` is the one the

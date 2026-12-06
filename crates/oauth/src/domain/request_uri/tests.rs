@@ -58,7 +58,7 @@ fn redirected(refusal: AuthorizationRefusal) -> (&'static str, &'static str, Opt
             assert_eq!(error.redirect_uri, REDIRECT);
             (
                 error.error,
-                crate::domain::authorization::static_text(&error.description),
+                crate::domain::authorization::static_text(error.description.clone()),
                 error.state,
             )
         }

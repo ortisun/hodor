@@ -125,7 +125,8 @@ fn world() -> World {
         digest: Arc::new(FakeDigest),
         random: Arc::new(DistinctRandom),
         clock: clock.clone(),
-    });
+    })
+    .with_authorization_details_types(Arc::new(types.clone()));
     World {
         units,
         clock,
@@ -423,8 +424,7 @@ async fn a_redemption_narrows_what_was_agreed_never_widens_it() {
     ] {
         let refused = redeemed(&world, &tenant, client, Some(&wider))
             .await
-            .err()
-            .expect("refused");
+            .expect_err("refused");
         assert_eq!(refused.error, "invalid_authorization_details", "{wider}");
     }
 }
@@ -495,8 +495,7 @@ async fn a_refresh_keeps_every_detail_of_the_grant_and_narrows_like_a_code() {
         ],
     )
     .await
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     assert_eq!(refused.error, "invalid_authorization_details");
 
     // A type the tenant removed leaves every token issued after it.
@@ -541,9 +540,7 @@ fn details_are_refused_where_no_person_agrees_to_them() {
         let mut list = grant.clone();
         list.push(("client_id", "a-client"));
         list.push(("authorization_details", &details));
-        let refused = TokenRequest::parse(None, form(&list))
-            .err()
-            .expect("refused");
+        let refused = TokenRequest::parse(None, form(&list)).expect_err("refused");
         assert_eq!(refused.error, "invalid_request", "{grant:?}");
     }
     // A malformed parameter is refused before anything is redeemed.
@@ -557,7 +554,6 @@ fn details_are_refused_where_no_person_agrees_to_them() {
             ("authorization_details", "[{\"type\":1}]"),
         ]),
     )
-    .err()
-    .expect("refused");
+    .expect_err("refused");
     assert_eq!(refused.error, "invalid_authorization_details");
 }

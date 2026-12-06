@@ -27,6 +27,7 @@ use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
+use hodor_adapters_postgres::PgAuthorizationDetailsTypeStore;
 use hodor_adapters_postgres::{
     AccessTokenCleanup, AuditChainHeads, AuditRetention, CleanupReport, Database,
     DecisionLogMaintenance, ExpiredKind, ExpiredRowCleanup, KeyRotationJob, OutboxDispatcher,
@@ -2070,7 +2071,8 @@ fn push_tokens(database: &Database, keys: KeyService, root: &Arc<SecretKeys>) ->
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: clock.clone(),
-    });
+    })
+    .with_authorization_details_types(Arc::new(PgAuthorizationDetailsTypeStore));
     TokenService::new(TokenPorts {
         units_of_work: units(),
         applications: Arc::new(PgApplicationStore),
@@ -2097,6 +2099,9 @@ fn push_tokens(database: &Database, keys: KeyService, root: &Arc<SecretKeys>) ->
         clock,
     })
     .with_pairwise_subjects(pairwise_subjects(database, root))
+    // A token delivered to a client carries only the details of its
+    // audiences.
+    .with_authorization_details_types(Arc::new(PgAuthorizationDetailsTypeStore))
     .with_backchannel_authentication(BackchannelPorts {
         requests: Arc::new(PgBackchannelRequestStore),
         persons: Arc::new(standing),

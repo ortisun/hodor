@@ -242,7 +242,7 @@ fn a_hint_issued_to_the_client_names_the_person_the_session_must_be() {
 
     // Issued to another client of the tenant, or not an ID token of the
     // tenant at all: `invalid_request` at the redirect address.
-    let (refusal, reason) = request
+    let (refusal, reason) = *request
         .clone()
         .hinted(Ok(hint(ClientId::generate(), "ana")))
         .expect_err("another client's");
@@ -252,7 +252,7 @@ fn a_hint_issued_to_the_client_names_the_person_the_session_must_be() {
     };
     assert_eq!(error.error, "invalid_request");
     assert_eq!(error.state.as_deref(), Some("xyz"));
-    let (refusal, reason) = request
+    let (refusal, reason) = *request
         .hinted(Err("the hint's key is not published by this tenant"))
         .expect_err("another tenant's");
     assert_eq!(reason, "the hint's key is not published by this tenant");

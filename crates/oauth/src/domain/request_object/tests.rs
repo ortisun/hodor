@@ -228,7 +228,7 @@ fn redirected(
     match result {
         Err(AuthorizationRefusal::Redirect(error)) => (
             error.error,
-            crate::domain::authorization::static_text(&error.description),
+            crate::domain::authorization::static_text(error.description.clone()),
             error.redirect_uri,
             error.state,
         ),

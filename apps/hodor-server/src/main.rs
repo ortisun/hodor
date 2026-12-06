@@ -81,8 +81,8 @@ use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AssertionIssuerPorts,
     AssertionIssuerService, AuthorizationCodePorts, AuthorizationCodeService,
-    BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts, ClaimMapperPorts,
-    ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
+    AuthorizationDetailsTypeNames, BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts,
+    ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
     ClientCertificateAuthorityService, ClientKeySets, ClientRegistrationPorts,
     ClientRegistrationService, ConsentPorts, ConsentService, DeviceAnswerPorts, DeviceAnswers,
     DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
@@ -681,7 +681,10 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                     identity_header: proxies.identity_header(),
                     mtls_public_url: mtls_public_url.clone(),
                     client_registration: Some(client_registration(&database)),
-                    authorization_details_types: None,
+                    authorization_details_types: Some(AuthorizationDetailsTypeNames::new(
+                        Arc::new(database.clone()),
+                        authorization_details_types(),
+                    )),
                 }));
         }
         None => tracing::warn!(
@@ -1420,6 +1423,7 @@ fn consents(database: &Database) -> ConsentService {
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
     })
+    .with_authorization_details_types(authorization_details_types())
 }
 
 /// Builds everything the authorization endpoint needs. Request objects at
@@ -1457,7 +1461,8 @@ fn authorization(
             random: random.clone(),
             clock: clock.clone(),
         })
-        .with_request_object_addresses(Arc::new(guarded()?), Arc::new(guarded()?)),
+        .with_request_object_addresses(Arc::new(guarded()?), Arc::new(guarded()?))
+        .with_authorization_details_types(authorization_details_types()),
         consents: consents(database),
         sessions: SessionService::new(units, Arc::new(PgSessionStore), digest, random, clock),
         authentication,
@@ -1575,6 +1580,9 @@ fn token(
     // DPoP proofs at the token and pushed request endpoints bind what the
     // request is given to the proof's key.
     .with_dpop_proofs(dpop_proofs(config, database))
+    // Details are checked at the token endpoint, and an access token carries
+    // only those of its audiences.
+    .with_authorization_details_types(authorization_details_types())
     .with_retry_window(time::Duration::seconds(config.refresh_retry_seconds))?
     .with_pairwise_subjects(pairwise)
     // JWT-SVIDs, and the certificates and identities trusted proxies
@@ -2505,6 +2513,7 @@ fn backchannel_answers(database: &Database) -> BackchannelAnswers {
         resource_servers: Arc::new(PgResourceServerStore),
         clock: Arc::new(SystemClock),
     })
+    .with_authorization_details_types(authorization_details_types())
 }
 
 /// The person's look-up of a device's user code and their answer to it, on
@@ -2519,6 +2528,7 @@ fn device_answers(database: &Database) -> DeviceAnswers {
         digest: Arc::new(Sha256Digest),
         clock: Arc::new(SystemClock),
     })
+    .with_authorization_details_types(authorization_details_types())
 }
 
 fn standing(database: &Database) -> ServerStanding {

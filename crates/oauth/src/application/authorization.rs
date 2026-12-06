@@ -544,7 +544,7 @@ impl AuthorizationCodeService {
             }
             None => Err("this service cannot check an id_token_hint"),
         };
-        Ok(request.hinted(checked))
+        Ok(request.hinted(checked).map_err(|refused| *refused))
     }
 
     /// Whether `user` is the person the request's `id_token_hint` names, as

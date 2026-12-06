@@ -368,8 +368,12 @@ fn the_summary_puts_the_clients_values_apart_from_the_administrators_words() {
 
 #[test]
 fn every_member_the_client_sent_is_listed_by_its_pointer() {
+    // The order of an object's members is the order serde_json keeps,
+    // which depends on its features; the order of a list's items is kept.
+    let mut members = members_of(&payment());
+    members.sort_by(|a, b| a.pointer.cmp(&b.pointer));
     assert_eq!(
-        serde_json::to_value(members_of(&payment())).expect("serialized"),
+        serde_json::to_value(members).expect("serialized"),
         json!([
             { "pointer": "/actions/0", "value": "initiate" },
             { "pointer": "/actions/1", "value": "status" },

@@ -502,7 +502,7 @@ impl Setting {
         .map_err(|error| {
             (
                 error.error,
-                crate::domain::authorization::static_text(&error.description),
+                crate::domain::authorization::static_text(error.description.clone()),
             )
         })
     }
