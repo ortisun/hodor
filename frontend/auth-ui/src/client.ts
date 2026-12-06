@@ -29,9 +29,18 @@ export type SignInStatus = "pending" | "rejected" | "failed" | "completed";
 /** Where a sign-in stands. */
 export interface SignInAnswer {
   status: SignInStatus;
-  /** The step to ask for next, when the sign-in goes on. */
+  /**
+   * The step to ask for next, when the sign-in goes on: an authenticator's
+   * kind, or the name the tenant gave a step that is a choice.
+   */
   step: string | null;
   attemptsLeft: number | null;
+  /**
+   * The kinds the person may answer, in the flow's order, when the step is
+   * a choice (Issue-191). Each is answered at its own route, as when the
+   * step is that kind. Absent when the step is not a choice.
+   */
+  options?: string[];
   /**
    * Where to go once the sign-in completed, when an application's request
    * waits for it: an address of Hodor's own authorization endpoint of this
@@ -594,6 +603,11 @@ function codesOf(body: Record<string, unknown>): string[] | null {
   return Array.isArray(codes) ? codes.filter((code): code is string => typeof code === "string") : null;
 }
 
+/** The kinds a choice offers, in their order; none when the answer carries no list. */
+function optionsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((kind): kind is string => typeof kind === "string") : [];
+}
+
 /** The provider a sign-in answer says waits to be linked, when it says one in full. */
 function waitingLinkOf(value: unknown): WaitingLink | null {
   if (typeof value !== "object" || value === null) {
@@ -759,6 +773,10 @@ export class Client {
     const codes = codesOf(reply.body);
     if (codes !== null && codes.length > 0) {
       answer.recoveryCodes = codes;
+    }
+    const options = optionsOf(reply.body["options"]);
+    if (options.length > 0 && (status === "pending" || status === "rejected")) {
+      answer.options = options;
     }
     const link = waitingLinkOf(reply.body["link"]);
     if (link !== null && (status === "pending" || status === "rejected")) {

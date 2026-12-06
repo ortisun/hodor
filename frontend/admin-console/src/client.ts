@@ -89,7 +89,9 @@ export type Permission =
   | "domains:read"
   | "domains:write"
   | "branding:read"
-  | "branding:write";
+  | "branding:write"
+  | "flows:read"
+  | "flows:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -1817,6 +1819,208 @@ export interface TenantHost {
 export interface HostRead {
   host: TenantHost | null;
   target: string | null;
+}
+
+// ---- Issue-191: the tenant's sign-in flow ----
+
+/** What every sign-in of a version must reach, the weakest first. */
+export const FLOW_ASSURANCES = ["single_factor", "multi_factor", "phishing_resistant"] as const;
+export type FlowAssurance = (typeof FLOW_ASSURANCES)[number];
+
+/** How a step is required. */
+export const FLOW_REQUIREMENTS = ["required", "optional", "conditional"] as const;
+export type FlowRequirement = (typeof FLOW_REQUIREMENTS)[number];
+
+/** The members that combine conditions, as a flow's document writes them. */
+export const FLOW_COMBINERS = ["all", "any", "not"] as const;
+
+/** The members that hold a list of the tenant's applications, ranges of addresses or groups. */
+export const FLOW_LISTS = ["application_in", "address_in", "member_of"] as const;
+export type FlowList = (typeof FLOW_LISTS)[number];
+
+/**
+ * The condition of a conditional step, as the editor holds it: a fact, a
+ * list of applications, ranges or groups, or a combination of conditions.
+ * The client writes it as the document does, `{ "fact": … }`,
+ * `{ "application_in": [ … ] }`, `{ "all": [ … ] }`, `{ "not": … }`.
+ */
+export type FlowCondition =
+  | { kind: "fact"; fact: string }
+  | { kind: FlowList; values: string[] }
+  | { kind: "all" | "any"; parts: FlowCondition[] }
+  | { kind: "not"; part: FlowCondition };
+
+/** One step of a version: one authenticator, keyed by its kind, or a choice under the name the tenant gives it. */
+export interface FlowStep {
+  /** The authenticator that performs it; `null` for a choice. */
+  authenticator: string | null;
+  /** The name the tenant gives a choice; `null` for a step of one authenticator. */
+  key: string | null;
+  /** The options of a choice, in the order they are offered; empty for a step of one authenticator. */
+  choice: string[];
+  requirement: FlowRequirement;
+  /** Only a conditional step has one. */
+  condition: FlowCondition | null;
+  substitutes: string[];
+}
+
+/** The document of a version of the sign-in flow (docs/architecture/contexts/authentication.md, "Editing a tenant's flow"). */
+export interface FlowDocument {
+  description: string;
+  minimumAssurance: FlowAssurance;
+  steps: FlowStep[];
+  /** The authenticator of each alternative, which is also its key. */
+  alternatives: string[];
+}
+
+/** A version of the flow: `built-in`, or the number of one of the tenant's versions. */
+export type FlowVersionName = number | "built-in";
+
+/** One publication, a rollback among them. */
+export interface FlowPublication {
+  sequence: number;
+  version: FlowVersionName;
+  /** What was in force before it; `null` when the server names nothing. */
+  previousVersion: FlowVersionName | null;
+  rollback: boolean;
+  /** Who published it; `null` for the system, such as `hodor-cli`. */
+  publishedBy: string | null;
+  publishedAt: string;
+}
+
+/** What is in force, what runs in report-only, and the latest publication. */
+export interface Flow {
+  inForce: FlowVersionName;
+  reportOnly: { version: number; startedAt: string; until: string } | null;
+  latestPublication: FlowPublication | null;
+}
+
+/** What one authenticator is, and where a version may name it. */
+export interface FlowAuthenticator {
+  kind: string;
+  /** Whether it establishes who is signing in. */
+  identifies: boolean;
+  /** The kind of factor it proves, `knowledge`, `possession` or the like; `null` for none. */
+  proves: string | null;
+  resistsPhishing: boolean;
+  /** Where a version may name it: `step`, `option`, `substitute`, `alternative`. */
+  usedAs: string[];
+  /** Whether the installation and the tenant offer it now. */
+  offered: boolean;
+  /** Why it is not offered, such as `turned_off_by_the_tenant`; `null` when it is. */
+  whyNot: string | null;
+}
+
+/** What a version may name: the authenticators, the facts of conditions and the members that build them. */
+export interface FlowAuthenticators {
+  authenticators: FlowAuthenticator[];
+  facts: string[];
+  members: string[];
+}
+
+/** A version of the tenant's flow. The list gives no document. */
+export interface FlowVersion {
+  number: number;
+  /** `draft` or `final`. */
+  state: string;
+  inForce: boolean;
+  inReportOnly: boolean;
+  digest: string;
+  /** What it was drafted from; `null` when it was written whole. */
+  draftedFrom: FlowVersionName | null;
+  draftedBy: string | null;
+  draftedAt: string;
+  changedAt: string;
+  document: FlowDocument | null;
+}
+
+/** One problem a check of a version found. */
+export interface FlowProblem {
+  severity: "error" | "warning";
+  code: string;
+  /** The key of the step or alternative it concerns; `null` for the whole version. */
+  step: string | null;
+  /** In English, as the server writes it. */
+  message: string;
+  /** The people it names, such as the administrators who could not sign in. */
+  people: string[];
+}
+
+/** The report of a version, checked at the moment it was asked for. */
+export interface FlowReport {
+  number: number;
+  digest: string;
+  valid: boolean;
+  problems: FlowProblem[];
+}
+
+/** The means a person described in a simulation may have. */
+export const SIMULATED_MEANS = ["password", "totp", "webauthn", "passkey", "recovery_code", "external"] as const;
+
+/** One case of a simulation: a person, by identifier or described, and the context of their sign-in. */
+export interface FlowCase {
+  person: { userId: string } | { means: string[]; groups: string[] };
+  context: {
+    applicationId: string | null;
+    address: string | null;
+    acrValues: string | null;
+    stepUp: boolean;
+  };
+}
+
+/** What one flow decided for a case. */
+export interface FlowDecision {
+  steps: { key: string; decision: string; because: string | null; options: string[] }[];
+  alternatives: string[];
+  /** `completes` or `cannot_complete`. */
+  outcome: string;
+  /** Why it cannot complete: `assurance_not_reachable` or `may_not_sign_in`. */
+  because: string | null;
+  methods: string[];
+  assurance: string | null;
+  acr: string | null;
+}
+
+/** For each case, what the version and the flow in force would decide. */
+export interface FlowSimulationResult {
+  case: number;
+  version: FlowDecision;
+  inForce: FlowDecision;
+  differs: boolean;
+}
+
+/** How a sign-in recorded in report-only compares with what the flow in force asked. */
+export const FLOW_COMPARISONS = ["same", "asks_more", "asks_less", "asks_otherwise", "cannot_complete"] as const;
+
+/** One sign-in recorded in report-only. */
+export interface FlowReportOnlyRecord {
+  recordedAt: string;
+  transactionId: string;
+  userId: string | null;
+  applicationId: string | null;
+  stepUp: boolean;
+  ended: string;
+  asked: string[];
+  wouldAsk: string[];
+  wouldComplete: boolean;
+  comparison: string;
+}
+
+/** The records of a run in report-only, a page at a time, with the counts of the whole run. */
+export interface FlowReportOnlyResults {
+  /** The version that ran in report-only; `null` when no run is kept. */
+  version: number | null;
+  inForce: FlowVersionName | null;
+  /** How many sign-ins compared each way, by comparison. */
+  summary: Record<string, number>;
+  items: FlowReportOnlyRecord[];
+  nextCursor: string | null;
+}
+
+/** What narrows the records of report-only; `null` for any. */
+export interface FlowReportOnlyFilter {
+  comparison: string | null;
+  applicationId: string | null;
 }
 
 type Fetch = typeof globalThis.fetch;
@@ -4577,6 +4781,144 @@ export class Client {
   async removeHost(): Promise<void> {
     await this.#send("DELETE", "/host");
   }
+
+  // ---- Issue-191: the tenant's sign-in flow ----
+
+  /** What is in force, what runs in report-only and the latest publication, with the tag publishing requires. */
+  async getFlow(): Promise<Flow> {
+    return flow(await this.#send("GET", "/flow"));
+  }
+
+  /** The built-in flow of this installation, as a document to read or start from. */
+  async getBuiltInFlow(): Promise<FlowDocument> {
+    return flowDocument(await this.#send("GET", "/flow/built-in"));
+  }
+
+  /** What a version may name, and where. */
+  async flowAuthenticators(): Promise<FlowAuthenticators> {
+    const body = await this.#send("GET", "/flow/authenticators");
+    return {
+      authenticators: list(body["authenticators"]).map((found) => ({
+        kind: required(found["kind"]),
+        identifies: found["identifies"] === true,
+        proves: text(found["proves"]),
+        resistsPhishing: found["resists_phishing"] === true,
+        usedAs: strings(found["used_as"]),
+        offered: found["offered"] === true,
+        whyNot: text(found["why_not"]),
+      })),
+      facts: strings(body["facts"]),
+      members: strings(body["members"]),
+    };
+  }
+
+  /** Every publication, newest first, a page at a time. */
+  async listFlowPublications(cursor: string | null = null): Promise<Page<FlowPublication>> {
+    return page(await this.#send("GET", `/flow/publications${query(cursor)}`), flowPublication);
+  }
+
+  /** The versions, newest first, a page at a time, without their document. */
+  async listFlowVersions(cursor: string | null = null): Promise<Page<FlowVersion>> {
+    return page(await this.#send("GET", `/flow/versions${query(cursor)}`), flowVersion);
+  }
+
+  async getFlowVersion(number: number | string): Promise<FlowVersion> {
+    return flowVersion(await this.#send("GET", `/flow/versions/${number}`));
+  }
+
+  /** The report of a version, checked now against the installation and the tenant. */
+  async getFlowReport(number: number | string): Promise<FlowReport> {
+    const body = await this.#send("GET", `/flow/versions/${number}/report`);
+    return {
+      number: whole(body["number"]),
+      digest: text(body["digest"]) ?? "",
+      valid: body["valid"] === true,
+      problems: list(body["problems"]).map(flowProblem),
+    };
+  }
+
+  /** Drafts the tenant's next version from a document, from the built-in flow, or from one of its versions. */
+  async draftFlowVersion(from: { document: FlowDocument } | { from: FlowVersionName }): Promise<FlowVersion> {
+    return flowVersion(
+      await this.#send("POST", "/flow/versions", "document" in from ? { document: flowDocumentBody(from.document) } : from),
+    );
+  }
+
+  /** Replaces a draft's document, with the tag of the version's read. */
+  async changeFlowVersion(number: number | string, document: FlowDocument): Promise<FlowVersion> {
+    return flowVersion(await this.#send("PUT", `/flow/versions/${number}`, { document: flowDocumentBody(document) }));
+  }
+
+  /** Removes a draft. */
+  async removeFlowVersion(number: number | string): Promise<void> {
+    await this.#send("DELETE", `/flow/versions/${number}`);
+  }
+
+  /** What the version and the flow in force would decide for each case; nothing is kept or sent. */
+  async simulateFlowVersion(number: number | string, cases: FlowCase[]): Promise<FlowSimulationResult[]> {
+    const body = await this.#send("POST", `/flow/versions/${number}/simulations`, { cases: cases.map(flowCaseBody) });
+    return list(body["results"]).map((result) => ({
+      case: whole(result["case"]),
+      version: flowDecision(fields(result["version"])),
+      inForce: flowDecision(fields(result["in_force"])),
+      differs: result["differs"] === true,
+    }));
+  }
+
+  /** Publishes the version whose digest was read, with the tag of the flow. */
+  async publishFlowVersion(number: number | string, digest: string): Promise<Flow> {
+    return flow(await this.#send("POST", `/flow/versions/${number}:publish`, { digest }));
+  }
+
+  /** Puts back the version in force before the current publication, or the one named, with the tag of the flow. */
+  async rollBackFlow(version: FlowVersionName | null = null): Promise<Flow> {
+    return flow(await this.#send("POST", "/flow:rollback", version === null ? {} : { version }));
+  }
+
+  /** Runs a version in report-only for 1 to 30 days, with the tag of the flow. */
+  async startFlowReportOnly(version: number, days: number): Promise<Flow> {
+    return flow(await this.#send("PUT", "/flow/report-only", { version, days }));
+  }
+
+  /** Ends report-only, with the tag of the flow. */
+  async endFlowReportOnly(): Promise<void> {
+    await this.#send("DELETE", "/flow/report-only");
+  }
+
+  /** The records of the run in report-only, or of the latest one kept, newest first, with the counts of the run. */
+  async flowReportOnlyResults(filter: FlowReportOnlyFilter, cursor: string | null = null): Promise<FlowReportOnlyResults> {
+    const parts = [
+      filter.comparison === null ? "" : `&${encodeURIComponent("filter[comparison]")}=${encodeURIComponent(filter.comparison)}`,
+      filter.applicationId === null
+        ? ""
+        : `&${encodeURIComponent("filter[application_id]")}=${encodeURIComponent(filter.applicationId)}`,
+    ].join("");
+    const body = await this.#send("GET", `/flow/report-only/results${query(cursor)}${parts}`);
+    const summary: Record<string, number> = {};
+    for (const [comparison, counted] of Object.entries(fields(body["summary"]))) {
+      if (typeof counted === "number") {
+        summary[comparison] = counted;
+      }
+    }
+    return {
+      version: numberOrNull(body["version"]),
+      inForce: body["in_force"] === undefined || body["in_force"] === null ? null : flowVersionName(body["in_force"]),
+      summary,
+      items: list(body["items"]).map((item) => ({
+        recordedAt: required(item["recorded_at"]),
+        transactionId: text(item["transaction_id"]) ?? "",
+        userId: text(item["user_id"]),
+        applicationId: text(item["application_id"]),
+        stepUp: item["step_up"] === true,
+        ended: text(item["ended"]) ?? "",
+        asked: strings(item["asked"]),
+        wouldAsk: strings(item["would_ask"]),
+        wouldComplete: item["would_complete"] === true,
+        comparison: text(item["comparison"]) ?? "",
+      })),
+      nextCursor: text(body["next_cursor"]),
+    };
+  }
 }
 
 /** The tenant's host as the server answers it. */
@@ -5189,4 +5531,183 @@ function signedAuditStream(body: Fields): SignedAuditStream {
 
 function auditStreamPath(id: string): string {
   return `/audit-streams/${encodeURIComponent(id)}`;
+}
+
+// ---- Issue-191: what the answers of the sign-in flow hold ----
+
+/** `built-in`, or the number of a version. */
+function flowVersionName(value: unknown): FlowVersionName {
+  return typeof value === "number" ? value : "built-in";
+}
+
+function flowVersionNameOrNull(value: unknown): FlowVersionName | null {
+  return value === null || value === undefined ? null : flowVersionName(value);
+}
+
+function flowPublication(body: Fields): FlowPublication {
+  return {
+    sequence: whole(body["sequence"]),
+    version: flowVersionName(body["version"]),
+    previousVersion: flowVersionNameOrNull(body["previous_version"]),
+    rollback: body["rollback"] === true,
+    publishedBy: text(body["published_by"]),
+    publishedAt: required(body["published_at"]),
+  };
+}
+
+function flow(body: Fields): Flow {
+  const reportOnly = body["report_only"];
+  const running = typeof reportOnly === "object" && reportOnly !== null ? fields(reportOnly) : null;
+  const latest = body["latest_publication"];
+  return {
+    inForce: flowVersionName(body["in_force"]),
+    reportOnly:
+      running === null
+        ? null
+        : { version: whole(running["version"]), startedAt: required(running["started_at"]), until: required(running["until"]) },
+    latestPublication: typeof latest === "object" && latest !== null ? flowPublication(fields(latest)) : null,
+  };
+}
+
+/** A condition as the document writes it; `null` when it is none the console knows. */
+function flowCondition(value: unknown): FlowCondition | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const body = fields(value);
+  if (typeof body["fact"] === "string") {
+    return { kind: "fact", fact: body["fact"] };
+  }
+  for (const kind of FLOW_LISTS) {
+    if (Array.isArray(body[kind])) {
+      return { kind, values: strings(body[kind]) };
+    }
+  }
+  for (const kind of ["all", "any"] as const) {
+    if (Array.isArray(body[kind])) {
+      return {
+        kind,
+        parts: (body[kind] as unknown[]).map(flowCondition).filter((part): part is FlowCondition => part !== null),
+      };
+    }
+  }
+  if ("not" in body) {
+    const part = flowCondition(body["not"]);
+    return part === null ? null : { kind: "not", part };
+  }
+  return null;
+}
+
+function flowConditionBody(condition: FlowCondition): Fields {
+  switch (condition.kind) {
+    case "fact":
+      return { fact: condition.fact };
+    case "all":
+    case "any":
+      return { [condition.kind]: condition.parts.map(flowConditionBody) };
+    case "not":
+      return { not: flowConditionBody(condition.part) };
+    default:
+      return { [condition.kind]: condition.values };
+  }
+}
+
+function flowRequirement(value: unknown): FlowRequirement {
+  return (FLOW_REQUIREMENTS as readonly unknown[]).includes(value) ? (value as FlowRequirement) : "required";
+}
+
+function flowDocument(body: Fields): FlowDocument {
+  return {
+    description: text(body["description"]) ?? "",
+    minimumAssurance: (FLOW_ASSURANCES as readonly unknown[]).includes(body["minimum_assurance"])
+      ? (body["minimum_assurance"] as FlowAssurance)
+      : "single_factor",
+    steps: list(body["steps"]).map((step) => {
+      const choice = Array.isArray(step["choice"]);
+      return {
+        authenticator: choice ? null : (text(step["authenticator"]) ?? ""),
+        key: choice ? (text(step["key"]) ?? "") : null,
+        choice: choice ? strings(step["choice"]) : [],
+        requirement: flowRequirement(step["requirement"]),
+        condition: flowCondition(step["condition"]),
+        substitutes: strings(step["substitutes"]),
+      };
+    }),
+    alternatives: list(body["alternatives"]).map((alternative) => text(alternative["authenticator"]) ?? ""),
+  };
+}
+
+/**
+ * The document as the interface takes it: a step names its authenticator,
+ * or its key and its choice; a condition only on a conditional step, and
+ * substitutes only when it has some.
+ */
+export function flowDocumentBody(document: FlowDocument): Fields {
+  return {
+    description: document.description,
+    minimum_assurance: document.minimumAssurance,
+    steps: document.steps.map((step) => ({
+      ...(step.authenticator === null ? { key: step.key ?? "", choice: step.choice } : { authenticator: step.authenticator }),
+      requirement: step.requirement,
+      ...(step.requirement === "conditional" && step.condition !== null ? { condition: flowConditionBody(step.condition) } : {}),
+      ...(step.substitutes.length === 0 ? {} : { substitutes: step.substitutes }),
+    })),
+    alternatives: document.alternatives.map((authenticator) => ({ authenticator })),
+  };
+}
+
+function flowVersion(body: Fields): FlowVersion {
+  const document = body["document"];
+  return {
+    number: whole(body["number"]),
+    state: text(body["state"]) ?? "draft",
+    inForce: body["in_force"] === true,
+    inReportOnly: body["in_report_only"] === true,
+    digest: text(body["digest"]) ?? "",
+    draftedFrom: flowVersionNameOrNull(body["drafted_from"]),
+    draftedBy: text(body["drafted_by"]),
+    draftedAt: required(body["drafted_at"]),
+    changedAt: text(body["changed_at"]) ?? required(body["drafted_at"]),
+    document: typeof document === "object" && document !== null ? flowDocument(fields(document)) : null,
+  };
+}
+
+function flowProblem(body: Fields): FlowProblem {
+  return {
+    severity: body["severity"] === "warning" ? "warning" : "error",
+    code: required(body["code"]),
+    step: text(body["step"]),
+    message: text(body["message"]) ?? "",
+    people: strings(body["people"]),
+  };
+}
+
+function flowCaseBody(given: FlowCase): Fields {
+  const { context } = given;
+  return {
+    person: "userId" in given.person ? { user_id: given.person.userId } : { means: given.person.means, groups: given.person.groups },
+    context: {
+      ...(context.applicationId === null ? {} : { application_id: context.applicationId }),
+      ...(context.address === null ? {} : { address: context.address }),
+      ...(context.acrValues === null ? {} : { acr_values: context.acrValues }),
+      ...(context.stepUp ? { step_up: true } : {}),
+    },
+  };
+}
+
+function flowDecision(body: Fields): FlowDecision {
+  return {
+    steps: list(body["steps"]).map((step) => ({
+      key: required(step["key"]),
+      decision: text(step["decision"]) ?? "",
+      because: text(step["because"]),
+      options: strings(step["options"]),
+    })),
+    alternatives: strings(body["alternatives"]),
+    outcome: text(body["outcome"]) ?? "",
+    because: text(body["because"]),
+    methods: strings(body["methods"]),
+    assurance: text(body["assurance"]),
+    acr: text(body["acr"]),
+  };
 }

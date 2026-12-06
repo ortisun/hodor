@@ -114,6 +114,14 @@ export const READS = [
   "GET /domains/{domain_id}",
   "GET /host",
   "GET /branding",
+  "GET /flow",
+  "GET /flow/built-in",
+  "GET /flow/authenticators",
+  "GET /flow/publications",
+  "GET /flow/versions",
+  "GET /flow/versions/{number}",
+  "GET /flow/versions/{number}/report",
+  "GET /flow/report-only/results",
 ] as const;
 
 /**
@@ -220,6 +228,13 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /branding/logo": "/branding",
   "PUT /organizations/{organization_id}/logo": "/organizations/{organization_id}",
   "DELETE /organizations/{organization_id}/logo": "/organizations/{organization_id}",
+  "PUT /flow/versions/{number}": "/flow/versions/{number}",
+  "DELETE /flow/versions/{number}": "/flow/versions/{number}",
+  // Publishing, rolling back and report-only send the tag of the flow, not of a version.
+  "POST /flow/versions/{number}:publish": "/flow",
+  "POST /flow:rollback": "/flow",
+  "PUT /flow/report-only": "/flow",
+  "DELETE /flow/report-only": "/flow",
 };
 
 const PLATFORM =

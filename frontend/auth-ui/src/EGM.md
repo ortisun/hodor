@@ -141,7 +141,10 @@ its header); the pages see plain values.
     `SignInAnswer` (`status`, `step`, `attemptsLeft`, `continueTo?`,
     `recoveryCodes?` when the answer holds a non-empty `recovery_codes`, and
     `link?`, a `WaitingLink` (`provider`, `displayName`), when a pending or
-    rejected answer holds a whole `link`),
+    rejected answer holds a whole `link`, and `options?`, the strings of
+    `options` in their order, when a pending or rejected answer holds at
+    least one: the step is then a choice and `step` is the name the tenant
+    gave it, kept as given (Issue-191)),
     `EnrollmentKind` (`authenticator_application | security_key | passkey`), `OfferedProvider`
     (`alias`, `displayName`, `isDirectory` when `kind === "ldap"`), `Route`
     (`routed`, `providers`, `ownWays` unless `own_ways` is `false`, and

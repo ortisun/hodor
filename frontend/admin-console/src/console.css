@@ -323,3 +323,30 @@ body {
   max-block-size: 3rem;
   object-fit: contain;
 }
+
+/* ---------- The sign-in flow (Issue-191) ---------- */
+
+/* The steps and alternatives of a version, a card each, in order. */
+.console-flow-steps,
+.console-flow-chosen,
+.console-flow-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* What a flow decided, step by step, numbered as the steps are. */
+.console-flow-decisions {
+  gap: var(--spacing-1);
+  padding-inline-start: var(--spacing-4);
+  list-style: decimal;
+}
+
+/* A part of a condition, set in under the part that combines it. */
+.console-condition .console-condition {
+  padding-inline-start: var(--spacing-4);
+  border-inline-start: 2px solid var(--color-border);
+}

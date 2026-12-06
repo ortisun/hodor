@@ -134,6 +134,23 @@ address.
     WebAuthn is told `text.securityKeyUnavailable`. It also offers "use a
     recovery code instead", the same recovery code form, with "use the
     security key instead" to go back.
+  - A step that is a choice (Issue-191), whose answer has `options`, and
+    whatever its name: with several options, `text.choiceLead` and one
+    `Action` per option in their order (`optionLabel`:
+    `text.choiceSecurityKey` for `webauthn`, `text.choiceApplicationCode`
+    for `totp`, `text.choiceTokenCode` for `hotp`, `text.choiceTextMessage`
+    for `text_message`, `text.choiceOther(kind)` for any other), with "use a
+    recovery code instead" and "use another address". Choosing one sends
+    nothing (`chosen`) and shows that kind's own form above, the `totp`,
+    `hotp`, `text_message` or `webauthn` one, which submits and asks its
+    challenge or its text at its own
+    route, with `text.chooseAnotherWay` back to the options; with one
+    option, its form is shown at once with no way back. An option the page
+    has no form for shows `text.unknownStep` and the way back. The recovery
+    code form stands for the whole step: from the options, its way back is
+    `text.chooseAnotherWay`. A rejection, or a key that gives no answer,
+    keeps the chosen option's form; the choice is forgotten when the step
+    changes.
   - `enrollment` - `text.enrollLead`, then what `client.enrollmentKinds()`
     lists, read when the step is shown: an `Action` `text.setUpApplication`
     that calls `client.beginApplicationEnrollment()` and shows the `QrCode`
@@ -157,7 +174,7 @@ address.
     `autocomplete="new-password"`) sent with `client.submitNewPassword`,
     `text.chooseNewPassword`, and "start again". A password problem of
     `fieldProblem` is shown next to the field and the step stays.
-  - Any other step - `text.unknownStep` and "start again".
+  - Any other step without `options` - `text.unknownStep` and "start again".
   - Answer `completed` means `go("account")`; `failed` shows `signInEnded`;
     `rejected` shows `rejected` and `attemptsLeft`. "Start again" and "use
     another address" call `client.abandonSignIn()` and start a new sign-in.
@@ -515,6 +532,6 @@ address.
   `pages.test.tsx`, which drives the pages against the scripted client of
   `../testing.ts`, and `routing.test.tsx`, the sign-in page following the
   route, the hints and the refusals `authentication.method_not_offered` in
-  both languages, and `text-messages.test.tsx`, the HOTP step, codes by text
-  message and the HOTP and phone number cards), `npm run typecheck`,
-  `npm run lint`.
+  both languages, `text-messages.test.tsx`, the HOTP step, codes by text
+  message and the HOTP and phone number cards, and `choice.test.tsx`, a step
+  that is a choice of second factors), `npm run typecheck`, `npm run lint`.

@@ -23,6 +23,8 @@ import { CustomAttributesScreen } from "./CustomAttributesScreen";
 import { DecisionsScreen } from "./DecisionsScreen";
 import { DomainScreen } from "./DomainScreen";
 import { DomainsScreen } from "./DomainsScreen";
+import { FlowScreen } from "./FlowScreen";
+import { FlowVersionScreen } from "./FlowVersionScreen";
 import { GroupScreen } from "./GroupScreen";
 import { GroupsScreen } from "./GroupsScreen";
 import { KeysScreen } from "./KeysScreen";
@@ -227,6 +229,13 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
     needs: "identity-providers:read",
     under: "routingRules",
     show: (screen, props) => <RoutingRuleScreen key={screen.id} id={screen.id} {...props} />,
+  },
+  // Issue-191: the tenant's sign-in flow and its versions.
+  flow: { needs: "flows:read", under: "flow", show: (_, props) => <FlowScreen {...props} /> },
+  flowVersion: {
+    needs: "flows:read",
+    under: "flow",
+    show: (screen, props) => <FlowVersionScreen key={screen.number} number={screen.number} {...props} />,
   },
   domains: { needs: "domains:read", under: "domains", show: (_, props) => <DomainsScreen {...props} /> },
   domain: {

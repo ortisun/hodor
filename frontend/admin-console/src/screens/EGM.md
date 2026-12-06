@@ -15,7 +15,8 @@ deliveries, the audit log with its chain and export, routing rules and one
 rule, the tenant's verified domains and one domain, and, from Issue-175,
 a person's forms, custom attributes, break-glass accounts, signing keys, the
 certificate authority, client certificate authorities, support grants and
-the tenant's settings. `registry.tsx` says which screen each address
+the tenant's settings, and, from Issue-191, the sign-in flow and one version
+of it with its editor. `registry.tsx` says which screen each address
 shows and what it needs. Each screen loads what it shows
 through a method of `../client.ts:Client`, gates every button that changes
 something with `../actions.ts:may`, and sends dangerous actions through
@@ -623,6 +624,75 @@ change sends the tag of what the person saw (Decision 0118).
     rotating an endpoint's secret the hours the previous one keeps signing,
     0 to 168.
 
+- Issue-191 (the sign-in flow, docs/architecture/admin-console.md, "The flow
+  editor"); both screens need `flows:read` and sit under the sign-in flow in
+  Access:
+  - `flow.tsx` - what the flow's screens share: `versionName` (a number as
+    "Version N", or the built-in flow), `useNaming(client, me, document)`
+    (the names of the applications and groups a document names, read only
+    with `applications:read` and `groups:read`, the identifier otherwise),
+    `conditionSentence` (a condition in words), `stepTitle`,
+    `requirementSentence`, `problemsByKey` (the report's problems by the key
+    of their step; a problem without a step is the whole version's),
+    `Problems` (each problem as a banner: its severity and its code in
+    words, the server's sentence beneath), `VersionBadges` and `FlowInWords`
+    (a document read only: its steps, conditions, substitutes and
+    alternatives in words).
+  - `FlowScreen.tsx:FlowScreen` - the flow (`client.getFlow`): the version
+    in force, or the built-in flow, in words (`getBuiltInFlow` or
+    `getFlowVersion`); while a version runs in report-only, its end, what it
+    recorded (`flowReportOnlyResults`, filtered by comparison and by
+    application, with "Load more") and a link to it; the publications and
+    the versions, each paged with "Load more". "Draft from the built-in
+    flow" and "Draft from version N" (`draftFlowVersion`) `go` to the new
+    draft; "Roll back" (`RollBackDialog`) is offered only once something was
+    published.
+  - `FlowVersionScreen.tsx:FlowVersionScreen` - one version
+    (`client.getFlowVersion`) with its report (`getFlowReport`): its state,
+    who drafted it and when, the report's counts, the whole version's
+    problems, then the steps. A draft, for a person with `flows:write`, is
+    edited in `FlowEditor` (the authenticators read with
+    `flowAuthenticators`); any other version is shown with `FlowInWords`.
+    Its actions, each gated by `may`: Simulate, Run in report-only or End
+    report-only, Publish, Draft from this version and Remove the draft. When
+    the report has errors, Publish and Run in report-only are disabled and a
+    banner says why; the draft is kept.
+  - `FlowEditor.tsx:FlowEditor` - a draft as a form: one card per step,
+    numbered, each with the authenticator, or the name and options of a
+    choice (`CheckboxList`, in the order they were checked), its
+    requirement (a choice can only be optional or conditional), its
+    condition (`ConditionField`), its substitutes, the report's problems for
+    its key, Move up, Move down (the focus stays on the moved button) and
+    Remove. "Add a step" offers only the authenticators used as a step that
+    the tenant offers, and a choice of second factors; an authenticator the
+    tenant does not offer is noted on its card. The alternatives are cards
+    with Remove and "Add an alternative". "Save the draft"
+    (`changeFlowVersion`, level 0) sends the document whole and reads the
+    report again; a `412` offers the latest.
+  - `FlowCondition.tsx:ConditionField` - a condition built from parts: a
+    fact, a list of addresses (ranges one a line), of applications (a
+    `Selector`, or the identifier typed without `applications:read`) or of
+    groups (chosen by name), all or any of some parts, or the opposite of
+    one part, nested at most three deep; the sentence it makes is shown
+    beneath.
+  - `FlowSimulation.tsx:FlowSimulationForm`, `SimulationResults` - simulates
+    a version (`simulateFlowVersion`, level 0): its lead says it changes
+    nothing; 1 to 20 cases, each a person of the tenant chosen by name or a
+    person described by the means they have and their groups, an
+    application, an address, the levels asked for and whether it is a
+    step-up. The results show each case's decision under the version and
+    under the flow in force side by side, marked when they differ.
+  - `FlowDialogs.tsx` - `PublishDialog` (level 3: reads the report again,
+    an error blocks it, then the warnings and the administrators who could
+    not sign in under the version, by name, before the tenant's slug is
+    typed; sends the digest of the version read), `RollBackDialog` (level 2:
+    the version to put back, the one before the current publication unless
+    another is chosen, named in a sentence; the slug typed),
+    `ReportOnlyDialog` (level 1: days, 1 to 30, 7 unless changed, with what
+    it records, that it changes no sign-in, and that the version can no
+    longer change) and `EndReportOnlyDialog` (level 1, what was recorded is
+    kept).
+
 ## Invariants
 
 - A button that changes something renders only when
@@ -680,6 +750,11 @@ change sends the tag of what the person saw (Decision 0118).
   a group or an organization, workloads, endpoints, deliveries, trust
   domains, the entries of an access control list, decisions) do nothing while busy or when
   `nextCursor` is `null`; the provider and session lists are not paged.
+- The flow's screens compute nothing of a report or a simulation: the
+  problems, their severities, the people a warning names and every decision
+  are the server's. A step's problems are those whose `step` is its key.
+  Publishing sends the digest of the version the screen read, and a change,
+  a publication, a rollback and report-only send the tag of their read.
 - A plain primary click on a link calls `go`; a click with meta, control or
   shift, or another button, keeps the browser's own navigation to `path()`.
 
@@ -707,4 +782,5 @@ change sends the tag of what the person saw (Decision 0118).
   application) and `policies.test.tsx` (policies, a version, simulations,
   decisions and their settings, the audit log's filters),
   `directory.test.tsx`, `security.test.tsx`, `tenant.test.tsx` and
-  `providers.test.tsx` (the screens of Issue-175).
+  `providers.test.tsx` (the screens of Issue-175), and `flow.test.tsx` (the
+  sign-in flow of Issue-191).

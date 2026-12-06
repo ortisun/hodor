@@ -57,6 +57,8 @@ const ADDRESSES = {
   settings: "settings",
   routingRules: "routing-rules",
   routingRule: "routing-rules/{id}",
+  flow: "flow",
+  flowVersion: "flow/versions/{number}",
   domains: "domains",
   domain: "domains/{id}",
 } as const;

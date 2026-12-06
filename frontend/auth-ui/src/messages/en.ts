@@ -35,6 +35,13 @@ export const en = {
   useSecurityKey: "Use the security key",
   securityKeyNoAnswer: "The security key did not answer. Try again.",
   securityKeyUnavailable: "This browser cannot use security keys. Sign in from another browser.",
+  choiceLead: "Choose how to finish signing in.",
+  choiceSecurityKey: "Use the security key",
+  choiceApplicationCode: "Use the code of the application",
+  choiceTokenCode: "Use a code of your token",
+  choiceTextMessage: "Get a code by text message",
+  /** An option this page has no words of its own for, named by its kind. */
+  choiceOther: (kind: string) => `Use ${kind}`,
   signInWithPasskey: "Sign in with a passkey",
   passkeyNoAnswer: "The passkey did not answer. Try again, or type your email address or username.",
   emailMeACode: "Email me a code",
