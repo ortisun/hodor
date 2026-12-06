@@ -9,6 +9,7 @@
 //! comes in through traits ([`TenantResolver`], [`ReadinessCheck`]) that the
 //! composition root implements.
 
+mod address;
 mod admin;
 mod authority_bundle;
 mod authorization_api;
@@ -43,6 +44,7 @@ mod signed_out;
 mod tenant;
 mod token;
 
+pub use address::RequestAddress;
 pub use admin::{
     ADMIN_CHANGES_WITHOUT_A_READ, ADMIN_CONDITIONAL_CHANGES, ADMIN_LISTS, ADMIN_OPENAPI,
     ADMIN_OPERATIONS, ADMIN_RECENT_AUTHENTICATION, AdminState, CERTIFICATE_AUTHORITY_AUDIENCE,
@@ -68,7 +70,7 @@ pub use consent::{ConsentState, consent_routes};
 pub use cross_origin::{PREFLIGHT_MAX_AGE_SECONDS, with_cross_origin};
 pub use device::{DeviceState, device_routes};
 pub use forwarded_identity::IdentityHeader;
-pub use health::{Health, ReadinessCheck, ops_router};
+pub use health::{Health, ReadinessCheck, ops_router, tenant_host_routes};
 pub use interaction::{InteractionState, interaction_routes};
 pub use invitations::{InvitationState, invitation_routes};
 pub use key_set::key_set_routes;
@@ -87,5 +89,5 @@ pub use request_limits::RequestLimiting;
 pub use scim::{SCIM_AUDIENCE, SCIM_MEDIA_TYPE, SCIM_SCOPE, ScimState, scim_routes};
 pub use server::{Limits, public_router, public_router_behind, public_router_limited, serve};
 pub use signed_out::{FrontChannel, SIGNED_OUT_PAGE};
-pub use tenant::{ResolvedTenant, TenantResolver, TenantSlug, TenantStatus};
+pub use tenant::{HostedTenant, ResolvedTenant, TenantResolver, TenantSlug, TenantStatus};
 pub use token::{TokenState, token_routes};

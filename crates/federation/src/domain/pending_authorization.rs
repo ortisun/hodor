@@ -25,6 +25,10 @@ pub struct PendingAuthorization {
     pub code_verifier: SealedSecret,
     /// The address the provider sends the person back to.
     pub redirect_uri: String,
+    /// The tenant's host the person left from, `None` for the
+    /// installation's address. An answer posted at the other address is
+    /// not checked.
+    pub host: Option<String>,
     /// When the pending authorization can no longer be finished.
     pub expires_at: Timestamp,
     /// What the answer a provider posted by a form said, a SAML identity

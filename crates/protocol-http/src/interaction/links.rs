@@ -8,8 +8,8 @@
 
 use super::factors::recently_signed_in;
 use super::{CallbackBody, InteractionState, parameter, signed_in, signed_in_to_change, written};
+use crate::address::RequestAddress;
 use crate::problem::Problem;
-use crate::tenant::TenantSlug;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
@@ -113,7 +113,7 @@ pub(super) async fn list_links(
 pub(super) async fn begin_link(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
@@ -127,7 +127,7 @@ pub(super) async fn begin_link(
     match external
         .begin_link(
             &tenant,
-            &slug,
+            here.sign_in_address(),
             LinkingSession::from_uuid(person.session.id().as_uuid()),
             person.session.user_id(),
             alias,

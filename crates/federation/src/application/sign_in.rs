@@ -6,13 +6,17 @@
 //! identity is never let into an existing account because of an email
 //! address.
 
+use crate::application::address::{
+    SignInAddress, callback_address_under, form_post_address_under, installation_root,
+    saml_assertion_consumer_address_under,
+};
 use crate::application::apple::{self, PostedName};
 use crate::application::facebook::FacebookClient;
 use crate::application::github::GitHubClient;
 use crate::application::openid::{OpenIdClient, VerifiedIdentity};
 use crate::application::ports::{
-    DirectoryAnswer, DirectoryClient, DirectoryQuery, LockoutPolicy, PendingAuthorizationStore,
-    PendingLinkStore, VerifiedDomains,
+    DirectoryAnswer, DirectoryClient, DirectoryQuery, HostOrigins, LockoutPolicy,
+    PendingAuthorizationStore, PendingLinkStore, VerifiedDomains,
 };
 use crate::application::saml::{self, SamlClient};
 use crate::application::service::FederationService;
@@ -91,10 +95,7 @@ impl Refusal {
 /// installation at, without a path.
 #[must_use]
 pub fn callback_address(public_url: &str, tenant_slug: &str, alias: &str) -> String {
-    format!(
-        "{}/t/{tenant_slug}/account/providers/{alias}/callback",
-        public_url.trim_end_matches('/')
-    )
+    callback_address_under(&installation_root(public_url, tenant_slug), alias)
 }
 
 /// The use cases of signing in through a provider.
@@ -124,6 +125,10 @@ pub struct ExternalSignIn {
     /// Whether the tenant holds a domain verified, for automatic linking;
     /// `None` when it is not wired, and no provider links by itself.
     verified_domains: Option<Arc<dyn VerifiedDomains>>,
+    /// The origin of the tenant's own host, so that the SAML metadata names
+    /// an assertion consumer there too; `None` when it is not wired, and
+    /// the metadata names the installation's address alone.
+    host_origins: Option<Arc<dyn HostOrigins>>,
 }
 
 /// The prefix of a custom attribute's name among the claims a SAML
@@ -180,7 +185,16 @@ impl ExternalSignIn {
             attributes: None,
             pending_links: None,
             verified_domains: None,
+            host_origins: None,
         }
+    }
+
+    /// The same use cases, naming in the SAML metadata an assertion
+    /// consumer at the tenant's own host, which `host_origins` answers.
+    #[must_use]
+    pub fn with_host_origins(mut self, host_origins: Arc<dyn HostOrigins>) -> Self {
+        self.host_origins = Some(host_origins);
+        self
     }
 
     /// The same use cases, linking at a sign-in: a collision keeps a
@@ -285,27 +299,30 @@ impl ExternalSignIn {
     pub async fn begin(
         &self,
         tenant: &TenantContext,
-        tenant_slug: &str,
+        at: SignInAddress<'_>,
         transaction_id: TransactionId,
         alias: &str,
     ) -> Result<String, DomainError> {
-        self.begin_pending(tenant, tenant_slug, transaction_id, alias, None)
+        self.begin_pending(tenant, at, transaction_id, alias, None)
             .await
     }
 
     /// Starts a pending authorization under `key`: a sign-in's, or, with
-    /// `link_user`, a link's, whose state starts with [`LINK_MARK`].
+    /// `link_user`, a link's, whose state starts with [`LINK_MARK`]. The
+    /// provider is given the addresses of `at`, the address the person is
+    /// at, which the pending authorization records.
     async fn begin_pending(
         &self,
         tenant: &TenantContext,
-        tenant_slug: &str,
+        at: SignInAddress<'_>,
         key: TransactionId,
         alias: &str,
         link_user: Option<UserId>,
     ) -> Result<String, DomainError> {
         let provider = self.enabled(tenant, alias).await?;
         let mark = if link_user.is_some() { LINK_MARK } else { "" };
-        let mut redirect_uri = self.callback_address(tenant_slug, provider.alias().as_str());
+        let root = at.root(&self.public_url);
+        let mut redirect_uri = callback_address_under(&root, provider.alias().as_str());
         let request = match provider.snapshot().kind {
             ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 self.openid
@@ -316,11 +333,7 @@ impl ExternalSignIn {
                 // Apple posts its answer to the form post address, which
                 // is where it is sent back to and what the code is
                 // exchanged with.
-                redirect_uri = apple::form_post_address(
-                    &self.public_url,
-                    tenant_slug,
-                    provider.alias().as_str(),
-                );
+                redirect_uri = form_post_address_under(&root, provider.alias().as_str());
                 self.openid
                     .begin_marked(&provider, &redirect_uri, mark)
                     .await?
@@ -336,12 +349,14 @@ impl ExternalSignIn {
                 })?;
                 // What a SAML provider answers at, and checks the response
                 // against, is the assertion consumer address.
-                redirect_uri = saml::saml_assertion_consumer_address(
+                redirect_uri =
+                    saml_assertion_consumer_address_under(&root, provider.alias().as_str());
+                let service_provider = saml::service_provider_at(
                     &self.public_url,
-                    tenant_slug,
+                    at.slug,
                     provider.alias().as_str(),
+                    &redirect_uri,
                 );
-                let service_provider = saml::service_provider_at(&redirect_uri);
                 self.saml
                     .begin(settings, &service_provider, self.clock.now(), mark)
             }
@@ -363,6 +378,7 @@ impl ExternalSignIn {
             nonce: request.nonce,
             code_verifier: self.secrets.seal(tenant, CODE_VERIFIER, &verifier).await?,
             redirect_uri,
+            host: at.host_name().map(str::to_owned),
             expires_at: self.clock.now() + PENDING_LIFETIME,
             kept_answer: None,
             receipt_hash: None,
@@ -374,7 +390,9 @@ impl ExternalSignIn {
     }
 
     /// Hodor's metadata for a SAML provider of the tenant, to give the
-    /// identity provider.
+    /// identity provider: one entity, the installation's, with an assertion
+    /// consumer at the installation's address and one at the tenant's host
+    /// when it has one.
     ///
     /// # Errors
     ///
@@ -393,11 +411,21 @@ impl ExternalSignIn {
                 "there is no such identity provider",
             ));
         }
-        Ok(hodor_saml::metadata(&saml::saml_service_provider(
-            &self.public_url,
-            tenant_slug,
-            provider.alias().as_str(),
-        )))
+        let alias = provider.alias().as_str();
+        let mut consumers = vec![saml_assertion_consumer_address_under(
+            &installation_root(&self.public_url, tenant_slug),
+            alias,
+        )];
+        if let Some(host_origins) = &self.host_origins
+            && let Some(origin) = host_origins.origin_of(tenant).await?
+        {
+            consumers.push(saml_assertion_consumer_address_under(&origin, alias));
+        }
+        let consumers: Vec<&str> = consumers.iter().map(String::as_str).collect();
+        Ok(hodor_saml::metadata_naming(
+            &saml::saml_metadata_address(&self.public_url, tenant_slug, alias),
+            &consumers,
+        ))
     }
 
     /// Checks the response a SAML identity provider posted, as it arrives,
@@ -414,6 +442,7 @@ impl ExternalSignIn {
     pub async fn keep_saml_response(
         &self,
         tenant: &TenantContext,
+        at: SignInAddress<'_>,
         alias: &str,
         relay_state: &str,
         response: &str,
@@ -452,14 +481,21 @@ impl ExternalSignIn {
             )
             .await?;
         uow.commit().await?;
-        // Nothing is checked for a relay state no sign-in is waiting with.
-        let Some(pending) = pending else {
+        // Nothing is checked for a relay state no sign-in is waiting with,
+        // nor for one that left from the other address.
+        let Some(pending) = pending.filter(|pending| pending.host.as_deref() == at.host_name())
+        else {
             return Ok(receipt);
         };
 
         // Checked now, against the request of that sign-in; only the answer
         // is kept, never the response.
-        let service_provider = saml::service_provider_at(&pending.redirect_uri);
+        let service_provider = saml::service_provider_at(
+            &self.public_url,
+            at.slug,
+            provider.alias().as_str(),
+            &pending.redirect_uri,
+        );
         let answer = match saml::settings_of(&provider) {
             None => KeptAnswer::Refused {
                 reason: "another_kind",
@@ -526,6 +562,7 @@ impl ExternalSignIn {
     pub async fn keep_form_post(
         &self,
         tenant: &TenantContext,
+        at: SignInAddress<'_>,
         alias: &str,
         state: &str,
         code: &str,
@@ -557,8 +594,10 @@ impl ExternalSignIn {
             )
             .await?;
         uow.commit().await?;
-        // Nothing is asked of Apple for a state no sign-in is waiting with.
-        let Some(pending) = pending else {
+        // Nothing is asked of Apple for a state no sign-in is waiting
+        // with, nor for one that left from the other address.
+        let Some(pending) = pending.filter(|pending| pending.host.as_deref() == at.host_name())
+        else {
             return Ok(receipt);
         };
 

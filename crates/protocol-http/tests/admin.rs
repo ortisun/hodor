@@ -657,6 +657,13 @@ async fn world_with_keys(with_keys: bool) -> World {
             dns.clone(),
             clock.clone(),
         ),
+        hosts: hodor_tenant::testing::in_memory_hosts(
+            units(),
+            domains.clone(),
+            tenant_rows.clone(),
+            clock.clone(),
+            host_offer(),
+        ),
         routing,
         branding: branding.clone(),
         posture: hodor_tenant::testing::in_memory_posture(
@@ -15842,4 +15849,14 @@ async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_c
         .await;
     assert_eq!(other.body["name"], "GLOBEX");
     assert_eq!(other.body["logo"], serde_json::Value::Null);
+}
+
+/// The hosts this installation offers in the tests: its tenants point
+/// their names at `tenants.hodor.test`, and its own address is reserved.
+fn host_offer() -> hodor_tenant::api::HostOffer {
+    hodor_tenant::api::HostOffer::new(
+        Some(hodor_tenant::api::DomainName::parse("tenants.hodor.test").expect("a name")),
+        443,
+        vec!["hodor.test".to_owned()],
+    )
 }

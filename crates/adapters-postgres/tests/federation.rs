@@ -774,6 +774,7 @@ async fn expired_pending_authorizations_are_removed_in_every_tenant_and_no_other
                         nonce: "nonce".to_owned(),
                         code_verifier: SealedSecret::from_stored(vec![1]),
                         redirect_uri: "https://hodor.example/callback".to_owned(),
+                        host: None,
                         expires_at,
                         kept_answer: None,
                         receipt_hash: None,

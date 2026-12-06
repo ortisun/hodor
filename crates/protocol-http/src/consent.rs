@@ -5,12 +5,12 @@
 //! Specified in `docs/api/interaction-api.md`, "Consent". These handlers
 //! translate between HTTP and the OAuth context; the rules are its own.
 
+use crate::address::RequestAddress;
 use crate::authorize::AUTHORIZATION_COOKIE;
 use crate::interaction::{
     CSRF_HEADER, SESSION_COOKIE, cookie, csrf_token, refuse_other_origins, same,
 };
 use crate::problem::Problem;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
@@ -206,7 +206,7 @@ struct OrganizationBody {
 async fn organization_shown(
     state: &ConsentState,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     organization: OrganizationId,
 ) -> Result<Option<OrganizationBody>, DomainError> {
     let found = match state.organizations.get(tenant, organization).await {
@@ -220,14 +220,14 @@ async fn organization_shown(
         .await?;
     Ok(Some(OrganizationBody {
         name: found.snapshot().name.as_str().to_owned(),
-        logo: logo.map(|logo| crate::branding::logo_address(slug, &logo.sha256)),
+        logo: logo.map(|logo| crate::branding::logo_address(here, &logo.sha256)),
     }))
 }
 
 async fn describe(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let person = match signed_in(&state, &tenant, &headers).await {
@@ -268,7 +268,7 @@ async fn describe(
                 .collect();
             let organization = match question.organization {
                 Some(organization) => {
-                    match organization_shown(&state, &tenant, &slug, organization).await {
+                    match organization_shown(&state, &tenant, &here, organization).await {
                         Ok(shown) => shown,
                         Err(error) => return Problem::from(error).into_response(),
                     }
@@ -318,7 +318,7 @@ struct ContinueBody {
 async fn answer(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -354,7 +354,7 @@ async fn answer(
         .await
     {
         Ok(true) => Json(ContinueBody {
-            next: format!("/t/{slug}/oauth2/authorize/resume"),
+            next: format!("{here}/oauth2/authorize/resume"),
         })
         .into_response(),
         Ok(false) => request_not_found(),
@@ -403,10 +403,10 @@ struct ConsentsBody {
 async fn list(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
-    let issuer = format!("{}/t/{slug}", state.public_url.trim_end_matches('/'));
+    let issuer = here.issuer(&state.public_url);
     let person = match signed_in(&state, &tenant, &headers).await {
         Ok(person) => person,
         Err(response) => return *response,

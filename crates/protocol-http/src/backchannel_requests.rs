@@ -7,6 +7,7 @@
 //! the OAuth, session and authentication contexts; the rules are the OAuth
 //! context's.
 
+use crate::address::RequestAddress;
 use crate::authorize::{assurance_for, requirement_for};
 use crate::interaction::{
     CSRF_HEADER, SESSION_COOKIE, SIGN_IN_COOKIE_SECONDS, cookie, csrf_token, refuse_other_origins,
@@ -14,7 +15,6 @@ use crate::interaction::{
 };
 use crate::problem::Problem;
 use crate::request::ClientAddress;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
@@ -274,7 +274,7 @@ fn client_of(headers: &HeaderMap, address: Option<std::net::IpAddr>) -> ClientIn
 async fn answer(
     State(state): State<BackchannelRequestsState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     address: Option<Extension<ClientAddress>>,
     headers: HeaderMap,
     parameters: RawPathParams,
@@ -368,12 +368,12 @@ async fn answer(
                 let handle = format!("{}.{}", started.transaction_id, started.secret.expose());
                 let mut response = Json(StatusBody {
                     status: "step_up",
-                    next: Some(format!("/t/{slug}/account/sign-in?continue=account")),
+                    next: Some(format!("{here}/account/sign-in?continue=account")),
                 })
                 .into_response();
                 set_cookie(
                     &mut response,
-                    &sign_in_cookie(&slug, &handle, SIGN_IN_COOKIE_SECONDS),
+                    &sign_in_cookie(&here, &handle, SIGN_IN_COOKIE_SECONDS),
                 );
                 response
             }

@@ -28,7 +28,7 @@ mod text;
 pub mod testing;
 
 pub use key::{CertificateError, IdentityProviderKey};
-pub use metadata::metadata;
+pub use metadata::{metadata, metadata_naming};
 pub use refusal::{Reason, Refusal};
 pub use request::{AuthenticationRequest, request_id};
 pub use response::{

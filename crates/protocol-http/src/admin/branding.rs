@@ -18,8 +18,8 @@ use hodor_tenant::api::{Branding, BrandingRead, Language, LogoOwner, LogoSummary
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::address::RequestAddress;
 use crate::branding::logo_address;
-use crate::tenant::TenantSlug;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -43,9 +43,9 @@ pub(super) struct LogoBody {
 
 impl LogoBody {
     /// The logo of a tenant of this slug.
-    pub(super) fn of(slug: &str, logo: LogoSummary) -> Self {
+    pub(super) fn of(here: &RequestAddress, logo: LogoSummary) -> Self {
         Self {
-            address: logo_address(slug, &logo.sha256),
+            address: logo_address(here, &logo.sha256),
             sha256: logo.sha256,
             width: logo.width,
             height: logo.height,
@@ -64,13 +64,13 @@ struct BrandingBody {
 }
 
 impl BrandingBody {
-    fn of(slug: &str, read: BrandingRead) -> Self {
+    fn of(here: &RequestAddress, read: BrandingRead) -> Self {
         Self {
             name: read.name,
             default_language: read.branding.default_language,
             sign_in_message: read.branding.sign_in_message,
             theme: read.branding.theme,
-            logo: read.logo.map(|logo| LogoBody::of(slug, logo)),
+            logo: read.logo.map(|logo| LogoBody::of(here, logo)),
         }
     }
 }
@@ -130,14 +130,14 @@ impl ChangeBody {
 async fn read(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/branding").await?;
             let read = state.branding.read(&tenant).await.map_err(failed)?;
-            Ok(Json(BrandingBody::of(&slug, read)).into_response())
+            Ok(Json(BrandingBody::of(&here, read)).into_response())
         }
         .await,
     )
@@ -146,7 +146,7 @@ async fn read(
 async fn replace(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -160,7 +160,7 @@ async fn replace(
                 .replace(&tenant, &name, branding, caller)
                 .await
                 .map_err(failed)?;
-            Ok(Json(BrandingBody::of(&slug, read)).into_response())
+            Ok(Json(BrandingBody::of(&here, read)).into_response())
         }
         .await,
     )
@@ -169,7 +169,7 @@ async fn replace(
 async fn set_logo(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -181,7 +181,7 @@ async fn set_logo(
                 .set_logo(&tenant, LogoOwner::Tenant, &bytes, caller)
                 .await
                 .map_err(failed)?;
-            Ok(Json(LogoBody::of(&slug, logo)).into_response())
+            Ok(Json(LogoBody::of(&here, logo)).into_response())
         }
         .await,
     )
@@ -219,7 +219,7 @@ fn organization_of(parameters: &RawPathParams) -> Result<OrganizationId, Box<Res
 async fn set_organization_logo(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     parameters: RawPathParams,
     bytes: Bytes,
@@ -252,7 +252,7 @@ async fn set_organization_logo(
                 )
                 .await
                 .map_err(failed)?;
-            Ok(Json(LogoBody::of(&slug, logo)).into_response())
+            Ok(Json(LogoBody::of(&here, logo)).into_response())
         }
         .await,
     )

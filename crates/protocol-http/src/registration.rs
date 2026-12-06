@@ -6,10 +6,10 @@
 //! endpoint" and "Managing a registration". These handlers translate
 //! between HTTP and the OAuth context; the rules are the context's.
 
+use crate::address::RequestAddress;
 use crate::bearer::bearer;
 use crate::problem::Problem;
 use crate::request::ClientAddress;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
@@ -169,12 +169,12 @@ fn says_json(headers: &HeaderMap) -> bool {
 async fn register(
     State(state): State<RegistrationState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     address: Option<Extension<ClientAddress>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state, &slug);
+    let issuer = issuer_of(&state, &here);
     // An `Authorization` header that is not a bearer token is presented as
     // nothing a token could be, so that it is refused as one, after the
     // tenant's registration is known to be on.
@@ -223,8 +223,8 @@ async fn register(
 }
 
 /// The issuer of the tenant of `slug`.
-fn issuer_of(state: &RegistrationState, slug: &str) -> String {
-    format!("{}/t/{slug}", state.public_url.trim_end_matches('/'))
+fn issuer_of(state: &RegistrationState, here: &RequestAddress) -> String {
+    here.issuer(&state.public_url)
 }
 
 /// The registration client address of `client`, where it manages its
@@ -276,11 +276,11 @@ fn anonymous() -> Caller {
 async fn read(
     State(state): State<RegistrationState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
-    let issuer = issuer_of(&state, &slug);
+    let issuer = issuer_of(&state, &here);
     let request = managed(&parameters, &headers);
     let read = state
         .applications
@@ -308,12 +308,12 @@ async fn read(
 async fn change(
     State(state): State<RegistrationState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state, &slug);
+    let issuer = issuer_of(&state, &here);
     let changed = state
         .applications
         .change_registration(
@@ -346,11 +346,11 @@ async fn change(
 async fn remove(
     State(state): State<RegistrationState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
-    let issuer = issuer_of(&state, &slug);
+    let issuer = issuer_of(&state, &here);
     let removed = state
         .applications
         .remove_registration(

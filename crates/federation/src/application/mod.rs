@@ -1,5 +1,6 @@
 //! Use cases of the federation context and the ports they need.
 
+pub(crate) mod address;
 pub(crate) mod apple;
 pub(crate) mod facebook;
 pub(crate) mod github;

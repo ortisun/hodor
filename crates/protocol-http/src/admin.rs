@@ -14,6 +14,7 @@
 //! request that is refused learns nothing about what it asked for, which
 //! is why bodies and queries are read only after the check.
 
+use crate::address::RequestAddress;
 use crate::claims::ClaimsBody;
 use crate::interaction::{
     CSRF_HEADER, SESSION_COOKIE, SIGN_IN_COOKIE_SECONDS, cookie, csrf_token, refuse_other_origins,
@@ -39,7 +40,8 @@ use hodor_federation::api::{
     AppleSettings, ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings,
     DisablePolicy, FederationService, GroupMapping, IdentityProvider, MicrosoftSettings,
     Precedences, ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
-    callback_address, form_post_address, precedences_from, saml_metadata_address,
+    callback_address, callback_address_under, form_post_address, form_post_address_under,
+    precedences_from, saml_metadata_address,
 };
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, User, UserKind};
 use hodor_kernel::{
@@ -1859,6 +1861,8 @@ pub struct AdminState {
     pub support_grants: hodor_tenant::api::SupportGrantService,
     /// The domains the tenant claims and proves.
     pub domains: hodor_tenant::api::DomainService,
+    /// The tenant's own host, one of its verified domains (Decision 0131).
+    pub hosts: hodor_tenant::api::HostService,
     /// The tenant's brand and the logos of the tenant and of its
     /// organizations (Decision 0129).
     pub branding: hodor_tenant::api::BrandingService,
@@ -3397,7 +3401,7 @@ struct StepUpBody {
 async fn step_up(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     address: Option<Extension<ClientAddress>>,
     headers: HeaderMap,
 ) -> Response {
@@ -3454,7 +3458,7 @@ async fn step_up(
                     set_cookie(
                         &mut response,
                         &sign_in_cookie(
-                            &slug,
+                            &here,
                             &format!("{}.{secret}", started.transaction_id),
                             SIGN_IN_COOKIE_SECONDS,
                         ),
@@ -3987,6 +3991,7 @@ struct ProviderBody {
     automatic_linking_domains: Vec<String>,
     status: &'static str,
     callback_address: Option<String>,
+    host_callback_address: Option<String>,
     directory: Option<DirectoryBody>,
     saml: Option<SamlBody>,
     metadata_address: Option<String>,
@@ -4010,9 +4015,32 @@ struct PolicyRunBody {
     people: u32,
 }
 
+/// What a provider's addresses are made of: the installation's address of
+/// the tenant, and the origin of the tenant's host when it has one.
+struct ProviderAddresses<'a> {
+    public_url: &'a str,
+    slug: &'a str,
+    host: Option<String>,
+}
+
+/// The addresses of the tenant's providers, its host's read now.
+async fn provider_addresses<'a>(
+    state: &'a Shared,
+    tenant: &TenantContext,
+    slug: &'a str,
+) -> Result<ProviderAddresses<'a>, Box<Response>> {
+    let host = state.hosts.get(tenant).await.map_err(failed)?.issuer;
+    Ok(ProviderAddresses {
+        public_url: &state.public_url,
+        slug,
+        host,
+    })
+}
+
 /// A provider as an administrator reads it. There is no field for the
 /// client secret, so there is no way for one to be written out.
-fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> ProviderBody {
+fn provider_body(provider: &IdentityProvider, addresses: &ProviderAddresses<'_>) -> ProviderBody {
+    let (public_url, slug) = (addresses.public_url, addresses.slug);
     let state = provider.snapshot();
     ProviderBody {
         id: state.id.to_string(),
@@ -4047,6 +4075,15 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
             ProviderKind::Ldap | ProviderKind::Saml => None,
             ProviderKind::Apple => Some(form_post_address(public_url, slug, state.alias.as_str())),
             _ => Some(callback_address(public_url, slug, state.alias.as_str())),
+        },
+        // The same, at the tenant's host: registered at the provider beside
+        // the other, or alone when people sign in only there.
+        host_callback_address: match (state.kind, &addresses.host) {
+            (ProviderKind::Ldap | ProviderKind::Saml, _) | (_, None) => None,
+            (ProviderKind::Apple, Some(origin)) => {
+                Some(form_post_address_under(origin, state.alias.as_str()))
+            }
+            (_, Some(origin)) => Some(callback_address_under(origin, state.alias.as_str())),
         },
         directory: state
             .settings
@@ -4325,11 +4362,12 @@ async fn list_providers(
                 .find_providers(&tenant, &query)
                 .await
                 .map_err(failed)?;
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
             let page = hodor_kernel::Page {
                 items: found
                     .items
                     .iter()
-                    .map(|provider| provider_body(provider, &state.public_url, &slug))
+                    .map(|provider| provider_body(provider, &addresses))
                     .collect(),
                 next_cursor: found.next_cursor,
             };
@@ -4429,7 +4467,8 @@ async fn create_provider(
                 .create_provider(&tenant, command, caller)
                 .await
                 .map_err(failed)?;
-            let body = provider_body(&provider, &state.public_url, &slug);
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            let body = provider_body(&provider, &addresses);
             Ok((StatusCode::CREATED, Json(body)).into_response())
         }
         .await,
@@ -4453,7 +4492,8 @@ async fn get_provider(
                 .provider(&tenant, id)
                 .await
                 .map_err(failed)?;
-            Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            Ok(Json(provider_body(&provider, &addresses)).into_response())
         }
         .await,
     )
@@ -4540,7 +4580,8 @@ async fn change_provider(
                 .change_provider(&tenant, ChangeProvider { id, settings }, caller)
                 .await
                 .map_err(failed)?;
-            Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            Ok(Json(provider_body(&provider, &addresses)).into_response())
         }
         .await,
     )
@@ -4638,7 +4679,8 @@ async fn provider_action(
                 ProviderStatus::Enabled => federation.enable_provider(&tenant, id, caller).await,
             }
             .map_err(failed)?;
-            Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            Ok(Json(provider_body(&provider, &addresses)).into_response())
         }
         .await,
     )

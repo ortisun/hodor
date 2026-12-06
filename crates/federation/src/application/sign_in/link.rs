@@ -4,6 +4,7 @@
 //! account page", and Decision 0119.
 
 use super::{ExternalSignIn, LINK_MARK, OfferedProvider, Refusal};
+use crate::application::address::SignInAddress;
 use crate::application::service::{PROOF_RECENT_SIGN_IN, THROUGH_ACCOUNT_PAGE};
 use crate::domain::event::FederationEvent;
 use crate::domain::link::{ExternalIdentity, LinkId, LinkingSession};
@@ -134,12 +135,12 @@ impl ExternalSignIn {
     pub async fn begin_link(
         &self,
         tenant: &TenantContext,
-        tenant_slug: &str,
+        at: SignInAddress<'_>,
         session: LinkingSession,
         user: UserId,
         alias: &str,
     ) -> Result<String, DomainError> {
-        self.begin_pending(tenant, tenant_slug, key_of(session), alias, Some(user))
+        self.begin_pending(tenant, at, key_of(session), alias, Some(user))
             .await
     }
 

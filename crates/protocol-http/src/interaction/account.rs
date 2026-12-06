@@ -9,9 +9,9 @@ use super::factors::recently_signed_in;
 use super::{
     InteractionState, csrf_is_valid, handle, no_sign_in, problem, respond, signed_in_to_change,
 };
+use crate::address::RequestAddress;
 use crate::problem::Problem;
 use crate::request::ClientAddress;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -174,7 +174,7 @@ pub(super) async fn confirm_email_change(
 pub(super) async fn submit_new_password(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -217,7 +217,7 @@ pub(super) async fn submit_new_password(
         .complete_with_new_password(&tenant, handle.id, secret)
         .await
     {
-        Ok(outcome) => respond(&state, &slug, &headers, secret, StatusCode::OK, outcome),
+        Ok(outcome) => respond(&state, &here, &headers, secret, StatusCode::OK, outcome),
         Err(error) => Problem::from(error).into_response(),
     }
 }

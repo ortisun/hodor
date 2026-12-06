@@ -38,7 +38,7 @@ use hodor_adapters_postgres::{
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
     PgWebAuthnStore, PgWorkloadRepository,
 };
-use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore};
+use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgHostDirectory, PgHostStore};
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, Condition, EmailAuthenticator,
@@ -89,22 +89,24 @@ use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
     AdminState, ApiKeyAccess, AuthorizationApiState, AuthorizationState, BackchannelRequestsState,
     BrandingState, ConsentState, ConsoleState, DeviceState, DiscoveryState, ForwardedHeader,
-    FrontChannel, Health, IdentityHeader, InteractionState, InvitationState, Limits, LogoutState,
-    Pages, PersonalData, ReadinessCheck, RegistrationState, RequestLimiting, ResolvedTenant,
-    ScimState, TenantResolver, TenantStatus as HttpTenantStatus, TokenState, TrustedProxies,
-    UserInfoState, admin_routes, authority_bundle_routes, authorization_api_routes,
+    FrontChannel, Health, HostedTenant, IdentityHeader, InteractionState, InvitationState, Limits,
+    LogoutState, Pages, PersonalData, ReadinessCheck, RegistrationState, RequestLimiting,
+    ResolvedTenant, ScimState, TenantResolver, TenantStatus as HttpTenantStatus, TokenState,
+    TrustedProxies, UserInfoState, admin_routes, authority_bundle_routes, authorization_api_routes,
     authorization_routes, backchannel_request_routes, branding_routes, consent_routes,
     console_routes, device_routes, discovery_routes, interaction_routes, invitation_routes,
     key_set_routes, logout_routes, ops_router, parse_gateways, parse_ranges, policy_agent_routes,
     public_router_limited, record_posture, registration_routes, scim_routes, serve,
-    tenant_description_routes, token_routes, userinfo_routes, with_cross_origin,
+    tenant_description_routes, tenant_host_routes, token_routes, userinfo_routes,
+    with_cross_origin,
 };
 use hodor_provisioning::api::{ProvisioningPorts, ProvisioningService};
 use hodor_session::api::{AdministratorSessionService, SessionService};
 use hodor_tenant::api::{
-    BrandingService, DomainPorts, DomainService, InterfaceGuardPorts, InterfaceGuards,
-    PostureService, PurgePorts, RequestLimitCeilings, RequestLimits, SupportGrantService,
-    TenantDirectory as _, TenantPurgeService, TenantService, TenantStatus,
+    BrandingService, DomainPorts, DomainService, HostOffer, HostPorts, HostService,
+    InterfaceGuardPorts, InterfaceGuards, PostureService, PurgePorts, RequestLimitCeilings,
+    RequestLimits, SupportGrantService, TenantDirectory as _, TenantPurgeService, TenantService,
+    TenantStatus,
 };
 use hodor_webhooks::api::{AlertService, AuditStreamPorts, AuditStreamService, WebhookService};
 use standing::{ServerMemberships, ServerStanding};
@@ -335,30 +337,74 @@ struct Config {
     /// servers of the host's own configuration.
     #[arg(long, env = "HODOR_DNS_RESOLVERS", default_value = "")]
     dns_resolvers: String,
+
+    /// The name the web server in front answers tenants' own hosts at,
+    /// which a tenant points its host at with a DNS `CNAME` record. Empty:
+    /// no host can be made, and no request is resolved by its host.
+    #[arg(long, env = "HODOR_TENANT_HOST_TARGET", default_value = "")]
+    tenant_host_target: String,
+
+    /// The port the web server in front answers tenants' hosts at, written
+    /// in a host's issuer and its WebAuthn origin when it is not 443.
+    #[arg(long, env = "HODOR_TENANT_HOST_PORT", default_value_t = 443)]
+    tenant_host_port: u16,
 }
 
-/// Resolves tenants through the directory, answering by status as
-/// specified in `docs/architecture/contexts/tenant.md`, "Lifecycle".
-struct DirectoryResolver(PgTenantDirectory);
+/// Resolves tenants through the directory, by their slug or their own
+/// host, answering by status as specified in
+/// `docs/architecture/contexts/tenant.md`, "Lifecycle" and "How a request
+/// finds its tenant".
+struct DirectoryResolver {
+    directory: PgTenantDirectory,
+    hosts: HostService,
+}
+
+/// How a request may be answered for a tenant of the directory.
+fn resolved(entry: &hodor_tenant::api::DirectoryEntry) -> Option<ResolvedTenant> {
+    let status = match entry.status {
+        TenantStatus::Active => HttpTenantStatus::Active,
+        TenantStatus::Suspended | TenantStatus::PendingDeletion => HttpTenantStatus::Suspended,
+        // Not there yet, or not there any more: indistinguishable from
+        // a tenant that never existed.
+        TenantStatus::Provisioning | TenantStatus::Deleted => return None,
+    };
+    Some(ResolvedTenant {
+        // The request's path or host named this tenant and the directory
+        // confirmed it: this is where its context is established.
+        context: TenantContext::assume(entry.tenant_id),
+        status,
+    })
+}
 
 #[async_trait::async_trait]
 impl TenantResolver for DirectoryResolver {
     async fn resolve(&self, slug: &str) -> Result<Option<ResolvedTenant>, DomainError> {
-        let Some(entry) = self.0.find_by_slug(slug).await? else {
+        Ok(self
+            .directory
+            .find_by_slug(slug)
+            .await?
+            .as_ref()
+            .and_then(resolved))
+    }
+
+    async fn resolve_host(&self, host: &str) -> Result<Option<HostedTenant>, DomainError> {
+        let offer = self.hosts.offer();
+        // The installation's own names are never looked up.
+        let Ok(name) = hodor_tenant::api::DomainName::parse(host) else {
             return Ok(None);
         };
-        let status = match entry.status {
-            TenantStatus::Active => HttpTenantStatus::Active,
-            TenantStatus::Suspended | TenantStatus::PendingDeletion => HttpTenantStatus::Suspended,
-            // Not there yet, or not there any more: indistinguishable from
-            // a tenant that never existed.
-            TenantStatus::Provisioning | TenantStatus::Deleted => return Ok(None),
+        if !offer.is_offered() || offer.is_reserved(&name) {
+            return Ok(None);
+        }
+        let Some(entry) = self.hosts.tenant_of(name.as_str()).await? else {
+            return Ok(None);
         };
-        Ok(Some(ResolvedTenant {
-            // The request path named this tenant and the directory
-            // confirmed it: this is where its context is established.
-            context: TenantContext::assume(entry.tenant_id),
-            status,
+        // A tenant not there yet, or not there any more, has no host: the
+        // name is answered as the installation's address.
+        Ok(resolved(&entry).map(|tenant| HostedTenant {
+            slug: entry.slug.as_str().to_owned(),
+            origin: offer.origin_of(name.as_str()),
+            tenant,
         }))
     }
 }
@@ -413,6 +459,14 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // else is started.
     let proxies = trusted_proxies(&config)?;
     let mtls_public_url = mtls_public_url(&config)?;
+    let host_offer = host_offer(&config)?;
+    if let Some(target) = host_offer.target() {
+        tracing::info!(
+            target = target.as_str(),
+            port = host_offer.port(),
+            "tenants may be answered on hosts of their own"
+        );
+    }
     if let Some(address) = &mtls_public_url {
         tracing::info!(
             address = address.as_str(),
@@ -425,6 +479,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     )
     .await?;
     let health = Health::new(vec![Arc::new(DatabaseCheck(database.clone()))]);
+    let hosts = host_service(&database, host_offer);
     // Checked now, so that a wrong address stops the server at startup.
     // The Authorization API evaluates through these engines.
     let engines = authorization_engines(&config, &database)?;
@@ -682,14 +737,17 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         digest: Arc::new(Sha256Digest),
     };
     let public = public_router_limited(
-        Arc::new(DirectoryResolver(PgTenantDirectory::new(database.clone()))),
+        Arc::new(DirectoryResolver {
+            directory: PgTenantDirectory::new(database.clone()),
+            hosts: hosts.clone(),
+        }),
         tenant_routes,
         site_routes,
         Limits::default(),
         proxies,
         limiting,
     );
-    let ops = ops_router(health.clone());
+    let ops = ops_router(health.clone()).merge(tenant_host_routes(hosts));
 
     let public_listener = TcpListener::bind(config.listen_addr).await?;
     let ops_listener = TcpListener::bind(config.ops_addr).await?;
@@ -1323,6 +1381,75 @@ fn authorization(
         tenants: tenant_service(database),
         public_url: config.public_url.clone(),
         id_tokens: None,
+    })
+}
+
+/// The host of an address written as `HODOR_PUBLIC_URL` is: a scheme, a
+/// host and perhaps a port.
+fn host_of_address(address: &str) -> Option<String> {
+    let authority = address
+        .split_once("://")
+        .map_or(address, |(_, rest)| rest)
+        .split('/')
+        .next()?;
+    let authority: axum::http::uri::Authority = authority.parse().ok()?;
+    Some(authority.host().trim_end_matches('.').to_ascii_lowercase())
+}
+
+/// What the installation offers tenants for their own hosts, from
+/// `HODOR_TENANT_HOST_TARGET` and `HODOR_TENANT_HOST_PORT`, with the
+/// installation's own names reserved.
+///
+/// # Errors
+///
+/// Returns `configuration.tenant_host_target_invalid` for a target that is
+/// not a domain name or is the host of `HODOR_PUBLIC_URL` or of
+/// `HODOR_MTLS_PUBLIC_URL`, and `configuration.tenant_host_port_invalid`
+/// for the port 0.
+fn host_offer(config: &Config) -> Result<HostOffer, DomainError> {
+    if config.tenant_host_port == 0 {
+        return Err(DomainError::invalid(
+            "configuration.tenant_host_port_invalid",
+            "HODOR_TENANT_HOST_PORT is a port from 1 to 65535",
+        ));
+    }
+    let reserved: Vec<String> = [config.public_url.as_str(), config.mtls_public_url.as_str()]
+        .into_iter()
+        .filter(|address| !address.trim().is_empty())
+        .filter_map(host_of_address)
+        .collect();
+    let given = config.tenant_host_target.trim();
+    if given.is_empty() {
+        return Ok(HostOffer::new(None, config.tenant_host_port, reserved));
+    }
+    let invalid = || {
+        DomainError::invalid(
+            "configuration.tenant_host_target_invalid",
+            "HODOR_TENANT_HOST_TARGET is a domain name, not the host of HODOR_PUBLIC_URL or of              HODOR_MTLS_PUBLIC_URL",
+        )
+    };
+    let target = hodor_tenant::api::DomainName::parse(given).map_err(|_| invalid())?;
+    if reserved.iter().any(|name| name == target.as_str()) {
+        return Err(invalid());
+    }
+    Ok(HostOffer::new(
+        Some(target),
+        config.tenant_host_port,
+        reserved,
+    ))
+}
+
+/// A tenant's own host, made on one of its verified domains (Decision
+/// 0131).
+fn host_service(database: &Database, offer: HostOffer) -> HostService {
+    HostService::new(HostPorts {
+        units_of_work: Arc::new(database.clone()),
+        store: Arc::new(PgHostStore),
+        domains: Arc::new(PgDomainStore),
+        hosts: Arc::new(PgHostDirectory::new(database.clone())),
+        directory: Arc::new(PgTenantDirectory::new(database.clone())),
+        clock: Arc::new(SystemClock),
+        offer,
     })
 }
 
@@ -2087,8 +2214,24 @@ fn external_sign_in(
     .with_attributes(custom_attributes(database, identity))
     // An identity whose address an account has waits for the person to
     // prove that account, or is linked under the provider's policy.
-    .with_linking(Arc::new(PgPendingLinkStore), Arc::new(PgVerifiedDomains));
+    .with_linking(Arc::new(PgPendingLinkStore), Arc::new(PgVerifiedDomains))
+    // The SAML metadata names an assertion consumer at the tenant's host.
+    .with_host_origins(Arc::new(HostOriginsOf(host_service(
+        database,
+        host_offer(config)?,
+    ))));
     Ok(Some(sign_in))
+}
+
+/// The federation context's port of the origin of a tenant's host,
+/// answered by the tenant context.
+struct HostOriginsOf(HostService);
+
+#[async_trait::async_trait]
+impl hodor_federation::api::HostOrigins for HostOriginsOf {
+    async fn origin_of(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError> {
+        Ok(self.0.get(tenant).await?.issuer)
+    }
 }
 
 /// The rotation policy as far as the server uses it: the overlap of a
@@ -2487,6 +2630,7 @@ fn administration(
         break_glass: break_glass(database),
         support_grants: support_grants(database),
         domains: domains(config, database)?,
+        hosts: host_service(database, host_offer(config)?),
         branding: branding(database),
         routing: routing_service(database),
         posture: posture(database),

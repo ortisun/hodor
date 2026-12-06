@@ -9,8 +9,8 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
+use crate::address::RequestAddress;
 use crate::bearer::{dpop_proof, with_dpop_nonce};
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -313,19 +313,15 @@ fn read_form(headers: &HeaderMap) -> Result<FormRequest, (TokenError, bool)> {
     }
 }
 
-fn issuer_of(public_url: &str, slug: &str) -> String {
-    format!("{}/t/{slug}", public_url.trim_end_matches('/'))
-}
-
 async fn token(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
         Ok(form) => form,
@@ -411,12 +407,12 @@ fn pushed(answer: &PushedAnswer) -> Response {
 async fn push(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/par");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
@@ -493,12 +489,12 @@ fn backchannel_answered(answer: &BackchannelAnswer) -> Response {
 async fn backchannel_authenticate(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let bounds = match state.tenants.get(&tenant).await {
         Ok(found) => backchannel_bounds(&found.snapshot().settings),
         Err(error) => {
@@ -586,12 +582,12 @@ fn device_answered(answer: &DeviceAuthorizationAnswer) -> Response {
 async fn device_authorize(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/device-authorization");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
@@ -636,12 +632,12 @@ async fn device_authorize(
 async fn revoke(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/revoke");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
@@ -687,12 +683,12 @@ async fn revoke(
 async fn introspect(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/introspect");
     let FormRequest { basic, used_basic } = match read_form(&headers) {

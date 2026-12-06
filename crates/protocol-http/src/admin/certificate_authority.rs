@@ -9,9 +9,9 @@ use super::{
     PageBody, Shared, authorize, body, failed, forbidden, not_authenticated, page_request,
     parameter, problem, respond, written,
 };
-use crate::bearer::{Credentials, credentials, reached, with_dpop_nonce};
+use crate::address::RequestAddress;
+use crate::bearer::{Credentials, credentials, with_dpop_nonce};
 use crate::problem::Problem;
-use crate::tenant::TenantSlug;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{OriginalUri, RawPathParams, RawQuery, State};
@@ -85,13 +85,11 @@ pub(super) fn routes() -> Router<Shared> {
         )
 }
 
-/// The address of a tenant's published bundle.
+/// The address of a tenant's published bundle, at the address the request
+/// reached.
 #[must_use]
-fn bundle_address(public_url: &str, slug: &str) -> String {
-    format!(
-        "{}/t/{slug}/certificate-authority/bundle",
-        public_url.trim_end_matches('/')
-    )
+fn bundle_address(public_url: &str, here: &RequestAddress) -> String {
+    here.url(public_url, "/certificate-authority/bundle")
 }
 
 #[derive(Serialize)]
@@ -138,7 +136,7 @@ struct AuthorityBody {
 }
 
 impl AuthorityBody {
-    fn of(authority: &CertificateAuthority, public_url: &str, slug: &str) -> Self {
+    fn of(authority: &CertificateAuthority, public_url: &str, here: &RequestAddress) -> Self {
         let state = authority.snapshot();
         let certificate = state.certificate.as_ref();
         Self {
@@ -177,7 +175,7 @@ impl AuthorityBody {
                 .iter()
                 .map(|der| to_pem("CERTIFICATE", der))
                 .collect(),
-            bundle_endpoint: certificate.map(|_| bundle_address(public_url, slug)),
+            bundle_endpoint: certificate.map(|_| bundle_address(public_url, here)),
             created_at: written(state.created_at),
             activated_at: state.activated_at.map(written),
             updated_at: written(state.updated_at),
@@ -281,14 +279,14 @@ fn service(state: &Shared) -> Result<&AuthorityService, Box<Response>> {
 async fn read_authority(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     respond(
         async {
             authorize(&state, &tenant, &headers, "GET", "/certificate-authority").await?;
             let found = service(&state)?.get(&tenant).await.map_err(refused)?;
-            Ok(Json(AuthorityBody::of(&found, &state.public_url, &slug)).into_response())
+            Ok(Json(AuthorityBody::of(&found, &state.public_url, &here)).into_response())
         }
         .await,
     )
@@ -297,7 +295,7 @@ async fn read_authority(
 async fn create_authority(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -324,7 +322,7 @@ async fn create_authority(
                 .map_err(refused)?;
             Ok((
                 StatusCode::CREATED,
-                Json(AuthorityBody::of(&created, &state.public_url, &slug)),
+                Json(AuthorityBody::of(&created, &state.public_url, &here)),
             )
                 .into_response())
         }
@@ -335,7 +333,7 @@ async fn create_authority(
 async fn install_certificate(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
@@ -354,7 +352,7 @@ async fn install_certificate(
                 .install(&tenant, &asked.certificate, &asked.chain, caller)
                 .await
                 .map_err(refused)?;
-            Ok(Json(AuthorityBody::of(&installed, &state.public_url, &slug)).into_response())
+            Ok(Json(AuthorityBody::of(&installed, &state.public_url, &here)).into_response())
         }
         .await,
     )
@@ -444,11 +442,11 @@ async fn authorize_signing_token(
     state: &Shared,
     access: &ResourceAccessService,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     (presented, reached_at): (Credentials<'_>, &str),
     forwarded: Option<&ForwardedIdentity>,
 ) -> Result<Caller, Box<Response>> {
-    let issuer = format!("{}/t/{slug}", state.public_url.trim_end_matches('/'));
+    let issuer = here.issuer(&state.public_url);
     let found = access
         .caller_presented(
             tenant,
@@ -500,7 +498,7 @@ async fn authorize_signing_token(
 async fn sign_intermediate(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     uri: OriginalUri,
     headers: HeaderMap,
@@ -518,12 +516,12 @@ async fn sign_intermediate(
                 .zip(signing_token(&headers));
             let caller = match signing_token {
                 Some((access, presented)) => {
-                    let address = reached(&state.public_url, uri.path());
+                    let address = here.reached(&state.public_url, uri.path());
                     authorize_signing_token(
                         &state,
                         access,
                         &tenant,
-                        &slug,
+                        &here,
                         (presented, &address),
                         forwarded.as_ref().map(|Extension(found)| found),
                     )

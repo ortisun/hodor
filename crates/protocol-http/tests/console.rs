@@ -291,6 +291,7 @@ async fn world() -> World {
     let oauth = applications(&units_of_work, clock.clone());
     let authorization_parts = authorization_services(&units_of_work, clock.clone());
     let tenant_rows = InMemoryTenants::default();
+    let domain_rows = hodor_tenant::testing::InMemoryDomains::default();
     let tenants = TenantService::new(
         Arc::new(units_of_work.clone()),
         Arc::new(tenant_rows.clone()),
@@ -479,9 +480,16 @@ async fn world() -> World {
         ),
         domains: hodor_tenant::testing::in_memory_domains(
             units(),
-            hodor_tenant::testing::InMemoryDomains::default(),
+            domain_rows.clone(),
             hodor_tenant::testing::FakeResolver::default(),
             clock.clone(),
+        ),
+        hosts: hodor_tenant::testing::in_memory_hosts(
+            units(),
+            domain_rows,
+            tenant_rows.clone(),
+            clock.clone(),
+            hodor_tenant::api::HostOffer::none(),
         ),
         routing: hodor_federation::api::RoutingService::new(hodor_federation::api::RoutingPorts {
             units_of_work: units(),

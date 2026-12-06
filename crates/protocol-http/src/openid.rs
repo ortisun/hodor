@@ -5,11 +5,11 @@
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
+use crate::address::RequestAddress;
 use crate::bearer::{
     Scheme, dpop_proof, not_cached, presented, refused, refused_dpop, with_dpop_nonce,
 };
 use crate::forwarded_identity::IdentityHeader;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::header::{self, HeaderMap, HeaderValue};
@@ -40,10 +40,6 @@ impl std::fmt::Debug for UserInfoState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UserInfoState").finish_non_exhaustive()
     }
-}
-
-fn issuer(public_url: &str, slug: &str) -> String {
-    format!("{}/t/{slug}", public_url.trim_end_matches('/'))
 }
 
 /// UserInfo, to be mounted under a tenant at `/oauth2`.
@@ -94,7 +90,7 @@ pub fn discovery_routes(state: DiscoveryState) -> Router {
 async fn discovery(
     State(state): State<DiscoveryState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
 ) -> Response {
     let (levels, registration_open, pushed_required, session_management, backchannel) =
         match state.tenants.get(&tenant).await {
@@ -122,7 +118,7 @@ async fn discovery(
         },
         None => false,
     };
-    let issuer = issuer(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let mut document = with_backchannel_authentication(
         with_check_session_iframe(
             with_registration_endpoint(
@@ -145,12 +141,12 @@ async fn discovery(
             advertise_certificate_bound_tokens(&mut document);
         }
     }
-    if let Some(mtls_public_url) = &state.mtls_public_url {
-        advertise_mtls_endpoint_aliases(
-            &mut document,
-            &issuer,
-            &self::issuer(mtls_public_url, &slug),
-        );
+    // A tenant's own host has no address for mutual TLS of its own: its
+    // regular endpoints take a certificate the trusted proxy forwards.
+    if let Some(mtls_public_url) = &state.mtls_public_url
+        && !address.is_tenant_host()
+    {
+        advertise_mtls_endpoint_aliases(&mut document, &issuer, &address.issuer(mtls_public_url));
     }
     let mut response = Json(document).into_response();
     let headers = response.headers_mut();
@@ -215,7 +211,7 @@ fn invalid_request(reason: &'static str) -> Response {
 async fn userinfo(
     State(state): State<UserInfoState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     method: Method,
     headers: HeaderMap,
@@ -259,12 +255,12 @@ async fn userinfo(
         (Some(token), None) | (None, Some(token)) => Some(token),
         (None, None) => None,
     };
-    let issuer = issuer(&state.public_url, &slug);
-    let address = format!("{issuer}/oauth2/userinfo");
+    let issuer = address.issuer(&state.public_url);
+    let endpoint = format!("{issuer}/oauth2/userinfo");
     let presentation = dpop.then_some(DpopPresentation {
         proof,
         method: method.as_str(),
-        address: &address,
+        address: &endpoint,
     });
     match state
         .userinfo
