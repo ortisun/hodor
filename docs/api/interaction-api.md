@@ -37,9 +37,9 @@ It is sent with `Cache-Control: no-cache`, so a changed brand is seen at the nex
 | `POST /interaction/sign-in/steps/identifier` | Submit the login identifier |
 | `POST /interaction/sign-in/steps/password` | Submit the password |
 | `POST /interaction/sign-in/steps/totp` | Submit a code of the person's authenticator application |
-| `POST /interaction/sign-in/steps/hotp` | Submit a code of the person's HOTP token, or two codes in a row to resynchronize it. Issue-190, not built yet |
-| `POST /interaction/sign-in/steps/text_message/send` | Ask for a code by text message to the person's number, at the `text_message` step. Issue-190, not built yet |
-| `POST /interaction/sign-in/steps/text_message` | Submit the code texted at the `text_message` step. Issue-190, not built yet |
+| `POST /interaction/sign-in/steps/hotp` | Submit a code of the person's HOTP token, or two codes in a row to resynchronize it. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message/send` | Ask for a code by text message to the person's number, at the `text_message` step. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message` | Submit the code texted at the `text_message` step. Issue-190 |
 | `POST /interaction/sign-in/steps/webauthn/options` | Ask for the challenge of the WebAuthn step |
 | `POST /interaction/sign-in/steps/webauthn` | Submit what the authenticator answered |
 | `POST /interaction/sign-in/steps/recovery_code` | Submit one of the person's recovery codes, while the sign-in waits for the `webauthn`, the `totp`, the `hotp` or the `text_message` step |
@@ -52,8 +52,8 @@ It is sent with `Cache-Control: no-cache`, so a changed brand is seen at the nex
 | `POST /interaction/sign-in/steps/email_code` | Submit the code |
 | `POST /interaction/sign-in/steps/email_link/send` | Ask for a link by email, in place of the identifier and the password |
 | `POST /interaction/sign-in/steps/email_link` | Submit the token of the link |
-| `POST /interaction/sign-in/steps/text_message_code/send` | Ask for a code by text message, in place of the identifier and the password. Issue-190, not built yet |
-| `POST /interaction/sign-in/steps/text_message_code` | Submit the code. Issue-190, not built yet |
+| `POST /interaction/sign-in/steps/text_message_code/send` | Ask for a code by text message, in place of the identifier and the password. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message_code` | Submit the code. Issue-190 |
 | `GET /interaction/sign-in/steps/enrollment/kinds` | What a person may set up at the enrollment step in this installation |
 | `POST /interaction/sign-in/steps/enrollment/options` | Begin setting up a second factor, at the enrollment step |
 | `POST /interaction/sign-in/steps/enrollment` | Finish setting it up: the code of the application, or what the authenticator answered |
@@ -96,7 +96,7 @@ A rejection is a normal answer, not an error: the request was understood and the
 
 The `totp` step comes after the password only for a person who has an authenticator application in use ([the built-in flow](../architecture/contexts/authentication.md#the-built-in-flow)). The answer to the password then names `totp` as the next step instead of completing.
 
-The `hotp` and `text_message` steps, once Issue-190 is built, come after the password in the same way, for a person who has an HOTP token in use or a verified phone number in a tenant that uses text messages as a second factor, and in that order after the authenticator application ([the HOTP step](../architecture/contexts/authentication.md#the-hotp-step), [codes by text message](../architecture/contexts/authentication.md#codes-by-text-message)). The rejection of an HOTP code is the same whether the code was wrong, of a counter already passed, or not of the right length.
+The `hotp` and `text_message` steps come after the password in the same way, for a person who has an HOTP token in use or a verified phone number in a tenant that uses text messages as a second factor, and in that order after the authenticator application ([the HOTP step](../architecture/contexts/authentication.md#the-hotp-step), [codes by text message](../architecture/contexts/authentication.md#codes-by-text-message)). The rejection of an HOTP code is the same whether the code was wrong, of a counter already passed, or not of the right length.
 
 While the sign-in waits for `webauthn`, `totp`, `hotp` or `text_message`, a recovery code can be submitted in its place: `recovery_code` is a [substitute](../architecture/contexts/authentication.md#substitutes) of each of these steps. The answer has the same shape. When the recovery code is rejected, `step` is still the step it stood in for; the rejection is the same whether the code was wrong, already used, from an earlier set or not a code at all.
 
@@ -206,9 +206,6 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 A wrong code, a code that was used, expired or replaced, a code for an address that belongs to nobody, a token for a code or a code for a link, and a code or a link presented before anything was asked for are all a rejection: `200` with `"status": "rejected"`, and the sign-in goes on waiting for the identifier. Five rejections end the sign-in.
 
 ### Signing in with a code by text message
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet.
 
 A tenant may let people sign in with [a code texted to their verified phone number](../architecture/contexts/authentication.md#codes-by-text-message), turned on by its [text message policy](../architecture/contexts/tenant.md#text-message-policy). It takes the place of the identifier and the password, as a code by email does, only while the sign-in is waiting for the `identifier` step; `text_message_code` is then in the list of alternatives:
 
@@ -734,6 +731,7 @@ The pages then send the person to sign in again and bring them back.
   "authenticator_application": { "in_use": true },
   "hotp": { "in_use": false },
   "phone_number": { "hint": "••78", "second_factor": true },
+  "phone_numbers": true,
   "keys": [
     {
       "id": "0193f1d1-…",
@@ -752,8 +750,9 @@ The pages then send the person to sign in again and bring them back.
 | Field | Meaning |
 |---|---|
 | `authenticator_application` | Whether an application is in use; `null` when the installation offers none, because it cannot keep secrets |
-| `hotp` | Whether an HOTP token is in use; `null` when the installation offers none. Issue-190, not built yet |
-| `phone_number` | The end of the person's verified number, and whether it counts as a second factor in this tenant; `null` when they have none or the tenant has not turned phone numbers on. Issue-190, not built yet |
+| `hotp` | Whether an HOTP token is in use; `null` when the installation offers none. Issue-190 |
+| `phone_number` | The end of the person's verified number, and whether it counts as a second factor in this tenant; `null` when they have none or the tenant has not turned phone numbers on. Issue-190 |
+| `phone_numbers` | Whether the tenant turned phone numbers on, so that the page offers to add one. Issue-190 |
 | `keys` | Security keys and passkeys, oldest first. `passkey` is whether the credential is discoverable; `last_used_at` is `null` until it is used |
 | `recovery_codes.remaining` | How many unused recovery codes the person has |
 | `second_factor_required` | Whether the tenant requires a second factor, so that removing the last one is refused |
@@ -773,9 +772,6 @@ The pages then send the person to sign in again and bring them back.
 The pages show `uri` as a QR code and `secret` as text, for an application that cannot scan. `POST /interaction/factors/authenticator-application/confirmation` with `{ "code": "123456" }` puts the application in use: `200` with `{}`, or with `recovery_codes` as for a first WebAuthn credential. `DELETE /interaction/factors/authenticator-application` removes it: `204`.
 
 #### An HOTP token
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet.
 
 `POST /interaction/factors/hotp`, with no body, begins enrolling a token in an application that counts presses, and answers `201`, once:
 
@@ -814,9 +810,6 @@ The pages show `uri` as a QR code and `secret` as text, for an application that 
 | Resynchronizing too often. Issue-190 | `429`, with `Retry-After` | `authentication.too_many_attempts` |
 
 ### One's phone number
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet.
 
 These routes are what the security page uses to [add a phone number](../architecture/contexts/authentication.md#adding-a-phone-number), in a tenant that turned phone numbers on. Each needs a recent sign-in, as the factors do.
 

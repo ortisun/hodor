@@ -2,7 +2,7 @@
 
 The `identity` context owns users: who exists inside a tenant, how they are found, and whether they may act. It does not know how a user proves who they are; that belongs to the `credential` and `authentication` contexts.
 
-This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), a tenant's custom attributes, built in Milestone 21 (Issue-165), a person's data exported and erased, built in Milestone 23 (Issue-177), and phone numbers as login identifiers, specified for Milestone 26 (Issue-190) and not built yet. Invitations and linked external identities belong to this context too and are specified here when their turn comes.
+This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), a tenant's custom attributes, built in Milestone 21 (Issue-165), a person's data exported and erased, built in Milestone 23 (Issue-177), and phone numbers as login identifiers, built in Milestone 26 (Issue-190). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
 
 ## What a user is
 
@@ -147,7 +147,7 @@ A login identifier is a name a user can be found by when signing in. A user can 
 |---|---|---|
 | Username | `ana.silva` | No |
 | Email | `ana@example.com` | Yes: the user proves control by following a link sent to the address |
-| Phone | `+5511912345678` | Always: a phone number exists on an account only once the person typed back a code texted to it ([phone numbers](#phone-numbers)). Issue-190, not built yet |
+| Phone | `+5511912345678` | Always: a phone number exists on an account only once the person typed back a code texted to it ([phone numbers](#phone-numbers)). Issue-190 |
 
 ### Normalization
 
@@ -208,9 +208,6 @@ A person's email address is changed by the person on [the account page](../hoste
 An address an administrator gives when [creating a person](../../api/admin-api.md#creating-a-user) is the exception, as before: it is a login identifier at once, not yet verified, because the administrator vouches for it, and the person verifies it by recovering a password.
 
 ### Phone numbers
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
 
 A phone number is a login identifier of the kind `phone`, in a tenant whose [text message policy](tenant.md#text-message-policy) turns phone numbers on. It finds the person at the identifier step, it receives the codes of [the text message alternative](authentication.md#codes-by-text-message), and, when the tenant uses text messages as a second factor, it is one of the person's second factors.
 
@@ -848,7 +845,6 @@ A tenant table under row-level security. That the workload is a service account 
 | Managing organizations through the administration interface, the command-line tool and the console | Milestone 7, Issue-88 |
 | Managing groups through the administration interface, the command-line tool and the console | Milestone 7, Issue-88 |
 | Roles given to groups, and groups in tokens | Milestone 7, Issue-89 |
-| Phone numbers as login identifiers, as specified above | Issue-190 |
 | An administrator starting the verification of a person's number, or several numbers per person | Not scheduled ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Linked external identities | Phase 3 |
 | Non-ASCII email addresses | Not scheduled |

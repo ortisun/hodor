@@ -94,8 +94,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /users/{user_id}/factors/authenticator-application` | `credentials:write` | Remove a user's authenticator application |
 | `DELETE /users/{user_id}/factors/keys/{key_id}` | `credentials:write` | Remove one of a user's security keys or passkeys |
 | `DELETE /users/{user_id}/factors/recovery-codes` | `credentials:write` | Remove a user's recovery codes |
-| `DELETE /users/{user_id}/factors/hotp` | `credentials:write` | Remove a user's HOTP token. Issue-190, not built yet |
-| `DELETE /users/{user_id}/phone-number` | `users:write` | Remove a user's phone number. Issue-190, not built yet |
+| `DELETE /users/{user_id}/factors/hotp` | `credentials:write` | Remove a user's HOTP token. Issue-190 |
+| `DELETE /users/{user_id}/phone-number` | `users:write` | Remove a user's phone number. Issue-190 |
 | `DELETE /sessions/{session_id}` | `sessions:revoke` | End a session |
 | `GET /users/{user_id}/consents` | `users:read` | List the consents a user gave that stand |
 | `DELETE /users/{user_id}/consents/{client_id}` | `users:write` | Withdraw a user's consent for a client |
@@ -210,8 +210,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /breached-passwords` | `users:write` | Set it |
 | `GET /email-sign-in` | `users:read` | Read whether people of the tenant may sign in with a code or a link by email |
 | `PUT /email-sign-in` | `users:write` | Set it |
-| `GET /text-messages` | `users:read` | Read whether people of the tenant may add a phone number, sign in with a code by text message, and use one as a second factor, and the countries. Issue-190, not built yet |
-| `PUT /text-messages` | `users:write` | Set it. Issue-190, not built yet |
+| `GET /text-messages` | `users:read` | Read whether people of the tenant may add a phone number, sign in with a code by text message, and use one as a second factor, and the countries. Issue-190 |
+| `PUT /text-messages` | `users:write` | Set it. Issue-190 |
 | `GET /pushed-authorization-requests` | `applications:read` | Read how long a pushed authorization request lives and whether every client must push its requests |
 | `PUT /pushed-authorization-requests` | `applications:write` | Set it |
 | `GET /dpop` | `applications:read` | Read whether every DPoP proof sent to the tenant must carry a nonce |
@@ -365,7 +365,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 }
 ```
 
-`identifiers` may also hold, once Issue-190 is built, the person's [phone number](../architecture/contexts/identity.md#phone-numbers): `{ "kind": "phone", "value": "+5511912345678", "verified": true, "primary": true }`, always verified, which only the person adds and which no `POST` or `PATCH` of this interface takes.
+`identifiers` may also hold the person's [phone number](../architecture/contexts/identity.md#phone-numbers): `{ "kind": "phone", "value": "+5511912345678", "verified": true, "primary": true }`, always verified, which only the person adds and which no `POST` or `PATCH` of this interface takes.
 
 `claims` holds the person's [standard claims](../architecture/contexts/identity.md#standard-claims) that have a value, and `phone_number_verified` always; `address` only the parts there are. `attributes` holds the person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) that have a value, each as its type writes it. A service account or an agent has `{}` for both. `deletion_due_at` is when a [deletion the person asked for](../architecture/contexts/identity.md#deletion-asked-by-the-person) will be carried out, `null` when none waits; a sign-in of the person clears it.
 
@@ -626,10 +626,10 @@ It never holds a secret, a public key or a code. An administrator removes a fact
 - `DELETE /users/{user_id}/factors/authenticator-application`: `204`, or `404` with `credential.totp_not_found` when none is in use;
 - `DELETE /users/{user_id}/factors/keys/{key_id}`: `204`, or `404` with `credential.webauthn_credential_not_found`;
 - `DELETE /users/{user_id}/factors/recovery-codes`: `204`, or `404` with `credential.recovery_codes_not_found` when the user has none;
-- `DELETE /users/{user_id}/factors/hotp`: `204`, or `404` with `credential.hotp_not_found` when none is in use (Issue-190, not built yet);
-- `DELETE /users/{user_id}/phone-number`: `204`, or `404` with `identity.phone_number_not_found` when the user has none. The number stops being a login identifier and a second factor; `identity.identifier_removed` is recorded with the reason `removed` and the administrator as the actor (Issue-190, not built yet).
+- `DELETE /users/{user_id}/factors/hotp`: `204`, or `404` with `credential.hotp_not_found` when none is in use (Issue-190);
+- `DELETE /users/{user_id}/phone-number`: `204`, or `404` with `identity.phone_number_not_found` when the user has none. The number stops being a login identifier and a second factor; `identity.identifier_removed` is recorded with the reason `removed` and the administrator as the actor (Issue-190).
 
-`hotp` and `phone_number` are as [the person sees them](interaction-api.md#listing-them), once Issue-190 is built. An administrator removes a phone number but never adds one, nor sets one as verified: only the person, by typing back the code texted to it, makes a number a way in ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
+`hotp` and `phone_number` are as [the person sees them](interaction-api.md#listing-them). An administrator removes a phone number but never adds one, nor sets one as verified: only the person, by typing back the code texted to it, makes a number a way in ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
 
 The tenant's second factor policy does not refuse an administrator's removal, and removing a factor ends none of the user's sessions; [the authentication context](../architecture/contexts/authentication.md#what-an-administrator-may-do) says why. When the last second factor goes, the user's recovery codes go with it. A user that does not exist is `404` with `identity.user_not_found`. Each removal is in the audit log with the administrator as the actor.
 
@@ -1699,9 +1699,6 @@ The tenant's [email sign-in policy](../architecture/contexts/tenant.md#email-sig
 
 ### Text messages
 
-> [!NOTE]
-> Specified for Issue-190 and not built yet.
-
 The tenant's [text message policy](../architecture/contexts/tenant.md#text-message-policy): whether people may add a phone number, sign in with a code texted to it, and use it as a second factor, and the country calling codes a number may have.
 
 ```json
@@ -1945,7 +1942,7 @@ The tenant's [request limit policy](../architecture/contexts/tenant.md#request-l
 
 | Situation | Status | Code |
 |---|---|---|
-| A count outside 1 to 1,000,000, a bound the endpoint does not have (`client` for `authorization_api`, `interaction`, `identity_provider`, `device_verification` and, once Issue-190 is built, `text_message`), or one endpoint and bound given twice | `422` | `tenant.settings_invalid` |
+| A count outside 1 to 1,000,000, a bound the endpoint does not have (`client` for `authorization_api`, `interaction`, `identity_provider`, `device_verification` and `text_message`), or one endpoint and bound given twice | `422` | `tenant.settings_invalid` |
 | An endpoint or a bound that is not one of the names, or another body | `422` | `request.body_invalid` |
 
 ### Retention
@@ -2559,6 +2556,5 @@ The deletion is recorded as `tenant.deletion_scheduled` in the tenant's audit lo
 | Item | Planned in |
 |---|---|
 | Everything else in the [outline of the Admin API](api-spec.md#admin-api) | The phase of each area |
-| `GET` and `PUT /text-messages`, removing a user's HOTP token and phone number, and the `hotp` and `phone_number` fields of a user's factors | Issue-190 |
 | OAuth access tokens with scopes, in place of the access token of this version | Phase 2 |
 | Limits on requests to this interface | With the limits of the endpoints that remain |

@@ -2,9 +2,6 @@
 
 Let the people of a tenant add a phone number to their account, sign in with a code texted to it or use it as a second factor, and use a hardware token that shows a new code each time its button is pressed. Do it for people who have no smartphone for an authenticator application and no security key, and only for them where you can: a text message is the weakest factor Hodor offers.
 
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). The commands, routes and screens below are what Issue-190 builds; none of them answers today.
-
 ![How a code by text message reaches a person: the server stores the code and puts the text in the queue; the worker hands it to the operator's gateway, Twilio or a relay; the gateway texts the phone; the person types the code back on the sign-in page](../../images/diagrams/authentication-text-message-code.svg)
 
 ## Before you begin

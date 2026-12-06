@@ -101,6 +101,8 @@ kubectl create secret generic hodor --namespace hodor \
 | `worker-platform-database-url` | The workers | Connection address of the worker's role in `hodor_platform` |
 | `secret-keys` | The servers and the workers | `HODOR_SECRET_KEYS`: one or more `identifier:key` pairs, separated by commas. The workers make the tenants' signing keys with them, and the servers use those keys |
 | `smtp-url` | The workers, with `mail.enabled` | Address of the mail server |
+| `twilio-secret` | The workers, with `textMessages.provider` set to `twilio` | The secret of the Twilio API key in `textMessages.twilio.key`. Issue-190 |
+| `text-message-relay-token` | The workers, with `textMessages.provider` set to `http` | The bearer token Hodor presents to your relay of text messages. Issue-190 |
 | `openbao-role-id`, `openbao-secret-id` | The servers and the workers, when they sign in to OpenBao with an AppRole | The identifiers of Hodor's AppRole: [keys in OpenBao](keys-in-openbao.md) |
 
 A password written into an address must be made of letters and digits, or be percent-encoded. A tool that manages secrets in the cluster can make this Secret instead of `kubectl`; `secret.keys` renames the keys if it needs other names.
@@ -170,6 +172,9 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `server.resources`, `worker.resources` | 500m and 256Mi to 512Mi; 100m and 128Mi to 512Mi | Requests and limits. The worker's limit leaves room for one run of `opa`, which checks policies and is bounded only by it |
 | `worker.replicas` | `2` | Workers |
 | `mail.enabled`, `mail.from` | `false` | Whether messages are delivered, and the address they come from |
+| `textMessages.provider`, `textMessages.from` | Empty | The gateway texts go through, `twilio` or `http`, and the sender. Empty: no text is sent, and the codes wait and expire. A number in `from` must be set with `--set-string` or written in quotes in a values file: `--set` reads `+15551234567` as a number and loses the `+`. See [the gateway](../architecture/contexts/notification.md#the-gateway). Issue-190 |
+| `textMessages.twilio.account`, `key`, `messagingService`, `url` | Empty | The Twilio account, its API key, an optional messaging service used in place of `from`, and Twilio's address, `https://api.twilio.com` when empty. Issue-190 |
+| `textMessages.http.url` | Empty | The HTTPS address of your relay. Issue-190 |
 | `directoryHosts` | Empty | The LDAP directories identity providers may name, each as `host:port` |
 | `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint` | Empty | Where metrics and traces are sent over OTLP/HTTP. [Deployment](deployment.md#observability) says what is sent |
 | `ingress.enabled`, `ingress.className`, `ingress.annotations`, `ingress.tls` | `false` | The Ingress for the name in `publicUrl`. The certificate is read from the Secret `ingress.tls.secretName`, `<release>-tls` when empty, which a certificate manager can fill |

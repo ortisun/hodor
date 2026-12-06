@@ -1,10 +1,10 @@
 # The notification context
 
-The `notification` context sends messages to people: email, and text messages to phones once Issue-190 is built. Other contexts say what to tell whom; this context turns that into a message in the person's language and gets it delivered.
+The `notification` context sends messages to people: email, and text messages to phones. Other contexts say what to tell whom; this context turns that into a message in the person's language and gets it delivered.
 
 It decides nothing about why a message is sent. The authentication context decides that a person must verify an email address; this context sends the message that lets them.
 
-This page specifies the part built in Milestone 1, email with built-in templates, and [text messages](#text-messages), specified for Milestone 26 (Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) and not built yet. Templates a tenant can change, and messages in HTML, are Issue-188's.
+This page specifies the part built in Milestone 1, email with built-in templates, and [text messages](#text-messages), built in Milestone 26 (Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). Templates a tenant can change, and messages in HTML, are Issue-188's.
 
 ## How a message gets sent
 
@@ -88,9 +88,6 @@ Rules:
 - **No secrets in subjects.** Subjects are shown in notifications and lists.
 
 ## Text messages
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
 
 A text message is a message of the queue like an email, with the channel `text_message` and a phone number as its recipient. It is put in the queue in the transaction of the change that asks for it, delivered by the worker, its variables erased once it is sent, fails or expires, by the rules above. What differs:
 
@@ -193,7 +190,7 @@ A tenant table under row-level security. The worker finds pending messages with 
 
 | Setting | Meaning |
 |---|---|
-| `HODOR_SMTP_URL` | Where to send mail, for example `smtps://user:password@mail.example.com:465`. Without it the worker delivers nothing and messages wait |
+| `HODOR_SMTP_URL` | Where to send mail, for example `smtps://user:password@mail.example.com:465`. Without it the worker delivers no email, and emails wait: untouched when it has no gateway either, looked at again every minute when it sends texts |
 | `HODOR_MAIL_FROM` | The address messages are sent from, for example `Hodor <no-reply@example.com>` |
 
 The text message gateway is set on the worker too, Issue-190:
@@ -219,7 +216,6 @@ The development stack includes a mail server that accepts every message and deli
 |---|---|
 | Templates a tenant can change, and a sender address per tenant | Phase 4 |
 | Messages in HTML | Phase 4 |
-| Text messages to phones, as specified above | Issue-190 |
 | Amazon Simple Notification Service and Vonage as adapters of their own | Not scheduled: the relay adapter reaches them ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Noticing that a number no longer receives texts, from the gateway's delivery reports | Not scheduled |
 | Noticing that an address bounces | Not scheduled |

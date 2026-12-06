@@ -4,7 +4,7 @@ The `credential` context owns what a user proves their identity with. It stores 
 
 It does not decide whether a sign-in succeeds. That belongs to the `authentication` context, which also counts failed attempts and locks accounts. The credential context only says whether a secret is right.
 
-This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), the refusal of passwords found in breach lists (Milestone 20, Issue-161), temporary passwords and the ways a password is given (Milestone 21, Issue-164), and HOTP tokens (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)), specified and not built yet. A code sent by text message is not a credential: the [authentication context](authentication.md#codes-by-text-message) keeps it, as it keeps a code by email.
+This page specifies passwords (Milestone 1), access tokens, authenticator applications, security keys, passkeys and recovery codes (Milestone 4), the API keys of service accounts and agents (Milestone 8, Issue-94), the refusal of passwords found in breach lists (Milestone 20, Issue-161), temporary passwords and the ways a password is given (Milestone 21, Issue-164), and HOTP tokens (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). A code sent by text message is not a credential: the [authentication context](authentication.md#codes-by-text-message) keeps it, as it keeps a code by email.
 
 ## Passwords
 
@@ -217,9 +217,6 @@ A code is right when it is the code of the current step or of the step just befo
 Removing takes away the application in use and any enrollment waiting to be confirmed. Removing a user's last second factor under a tenant policy that requires one is refused by the caller, [the authentication context](authentication.md#the-last-second-factor), not here.
 
 ## HOTP tokens
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
 
 An **HOTP token** shows a code that changes each time its button is pressed, or each time an application is asked for the next one: an HMAC-based one-time password, HOTP, as [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226) defines it. The code is computed from a secret and a **counter** that the token and Hodor each keep. It is something the person has, a second factor after the password, and what a hardware token that has no clock uses.
 
@@ -672,7 +669,7 @@ The design's data model has a general `credential` table with one row per creden
 
 ## Command-line tool
 
-An operator manages HOTP tokens with `hodor-cli`, against the database, naming the tenant by its slug and the user by its identifier or a login identifier, as for `hodor-cli totp`. Specified for Issue-190, not built yet.
+An operator manages HOTP tokens with `hodor-cli`, against the database, naming the tenant by its slug and the user by its identifier or a login identifier, as for `hodor-cli totp`. Built in Issue-190.
 
 | Command | Does |
 |---|---|
@@ -686,7 +683,6 @@ The secret is never an argument, which would leave it in the shell's history and
 | Item | Planned in |
 |---|---|
 | A secret key mixed into every hash, kept outside the database | With the keys context, Phase 2 |
-| HOTP tokens, as specified above | Issue-190 |
 | Importing tokens' secrets from a file of their maker in the Portable Symmetric Key Container format, RFC 6030 | Not scheduled: `hodor-cli hotp import` takes one secret at a time |
 | HOTP tokens with SHA-256, or with a time step of their own | Not planned: RFC 4226 is HMAC-SHA-1, and TOTP is the timed kind |
 | A relying party of each tenant's own, so that a browser offers only that tenant's passkeys | With custom domains for tenants, Phase 3 |

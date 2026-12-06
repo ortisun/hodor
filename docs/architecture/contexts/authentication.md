@@ -4,7 +4,7 @@ The `authentication` context decides whether someone has proved who they are. It
 
 It owns no users, credentials or sessions. It asks the `identity` context who a login identifier belongs to, asks the `credential` context whether a secret is right, and asks the `session` context to start a session. What it owns is the procedure: which steps, in which order, with which protections.
 
-This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21), and the HOTP step, codes by text message and a person's phone number (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)), specified and not built yet. The same mechanism carries every later method.
+This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21), and the HOTP step, codes by text message and a person's phone number (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). The same mechanism carries every later method.
 
 ## Flows
 
@@ -27,13 +27,13 @@ An **authenticator** performs one step. It receives what the person submitted an
 | An external identity provider, a directory | Takes what came back from somewhere else that knows the person, checks it, and answers who the person is | Who is signing in and one factor, in a single step | Milestone 2, in the federation context |
 | `totp` | Checks a code of the candidate's [authenticator application](credential.md#authenticator-applications). The person has the means for it when they have an application in use | One factor: something the person has | Milestone 4 |
 | `webauthn` | Checks the answer of a security key or a platform authenticator to a challenge, with the [credential context](credential.md#checking-a-credential). The person has the means when they registered at least one credential | One factor: something the person has, and one that resists phishing | Milestone 4 |
-| `hotp` | Checks a code of the candidate's [HOTP token](credential.md#hotp-tokens), or two codes in a row that resynchronize it. The person has the means when they have a token in use | One factor: something the person has | Issue-190, not built yet |
-| `text_message` | Sends a code by text message to the candidate's [phone number](#adding-a-phone-number) and checks the code they type. The person has the means when they have a phone number, the tenant [uses text messages as a second factor](tenant.md#text-message-policy), and the sign-in has not used a code by text message already | One factor: something the person has. It never resists phishing ([why](#codes-by-text-message)) | Issue-190, not built yet |
+| `hotp` | Checks a code of the candidate's [HOTP token](credential.md#hotp-tokens), or two codes in a row that resynchronize it. The person has the means when they have a token in use | One factor: something the person has | Issue-190 |
+| `text_message` | Sends a code by text message to the candidate's [phone number](#adding-a-phone-number) and checks the code they type. The person has the means when they have a phone number, the tenant [uses text messages as a second factor](tenant.md#text-message-policy), and the sign-in has not used a code by text message already | One factor: something the person has. It never resists phishing ([why](#codes-by-text-message)) | Issue-190 |
 | `recovery_code` | Checks one of the candidate's [recovery codes](credential.md#recovery-codes). Used only as a [substitute](#substitutes) for a second factor | One factor: something the person has, written down | Milestone 4 |
 | `passkey` | Checks the answer of a [passkey](credential.md#passkeys) to a challenge that names no credential, and answers who the person is from the credential that answered. Used as an alternative | Who is signing in, and two factors in one step: something the person has, unlocked by something they know or are. It resists phishing | Milestone 4 |
 | `email_code` | Sends a code to the email address the person gives, and checks the code they type; answers who the person is from the address. Used as an alternative | Who is signing in and one factor, the mailbox, counted as something the person knows ([why](#signing-in-with-a-code-or-a-link-by-email)) | Milestone 9 |
 | `email_link` | Sends a link to the email address the person gives; the link, opened in the browser that asked for it, signs the person in. Used as an alternative | The same as `email_code` | Milestone 9 |
-| `text_message_code` | Sends a code by text message to the phone number the person gives, and checks the code they type; answers who the person is from the number. Used as an alternative | Who is signing in and one factor, counted as something the person knows, as a code by email is ([why](#codes-by-text-message)) | Issue-190, not built yet |
+| `text_message_code` | Sends a code by text message to the phone number the person gives, and checks the code they type; answers who the person is from the number. Used as an alternative | Who is signing in and one factor, counted as something the person knows, as a code by email is ([why](#codes-by-text-message)) | Issue-190 |
 | `enrollment` | Puts a new second factor in use for the candidate, who has none: an authenticator application, a security key or a passkey, through the same use cases as [their own pages](#adding-a-factor). Used as the last step of a flow, [under the tenant's policy](#enrolling-a-second-factor-during-a-sign-in) | One factor: something the person has, from now on. It never resists phishing | Milestone 9 |
 | Others | — | — | Later issues |
 
@@ -143,8 +143,8 @@ What a person submits to such a step is a set of named values, like the input of
 | 2 | `password` | Required |
 | 3 | `webauthn` | Conditional: stronger assurance needed, with the substitute `recovery_code` |
 | 4 | `totp` | Conditional: multi-factor not reached, with the substitute `recovery_code` |
-| 5 | `hotp` | Conditional: multi-factor not reached, with the substitute `recovery_code`. Issue-190, not built yet |
-| 6 | `text_message` | Conditional: multi-factor not reached, with the substitute `recovery_code`. Issue-190, not built yet |
+| 5 | `hotp` | Conditional: multi-factor not reached, with the substitute `recovery_code`. Issue-190 |
+| 6 | `text_message` | Conditional: multi-factor not reached, with the substitute `recovery_code`. Issue-190 |
 | 7 | `enrollment` | Conditional: assurance not reached |
 
 | Alternative | Authenticator |
@@ -152,7 +152,7 @@ What a person submits to such a step is a set of named values, like the input of
 | `passkey` | `passkey` |
 | `email_code`, when the tenant [turned it on](tenant.md#email-sign-in-policy) | `email_code` |
 | `email_link`, when the tenant turned it on | `email_link` |
-| `text_message_code`, when the tenant [turned it on](tenant.md#text-message-policy). Issue-190, not built yet | `text_message_code` |
+| `text_message_code`, when the tenant [turned it on](tenant.md#text-message-policy). Issue-190 | `text_message_code` |
 | `external`, when the installation has identity providers | The federation context's |
 
 Minimum assurance: single factor.
@@ -227,9 +227,6 @@ The page the link opens is described in [the hosted pages](../hosted-pages.md#si
 
 ### Codes by text message
 
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
-
 A tenant may send a code by text message to a person's [phone number](identity.md#phone-numbers), in two uses, each turned on by its [text message policy](tenant.md#text-message-policy) and both off for a new tenant:
 
 | Use | What the person does | What it proves |
@@ -300,9 +297,6 @@ A limit reached is answered `429`, `authentication.too_many_attempts`, with `Ret
 What was sent is stored in `authentication.text_message_code`: the purpose, `sign_in`, `second_factor` or `phone_verification`; the sign-in it belongs to, or the person whose number is being verified; a digest of the number; for a verification only, the number itself; the SHA-256 of the code; the person it signs in, or nobody; when it was made, expires and was used. Storing it and putting the text in the [message queue](notification.md) happen in one transaction. As for a code by email, the six digits are easy to work out from the hash, and are good only within their sign-in, for five minutes; the text waiting in the queue holds the code readable until it is sent or expires.
 
 ### The HOTP step
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet.
 
 The `hotp` step follows the rules of [the authenticator application step](#the-authenticator-application-step): the code is checked only once the attempt is admitted, against the identifier's and the address's counts; an accepted code clears the identifier's count; a rejection looks the same whatever the reason; five rejections end the sign-in; a recovery code stands in for it.
 
@@ -679,9 +673,6 @@ The new address's count of failed attempts is not touched, and no session ends: 
 
 ### Adding a phone number
 
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
-
 A person adds a phone number on [the security page](../hosted-pages.md#a-persons-own-factors), in a tenant whose [text message policy](tenant.md#text-message-policy) turned phone numbers on. The number becomes a [login identifier](identity.md#phone-numbers) only once the code texted to it is typed back: before that, it finds nobody and receives nothing else.
 
 ![The life of a phone number on an account: asking sends a code and the number waits; the code typed back makes it a verified login identifier; five wrong codes or five minutes end the wait; a verified number is removed by the person or an administrator, or moved to another person of the tenant who verifies it](../../images/diagrams/identity-phone-number-states.svg)
@@ -965,7 +956,6 @@ All five are tenant tables under row-level security. The worker removes the rows
 | Item | Planned in |
 |---|---|
 | Editing flows and simulating them | Phase 4 |
-| HOTP, codes by text message and phone numbers, as specified above | Issue-190 |
 | An HOTP token or a phone number at the enrollment step during a sign-in. Today they are added on the security page only | Not scheduled |
 | A code by a voice call | Not planned ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |

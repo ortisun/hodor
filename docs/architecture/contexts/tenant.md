@@ -203,9 +203,6 @@ The policy is set with `hodor-cli tenant email-sign-in --slug <slug> --code <on|
 
 ### Text message policy
 
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
-
 | Setting | Default | Allowed |
 |---|---|---|
 | Phone numbers | Off | On or off: whether people may [add a phone number](authentication.md#adding-a-phone-number), verified by a code by text message, and be found by it at the identifier step |
@@ -429,7 +426,7 @@ Each bound has a ceiling, the installation's, which the operator may replace wit
 | `identity_provider` | `POST /interaction/sign-in/providers/{alias}`, the start of a sign-in through an identity provider | 6,000 | — | 60 |
 | `device_authorization` | `POST /oauth2/device-authorization`, the [device authorization endpoint](oauth.md#the-device-authorization-endpoint) | 6,000 | 600 | 120 |
 | `device_verification` | `POST /interaction/device` and `POST /interaction/device/answer`, a person typing the code of a device on [the device page](oauth.md#the-device-page) | 6,000 | — | 20 |
-| `text_message` | Not a route: each asking for a [code by text message](authentication.md#codes-by-text-message), to sign in, as a second factor or to verify a number, counted by the authentication context before anything is sent, whoever the number belongs to. Issue-190, not built yet | 60 | — | 10 |
+| `text_message` | Not a route: each asking for a [code by text message](authentication.md#codes-by-text-message), to sign in, as a second factor or to verify a number, counted by the authentication context before anything is sent, whoever the number belongs to. Issue-190 | 60 | — | 10 |
 
 The limited endpoint `text_message` is counted by the authentication context, not by `protocol-http`, and refuses with `authentication.too_many_attempts` (Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)); it bounds what a tenant's texts cost in a minute. The two endpoints of the device authorization grant were added by Issue-195 ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)); a request to `/interaction/device` is counted as `device_verification` and not as `interaction`. The bounds per account are the [authentication context's](authentication.md): the attempts of the password step and the lockout, and the codes and links by email per address asked about. The registration endpoint's ten registrations a minute from one address ([bounds of registration](oauth.md#bounds-of-registration)) stay beside these.
 
@@ -1083,7 +1080,7 @@ Which tenant each [host](#a-tenants-host) belongs to, read before any tenant is 
 | `hodor-cli tenant registration --slug <slug> [--policy <open\|closed>]` | Sets the [registration policy](#registration-policy); without `--policy`, prints it | The policy now in force: `<slug> registration <open\|closed>` |
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
-| `hodor-cli tenant text-messages --slug <slug> [--phone-numbers <on\|off>] [--sign-in <on\|off>] [--second-factor <on\|off>] [--country <code> …] [--no-countries]` | Sets the [text message policy](#text-message-policy); `--country` replaces the countries with those given, `--no-countries` removes them; what is not given stays as it was. Issue-190, not built yet | The policy now in force: `<slug> text-messages phone-numbers <on\|off> sign-in <on\|off> second-factor <on\|off> countries <codes, separated by commas, or none>` |
+| `hodor-cli tenant text-messages --slug <slug> [--phone-numbers <on\|off>] [--sign-in <on\|off>] [--second-factor <on\|off>] [--country <code> …] [--no-countries]` | Sets the [text message policy](#text-message-policy); `--country` replaces the countries with those given, `--no-countries` removes them; what is not given stays as it was. Issue-190 | The policy now in force: `<slug> text-messages phone-numbers <on\|off> sign-in <on\|off> second-factor <on\|off> countries <codes, separated by commas, or none>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
 | `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |
@@ -1107,7 +1104,6 @@ For every request under `/t/{slug}` on the installation's address, `hodor-server
 |---|---|
 | More than one host a tenant, a tenant answered only on its host, and an address for mutual TLS of a host's own | Not scheduled ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)) |
 | Checking that a host's `CNAME` points at `HODOR_TENANT_HOST_TARGET` | Not scheduled: a name pointed elsewhere only fails to reach Hodor |
-| The text message policy, as specified above | Issue-190 |
 | Checking unverified claims without being asked | Not scheduled: an administrator asks once the record is published ([Decision 0123](../../decisions/0123-verified-domains.md)) |
 | Validating DNSSEC in Hodor | Not planned: the operator names a validating resolver |
 | Quotas | Phase 7 |

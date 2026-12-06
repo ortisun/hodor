@@ -60,7 +60,7 @@ Every page first reads [the tenant's description](../api/interaction-api.md#the-
 The page is a renderer for the answer of the interaction interface:
 
 - On opening, it asks who is signed in. If nobody is, it asks where the current sign-in stands, and starts one if there is none. A reloaded page therefore continues where it was.
-- It shows the form for the `step` in the answer: `identifier`, `password`, `webauthn`, `totp`, `hotp`, `text_message` or `enrollment`; `hotp` and `text_message` once Issue-190 is built. A step the page does not know is shown as "this page cannot continue this sign-in", never guessed at.
+- It shows the form for the `step` in the answer: `identifier`, `password`, `webauthn`, `totp`, `hotp`, `text_message` or `enrollment`. A step the page does not know is shown as "this page cannot continue this sign-in", never guessed at.
 - The `totp` form asks for the code the person's authenticator application shows, in one field with `autocomplete="one-time-code"` and a numeric keyboard on phones, and offers to start again with another identifier.
 - The `identifier` step also offers a passkey, in a browser that can use one: a button, "sign in with a passkey", and, where the browser supports conditional requests, the passkeys it holds offered in the identifier field itself (`autocomplete="username webauthn"`). Either asks the server for [the passkey challenge](../api/interaction-api.md#signing-in-with-a-passkey); a passkey that answers signs the person in with nothing more. The conditional request is abandoned as soon as the person types an identifier, presses the button or leaves the step. Asking for the challenge changes the sign-in, so an identifier sent at that same moment can be answered `authentication.transaction_modified_concurrently`; the page then sends the identifier once more, since the first was not taken. Only the identifier is sent again: it counts no attempt.
 - The `webauthn` step is one button, "use the security key". Pressing it asks the server for [the challenge](../api/interaction-api.md#the-webauthn-step), then the person's authenticator through the browser, and sends the answer. When the authenticator gives none, because the person cancelled or it timed out, nothing is sent and the page says the key did not answer; a browser that cannot use security keys is told so.
@@ -95,9 +95,6 @@ The page sends the language it is being shown in as `locale`, so the message arr
 - says "that link did not work", with a way to sign in, when the token is rejected or the sign-in has moved on, in the same words whatever the reason.
 
 ### Signing in with a code by text message
-
-> [!NOTE]
-> Specified for Issue-190 and not built yet.
 
 When the tenant offers `text_message_code`, the `identifier` step shows "Text me a code" beside the email buttons, while the sign-in is at its first step. It uses what was typed when it starts with `+`, and otherwise asks for the number in a field of its own with `type="tel"` and `autocomplete="tel"`. A number the server refuses as malformed, or of a country the tenant does not list, is said next to the field, since it says nothing about anyone. Otherwise the page shows one field for the code, with `autocomplete="one-time-code"`, and one message whatever the number: "if this number belongs to an account here, we texted it a code". The person can ask for another code after 30 seconds, or use another number, which starts a new sign-in. A rejected code shows "that did not work" on the same form.
 
@@ -480,7 +477,6 @@ The browser tests read the messages from the development mail server of the Comp
 | Item | Planned in |
 |---|---|
 | Browsers other than Chromium in the browser tests | Hardening pass |
-| The forms of the HOTP step, of codes by text message and of a phone number, as specified above | Issue-190 |
 | Enrolling a second factor during a sign-in in the browser tests. Today the pages are checked by their unit tests, and the whole sign-in against the real server by the tests of the server binary | Issue-104 |
 | The approximate place of a session, recognizing a device again, and the history of sign-ins | Issue-193 |
 | Linking an identity through a directory | When it is asked for |

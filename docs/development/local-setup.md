@@ -102,7 +102,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 | `saml-provider` | [The development SAML identity provider](#the-development-saml-identity-provider), which lets anyone sign in as anyone too | <http://localhost:9500> |
 | `webhook-receiver` | [The development receiver of webhooks](#the-development-receiver-of-webhooks), which keeps what it is sent | <http://localhost:9600> |
 | `syslog-receiver` | [The development syslog receiver](#the-development-syslog-receiver), which takes syslog over TLS from audit streams and shows what it got | <http://localhost:9700> |
-| `text-message-receiver` | [The development receiver of text messages](#the-development-receiver-of-text-messages), which answers as Twilio and as a relay do, sends nothing and shows what it got. Issue-190, not built yet | <http://localhost:9800> |
+| `text-message-receiver` | [The development receiver of text messages](#the-development-receiver-of-text-messages), which answers as Twilio and as a relay do, sends nothing and shows what it got. Issue-190 | <http://localhost:9800> |
 | `directory` | [The development directory](#the-development-directory), OpenLDAP with one person in it | internal only |
 | `victoriametrics` | Metrics backend; the server and the worker push to it over OTLP | <http://localhost:8428/vmui> |
 | `victoriatraces` | Traces backend; the server and the worker push to it over OTLP | <http://localhost:10428/select/vmui> |
@@ -196,7 +196,7 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_MAIL_FROM` | — (required with `HODOR_SMTP_URL`) | The address messages are sent from, for example `Hodor <no-reply@example.com>` |
 | `HODOR_MAIL_BATCH_SIZE` | `50` | Most messages handled per pass |
 | `HODOR_MAIL_POLL_INTERVAL_MS` | `1000` | Pause between passes when there is no message to deliver |
-| `HODOR_SMS_PROVIDER` | unset | The [gateway of text messages](../architecture/contexts/notification.md#the-gateway): `twilio` or `http`. Unset: no text message is sent, and the codes wait and expire. Issue-190, not built yet, as the settings below |
+| `HODOR_SMS_PROVIDER` | unset | The [gateway of text messages](../architecture/contexts/notification.md#the-gateway): `twilio` or `http`. Unset: no text message is sent, and the codes wait and expire. Issue-190, as the settings below |
 | `HODOR_SMS_FROM` | unset | The sender: a number in E.164, or a name of letters and digits where the countries texted allow one. Required for `twilio` unless `HODOR_SMS_TWILIO_MESSAGING_SERVICE` is set |
 | `HODOR_SMS_TWILIO_ACCOUNT`, `HODOR_SMS_TWILIO_KEY`, `HODOR_SMS_TWILIO_SECRET` | — (required with `twilio`) | The Twilio account's identifier, an API key of it and the key's secret |
 | `HODOR_SMS_TWILIO_MESSAGING_SERVICE` | unset | A messaging service of the account, used instead of `HODOR_SMS_FROM` |
@@ -356,10 +356,7 @@ Then read what it got at <http://localhost:9700/received>.
 
 ### The development receiver of text messages
 
-> [!NOTE]
-> Specified for Issue-190 and not built yet ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)). The `text-message-receiver` service and the port above come with it; until then the port variable is not read.
-
-The stack will have a receiver of text messages, `deploy/dev-text-message-receiver/receiver.mjs`, one file for Node.js with no dependencies, standing in for [the gateway](../architecture/contexts/notification.md#the-gateway). It answers `POST /2010-04-01/Accounts/{account}/Messages.json` as Twilio does, `201` with a message identifier, and `POST /relay` as an operator's relay does, `202`; it sends nothing. A number that ends in `0000` is answered as a number that cannot receive texts, Twilio's error `21211` or the relay's `422`, so that a refusal can be seen. It keeps the last 500 texts in memory, and `GET /received` shows them as JSON, the oldest first, each with its number, its sender and its body; `?to=<number>` keeps those sent to one number, written in E.164 with `%2B` for the `+`.
+The stack has a receiver of text messages, `deploy/dev-text-message-receiver/receiver.mjs`, one file for Node.js with no dependencies, standing in for [the gateway](../architecture/contexts/notification.md#the-gateway). It answers `POST /2010-04-01/Accounts/{account}/Messages.json` as Twilio does, `201` with a message identifier, and `POST /relay` as an operator's relay does, `202`; it sends nothing. A number that ends in `0000` is answered as a number that cannot receive texts, Twilio's error `21211` or the relay's `422`, so that a refusal can be seen. It keeps the last 500 texts in memory, and `GET /received` shows them as JSON, the oldest first, each with its number, its sender and its body; `?to=<number>` keeps those sent to one number, written in E.164 with `%2B` for the `+`.
 
 The Compose file sets the worker's `HODOR_SMS_PROVIDER=twilio`, `HODOR_SMS_TWILIO_URL=http://text-message-receiver:9800` and development values for the account, the key and the sender, and names `text-message-receiver:9800` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets it be plain HTTP; none of that belongs anywhere real. A script on this machine reads what it got at `localhost:9800`, or the port in `HODOR_TEXT_MESSAGE_RECEIVER_PORT`.
 
