@@ -116,7 +116,7 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 | `client_key` | `client_id`, `jwks jsonb` or `jwks_uri` | For `private_key_jwt` |
 | `resource_server` | `id`, `application_id`, `identifier` (audience) | — |
 | `scope` | `id`, `resource_server_id`, `name`, `description`, `consent_required` | — |
-| `authorization_details_type` | `id`, `resource_server_id`, `type` (unique per tenant), `display jsonb`, `schema jsonb` | The [types of authorization details](contexts/oauth.md#types-of-authorization-details) of a resource server (migration 0202, Issue-197) |
+| `authorization_details_type` | `id`, `resource_server_id`, `type` (unique per tenant), `display jsonb`, `schema jsonb` | The [types of authorization details](contexts/oauth.md#types-of-authorization-details) of a resource server (migration 0202) |
 | `claim_mapper` | `id`, `client_id`, `kind`, `config jsonb`, `order` | — |
 | `consent` | `id`, `user_id`, `client_id`, `scopes text[]`, `granted_at`, `expires_at`, `revoked_at` | History kept in `consent_history`, which holds the [authorization details](contexts/oauth.md#what-the-person-is-asked) answered from migration 0203; one active row per pair |
 | `grant` | `id`, `subject_id`, `client_id`, `session_id`, `scopes`, `audience`, `authorization_details jsonb`, `status`, `revoked_at` | `authorization_details`, null when there are none, an array otherwise (migration 0203); erasing the person sets it to null |

@@ -158,6 +158,12 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `POST /resource-servers` | `applications:write` |
 | `GET /resource-servers/{resource_server_id}` | `applications:read` |
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types` | `applications:read` |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types` | `applications:write` |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:read` |
+| `PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` |
+| `DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check` | `applications:read` |
 | `GET /groups` | `groups:read` |
 | `POST /groups` | `groups:write` |
 | `GET /groups/{group_id}` | `groups:read` |

@@ -42,7 +42,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | Client registration, an initial access token, an issuer of software statements | `GET /client-registration`, `GET /client-registration/initial-access-tokens/{token_id}`, `GET /client-registration/software-statement-issuers/{issuer_id}` |
 | An authority for client certificates | `GET /client-certificate-authorities/{authority_id}` |
 | An issuer of assertions | `GET /assertion-issuers/{issuer_id}` |
-| A resource server, one of its roles, its binding | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding` |
+| A resource server, one of its roles, its binding, one of its types of authorization details | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding`, `GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` |
 | An entry of an access control list | `GET /access-entries/{entry_id}` |
 | A policy version | `GET /policy-versions/{number}` |
 | A group, an organization | `GET /groups/{group_id}`, `GET /organizations/{organization_id}` |
@@ -106,6 +106,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PATCH /resource-servers/{resource_server_id}` | The resource server |
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/roles/{role}` | The role |
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/binding` | The binding |
+| `PUT` and `DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}`, `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check` | The type |
 | `DELETE /access-entries/{entry_id}` | The entry |
 | `POST /policy-versions/{number}:validate`, `POST /policy-versions/{number}:test` | The policy version |
 | `PATCH` and `DELETE /groups/{group_id}` | The group |
