@@ -223,7 +223,13 @@ export const test = base.extend<{ misbehavior: string[] }>({
       page.on("console", (message) => {
         // A request the server refused is written to the console by the
         // browser: a stale tag, a step-up asked for, nobody signed in yet.
-        if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+        // The script above is put in every frame, and the frame of a
+        // message's preview, which may run none, refuses it, as it must.
+        if (
+          message.type() === "error" &&
+          !message.text().startsWith("Failed to load resource") &&
+          !refusedByThePreview(message.text())
+        ) {
           seen.push(`console: ${message.text()}`);
         }
       });
@@ -233,6 +239,13 @@ export const test = base.extend<{ misbehavior: string[] }>({
     { auto: true },
   ],
 });
+
+/** Whether the browser says the sandboxed frame of a message's preview refused a script. */
+function refusedByThePreview(text: string): boolean {
+  return /^Blocked script execution in 'http:\/\/[^']+\/t\/[^/']+\/console\/api\/message-previews\/[^/']+' because the document's frame is sandboxed and the 'allow-scripts' permission is not set\.$/.test(
+    text,
+  );
+}
 
 /** What the console said it did, in the toast that tells it. */
 export function notified(page: Page, text: string | RegExp): Locator {
@@ -252,8 +265,12 @@ export async function expectAccessible(page: Page): Promise<void> {
         .map((animation) => animation.finished.catch(() => undefined)),
     ),
   );
+  // The checker is a script that runs in each frame, and a frame that may
+  // run no script, such as the preview of a message, keeps it out: the
+  // browser refuses it there, and the check waits until the test times out.
   const found = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .exclude('iframe[sandbox=""]')
     .analyze();
   const violations = found.violations.map(
     (violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,
