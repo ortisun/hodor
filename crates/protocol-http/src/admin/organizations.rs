@@ -8,7 +8,7 @@ use super::{
     PageBody, Shared, authorize, body, failed, list_query, page_request, parameter, respond,
     user_not_found, written,
 };
-use crate::tenant::TenantSlug;
+use crate::address::RequestAddress;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, RawQuery, State};
@@ -277,7 +277,7 @@ struct OneOrganizationBody {
 async fn get_organization(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     parameters: RawPathParams,
 ) -> Response {
@@ -303,7 +303,7 @@ async fn get_organization(
                 .map_err(failed)?;
             Ok(Json(OneOrganizationBody {
                 organization: OrganizationBody::from(&organization),
-                logo: logo.map(|logo| LogoBody::of(&slug, logo)),
+                logo: logo.map(|logo| LogoBody::of(&here, logo)),
             })
             .into_response())
         }

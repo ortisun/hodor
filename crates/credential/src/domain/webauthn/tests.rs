@@ -180,11 +180,11 @@ impl Authenticator {
 }
 
 fn pending() -> PendingRegistration {
-    PendingRegistration::begin(UserId::generate(), false, &FakeRandom, NOW)
+    PendingRegistration::begin(UserId::generate(), false, None, &FakeRandom, NOW)
 }
 
 fn pending_passkey() -> PendingRegistration {
-    PendingRegistration::begin(UserId::generate(), true, &FakeRandom, NOW)
+    PendingRegistration::begin(UserId::generate(), true, None, &FakeRandom, NOW)
 }
 
 struct FakeRandom;
@@ -654,10 +654,117 @@ fn the_options_are_shaped_as_the_specification_says() {
 fn a_pending_registration_is_good_for_its_user_for_five_minutes() {
     let pending = pending();
     let user = pending.snapshot().user_id;
-    assert!(pending.is_good_for(user, NOW));
-    assert!(pending.is_good_for(user, NOW + Duration::seconds(299)));
-    assert!(!pending.is_good_for(user, NOW + Duration::minutes(5)));
-    assert!(!pending.is_good_for(UserId::generate(), NOW));
+    assert!(pending.is_good_for(user, None, NOW));
+    assert!(pending.is_good_for(user, None, NOW + Duration::seconds(299)));
+    assert!(!pending.is_good_for(user, None, NOW + Duration::minutes(5)));
+    assert!(!pending.is_good_for(UserId::generate(), None, NOW));
+    assert!(
+        !pending.is_good_for(user, Some("login.example.com"), NOW),
+        "asked for on the installation's address, finished only there"
+    );
+}
+
+/// The relying party of a tenant's host, answered at 443.
+fn host_party() -> RelyingParty {
+    RelyingParty::tenant_host("login.example.com", 443, "Example Corporation")
+}
+
+#[test]
+fn the_relying_party_of_a_tenants_host_is_the_host_named_for_the_tenant() {
+    let party = host_party();
+    assert_eq!(party.id(), "login.example.com");
+    assert_eq!(party.origin(), "https://login.example.com");
+    assert_eq!(party.name(), "Example Corporation");
+    let on_a_port = RelyingParty::tenant_host("login.example.com", 8443, "Example");
+    assert_eq!(on_a_port.origin(), "https://login.example.com:8443");
+    assert_eq!(relying_party().name(), RelyingParty::NAME);
+
+    let pending = PendingRegistration::begin(
+        UserId::generate(),
+        true,
+        Some("login.example.com"),
+        &FakeRandom,
+        NOW,
+    );
+    let creation = serde_json::to_value(creation_options(
+        &party,
+        &pending,
+        "ana@example.com",
+        "Ana",
+        &[],
+    ))
+    .expect("json");
+    assert_eq!(creation["rp"]["id"], "login.example.com");
+    assert_eq!(creation["rp"]["name"], "Example Corporation");
+}
+
+#[test]
+fn a_credential_made_on_a_host_is_made_for_its_relying_party_alone() {
+    let mut authenticator = Authenticator::new();
+    authenticator.origin = "https://login.example.com".to_owned();
+    authenticator.rp_id = "login.example.com".to_owned();
+    authenticator.flags |= FLAG_USER_VERIFIED;
+    let pending = PendingRegistration::begin(
+        UserId::generate(),
+        true,
+        Some("login.example.com"),
+        &FakeRandom,
+        NOW,
+    );
+    // The installation's relying party refuses what was made for the host.
+    assert!(
+        check_registration(
+            &relying_party(),
+            &pending,
+            authenticator.register(&pending),
+            &FakeDigest,
+            NOW,
+        )
+        .is_err()
+    );
+    let credential = check_registration(
+        &host_party(),
+        &pending,
+        authenticator.register(&pending),
+        &FakeDigest,
+        NOW,
+    )
+    .expect("registered on the host");
+    assert_eq!(
+        credential.snapshot().host.as_deref(),
+        Some("login.example.com")
+    );
+    assert!(credential.is_made_for(Some("login.example.com")));
+    assert!(!credential.is_made_for(None));
+    assert!(!credential.is_made_for(Some("id.example.com")));
+
+    // Its answer is checked against the host's relying party, and the
+    // installation's refuses it.
+    let answer = authenticator.answer(&CHALLENGE, Some(credential.user_id()));
+    assert!(matches!(
+        check_assertion(
+            &host_party(),
+            &CHALLENGE,
+            &credential,
+            &answer,
+            AssertionKind::Passkey,
+            &FakeDigest,
+            &FakeVerifier,
+        ),
+        AssertionCheck::Verified { .. }
+    ));
+    assert!(matches!(
+        check_assertion(
+            &relying_party(),
+            &CHALLENGE,
+            &credential,
+            &answer,
+            AssertionKind::Passkey,
+            &FakeDigest,
+            &FakeVerifier,
+        ),
+        AssertionCheck::Refused(_)
+    ));
 }
 
 #[test]

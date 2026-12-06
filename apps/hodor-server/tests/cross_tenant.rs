@@ -546,7 +546,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 255, "every documented operation was tried");
+    assert_eq!(tried, 258, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -14886,4 +14886,103 @@ async fn fetch_anonymously(base: &str, path: String) -> (StatusCode, serde_json:
             .await
             .unwrap_or_default(),
     )
+}
+
+/// Makes `name`, once verified, the host of `tenant`, as its administrator
+/// would, with the domain's record published to a resolver of the test's
+/// own.
+async fn make_host(database: &TestDatabase, tenant: &Tenant, name: &str) {
+    use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgHostDirectory, PgHostStore};
+    use hodor_tenant::api::{
+        DomainName, DomainPorts, DomainService, HostOffer, HostPorts, HostService,
+    };
+    let resolver = hodor_tenant::testing::FakeResolver::default();
+    let domains = DomainService::new(DomainPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        store: Arc::new(PgDomainStore),
+        holders: Arc::new(PgDomainHolders::new(database.app().clone())),
+        hosts: Arc::new(PgHostStore),
+        resolver: Arc::new(resolver.clone()),
+        random: Arc::new(OsRandom),
+        clock: Arc::new(SystemClock),
+    });
+    let hosts = HostService::new(HostPorts {
+        units_of_work: Arc::new(database.app().clone()),
+        store: Arc::new(PgHostStore),
+        domains: Arc::new(PgDomainStore),
+        hosts: Arc::new(PgHostDirectory::new(database.app().clone())),
+        directory: Arc::new(PgTenantDirectory::new(database.app().clone())),
+        clock: Arc::new(SystemClock),
+        offer: HostOffer::new(
+            Some(DomainName::parse(HOST_TARGET).expect("a name")),
+            443,
+            Vec::new(),
+        ),
+    });
+    let domain = domains
+        .claim(&tenant.context, name, Caller::system())
+        .await
+        .expect("claimed");
+    resolver.publish(&domain);
+    let domain = domains
+        .verify(&tenant.context, domain.id(), Caller::system())
+        .await
+        .expect("verified");
+    hosts
+        .set(&tenant.context, domain.id(), Caller::system())
+        .await
+        .expect("made the host");
+}
+
+/// The name tenants point their hosts at, in the tests of hosts.
+const HOST_TARGET: &str = "tenants.hodor.example";
+
+#[tokio::test]
+async fn a_session_of_one_tenant_is_no_session_at_another_tenants_host() {
+    let world = world_with(&[("HODOR_TENANT_HOST_TARGET", HOST_TARGET)]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    make_host(&world.database, globex, "login.globex.example").await;
+    make_host(&world.database, acme, "login.acme.example").await;
+    let (browser, _, csrf) = signed_in(&world, acme).await;
+    let cookie = browser.cookies[SESSION_COOKIE].clone();
+
+    // Acme's session, under either name, at Globex's host and at Acme's
+    // own: a session is good only at the address it was started at.
+    for host in ["login.globex.example", "login.acme.example"] {
+        for name in ["__Host-hodor_session", SESSION_COOKIE] {
+            let response = Client::new()
+                .get(format!("{}/interaction/session", world.server.base))
+                .header(reqwest::header::HOST, host)
+                .header(COOKIE, format!("{name}={cookie}"))
+                .header("x-csrf-token", &csrf)
+                .send()
+                .await
+                .expect("response");
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{name} at {host}"
+            );
+            let body: serde_json::Value = response.json().await.expect("a problem");
+            assert_eq!(
+                body["code"], "session.not_authenticated",
+                "{name} at {host}"
+            );
+        }
+    }
+    // A path that names Acme at Globex's host is not found there.
+    let response = Client::new()
+        .get(format!("{}/t/acme/interaction/session", world.server.base))
+        .header(reqwest::header::HOST, "login.globex.example")
+        .header(COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // At the installation's address it is still Acme's session.
+    let (status, body) = world
+        .with_session_cookie(acme, Method::GET, "/session", &cookie, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["user_id"], acme.ana.to_string());
 }

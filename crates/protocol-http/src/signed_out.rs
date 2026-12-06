@@ -6,6 +6,7 @@
 //! logout", and `docs/api/interaction-api.md`, "The frames of a sign-out".
 //! The rules are the OAuth context's.
 
+use crate::address::RequestAddress;
 use crate::interaction::{cookie, set_cookie};
 use crate::pages::PAGES_CONTENT_SECURITY_POLICY;
 use axum::Json;
@@ -43,9 +44,11 @@ impl std::fmt::Debug for FrontChannel {
     }
 }
 
-fn signed_out_cookie(slug: &str, value: &str, max_age: i64) -> String {
+fn signed_out_cookie(here: &RequestAddress, value: &str, max_age: i64) -> String {
     format!(
-        "{SIGNED_OUT_COOKIE}={value}; Path=/t/{slug}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax"
+        "{}={value}; Path={}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax",
+        here.cookie_name(SIGNED_OUT_COOKIE),
+        here.cookie_path("")
     )
 }
 
@@ -56,14 +59,11 @@ fn signed_out_cookie(slug: &str, value: &str, max_age: i64) -> String {
 pub(crate) async fn sign_out_frames(
     front_channel: Option<&FrontChannel>,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     session: SessionId,
 ) -> Option<SignedOutHandle> {
     let front_channel = front_channel?;
-    let issuer = format!(
-        "{}/t/{slug}",
-        front_channel.public_url.trim_end_matches('/')
-    );
+    let issuer = here.issuer(&front_channel.public_url);
     match front_channel
         .service
         .sign_out(tenant, &issuer, session)
@@ -82,10 +82,10 @@ pub(crate) async fn sign_out_frames(
 
 /// The cookie that names the frames of `handle`, or that tells the browser
 /// to forget an older one when there is none.
-pub(crate) fn frames_cookie(slug: &str, handle: Option<&SignedOutHandle>) -> String {
+pub(crate) fn frames_cookie(here: &RequestAddress, handle: Option<&SignedOutHandle>) -> String {
     match handle {
-        Some(handle) => signed_out_cookie(slug, handle.expose(), FRAMES_LIFETIME.whole_seconds()),
-        None => signed_out_cookie(slug, "", 0),
+        Some(handle) => signed_out_cookie(here, handle.expose(), FRAMES_LIFETIME.whole_seconds()),
+        None => signed_out_cookie(here, "", 0),
     }
 }
 
@@ -95,15 +95,15 @@ pub(crate) fn frames_cookie(slug: &str, handle: Option<&SignedOutHandle>) -> Str
 pub(crate) async fn keep_frames(
     front_channel: Option<&FrontChannel>,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     session: SessionId,
     response: &mut Response,
 ) {
     if front_channel.is_none() {
         return;
     }
-    let handle = sign_out_frames(front_channel, tenant, slug, session).await;
-    set_cookie(response, &frames_cookie(slug, handle.as_ref()));
+    let handle = sign_out_frames(front_channel, tenant, here, session).await;
+    set_cookie(response, &frames_cookie(here, handle.as_ref()));
 }
 
 /// Makes the one frame of `client`, which the person just signed out of
@@ -114,7 +114,7 @@ pub(crate) async fn keep_frames(
 pub(crate) async fn keep_application_frame(
     front_channel: Option<&FrontChannel>,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     session: SessionId,
     client: ClientId,
     response: &mut Response,
@@ -122,10 +122,7 @@ pub(crate) async fn keep_application_frame(
     let Some(front_channel) = front_channel else {
         return;
     };
-    let issuer = format!(
-        "{}/t/{slug}",
-        front_channel.public_url.trim_end_matches('/')
-    );
+    let issuer = here.issuer(&front_channel.public_url);
     let handle = match front_channel
         .service
         .sign_out_application(tenant, &issuer, session, client)
@@ -140,7 +137,7 @@ pub(crate) async fn keep_application_frame(
             None
         }
     };
-    set_cookie(response, &frames_cookie(slug, handle.as_ref()));
+    set_cookie(response, &frames_cookie(here, handle.as_ref()));
 }
 
 /// The frames kept under the handle the browser's cookie holds; none
@@ -263,7 +260,7 @@ mod tests {
 
     #[test]
     fn the_cookie_lives_as_long_as_the_frames_and_is_sent_by_a_redirect_from_another_site() {
-        let cookie = signed_out_cookie("acme", "handle", 120);
+        let cookie = signed_out_cookie(&RequestAddress::installation("acme"), "handle", 120);
         assert_eq!(
             cookie,
             "__Secure-hodor_signed_out=handle; Path=/t/acme; Max-Age=120; HttpOnly; Secure; \

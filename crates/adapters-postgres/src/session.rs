@@ -18,7 +18,7 @@ pub struct PgSessionStore;
 
 const COLUMNS: &str = "id, user_id, token_hash, signed_in_at, assurance, methods, started_at,
      last_activity_at, idle_timeout_seconds, absolute_expires_at, client_address,
-     client_description, revoked_at, revocation_reason, method_proven_at";
+     client_description, revoked_at, revocation_reason, method_proven_at, host";
 
 type Row = (
     Uuid,
@@ -36,6 +36,7 @@ type Row = (
     Option<Timestamp>,
     Option<String>,
     Option<Vec<Timestamp>>,
+    Option<String>,
 );
 
 fn corrupted(what: &str) -> DomainError {
@@ -63,6 +64,7 @@ fn to_session(row: Row) -> Result<Session, DomainError> {
         revoked_at,
         revocation_reason,
         method_proven_at,
+        host,
     ) = row;
     let hash: [u8; 32] = token_hash
         .try_into()
@@ -87,6 +89,7 @@ fn to_session(row: Row) -> Result<Session, DomainError> {
         },
         revoked_at,
         revocation_reason,
+        host,
     }))
 }
 
@@ -101,8 +104,9 @@ impl SessionStore for PgSessionStore {
             "INSERT INTO session.session
                  (tenant_id, id, user_id, token_hash, signed_in_at, assurance, methods, started_at,
                   last_activity_at, idle_timeout_seconds, absolute_expires_at, client_address,
-                  client_description, revoked_at, revocation_reason, method_proven_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+                  client_description, revoked_at, revocation_reason, method_proven_at, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+                     $17)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -120,6 +124,7 @@ impl SessionStore for PgSessionStore {
         .bind(state.revoked_at)
         .bind(&state.revocation_reason)
         .bind(&state.method_proven_at)
+        .bind(state.host.as_deref())
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -150,10 +155,13 @@ impl SessionStore for PgSessionStore {
     ) -> Result<Option<Session>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {COLUMNS} FROM session.session WHERE tenant_id = $1 AND token_hash = $2"
+            "SELECT {COLUMNS} FROM session.session
+             WHERE tenant_id = $1 AND token_hash = $2 AND host IS NOT DISTINCT FROM $3"
         )))
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
+        // A token made at the other address is no session here.
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;

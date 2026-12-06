@@ -35,7 +35,7 @@ function rememberedMode(): Mode {
 function Console({ start }: { start: Place }) {
   const [place, setPlace] = useState(start);
   const [mode, setMode] = useState<Mode>(rememberedMode);
-  const client = useMemo(() => new Client(start.tenant), [start.tenant]);
+  const client = useMemo(() => new Client(start.base), [start.base]);
   const text = useMemo(() => chooseMessages(navigator.languages), []);
 
   useEffect(() => {
@@ -45,8 +45,8 @@ function Console({ start }: { start: Place }) {
   // Back and forward move between screens without loading the console again.
   useEffect(() => {
     const moved = () => {
-      const now = placeOf(window.location.pathname);
-      if (now !== null && now.tenant === start.tenant) {
+      const now = placeOf(window.location.pathname, window.location.hostname);
+      if (now !== null && now.tenant === start.tenant && now.base === start.base) {
         setPlace(now);
       } else {
         // Another tenant, or not the console: a tab never changes tenant on its own.
@@ -55,14 +55,14 @@ function Console({ start }: { start: Place }) {
     };
     window.addEventListener("popstate", moved);
     return () => window.removeEventListener("popstate", moved);
-  }, [start.tenant]);
+  }, [start.tenant, start.base]);
 
   const go = useCallback(
     (screen: Screen) => {
-      window.history.pushState(null, "", pathOf(start.tenant, screen));
-      setPlace({ tenant: start.tenant, screen });
+      window.history.pushState(null, "", pathOf(start.base, screen));
+      setPlace({ tenant: start.tenant, base: start.base, screen });
     },
-    [start.tenant],
+    [start.tenant, start.base],
   );
   const leave = useCallback((path: string) => window.location.assign(path), []);
   const changeMode = useCallback((chosen: Mode) => {
@@ -84,7 +84,7 @@ function Console({ start }: { start: Place }) {
 }
 
 const root = document.getElementById("root");
-const start = placeOf(window.location.pathname);
+const start = placeOf(window.location.pathname, window.location.hostname);
 
 // The server serves this application only at addresses of the console;
 // anything else is left as an empty page.

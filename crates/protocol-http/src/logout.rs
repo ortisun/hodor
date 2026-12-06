@@ -6,12 +6,12 @@
 //! the relying party". These handlers translate between HTTP and the OAuth
 //! and session contexts; the rules are the OAuth context's.
 
+use crate::address::RequestAddress;
 use crate::authorize::{error_page, redirect_to};
 use crate::check_session::forget_browser_state;
 use crate::interaction::{SESSION_COOKIE, cookie, set_cookie};
 use crate::problem::Problem;
 use crate::signed_out::{FrontChannel, SIGNED_OUT_PAGE, frames_cookie, sign_out_frames};
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
@@ -61,8 +61,8 @@ pub fn logout_routes(state: LogoutState) -> Router {
         .with_state(state)
 }
 
-fn issuer(state: &LogoutState, slug: &str) -> String {
-    format!("{}/t/{slug}", state.public_url.trim_end_matches('/'))
+fn issuer(state: &LogoutState, here: &RequestAddress) -> String {
+    here.issuer(&state.public_url)
 }
 
 fn not_cached(mut response: Response) -> Response {
@@ -111,18 +111,20 @@ fn kept_from(value: &str) -> Option<ReturnAddress> {
     })
 }
 
-fn logout_cookie(slug: &str, value: &str, max_age: i64) -> String {
+fn logout_cookie(here: &RequestAddress, value: &str, max_age: i64) -> String {
     format!(
-        "{LOGOUT_COOKIE}={value}; Path=/t/{slug}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+        "{}={value}; Path={}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict",
+        here.cookie_name(LOGOUT_COOKIE),
+        here.cookie_path("")
     )
 }
 
 /// The cookie that keeps `kept` until the finish. A request without a
 /// return address replaces one kept before.
-fn kept_cookie(slug: &str, kept: Option<&ReturnAddress>) -> String {
+fn kept_cookie(here: &RequestAddress, kept: Option<&ReturnAddress>) -> String {
     match kept {
-        Some(kept) => logout_cookie(slug, &kept_value(kept), ASKING_SECONDS),
-        None => logout_cookie(slug, "", 0),
+        Some(kept) => logout_cookie(here, &kept_value(kept), ASKING_SECONDS),
+        None => logout_cookie(here, "", 0),
     }
 }
 
@@ -141,12 +143,16 @@ fn with_locales(page: &str, locales: Option<&str>) -> String {
 /// Tells the browser to forget the session cookie, and its browser state
 /// when it has one, so that the applications that watch the session see it
 /// change.
-fn forget_session(response: &mut Response, headers: &HeaderMap, slug: &str) {
+fn forget_session(response: &mut Response, headers: &HeaderMap, here: &RequestAddress) {
     set_cookie(
         response,
-        &format!("{SESSION_COOKIE}=; Path=/t/{slug}; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
+        &format!(
+            "{}=; Path={}; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+            here.cookie_name(SESSION_COOKIE),
+            here.cookie_path("")
+        ),
     );
-    forget_browser_state(response, headers, slug);
+    forget_browser_state(response, headers, here);
 }
 
 /// The browser's session, by its cookie.
@@ -168,7 +174,7 @@ async fn current(
 /// Where the browser goes once nothing more is to be done: back to the
 /// application, or Hodor's sign-in page, which says the person is signed
 /// out.
-fn back(slug: &str, kept: Option<&ReturnAddress>) -> Response {
+fn back(here: &RequestAddress, kept: Option<&ReturnAddress>) -> Response {
     match kept {
         // Exactly the registered address, with `state` added only when the
         // request had one.
@@ -176,21 +182,21 @@ fn back(slug: &str, kept: Option<&ReturnAddress>) -> Response {
             Some(value) => redirect_to(&kept.uri, &[("state", value.as_str())]),
             None => redirect_to_path(&kept.uri),
         },
-        None => redirect_to_path(&format!("/t/{slug}/account/sign-in?notice=signed-out")),
+        None => redirect_to_path(&format!("{here}/account/sign-in?notice=signed-out")),
     }
 }
 
 async fn logout(
     state: &LogoutState,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     headers: &HeaderMap,
     parameters: &LogoutParameters,
     by_form: bool,
 ) -> Response {
     let request = match state
         .logout
-        .check(tenant, &issuer(state, slug), parameters)
+        .check(tenant, &issuer(state, here), parameters)
         .await
     {
         Ok(Ok(request)) => request,
@@ -232,40 +238,40 @@ async fn logout(
                 return Problem::from(error).into_response();
             }
             let handle =
-                sign_out_frames(state.front_channel.as_ref(), tenant, slug, session.id()).await;
+                sign_out_frames(state.front_channel.as_ref(), tenant, here, session.id()).await;
             let mut response = if handle.is_some() {
                 // The clients are told through the signed-out page first,
                 // which then comes back to the finish; the return address
                 // waits in the logout cookie, as when the person is asked.
                 let mut response = redirect_to_path(&with_locales(
-                    &format!("/t/{slug}{SIGNED_OUT_PAGE}?continue=logout"),
+                    &format!("{here}{SIGNED_OUT_PAGE}?continue=logout"),
                     request.ui_locales.as_deref(),
                 ));
                 set_cookie(
                     &mut response,
-                    &kept_cookie(slug, request.return_to.as_ref()),
+                    &kept_cookie(here, request.return_to.as_ref()),
                 );
                 response
             } else {
-                back(slug, request.return_to.as_ref())
+                back(here, request.return_to.as_ref())
             };
             if state.front_channel.is_some() {
-                set_cookie(&mut response, &frames_cookie(slug, handle.as_ref()));
+                set_cookie(&mut response, &frames_cookie(here, handle.as_ref()));
             }
-            forget_session(&mut response, headers, slug);
+            forget_session(&mut response, headers, here);
             response
         }
         (LogoutDecision::Finish | LogoutDecision::EndSession, _) => {
-            back(slug, request.return_to.as_ref())
+            back(here, request.return_to.as_ref())
         }
         (LogoutDecision::Ask, _) => {
             let mut response = redirect_to_path(&with_locales(
-                &format!("/t/{slug}/account/sign-out"),
+                &format!("{here}/account/sign-out"),
                 request.ui_locales.as_deref(),
             ));
             set_cookie(
                 &mut response,
-                &kept_cookie(slug, request.return_to.as_ref()),
+                &kept_cookie(here, request.return_to.as_ref()),
             );
             response
         }
@@ -275,20 +281,20 @@ async fn logout(
 async fn logout_by_query(
     State(state): State<LogoutState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
     let parameters = LogoutParameters::from_pairs(
         form_urlencoded::parse(query.unwrap_or_default().as_bytes()).into_owned(),
     );
-    not_cached(logout(&state, &tenant, &slug, &headers, &parameters, false).await)
+    not_cached(logout(&state, &tenant, &here, &headers, &parameters, false).await)
 }
 
 async fn logout_by_form(
     State(state): State<LogoutState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -304,13 +310,13 @@ async fn logout_by_form(
         return not_cached(error_page("oauth.logout_request_invalid"));
     }
     let parameters = LogoutParameters::from_pairs(form_urlencoded::parse(&body).into_owned());
-    not_cached(logout(&state, &tenant, &slug, &headers, &parameters, true).await)
+    not_cached(logout(&state, &tenant, &here, &headers, &parameters, true).await)
 }
 
 async fn finish(
     State(state): State<LogoutState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let kept = cookie(&headers, LOGOUT_COOKIE).and_then(kept_from);
@@ -320,7 +326,7 @@ async fn finish(
     };
     let mut response = if session.is_some() {
         // The person chose to stay signed in, or came here some other way.
-        redirect_to_path(&format!("/t/{slug}/account"))
+        redirect_to_path(&format!("{here}/account"))
     } else {
         let kept = match kept {
             Some(kept) => match state.logout.still_returns(&tenant, &kept).await {
@@ -330,9 +336,9 @@ async fn finish(
             },
             None => None,
         };
-        back(&slug, kept.as_ref())
+        back(&here, kept.as_ref())
     };
-    set_cookie(&mut response, &logout_cookie(&slug, "", 0));
+    set_cookie(&mut response, &logout_cookie(&here, "", 0));
     not_cached(response)
 }
 

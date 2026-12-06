@@ -9,6 +9,7 @@ use crate::api::{
     UserCode, UserCodeHash, user_code_taken,
 };
 use hodor_kernel::random::testing::FakeDigest;
+use hodor_kernel::tenant::testing::RowHosts;
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
@@ -24,6 +25,8 @@ type RequestRows = BTreeMap<(TenantId, DeviceAuthorizationId), DeviceAuthorizati
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryDeviceAuthorizations {
     rows: Arc<Mutex<RequestRows>>,
+    /// The host each request was received at.
+    hosts: RowHosts<(TenantId, DeviceAuthorizationId)>,
 }
 
 impl InMemoryDeviceAuthorizations {
@@ -49,6 +52,7 @@ impl DeviceAuthorizationStore for InMemoryDeviceAuthorizations {
             return Err(user_code_taken());
         }
         rows.insert((tenant, request.id()), request.clone());
+        self.hosts.record((tenant, request.id()), uow.tenant());
         Ok(())
     }
 
@@ -60,8 +64,10 @@ impl DeviceAuthorizationStore for InMemoryDeviceAuthorizations {
         let tenant = uow.tenant().tenant_id();
         Ok(lock(&self.rows)
             .iter()
-            .find(|((owner, _), request)| {
-                *owner == tenant && request.snapshot().device_code_hash == *hash
+            .find(|((owner, id), request)| {
+                *owner == tenant
+                    && request.snapshot().device_code_hash == *hash
+                    && self.hosts.same(&(*owner, *id), uow.tenant())
             })
             .map(|(_, request)| request.clone()))
     }
@@ -75,10 +81,11 @@ impl DeviceAuthorizationStore for InMemoryDeviceAuthorizations {
         let tenant = uow.tenant().tenant_id();
         Ok(lock(&self.rows)
             .iter()
-            .find(|((owner, _), request)| {
+            .find(|((owner, id), request)| {
                 *owner == tenant
                     && request.snapshot().user_code_hash == *hash
                     && request.is_waiting(now)
+                    && self.hosts.same(&(*owner, *id), uow.tenant())
             })
             .map(|(_, request)| request.clone()))
     }
@@ -248,6 +255,47 @@ pub async fn run_device_authorization_contract(ports: DeviceAuthorizationStorePo
     every_state_reads_back_and_only_a_waiting_one_by_its_user_code(ports).await;
     a_request_is_found_only_in_its_tenant(ports).await;
     a_user_code_is_unique_in_its_tenant(ports).await;
+    a_request_is_found_only_at_the_address_it_was_made_at(ports).await;
+}
+
+/// A request made at the tenant's host is unknown by either code at the
+/// installation's address and at another host.
+async fn a_request_is_found_only_at_the_address_it_was_made_at(
+    ports: DeviceAuthorizationStorePorts<'_>,
+) {
+    let installation = TenantContext::assume(TenantId::generate());
+    let host = installation
+        .clone()
+        .at_host(Some("login.example.com".to_owned()));
+    let client = a_client(ports, &installation).await;
+    let code = UserCode::draw(&DistinctRandom);
+    let request = received(&client, &code, moment());
+    store(ports, &host, &request).await.expect("stored");
+    for elsewhere in [
+        installation.clone(),
+        installation
+            .clone()
+            .at_host(Some("id.example.com".to_owned())),
+    ] {
+        assert_eq!(
+            by_device_code(ports, &elsewhere, &request.snapshot().device_code_hash).await,
+            None,
+            "not by its device code"
+        );
+        assert_eq!(
+            by_user_code(ports, &elsewhere, &code, moment()).await,
+            None,
+            "nor by its user code"
+        );
+    }
+    assert_eq!(
+        by_device_code(ports, &host, &request.snapshot().device_code_hash).await,
+        Some(request.clone())
+    );
+    assert_eq!(
+        by_user_code(ports, &host, &code, moment()).await,
+        Some(request)
+    );
 }
 
 async fn a_request_reads_back_by_either_code(ports: DeviceAuthorizationStorePorts<'_>) {

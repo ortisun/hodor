@@ -38,11 +38,12 @@ function page(script: Parameters<typeof scripted>[0], userCode: string | null = 
   const leave = vi.fn();
   const props = {
     tenant: "acme",
+    base: "/t/acme",
     client,
     text,
     go,
     leave,
-    path: (name: PageName) => pathOf("acme", name),
+    path: (name: PageName) => pathOf("/t/acme", name),
     userCode,
   };
   return { props, sent, leave, user: userEvent.setup() };

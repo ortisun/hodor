@@ -794,7 +794,7 @@ When a person chooses a provider, Hodor keeps one **pending authorization** for 
 | The provider | The answer is only ever checked against the provider the pending authorization was made for |
 | The state | Only its SHA-256 hash is kept |
 | The nonce and the PKCE verifier | The verifier is [kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.code_verifier` |
-| The address to come back to | `{public address}/t/{slug}/account/providers/{alias}/callback`: a page of Hodor, one per provider. This is the address to register at the provider |
+| The address to come back to | `{public address}/t/{slug}/account/providers/{alias}/callback`: a page of Hodor, one per provider. This is the address to register at the provider. On a [tenant's host](tenant.md#a-tenants-host) it is the host's, and the pending authorization records which ([a provider's addresses on a tenant's host](#a-providers-addresses-on-a-tenants-host)) |
 | Expiry | Ten minutes, like the sign-in |
 
 **A pending authorization is used once.** Finishing takes the pending authorization away before anything is checked, so whatever the outcome, the same answer from a provider cannot be presented twice.
@@ -802,6 +802,21 @@ When a person chooses a provider, Hodor keeps one **pending authorization** for 
 **One that is never finished is removed once it has expired.** A person who leaves for a provider and never comes back leaves a pending authorization behind. `hodor-worker` removes expired pending authorizations every minute, as [a cleanup job](../multi-tenancy.md#cross-tenant-operations): its connection as a member of `hodor_platform` only finds the tenants that have some, and each tenant's are then removed inside that tenant, as the application role, a batch at a time. An expired pending authorization can no longer be finished anyway, so removing it changes nothing a person can see.
 
 The person comes back to a page, not to an interface: the cookie that ties a sign-in to its browser is not sent when another site sends the browser to Hodor, so the page that opens is what presents the code, from Hodor's own origin.
+
+### A provider's addresses on a tenant's host
+
+A tenant that has a [host](tenant.md#a-tenants-host) is signed in to at two addresses ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)), and a provider is sent the addresses of the one the sign-in is on:
+
+| Address | At the installation's address | On the tenant's host |
+|---|---|---|
+| The address to come back to | `{public address}/t/{slug}/account/providers/{alias}/callback` | `https://{host}/account/providers/{alias}/callback` |
+| Apple's form post address | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post` | `https://{host}/interaction/sign-in/providers/{alias}/form-post` |
+| SAML's assertion consumer address | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/saml` | `https://{host}/interaction/sign-in/providers/{alias}/saml` |
+| Hodor's SAML entity identifier and metadata | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/saml/metadata` | The same: one service provider for the identity provider, whose metadata names an assertion consumer at each address |
+
+- **The pending authorization records the host** of the sign-in, or none for the installation's address (migration 0193), so that the code is exchanged with the redirect address it was sent with, and an answer that arrives at the other address finds no pending authorization.
+- **The administrator registers both addresses at the provider**, or the host's alone when people sign in only there. The administration interface shows the host's as `host_callback_address` beside `callback_address` ([the administration interface](../../api/admin-api.md#identity-providers)).
+- **A SAML response** must name, in its `Destination` and its subject confirmation's `Recipient`, the assertion consumer address of the sign-in's own address; its audience is the one entity identifier.
 
 ### Finishing
 

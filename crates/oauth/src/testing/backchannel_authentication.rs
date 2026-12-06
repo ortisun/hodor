@@ -9,6 +9,7 @@ use crate::api::{
     GrantType, HintedPersons, NewBackchannelRequest, SignedInPerson, WaitingCount,
 };
 use hodor_kernel::random::testing::FakeDigest;
+use hodor_kernel::tenant::testing::RowHosts;
 use hodor_kernel::{
     DomainError, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
@@ -24,6 +25,8 @@ type RequestRows = BTreeMap<(TenantId, BackchannelRequestId), BackchannelRequest
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryBackchannelRequests {
     rows: Arc<Mutex<RequestRows>>,
+    /// The host each request was received at.
+    hosts: RowHosts<(TenantId, BackchannelRequestId)>,
 }
 
 impl InMemoryBackchannelRequests {
@@ -54,6 +57,8 @@ impl BackchannelRequestStore for InMemoryBackchannelRequests {
         request: &BackchannelRequest,
     ) -> Result<(), DomainError> {
         lock(&self.rows).insert((uow.tenant().tenant_id(), request.id()), request.clone());
+        self.hosts
+            .record((uow.tenant().tenant_id(), request.id()), uow.tenant());
         Ok(())
     }
 
@@ -65,7 +70,11 @@ impl BackchannelRequestStore for InMemoryBackchannelRequests {
         let tenant = uow.tenant().tenant_id();
         Ok(lock(&self.rows)
             .iter()
-            .find(|((owner, _), request)| *owner == tenant && request.snapshot().hash == *hash)
+            .find(|((owner, id), request)| {
+                *owner == tenant
+                    && request.snapshot().hash == *hash
+                    && self.hosts.same(&(*owner, *id), uow.tenant())
+            })
             .map(|(_, request)| request.clone()))
     }
 
@@ -325,6 +334,42 @@ pub async fn run_backchannel_request_contract(ports: BackchannelRequestStorePort
     a_request_is_found_only_in_its_tenant(ports).await;
     the_requests_waiting_for_a_person(ports).await;
     the_requests_waiting_are_counted_per_client_and_in_all(ports).await;
+    a_request_is_found_by_its_hash_only_at_the_address_it_was_made_at(ports).await;
+}
+
+/// A request made at the tenant's host is unknown by its hash at the
+/// installation's address and at another host; the person's pages and the
+/// worker still find it by its identifier, wherever they are.
+async fn a_request_is_found_by_its_hash_only_at_the_address_it_was_made_at(
+    ports: BackchannelRequestStorePorts<'_>,
+) {
+    let installation = TenantContext::assume(TenantId::generate());
+    let host = installation
+        .clone()
+        .at_host(Some("login.example.com".to_owned()));
+    let client = a_client(ports, &installation).await;
+    let request = received(&client, UserId::generate(), moment());
+    store(ports, &host, &request).await;
+    for elsewhere in [
+        installation.clone(),
+        installation
+            .clone()
+            .at_host(Some("id.example.com".to_owned())),
+    ] {
+        assert_eq!(
+            by_hash(ports, &elsewhere, &request.snapshot().hash).await,
+            None,
+            "not by its hash"
+        );
+    }
+    assert_eq!(
+        by_hash(ports, &host, &request.snapshot().hash).await,
+        Some(request.clone())
+    );
+    assert_eq!(
+        by_id(ports, &installation, request.id()).await,
+        Some(request)
+    );
 }
 
 async fn counted(

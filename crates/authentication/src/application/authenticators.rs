@@ -581,11 +581,11 @@ impl Authenticator for PasskeyAuthenticator {
 
     async fn challenge(
         &self,
-        _tenant: &TenantContext,
+        tenant: &TenantContext,
         _transaction: &AuthTransaction,
         _asked: &ExternalInput,
     ) -> Result<Option<StepChallenge>, DomainError> {
-        let made = self.webauthn.passkey_challenge();
+        let made = self.webauthn.passkey_challenge(tenant);
         Ok(Some(StepChallenge {
             challenge: Some(made.challenge.0),
             enrollment: None,

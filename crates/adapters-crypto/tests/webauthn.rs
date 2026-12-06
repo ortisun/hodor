@@ -5,8 +5,8 @@
 use hodor_adapters_crypto::testing::webauthn::SoftwareAuthenticator;
 use hodor_adapters_crypto::{AwsLcVerifier, OsRandom, Sha256Digest};
 use hodor_credential::api::{
-    AssertionResponse, Challenge, RegistrationResponse, RelyingParty, WebAuthnRegistrationId,
-    WebAuthnService,
+    AssertionResponse, Challenge, PersonNames, RegistrationResponse, RelyingParty,
+    WebAuthnRegistrationId, WebAuthnService,
 };
 use hodor_credential::testing::{InMemoryWebAuthn, WebAuthnPorts, run_webauthn_contract};
 use hodor_kernel::clock::testing::FixedClock;
@@ -17,6 +17,17 @@ use std::sync::Arc;
 use time::Duration;
 
 const ORIGIN: &str = "https://id.example.com";
+
+/// How the person and the tenant are named to the authenticator.
+const NAMES: PersonNames<'static> = PersonNames {
+    name: "ana@example.com",
+    display_name: "Ana",
+    tenant_name: "Example Corporation",
+};
+
+/// A tenant's own host, answered at 8443.
+const HOST: &str = "login.example.com";
+const HOST_ORIGIN: &str = "https://login.example.com:8443";
 
 struct Fixture {
     service: WebAuthnService,
@@ -37,7 +48,8 @@ fn fixture() -> Fixture {
         Arc::new(AwsLcVerifier),
         Arc::new(OsRandom),
         clock.clone(),
-    );
+    )
+    .with_tenant_host_port(8443);
     Fixture {
         service,
         units_of_work,
@@ -85,7 +97,7 @@ async fn register(
 ) {
     let begun = fixture
         .service
-        .begin_registration(tenant, user, "ana@example.com", "Ana")
+        .begin_registration(tenant, user, &NAMES)
         .await
         .expect("begin");
     let options = serde_json::to_value(&begun.options).expect("json");
@@ -203,7 +215,7 @@ async fn a_key_registered_by_another_site_is_refused() {
     let user = UserId::generate();
     let begun = fixture
         .service
-        .begin_registration(&tenant, user, "ana@example.com", "Ana")
+        .begin_registration(&tenant, user, &NAMES)
         .await
         .expect("begin");
     let options = serde_json::to_value(&begun.options).expect("json");
@@ -275,7 +287,7 @@ async fn a_registration_is_finished_once_by_whoever_asked_within_five_minutes() 
 
     let begun = fixture
         .service
-        .begin_registration(&tenant, user, "ana@example.com", "Ana")
+        .begin_registration(&tenant, user, &NAMES)
         .await
         .expect("begin");
     let body = key.register(&serde_json::to_value(&begun.options).expect("json"));
@@ -289,7 +301,7 @@ async fn a_registration_is_finished_once_by_whoever_asked_within_five_minutes() 
 
     let begun = fixture
         .service
-        .begin_registration(&tenant, user, "ana@example.com", "Ana")
+        .begin_registration(&tenant, user, &NAMES)
         .await
         .expect("begin");
     let body = key.register(&serde_json::to_value(&begun.options).expect("json"));
@@ -299,7 +311,7 @@ async fn a_registration_is_finished_once_by_whoever_asked_within_five_minutes() 
 
     let begun = fixture
         .service
-        .begin_registration(&tenant, user, "ana@example.com", "Ana")
+        .begin_registration(&tenant, user, &NAMES)
         .await
         .expect("begin");
     let options = serde_json::to_value(&begun.options).expect("json");
@@ -313,7 +325,7 @@ async fn a_registration_is_finished_once_by_whoever_asked_within_five_minutes() 
     // The same key again: the options name it, and the tenant refuses it.
     let begun = fixture
         .service
-        .begin_registration(&tenant, user, "ana@example.com", "Ana")
+        .begin_registration(&tenant, user, &NAMES)
         .await
         .expect("begin");
     let options = serde_json::to_value(&begun.options).expect("json");
@@ -351,4 +363,144 @@ async fn the_in_memory_store_passes_the_contract() {
         store: &store,
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_key_registered_on_a_tenants_host_answers_there_alone() {
+    let fixture = fixture();
+    let installation = tenant();
+    let host = installation.clone().at_host(Some(HOST.to_owned()));
+    let user = UserId::generate();
+
+    // On the host the relying party is the host, named for the tenant.
+    let begun = fixture
+        .service
+        .begin_registration(&host, user, &NAMES)
+        .await
+        .expect("begin");
+    let options = serde_json::to_value(&begun.options).expect("json");
+    assert_eq!(options["rp"]["id"], HOST);
+    assert_eq!(options["rp"]["name"], "Example Corporation");
+    let on_host = SoftwareAuthenticator::new(HOST_ORIGIN);
+    fixture
+        .service
+        .finish_registration(
+            &host,
+            user,
+            begun.id,
+            registration_response(&on_host.register(&options)),
+            Caller::system(),
+        )
+        .await
+        .expect("registered on the host");
+    let on_installation = SoftwareAuthenticator::new(ORIGIN);
+    register(&fixture, &installation, user, &on_installation).await;
+
+    // Each address's challenge names only its own relying party's key.
+    let challenge = fixture
+        .service
+        .challenge(&host, user)
+        .await
+        .expect("challenge");
+    let options = serde_json::to_value(&challenge.options).expect("json");
+    assert_eq!(options["rpId"], HOST);
+    assert_eq!(
+        options["allowCredentials"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert!(answer(&fixture, &host, user, &on_host).await);
+    assert!(answer(&fixture, &installation, user, &on_installation).await);
+
+    // A key of the other relying party is unknown, at either address.
+    assert!(!answer(&fixture, &host, user, &on_installation).await);
+    assert!(!answer(&fixture, &installation, user, &on_host).await);
+    let challenge = fixture
+        .service
+        .challenge(&installation, user)
+        .await
+        .expect("challenge");
+    let options = serde_json::to_value(&challenge.options).expect("json");
+    let answered = assertion(&on_host.answer(&serde_json::json!({
+        "rpId": HOST,
+        "challenge": options["challenge"],
+        "allowCredentials": [],
+    })));
+    assert!(
+        !fixture
+            .service
+            .verify(&installation, user, &challenge.challenge, &answered)
+            .await
+            .expect("verify"),
+        "made for the host, refused at the installation's address"
+    );
+
+    // Nor is a registration begun on the host finished elsewhere.
+    let begun = fixture
+        .service
+        .begin_registration(&host, user, &NAMES)
+        .await
+        .expect("begin");
+    let options = serde_json::to_value(&begun.options).expect("json");
+    let refused = fixture
+        .service
+        .finish_registration(
+            &installation,
+            user,
+            begun.id,
+            registration_response(&on_host.register(&options)),
+            Caller::system(),
+        )
+        .await
+        .expect_err("begun on the host");
+    assert_eq!(refused.code(), "credential.webauthn_registration_not_found");
+}
+
+#[tokio::test]
+async fn a_passkey_of_the_other_relying_party_signs_no_one_in() {
+    let fixture = fixture();
+    let installation = tenant();
+    let host = installation.clone().at_host(Some(HOST.to_owned()));
+    let user = UserId::generate();
+    let begun = fixture
+        .service
+        .begin_passkey_registration(&host, user, &NAMES)
+        .await
+        .expect("begin");
+    let options = serde_json::to_value(&begun.options).expect("json");
+    let passkey = SoftwareAuthenticator::passkey(HOST_ORIGIN);
+    let mut response = registration_response(&passkey.register(&options));
+    response.discoverable = Some(true);
+    fixture
+        .service
+        .finish_registration(&host, user, begun.id, response, Caller::system())
+        .await
+        .expect("registered on the host");
+
+    let challenge = fixture.service.passkey_challenge(&host);
+    let options = serde_json::to_value(&challenge.options).expect("json");
+    assert_eq!(options["rpId"], HOST);
+    let answered = assertion(&passkey.answer(&options));
+    assert_eq!(
+        fixture
+            .service
+            .verify_passkey(&host, &challenge.challenge, &answered)
+            .await
+            .expect("verify"),
+        Some(user)
+    );
+
+    let challenge = fixture.service.passkey_challenge(&installation);
+    let options = serde_json::to_value(&challenge.options).expect("json");
+    let answered = assertion(
+        &passkey.answer(&serde_json::json!({"rpId": HOST, "challenge": options["challenge"]})),
+    );
+    assert_eq!(
+        fixture
+            .service
+            .verify_passkey(&installation, &challenge.challenge, &answered)
+            .await
+            .expect("verify"),
+        None,
+        "a passkey made for the host is unknown at the installation's address"
+    );
 }

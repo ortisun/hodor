@@ -4,6 +4,7 @@
 //! SAML identity provider". The checks of a response are the crate
 //! `hodor-saml`; this is what the federation context does around them.
 
+use crate::application::address::{installation_root, saml_assertion_consumer_address_under};
 use crate::application::openid::{AuthorizationRequest, VerifiedIdentity};
 use crate::domain::lifecycle::{GroupClaim, mapped_claims};
 use crate::domain::link::Subject;
@@ -48,26 +49,32 @@ pub(crate) fn metadata_address_of(assertion_consumer_address: &str) -> String {
 /// Where one SAML provider posts its responses.
 #[must_use]
 pub fn saml_assertion_consumer_address(public_url: &str, tenant_slug: &str, alias: &str) -> String {
-    format!(
-        "{}/t/{tenant_slug}/interaction/sign-in/providers/{alias}/saml",
-        public_url.trim_end_matches('/')
-    )
+    saml_assertion_consumer_address_under(&installation_root(public_url, tenant_slug), alias)
 }
 
 /// Hodor, as the service provider of one SAML provider.
 #[must_use]
 pub fn saml_service_provider(public_url: &str, tenant_slug: &str, alias: &str) -> ServiceProvider {
-    service_provider_at(&saml_assertion_consumer_address(
+    service_provider_at(
         public_url,
         tenant_slug,
         alias,
-    ))
+        &saml_assertion_consumer_address(public_url, tenant_slug, alias),
+    )
 }
 
-/// Hodor, as the service provider whose assertion consumer address this is.
-pub(crate) fn service_provider_at(assertion_consumer_address: &str) -> ServiceProvider {
+/// Hodor, as the service provider of one SAML provider whose responses are
+/// posted to `assertion_consumer_address`: at the installation's address or
+/// at the tenant's host, under the one entity identifier of the
+/// installation's address.
+pub(crate) fn service_provider_at(
+    public_url: &str,
+    tenant_slug: &str,
+    alias: &str,
+    assertion_consumer_address: &str,
+) -> ServiceProvider {
     ServiceProvider::new(
-        metadata_address_of(assertion_consumer_address),
+        saml_metadata_address(public_url, tenant_slug, alias),
         assertion_consumer_address,
     )
 }

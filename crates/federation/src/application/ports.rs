@@ -609,3 +609,16 @@ pub trait VerifiedDomains: Send + Sync {
     /// Returns an error if storage fails.
     async fn holds(&self, uow: &mut dyn UnitOfWork, name: &str) -> Result<bool, DomainError>;
 }
+
+/// The origin of the tenant's own host, `https://` and its name with a port
+/// that is not 443, or `None` when the tenant has no host. The hosts belong
+/// to the tenant context.
+#[async_trait::async_trait]
+pub trait HostOrigins: Send + Sync {
+    /// The origin of the host of `tenant`, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn origin_of(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError>;
+}

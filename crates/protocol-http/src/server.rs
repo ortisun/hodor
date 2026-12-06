@@ -4,7 +4,7 @@ use crate::client_address::TrustedProxies;
 use crate::problem::Problem;
 use crate::request::request_context;
 use crate::request_limits::{RequestLimiting, limit_requests};
-use crate::tenant::{TenantResolver, resolve_tenant};
+use crate::tenant::{TenantResolver, resolve_tenant, route_by_host};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -15,6 +15,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tower::Layer as _;
 use tower_http::timeout::TimeoutLayer;
 
 /// Limits applied to every request on the public listener.
@@ -68,7 +69,8 @@ async fn route_not_found() -> impl IntoResponse {
 /// Builds the router for the public listener.
 ///
 /// `tenant_routes` are mounted under `/t/{slug}` and run with the resolved
-/// tenant's `TenantContext` as a request extension. `site_routes` are
+/// tenant's `TenantContext` as a request extension. On a tenant's own host
+/// they are answered at the root, without the prefix. `site_routes` are
 /// mounted at the root and belong to no tenant: they must serve nothing
 /// that differs from one tenant to another.
 pub fn public_router(
@@ -136,10 +138,12 @@ fn assemble(
             limit_requests,
         ));
     }
-    let tenant_routes =
-        tenant_routes.layer(middleware::from_fn_with_state(resolver, resolve_tenant));
+    let tenant_routes = tenant_routes.layer(middleware::from_fn_with_state(
+        resolver.clone(),
+        resolve_tenant,
+    ));
 
-    Router::new()
+    let routed = Router::new()
         .nest("/t/{tenant}", tenant_routes)
         .merge(site_routes)
         .fallback(route_not_found)
@@ -151,7 +155,14 @@ fn assemble(
                 .max(limits.max_scim_bulk_bytes)
                 .max(limits.max_logo_bytes),
         ))
-        .layer(middleware::from_fn_with_state(limits, limit_bodies))
+        .layer(middleware::from_fn_with_state(limits, limit_bodies));
+    // Before routing: a request on a tenant's own host is given to the
+    // router under the tenant's prefix, which a layer of the router itself
+    // would be too late to do.
+    let by_host = middleware::from_fn_with_state(resolver, route_by_host).layer(routed);
+
+    Router::new()
+        .fallback_service(by_host)
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             limits.request_timeout,

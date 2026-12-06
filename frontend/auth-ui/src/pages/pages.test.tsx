@@ -64,7 +64,15 @@ function page(script: Parameters<typeof scripted>[0]) {
   const { client, sent } = scripted(script);
   const go = vi.fn();
   const leave = vi.fn();
-  const props = { tenant: "acme", client, text: en, go, leave, path: (name: PageName) => pathOf("acme", name) };
+  const props = {
+    tenant: "acme",
+    base: "/t/acme",
+    client,
+    text: en,
+    go,
+    leave,
+    path: (name: PageName) => pathOf("/t/acme", name),
+  };
   return { props, sent, go, leave, user: userEvent.setup() };
 }
 
@@ -734,7 +742,7 @@ describe("the page that asks for a link", () => {
     const { props, user } = page({ "POST /registration": [json(202, { status: "accepted" })] });
     render(<AskPage {...props} purpose="registration" forApplication />);
     expect(screen.getByText(en.registerForApplication)).toBeTruthy();
-    const signIn = `${pathOf("acme", "sign-in")}?continue=authorization`;
+    const signIn = `${pathOf("/t/acme", "sign-in")}?continue=authorization`;
     expect(screen.getByRole("link", { name: en.signIn }).getAttribute("href")).toBe(signIn);
     await user.type(screen.getByLabelText(en.emailLabel), "ana@example.com{Enter}");
     await screen.findByRole("heading", { name: en.checkMailboxTitle });
@@ -746,7 +754,7 @@ describe("the page that asks for a link", () => {
     render(<AskPage {...props} text={ptBR} purpose="registration" forApplication />);
     expect(screen.getByText(ptBR.registerForApplication)).toBeTruthy();
     expect(screen.getByRole("link", { name: ptBR.signIn }).getAttribute("href")).toBe(
-      `${pathOf("acme", "sign-in")}?continue=authorization`,
+      `${pathOf("/t/acme", "sign-in")}?continue=authorization`,
     );
   });
 
@@ -754,7 +762,7 @@ describe("the page that asks for a link", () => {
     const { props } = page({});
     render(<AskPage {...props} purpose="registration" />);
     expect(screen.queryByText(en.registerForApplication)).toBeNull();
-    expect(screen.getByRole("link", { name: en.signIn }).getAttribute("href")).toBe(pathOf("acme", "sign-in"));
+    expect(screen.getByRole("link", { name: en.signIn }).getAttribute("href")).toBe(pathOf("/t/acme", "sign-in"));
   });
 });
 
@@ -2789,6 +2797,7 @@ describe("the sessions page", () => {
           expires_at: "2026-12-04T09:00:00Z",
           address: null,
           description: "<b>not a browser</b>",
+          host: "login.acme.example",
           applications: [],
         },
       ],
@@ -2819,6 +2828,10 @@ describe("the sessions page", () => {
     const other = screen.getByRole("region", { name: en.deviceWords(null, null) });
     expect(other.querySelector("b")).toBeNull();
     expect(other.textContent).toContain(en.sessionNoApplications);
+    // A session made at the tenant's own host says so; one of the
+    // installation's address says nothing of where.
+    expect(other.textContent).toContain(en.sessionAt("login.acme.example"));
+    expect(laptop.textContent).not.toContain(en.sessionAt("login.acme.example"));
     expect(within(other).getByRole("button", { name: en.endSession })).toBeTruthy();
     expect(screen.getByRole("button", { name: en.endOtherSessions })).toBeTruthy();
   });
@@ -3330,7 +3343,7 @@ describe("the tenant's brand", () => {
       </BrandContext.Provider>,
     );
     await screen.findByLabelText(en.identifierLabel);
-    expect(screen.getByRole("link", { name: en.register }).getAttribute("href")).toBe(pathOf("acme", "register"));
+    expect(screen.getByRole("link", { name: en.register }).getAttribute("href")).toBe(pathOf("/t/acme", "register"));
     unmount();
 
     const closed = page(signingIn());
@@ -3357,7 +3370,7 @@ describe("the tenant's brand", () => {
       expect(screen.getByText(text.registrationClosedLead)).toBeTruthy();
       expect(screen.queryByLabelText(text.emailLabel)).toBeNull();
       expect(screen.queryByRole("button")).toBeNull();
-      expect(screen.getByRole("link", { name: text.goToSignIn }).getAttribute("href")).toBe(pathOf("acme", "sign-in"));
+      expect(screen.getByRole("link", { name: text.goToSignIn }).getAttribute("href")).toBe(pathOf("/t/acme", "sign-in"));
       expect(sent).toEqual([]);
       unmount();
     }

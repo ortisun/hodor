@@ -5,11 +5,11 @@
 //! between HTTP and the authentication context; they decide nothing about
 //! a sign-in themselves.
 
+use crate::address::RequestAddress;
 use crate::check_session::forget_browser_state;
 use crate::problem::Problem;
 use crate::request::ClientAddress;
 use crate::signed_out::{FrontChannel, keep_application_frame, keep_frames, signed_out_frames};
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, Request, State};
 use axum::http::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -389,6 +389,9 @@ struct ListedSession {
     expires_at: String,
     address: Option<String>,
     description: Option<String>,
+    /// The tenant's host the session was made at, `None` for the
+    /// installation's address.
+    host: Option<String>,
     applications: Vec<ListedApplication>,
 }
 
@@ -482,16 +485,20 @@ pub(crate) fn set_cookie(response: &mut Response, value: &str) {
     }
 }
 
-pub(crate) fn sign_in_cookie(slug: &str, value: &str, max_age: i64) -> String {
+pub(crate) fn sign_in_cookie(here: &RequestAddress, value: &str, max_age: i64) -> String {
     format!(
-        "{SIGN_IN_COOKIE}={value}; Path=/t/{slug}/interaction; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+        "{}={value}; Path={}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict",
+        here.cookie_name(SIGN_IN_COOKIE),
+        here.cookie_path("/interaction")
     )
 }
 
-fn session_cookie(slug: &str, token: &SessionToken, max_age: i64) -> String {
+fn session_cookie(here: &RequestAddress, token: &SessionToken, max_age: i64) -> String {
     format!(
-        "{SESSION_COOKIE}={}; Path=/t/{slug}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax",
-        token.expose()
+        "{}={}; Path={}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax",
+        here.cookie_name(SESSION_COOKIE),
+        token.expose(),
+        here.cookie_path("")
     )
 }
 
@@ -499,19 +506,19 @@ fn session_cookie(slug: &str, token: &SessionToken, max_age: i64) -> String {
 /// the cookies that go with it.
 fn respond(
     state: &InteractionState,
-    slug: &str,
+    here: &RequestAddress,
     headers: &HeaderMap,
     secret: &str,
     status: StatusCode,
     outcome: SignIn,
 ) -> Response {
-    answer(state, slug, headers, secret, (status, outcome), None)
+    answer(state, here, headers, secret, (status, outcome), None)
 }
 
 /// As [`respond`], with the provider whose identity waits on a rejection.
 fn answer(
     state: &InteractionState,
-    slug: &str,
+    here: &RequestAddress,
     headers: &HeaderMap,
     secret: &str,
     (status, outcome): (StatusCode, SignIn),
@@ -567,7 +574,7 @@ fn answer(
                 }),
             )
                 .into_response();
-            set_cookie(&mut response, &sign_in_cookie(slug, "", 0));
+            set_cookie(&mut response, &sign_in_cookie(here, "", 0));
             response
         }
         SignIn::Completed {
@@ -585,17 +592,17 @@ fn answer(
                     step: None,
                     attempts_left: None,
                     csrf_token: None,
-                    continue_to: crate::authorize::waiting(headers, slug),
+                    continue_to: crate::authorize::waiting(headers, here),
                     recovery_codes: shown(&recovery_codes),
                     link: None,
                 }),
             )
                 .into_response();
-            set_cookie(&mut response, &sign_in_cookie(slug, "", 0));
-            set_cookie(&mut response, &session_cookie(slug, &token, lifetime));
+            set_cookie(&mut response, &sign_in_cookie(here, "", 0));
+            set_cookie(&mut response, &session_cookie(here, &token, lifetime));
             // A new session, or a step-up of this one: the next answer of the
             // authorization endpoint makes a new browser state.
-            forget_browser_state(&mut response, headers, slug);
+            forget_browser_state(&mut response, headers, here);
             response
         }
     }
@@ -635,7 +642,7 @@ pub(crate) async fn refuse_other_origins(request: Request, next: Next) -> Respon
 async fn start_sign_in(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     Extension(ClientAddress(address)): Extension<ClientAddress>,
     headers: HeaderMap,
 ) -> Response {
@@ -677,7 +684,7 @@ async fn start_sign_in(
     let value = format!("{}.{secret}", started.transaction_id);
     set_cookie(
         &mut response,
-        &sign_in_cookie(&slug, &value, SIGN_IN_COOKIE_SECONDS),
+        &sign_in_cookie(&here, &value, SIGN_IN_COOKIE_SECONDS),
     );
     response
 }
@@ -685,7 +692,7 @@ async fn start_sign_in(
 async fn describe_sign_in(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let Some(handle) = handle(&headers) else {
@@ -712,7 +719,7 @@ async fn describe_sign_in(
     };
     answer(
         &state,
-        &slug,
+        &here,
         &headers,
         handle.secret.expose(),
         (StatusCode::OK, outcome),
@@ -739,7 +746,7 @@ async fn link_waiting(
 async fn submit(
     state: &InteractionState,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     headers: &HeaderMap,
     input: StepInput,
 ) -> Response {
@@ -776,7 +783,7 @@ async fn submit(
     };
     answer(
         state,
-        slug,
+        here,
         headers,
         handle.secret.expose(),
         (StatusCode::OK, outcome),
@@ -787,14 +794,14 @@ async fn submit(
 async fn submit_identifier(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<IdentifierBody>,
 ) -> Response {
     submit(
         &state,
         &tenant,
-        &slug,
+        &here,
         &headers,
         StepInput::Identifier(body.identifier),
     )
@@ -804,35 +811,35 @@ async fn submit_identifier(
 async fn submit_password(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<PasswordBody>,
 ) -> Response {
     let input = StepInput::Password(Secret::from(body.password));
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 async fn submit_totp(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<TotpBody>,
 ) -> Response {
     let input = StepInput::Totp(Secret::from(body.code));
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 /// A recovery code, in place of the second factor the sign-in waits for.
 async fn submit_recovery_code(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<RecoveryCodeBody>,
 ) -> Response {
     let input = StepInput::RecoveryCode(Secret::from(body.code));
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1042,23 +1049,23 @@ fn one_field(step: &str, name: &str, value: String) -> StepInput {
 async fn submit_email_code(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<EmailCodeBody>,
 ) -> Response {
     let input = one_field(EmailAuthenticator::CODE_KIND, "code", body.code);
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 async fn submit_email_link(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<EmailLinkBody>,
 ) -> Response {
     let input = one_field(EmailAuthenticator::LINK_KIND, "token", body.token);
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 /// What can be set up at the enrollment step in this installation.
@@ -1133,7 +1140,7 @@ struct FinishEnrollmentBody {
 async fn finish_enrollment(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<FinishEnrollmentBody>,
 ) -> Response {
@@ -1159,29 +1166,29 @@ async fn finish_enrollment(
         step: EnrollmentAuthenticator::KIND.to_owned(),
         fields,
     });
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 async fn submit_webauthn(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<WebAuthnAnswerBody>,
 ) -> Response {
     let input = answer_input(WebAuthnAuthenticator::KIND, body);
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 async fn submit_passkey(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     Json(body): Json<WebAuthnAnswerBody>,
 ) -> Response {
     let input = answer_input(PasskeyAuthenticator::KIND, body);
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 /// What an authenticator answered, as the input of `step`.
@@ -1366,7 +1373,7 @@ async fn offered_providers(
 async fn choose_provider(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
@@ -1400,7 +1407,10 @@ async fn choose_provider(
         }
         Err(error) => return Problem::from(error).into_response(),
     }
-    match external.begin(&tenant, &slug, handle.id, &alias).await {
+    match external
+        .begin(&tenant, here.sign_in_address(), handle.id, &alias)
+        .await
+    {
         Ok(redirect) => Json(RedirectBody { redirect }).into_response(),
         Err(error) => Problem::from(error).into_response(),
     }
@@ -1409,7 +1419,7 @@ async fn choose_provider(
 async fn finish_with_provider(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
     Json(body): Json<CallbackBody>,
@@ -1431,7 +1441,7 @@ async fn finish_with_provider(
         step: EXTERNAL_STEP.to_owned(),
         fields,
     });
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 /// A relay state that may be written into an address: a plain token, as
@@ -1450,7 +1460,7 @@ fn is_plain_token(relay_state: &str) -> bool {
 async fn receive_saml_response(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     posted: Result<axum::Form<SamlPost>, axum::extract::rejection::FormRejection>,
 ) -> Response {
@@ -1462,7 +1472,7 @@ async fn receive_saml_response(
     ) else {
         return provider_not_found();
     };
-    let mut location = format!("/t/{slug}/account/providers/{alias}/callback?binding=saml");
+    let mut location = format!("{here}/account/providers/{alias}/callback?binding=saml");
     if let Ok(axum::Form(post)) = posted
         && is_plain_token(&post.relay_state)
     {
@@ -1470,7 +1480,13 @@ async fn receive_saml_response(
         // to: finishing needs it, so the browser that finishes is the one
         // that carried the response.
         let receipt = match external
-            .keep_saml_response(&tenant, &alias, &post.relay_state, &post.response)
+            .keep_saml_response(
+                &tenant,
+                here.sign_in_address(),
+                &alias,
+                &post.relay_state,
+                &post.response,
+            )
             .await
         {
             Ok(receipt) => receipt,
@@ -1504,7 +1520,7 @@ fn is_plain_word(error: &str) -> bool {
 async fn receive_form_post(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     posted: Result<axum::Form<FormPost>, axum::extract::rejection::FormRejection>,
 ) -> Response {
@@ -1514,7 +1530,7 @@ async fn receive_form_post(
     ) else {
         return provider_not_found();
     };
-    let mut location = format!("/t/{slug}/account/providers/{alias}/callback?binding=form_post");
+    let mut location = format!("{here}/account/providers/{alias}/callback?binding=form_post");
     if let Ok(axum::Form(post)) = posted {
         let plain_state = is_plain_token(&post.state);
         match post.error {
@@ -1534,6 +1550,7 @@ async fn receive_form_post(
                 let receipt = match external
                     .keep_form_post(
                         &tenant,
+                        here.sign_in_address(),
                         &alias,
                         &post.state,
                         &post.code,
@@ -1562,13 +1579,13 @@ async fn receive_form_post(
 async fn saml_metadata(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
 ) -> Response {
     let (Some(external), Some(alias)) = (&state.external, alias_of(&parameters)) else {
         return provider_not_found();
     };
-    match external.saml_metadata(&tenant, &slug, &alias).await {
+    match external.saml_metadata(&tenant, here.slug(), &alias).await {
         Ok(metadata) => (
             StatusCode::OK,
             [(
@@ -1585,7 +1602,7 @@ async fn saml_metadata(
 async fn sign_in_with_directory(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
     Json(body): Json<DirectoryBody>,
@@ -1601,13 +1618,13 @@ async fn sign_in_with_directory(
             ("password".to_owned(), Secret::from(body.password)),
         ],
     });
-    submit(&state, &tenant, &slug, &headers, input).await
+    submit(&state, &tenant, &here, &headers, input).await
 }
 
 async fn cancel_sign_in(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let Some(handle) = handle(&headers) else {
@@ -1627,7 +1644,7 @@ async fn cancel_sign_in(
     {
         Ok(()) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
-            set_cookie(&mut response, &sign_in_cookie(&slug, "", 0));
+            set_cookie(&mut response, &sign_in_cookie(&here, "", 0));
             response
         }
         Err(error) => Problem::from(error).into_response(),
@@ -1718,12 +1735,16 @@ async fn signed_in_to_change(
 /// Tells the browser to forget the session cookie, and its browser state
 /// when it has one, so that the applications that watch the session see it
 /// change.
-fn forget_session(response: &mut Response, headers: &HeaderMap, slug: &str) {
+fn forget_session(response: &mut Response, headers: &HeaderMap, here: &RequestAddress) {
     set_cookie(
         response,
-        &format!("{SESSION_COOKIE}=; Path=/t/{slug}; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
+        &format!(
+            "{}=; Path={}; Max-Age=0; HttpOnly; Secure; SameSite=Lax",
+            here.cookie_name(SESSION_COOKIE),
+            here.cookie_path("")
+        ),
     );
-    forget_browser_state(response, headers, slug);
+    forget_browser_state(response, headers, here);
 }
 
 async fn current_session(
@@ -1744,7 +1765,7 @@ async fn current_session(
 async fn sign_out(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let person = match signed_in_to_change(&state, &tenant, &headers).await {
@@ -1758,11 +1779,11 @@ async fn sign_out(
     match ended {
         Ok(()) => {
             let mut response = StatusCode::NO_CONTENT.into_response();
-            forget_session(&mut response, &headers, &slug);
+            forget_session(&mut response, &headers, &here);
             keep_frames(
                 state.front_channel.as_ref(),
                 &tenant,
-                &slug,
+                &here,
                 person.session.id(),
                 &mut response,
             )
@@ -1823,6 +1844,7 @@ async fn list_sessions(
                         expires_at: written(session.expires_at()),
                         address: stored.client.address.clone(),
                         description: stored.client.description.clone(),
+                        host: stored.host.clone(),
                         applications: of_session
                             .into_iter()
                             .map(|signed_in| ListedApplication {
@@ -1842,7 +1864,7 @@ async fn list_sessions(
 async fn end_session(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
@@ -1881,11 +1903,11 @@ async fn end_session(
             if id == person.session.id() {
                 // The same as signing out: this browser's session ended
                 // here, so its clients are told through it.
-                forget_session(&mut response, &headers, &slug);
+                forget_session(&mut response, &headers, &here);
                 keep_frames(
                     state.front_channel.as_ref(),
                     &tenant,
-                    &slug,
+                    &here,
                     id,
                     &mut response,
                 )
@@ -1910,7 +1932,7 @@ fn parameter<'a>(parameters: &'a RawPathParams, name: &str) -> Option<&'a str> {
 async fn sign_application_out(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     parameters: RawPathParams,
     headers: HeaderMap,
 ) -> Response {
@@ -1963,7 +1985,7 @@ async fn sign_application_out(
                 keep_application_frame(
                     state.front_channel.as_ref(),
                     &tenant,
-                    &slug,
+                    &here,
                     session,
                     client,
                     &mut response,
@@ -2060,7 +2082,7 @@ fn client_of(address: Option<std::net::IpAddr>, headers: &HeaderMap) -> ClientIn
 async fn signed_in_at_the_end(
     state: &InteractionState,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     headers: &HeaderMap,
     client: ClientInfo,
     user: Result<UserId, DomainError>,
@@ -2076,7 +2098,7 @@ async fn signed_in_at_the_end(
     match started {
         Ok(ProvenSignIn::Completed { session, token }) => respond(
             state,
-            slug,
+            here,
             headers,
             "",
             StatusCode::OK,
@@ -2090,7 +2112,7 @@ async fn signed_in_at_the_end(
             let secret = started.secret.expose().clone();
             let mut response = respond(
                 state,
-                slug,
+                here,
                 headers,
                 &secret,
                 StatusCode::OK,
@@ -2103,7 +2125,7 @@ async fn signed_in_at_the_end(
             let value = format!("{}.{secret}", started.transaction_id);
             set_cookie(
                 &mut response,
-                &sign_in_cookie(slug, &value, SIGN_IN_COOKIE_SECONDS),
+                &sign_in_cookie(here, &value, SIGN_IN_COOKIE_SECONDS),
             );
             response
         }
@@ -2134,7 +2156,7 @@ async fn signed_in_at_the_end(
 async fn complete_registration(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     Extension(ClientAddress(address)): Extension<ClientAddress>,
     headers: HeaderMap,
     Json(body): Json<CompleteRegistrationBody>,
@@ -2150,7 +2172,7 @@ async fn complete_registration(
         )
         .await;
     let client = client_of(address, &headers);
-    signed_in_at_the_end(&state, &tenant, &slug, &headers, client, user).await
+    signed_in_at_the_end(&state, &tenant, &here, &headers, client, user).await
 }
 
 async fn request_recovery(
@@ -2176,7 +2198,7 @@ async fn request_recovery(
 async fn reset_password(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     Extension(ClientAddress(address)): Extension<ClientAddress>,
     headers: HeaderMap,
     Json(body): Json<ResetPasswordBody>,
@@ -2191,5 +2213,5 @@ async fn reset_password(
         )
         .await;
     let client = client_of(address, &headers);
-    signed_in_at_the_end(&state, &tenant, &slug, &headers, client, user).await
+    signed_in_at_the_end(&state, &tenant, &here, &headers, client, user).await
 }

@@ -412,6 +412,8 @@ pub async fn run_attempt_contract(ports: AttemptPorts<'_>) {
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryTransactions {
     rows: Arc<Mutex<BTreeMap<(TenantId, TransactionId), AuthTransaction>>>,
+    /// The host each was begun at.
+    hosts: hodor_kernel::tenant::testing::RowHosts<(TenantId, TransactionId)>,
 }
 
 impl InMemoryTransactions {
@@ -435,10 +437,9 @@ impl TransactionStore for InMemoryTransactions {
         uow: &mut dyn UnitOfWork,
         transaction: &AuthTransaction,
     ) -> Result<(), DomainError> {
-        self.rows().insert(
-            (uow.tenant().tenant_id(), transaction.id()),
-            transaction.clone(),
-        );
+        let key = (uow.tenant().tenant_id(), transaction.id());
+        self.rows().insert(key, transaction.clone());
+        self.hosts.record(key, uow.tenant());
         Ok(())
     }
 
@@ -447,7 +448,9 @@ impl TransactionStore for InMemoryTransactions {
         uow: &mut dyn UnitOfWork,
         id: TransactionId,
     ) -> Result<Option<AuthTransaction>, DomainError> {
-        Ok(self.rows().get(&(uow.tenant().tenant_id(), id)).cloned())
+        let key = (uow.tenant().tenant_id(), id);
+        let same_host = self.hosts.same(&key, uow.tenant());
+        Ok(self.rows().get(&key).filter(|_| same_host).cloned())
     }
 
     async fn update(
@@ -541,6 +544,29 @@ pub async fn run_transaction_contract(ports: TransactionPorts<'_>) {
         stored(&ports, &tenant, TransactionId::generate()).await,
         None
     );
+
+    // Begun at a tenant's host, it is found there only, and the other way
+    // round.
+    let at_host = tenant.clone().at_host(Some("login.example.com".to_owned()));
+    let on_host = AuthTransaction::start(
+        &flow,
+        transaction.snapshot().client.clone(),
+        [6; 32],
+        MOMENT,
+    );
+    let mut uow = ports.units_of_work.begin(&at_host).await.expect("begin");
+    ports
+        .transactions
+        .insert(uow.as_mut(), &on_host)
+        .await
+        .expect("insert");
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        stored(&ports, &at_host, on_host.id()).await,
+        Some(on_host.clone())
+    );
+    assert_eq!(stored(&ports, &tenant, on_host.id()).await, None);
+    assert_eq!(stored(&ports, &at_host, transaction.id()).await, None);
 
     // The application a sign-in is made for is stored with it; one made
     // without stays without.

@@ -6,10 +6,10 @@
 
 use super::factors::recently_signed_in;
 use super::{InteractionState, forget_session, problem, signed_in};
+use crate::address::RequestAddress;
 use crate::personal_data::attachment;
 use crate::problem::Problem;
 use crate::signed_out::keep_frames;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -40,7 +40,7 @@ struct DueBody {
 pub(super) async fn download(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let person = match recently_signed_in(&state, &tenant, &headers).await {
@@ -49,10 +49,15 @@ pub(super) async fn download(
     };
     match state
         .personal_data
-        .export(&tenant, &slug, person.session.user_id(), person.caller())
+        .export(
+            &tenant,
+            here.slug(),
+            person.session.user_id(),
+            person.caller(),
+        )
         .await
     {
-        Ok(bytes) => attachment(bytes, &format!("hodor-{slug}-data.json")),
+        Ok(bytes) => attachment(bytes, &format!("hodor-{}-data.json", here.slug())),
         Err(error) => Problem::from(error).into_response(),
     }
 }
@@ -77,7 +82,7 @@ pub(super) async fn grace(
 pub(super) async fn request(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -110,11 +115,11 @@ pub(super) async fn request(
                 }),
             )
                 .into_response();
-            forget_session(&mut response, &headers, &slug);
+            forget_session(&mut response, &headers, &here);
             keep_frames(
                 state.front_channel.as_ref(),
                 &tenant,
-                &slug,
+                &here,
                 person.session.id(),
                 &mut response,
             )

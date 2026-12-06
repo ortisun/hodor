@@ -668,6 +668,22 @@ export const ACTIONS = {
       "DELETE /domains/{domain_id}",
     ],
   },
+  /** A second issuer of the tenant, at the host; the host it replaces stops answering at once. */
+  makeHost: {
+    level: 3,
+    permission: "domains:write",
+    operations: [
+      "PUT /host",
+    ],
+  },
+  /** The host's issuer stops answering at once, and what was made there is no longer accepted. */
+  removeHost: {
+    level: 3,
+    permission: "domains:write",
+    operations: [
+      "DELETE /host",
+    ],
+  },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

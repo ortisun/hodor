@@ -42,6 +42,8 @@ pub(crate) struct Server {
     process: Child,
     /// Where the public listener answers.
     pub(crate) base: String,
+    /// Where the operations listener answers.
+    pub(crate) ops: String,
     output: Arc<Mutex<Output>>,
     readers: Vec<JoinHandle<()>>,
     /// Whether a panic already showed what the server wrote.
@@ -182,6 +184,7 @@ pub(crate) async fn start_server_with(
     let mut server = Server {
         process,
         base: String::new(),
+        ops: String::new(),
         output,
         readers,
         shown: false,
@@ -214,6 +217,7 @@ pub(crate) async fn start_server_with(
             let ready = client.get(format!("http://{ops}/readyz")).send().await;
             if ready.is_ok_and(|response| response.status().is_success()) {
                 server.base = format!("http://{public}");
+                server.ops = format!("http://{ops}");
                 return server;
             }
         }

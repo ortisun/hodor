@@ -3,7 +3,8 @@
 ## Overview
 
 The source of the administration console, a React application served under
-`/t/{tenant}/console`. The tenant is part of every address and a tab never
+`/t/{tenant}/console`, or under `/console` on a tenant's own host. The
+tenant is part of every address, by its slug or by its host, and a tab never
 changes tenant on its own. `client.ts` is the only place that knows the paths,
 headers and answer shapes of the console interface; `address.ts` maps browser
 addresses to screens; `actions.ts` is the catalog of actions that change
@@ -16,10 +17,12 @@ component. `App.tsx` decides what a person sees from who they are
 
 ## Interface
 
-- `main.tsx:Console` - the root: creates `new Client(tenant)`, picks the copy
+- `main.tsx:Console` - the root: creates `new Client(place.base)`, picks the copy
   with `chooseMessages(navigator.languages)`, and renders
   `Theme(theme=hodorTheme, mode)`, `LayerProvider` and `App`. The module mounts
-  it on `#root` only when `placeOf(window.location.pathname)` is not `null`.
+  it on `#root` only when
+  `placeOf(window.location.pathname, window.location.hostname)` is not
+  `null`.
 - `App.tsx:App`, `App.tsx:AppProps`, `App.tsx:Mode` - loads `client.me()` and
   shows a spinner, a failure with try again, the page that sends an
   administrator without the security key the tenant requires to
@@ -74,10 +77,12 @@ component. `App.tsx` decides what a person sees from who they are
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
-  otherwise. `Place`, `placeOf(pathname)`
-  and `pathOf(tenant, screen)` read and write the table; `isIdentifier(text)`,
-  `signInPath(tenant)` (`/t/{tenant}/account/sign-in`), `accountPath(tenant)`
-  (`/t/{tenant}/account`) and `securityPath(tenant)`.
+  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/t/{tenant}`
+  on the installation's address and `""` on a tenant's own host, where
+  `tenant` is the host's name), `placeOf(pathname, hostname = "")`
+  and `pathOf(base, screen)` read and write the table; `isIdentifier(text)`,
+  `signInPath(base)` (`{base}/account/sign-in`), `accountPath(base)`
+  (`{base}/account`) and `securityPath(base)`.
 - `actions.ts:ACTIONS`, `ActionName`, `Level`, `Action`, `may(permissions,
   action)` - every action names its `operations`, as `METHOD /path` written
   as the OpenAPI document writes them. `createUser` (level 0,
@@ -112,7 +117,8 @@ component. `App.tsx` decides what a person sees from who they are
   `removeTrustDomain` (2), all `keys:write`; `addRoutingRule`,
   `replaceRoutingRule` (1), `removeRoutingRule` (2), all
   `identity-providers:write`; `claimDomain`, `verifyDomain` (0),
-  `releaseDomain` (3), all `domains:write`; `removeFactor` (2,
+  `releaseDomain` (3), `makeHost` (3, `PUT /host`), `removeHost` (3,
+  `DELETE /host`), all `domains:write`; `removeFactor` (2,
   `credentials:write`), which names the three removals of a person's
   factors; `withdrawAcceptance` (1, `DELETE
   /posture/acceptances/{acceptance_id}`), `acceptFinding` (2, `POST
@@ -152,8 +158,8 @@ component. `App.tsx` decides what a person sees from who they are
   request is, the most specific template first, with the values of its
   parameters, or `null`; `fill(template, values)` writes a template with
   them.
-- `client.ts:Client` - every request goes to `/t/{tenant}/console/api{path}`,
-  except sign-out, which uses `/t/{tenant}/interaction{path}`:
+- `client.ts:Client(base)` - every request goes to `{base}/console/api{path}`,
+  except sign-out, which uses `{base}/interaction{path}`:
 
   | Method | Request |
   | --- | --- |
@@ -271,6 +277,8 @@ component. `App.tsx` decides what a person sees from who they are
   | `listRoutingRules()`, `getRoutingRule(id)` | `GET /routing-rules` (every rule, by priority, no pages), `GET /routing-rules/{id}` |
   | `addRoutingRule(settings)`, `replaceRoutingRule(id, settings)`, `removeRoutingRule(id)` | `POST /routing-rules` and `PUT /routing-rules/{id}` with every part, `{ name, priority, application_id, domains, networks, providers, own_ways }`; `DELETE /routing-rules/{id}` |
   | `listDomains()`, `getDomain(id)` | `GET /domains` (every domain, by name, no pages), `GET /domains/{id}` |
+  | `getHost()` | `GET /host`, answering `HostRead`: `host`, a `TenantHost` (`id`, `name`, `domainId`, `issuer`, `discovery`, `madeAt`) or `null`, and `target`, the name to point the host at, `null` when the installation offers none |
+  | `makeHost(domainId)`, `removeHost()` | `PUT /host` with `{ domain_id }`, answering `HostRead`; `DELETE /host` |
   | `claimDomain(name)`, `verifyDomain(id)`, `releaseDomain(id)` | `POST /domains` with `{ name }`, `POST /domains/{id}:verify` with no body, answering the domain as the check left it; `DELETE /domains/{id}` |
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,

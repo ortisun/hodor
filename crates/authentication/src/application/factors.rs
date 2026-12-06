@@ -8,9 +8,9 @@
 use crate::application::account::locale_of;
 use crate::domain::enrollment::EnrollmentKind;
 use hodor_credential::api::{
-    BegunRegistration, RecoveryCodeService, RecoveryCodes, RegistrationResponse, TotpEnrollment,
-    TotpId, TotpService, WebAuthnCredential, WebAuthnCredentialId, WebAuthnRegistrationId,
-    WebAuthnService,
+    BegunRegistration, PersonNames, RecoveryCodeService, RecoveryCodes, RegistrationResponse,
+    RelyingParty, TotpEnrollment, TotpId, TotpService, WebAuthnCredential, WebAuthnCredentialId,
+    WebAuthnRegistrationId, WebAuthnService,
 };
 use hodor_identity::api::{IdentifierKind, IdentityService, User};
 use hodor_kernel::{
@@ -371,15 +371,42 @@ impl FactorService {
         user_id: UserId,
     ) -> Result<BegunRegistration, DomainError> {
         let (name, display_name) = names_of(&self.identity.get(tenant, user_id).await?);
+        // The relying party is named for the tenant on its own host alone.
+        let tenant_name = if tenant.host().is_some() {
+            self.tenant_name(tenant).await?
+        } else {
+            RelyingParty::NAME.to_owned()
+        };
         self.webauthn
-            .begin_registration(tenant, user_id, &name, &display_name)
+            .begin_registration(
+                tenant,
+                user_id,
+                &PersonNames {
+                    name: &name,
+                    display_name: &display_name,
+                    tenant_name: &tenant_name,
+                },
+            )
             .await
     }
 
+    /// The tenant's display name.
+    async fn tenant_name(&self, tenant: &TenantContext) -> Result<String, DomainError> {
+        Ok(self
+            .tenants
+            .get(tenant)
+            .await?
+            .snapshot()
+            .display_name
+            .clone())
+    }
+
     /// Begins registering a passkey. The person is named as for a security
-    /// key, with the tenant's name after their display name: every tenant
-    /// of an installation shares one relying party, so the person's
-    /// authenticator may hold passkeys of several.
+    /// key. On the installation's address the tenant's name follows their
+    /// display name: every tenant of an installation shares one relying
+    /// party, so the person's authenticator may hold passkeys of several.
+    /// On the tenant's own host the relying party names the tenant already,
+    /// and the display name is the person's alone.
     ///
     /// # Errors
     ///
@@ -391,19 +418,21 @@ impl FactorService {
         user_id: UserId,
     ) -> Result<BegunRegistration, DomainError> {
         let (name, display_name) = names_of(&self.identity.get(tenant, user_id).await?);
-        let tenant_name = self
-            .tenants
-            .get(tenant)
-            .await?
-            .snapshot()
-            .display_name
-            .clone();
+        let tenant_name = self.tenant_name(tenant).await?;
+        let display_name = if tenant.host().is_some() {
+            display_name
+        } else {
+            format!("{display_name} ({tenant_name})")
+        };
         self.webauthn
             .begin_passkey_registration(
                 tenant,
                 user_id,
-                &name,
-                &format!("{display_name} ({tenant_name})"),
+                &PersonNames {
+                    name: &name,
+                    display_name: &display_name,
+                    tenant_name: &tenant_name,
+                },
             )
             .await
     }

@@ -10,6 +10,7 @@ How isolation is enforced in every layer is described in [multi-tenancy](../mult
 |---|---|
 | Identifier | A `TenantId`, assigned at creation and never changed |
 | Slug | The name used in addresses: `https://host/t/{slug}` |
+| Host | Optional: one of its verified domains, where every address of the tenant is answered without the slug and which is its second issuer; see [a tenant's host](#a-tenants-host) |
 | Display name | A human-readable name, 1 to 100 characters: the name of its [brand](#the-brand), which its pages show |
 | Status | Where the tenant is in its life; see [lifecycle](#lifecycle) |
 | Settings | The policies that apply inside the tenant; see [settings](#settings) |
@@ -499,7 +500,7 @@ An ended, denied or expired grant is never good again. Admitting a read records 
 
 ## Verified domains
 
-A **verified domain** is a domain name a tenant has proved it controls, by publishing a DNS `TXT` record Hodor gave it ([Decision 0123](../../decisions/0123-verified-domains.md)). [Routing](federation.md#routing-and-home-realm-discovery) a person to their organization's identity provider by the domain of their address and, later, a tenant's own host (Issue-186) act only on a domain that is verified. How an administrator proves one is in [verify a domain](../../guide/tenants/verify-a-domain.md); the operations are in [the administration interface](../../api/admin-api.md#domains), and the console shows them on its [routing screen](../admin-console.md#screens).
+A **verified domain** is a domain name a tenant has proved it controls, by publishing a DNS `TXT` record Hodor gave it ([Decision 0123](../../decisions/0123-verified-domains.md)). [Routing](federation.md#routing-and-home-realm-discovery) a person to their organization's identity provider by the domain of their address and [a tenant's own host](#a-tenants-host) act only on a domain that is verified. How an administrator proves one is in [verify a domain](../../guide/tenants/verify-a-domain.md); the operations are in [the administration interface](../../api/admin-api.md#domains), and the console shows them on its [routing screen](../admin-console.md#screens).
 
 ![How a tenant proves a domain: the administrator claims it at the administration interface, publishes the TXT record at the DNS provider, asks Hodor to verify it, Hodor looks the record up through the operator's resolver, and the worker looks it up again every day](../../images/diagrams/domain-verification.svg)
 
@@ -583,6 +584,93 @@ Every lookup goes through the port `DomainResolver`. Its adapter is a stub resol
 
 The worker leases the domains that are `verified` or `failing` and whose check is due, across tenants, through the platform connection, eight at once per worker and for 30 seconds each, as it leases the bundles of trust domains. It looks each record up outside any transaction, then records the check in the domain's tenant if the domain is still as it was leased: one released or checked by an administrator meanwhile is skipped. Domains of a deleted tenant are not checked. Each check is counted by `hodor.tenant.domain_check.checks`, by outcome, `lookup_failed` included, and each pass by `hodor.tenant.domain_check.passes`. When the lookups of more than one tenant fail in one pass, the domains the worker leased together, the worker logs it once, as a failure of the resolver, with how many domains and tenants; a failed lookup of a single tenant is logged with its record's name; the pause when no domain is due is `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS`, a minute unless told otherwise.
 
+## A tenant's host
+
+A tenant's **host** is one of its [verified domains](#verified-domains), such as `login.example.com`, on which Hodor answers every address of the tenant without the path prefix, under an issuer of its own, `https://login.example.com`. The installation's address goes on answering the tenant at `/t/{slug}`, under the issuer it had. Why it is made this way is [Decision 0131](../../decisions/0131-a-tenants-own-host.md); how an administrator does it is [serve a tenant on its own host](../../guide/tenants/serve-a-tenant-on-its-own-host.md); the operations are in [the administration interface](../../api/admin-api.md#the-host).
+
+![How a tenant is answered on its own host: Acme's administrator makes a verified domain the host at hodor-server and points it at the installation at Acme's DNS provider; the person's browser reaches the web server in the operator's network, which asks Hodor's operations listener whether the name is a host, obtains a certificate from a certificate authority on the internet, and passes the request to hodor-server, which finds the tenant among the hosts and domains](../../images/diagrams/tenant-host.svg)
+
+1. Acme's administrator makes `login.example.com`, a domain Acme verified, its host.
+2. The administrator points `login.example.com` at the name the operator gives, `HODOR_TENANT_HOST_TARGET`, with a `CNAME` record at Acme's DNS provider.
+3. A person's browser opens `https://login.example.com/account/sign-in`, which reaches the operator's web server.
+4. The web server has no certificate for the name yet, so it asks Hodor's operations listener whether `login.example.com` is a tenant's host.
+5. Told that it is, the web server obtains a certificate for it from a certificate authority, once, and ends TLS with it.
+6. The web server passes the request to `hodor-server`, with the host it received.
+7. `hodor-server` finds the tenant of the host in `platform.tenant_host`, checks that the tenant still holds the domain, and answers as Acme, with the issuer `https://login.example.com`.
+
+| Field | Meaning |
+|---|---|
+| Identifier | Names the host in the audit log |
+| Name | The domain's name, exactly: a verified domain covers its own name alone |
+| Domain | The [domain](#verified-domains) it is made on |
+| Issuer | `https://{name}`, followed by `:{HODOR_TENANT_HOST_PORT}` when that port is not 443 |
+| Made by, made at | Who made it, as an audit record writes an actor, and when |
+
+### Making a host
+
+| Rule | Code when refused |
+|---|---|
+| The installation offers hosts: `HODOR_TENANT_HOST_TARGET` is set | `tenant.hosts_not_offered` |
+| The domain is the tenant's | `tenant.domain_not_found` |
+| The domain is `verified` when the host is made; a `failing` domain keeps a host it has, and cannot be given one | `tenant.host_domain_not_verified` |
+| The tenant is not the system tenant | `tenant.system_tenant_protected` |
+| The name is not the host of `HODOR_PUBLIC_URL`, nor of `HODOR_MTLS_PUBLIC_URL`, nor `HODOR_TENANT_HOST_TARGET` | `tenant.host_reserved` |
+| A host to remove, when removing | `tenant.host_not_found` |
+| The host changed while it was being made or removed | `tenant.host_changed` |
+
+A tenant has **one host at most**. Making a host when the tenant has one replaces it: the old name stops being answered at once, and `tenant.host_set` names both. A host is made with `PUT /host` or `hodor-cli tenant host`, and removed with `DELETE /host` or `hodor-cli tenant host --remove`, which records `tenant.host_removed` with the reason `removed`.
+
+**A host lives only on a domain that is held.** Releasing the domain removes the host first, in the same unit of work, with the reason `domain_released`; the domain losing its verification after its grace removes it in the unit of work that records the loss, with the reason `domain_lost`, by the worker. A `failing` domain keeps its host, as it keeps its routing. The database holds the rule as well: [`tenant.host`](#tenanthost) refuses a host whose domain is not `verified` or `failing`, and a domain cannot become `unverified` or be removed while a host is on it, so neither use case can forget the host.
+
+### How a request finds its tenant
+
+The **host of a request** is the authority of its target in HTTP/2, or its `Host` header in HTTP/1.1, lowercased, its port and one final dot removed. Hodor reads no other header for it: not `X-Forwarded-Host`, not `Forwarded`. The web server in front passes the host it received unchanged.
+
+| The host is | The request is answered |
+|---|---|
+| A tenant's host, while `HODOR_TENANT_HOST_TARGET` is set and the tenant still holds the domain in `platform.verified_domain` | As that tenant, every address without the prefix: `/oauth2/…`, `/.well-known/…`, `/account/…`, `/interaction/…`, `/branding/…`, `/console`, `/api/v1/…`, `/scim/v2/…`. The files of the pages and of the console are answered too, as they are the same for every tenant. A path that starts with `/t/` is `404` `route.not_found`, whatever slug it names. Nothing else of the installation is answered there |
+| Anything else: the host of `HODOR_PUBLIC_URL` or `HODOR_MTLS_PUBLIC_URL`, a name of the cluster, an address by number, or none | As the installation's address, as before: a tenant is resolved from `/t/{slug}`, a tenant with a host included |
+
+At both, the tenant's status decides as in [the lifecycle](#lifecycle): a suspended tenant is `403` `tenant.suspended`, an unknown one `404` `tenant.not_found`. Finding the tenant of a host is one indexed read of `platform.tenant_host` and `platform.verified_domain` together, and is not cached.
+
+The resolution leaves, beside the `TenantContext`, the **address of the request**: the tenant's host or the installation's, its issuer, the base of its paths (`/t/{slug}` or nothing), the names and path of its cookies and its WebAuthn relying party. Every handler that writes an issuer, an address or a cookie reads it there, never `HODOR_PUBLIC_URL` and the slug.
+
+### Two issuers
+
+| | The installation's address | The tenant's host |
+|---|---|---|
+| Addresses of the tenant | `{HODOR_PUBLIC_URL}/t/{slug}/…` | `https://{host}/…` |
+| Issuer | `{HODOR_PUBLIC_URL}/t/{slug}` | `https://{host}` |
+| Other tenants | At `/t/{their slug}` | Never |
+| Cookies | `__Secure-hodor_…`, `Path=/t/{slug}` | `__Host-hodor_…`, `Path=/`, without `Domain` |
+| WebAuthn relying party | The installation's host, the same for every tenant | The host, the tenant's alone |
+| Aliases for mutual TLS in discovery | Under `HODOR_MTLS_PUBLIC_URL`, when it is set | None |
+| Keys, clients, people, consents and settings | The tenant's | The same |
+
+- **The issuer of a request is the issuer of the address it reached**, and so is every `iss` Hodor writes for it: in tokens, in redirects, in signed answers and logout tokens. Every `aud` Hodor checks, of a client assertion or a request object, must hold that issuer, and a DPoP proof's `htu` must be the address the request reached ([the OAuth context](oauth.md#authorization-endpoint)).
+- **What a client or a browser carries is good only at the address it was made at.** The sign-in in progress, the session, the pending and pushed authorization requests, the authorization code, the family of refresh tokens, the device request, the backchannel authentication request and its notification, the back-channel logout delivery, the pending authorization of an identity provider, and the WebAuthn credential and its pending registration each record their host, or none for the installation's address (migration 0193). At the other address each is unknown, and answered as an unknown one is.
+- **An access token is taken only with the issuer of the address**, by UserInfo, introspection, which answers `{"active": false}` for the other's, the Authorization API, the SCIM server and the signing of intermediates.
+- **Not bound to an address**: clients, their secrets and keys, a person's consent to a client, the published key set, registration access tokens, initial access tokens and API keys.
+- **Sessions.** A person signed in at one address is not signed in at the other. Their list of sessions shows both kinds, each with the address it is at.
+- **Passkeys.** On the host, the relying party is the host, named with the tenant's display name, and a person's credentials made at the installation's address are not offered there; they register them again on the host ([the relying party](credential.md#the-relying-party)).
+- **Pages, messages and identity providers.** The pages and the console find their base in their own address ([the hosted pages](../hosted-pages.md#how-the-pages-are-served)). A link in a message names the address of the request that asked for it, and a message no browser asked for links to the host when there is one. An identity provider is sent the addresses of the sign-in's own address, and the pending authorization records which ([federation](federation.md#a-providers-addresses-on-a-tenants-host)).
+
+### Certificates
+
+Hodor never ends TLS for a host and never obtains a certificate: the operator's web server does, as it does for `HODOR_PUBLIC_URL` ([Decision 0131](../../decisions/0131-a-tenants-own-host.md#certificates-the-operators-web-server-holds-them)). Hodor tells it which names are hosts, in two ways:
+
+- **On the operations listener**, `GET /tenant-hosts?domain=<name>` answers `200` with an empty body when the name is the host of an active tenant that holds its domain, and `404` otherwise. A web server that obtains certificates on demand asks it before it asks an authority, so that it never obtains one for a name that is not a host: Caddy's `on_demand_tls` with `ask`.
+- **`hodor-cli tenant hosts`** prints every host of the installation, for an operator who writes them into the web server's configuration or into the Helm chart's `tenantHosts.names`.
+
+How to set each web server is in [installing with Docker](../../operations/install-with-docker.md#tenants-own-hosts) and [installing on Kubernetes](../../operations/install-on-kubernetes.md#tenants-own-hosts).
+
+### Settings of the installation
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HODOR_TENANT_HOST_TARGET` | Unset | The name the operator's web server answers tenants' hosts at, which a tenant points its host at with a `CNAME` record; the administration interface shows it. Unset: no host can be made and no request is resolved by its host. Read by the server |
+| `HODOR_TENANT_HOST_PORT` | `443` | The port the web server answers hosts at. Any other port is written in the host's issuer and relying party's origin, as for a development stack. Read by the server and the worker, which writes the issuer of logout tokens and notifications |
+
 ## The security posture
 
 The [security posture](../../api/admin-api.md#the-security-posture) is computed by the administration interface from what every context holds, each time it is asked ([Decision 0116](../../decisions/0116-the-security-posture-completed.md)). This context keeps what the posture cannot compute: the rules of its checks and its score, the acceptances of its findings, and the score of each day.
@@ -658,6 +746,8 @@ Keeping a day's score compares it with the latest score kept before: the day's o
 | `tenant.domain_check_recovered` | A check of a failing domain found its record again; carries the domain, its name and since when it failed |
 | `tenant.domain_verification_lost` | A failing domain's grace ended and it became unverified; carries the domain, its name, the outcome and since when it failed |
 | `tenant.domain_released` | A domain was released; carries the domain, its name and the state it was in |
+| `tenant.host_set` | A [host](#a-tenants-host) was made; carries the host, its name, its domain, its issuer and the name of the host it replaced, or `null` |
+| `tenant.host_removed` | A host was removed; carries the host, its name and the reason: `removed`, `domain_released` or `domain_lost`. Its actor is the system when the domain was lost |
 | `tenant.request_limit_reached` | A bound of a [limited endpoint](#limits-on-requests) refused a request for the first time in its window. Carries the endpoint, the bound, its count a minute, when the window started, and, for a bound per client, the client's identifier as the request named it; never the address. Recorded once a window at most for each counter, by the request that takes the count one past the bound, with the actor anonymous |
 
 ## Operations
@@ -676,7 +766,9 @@ Keeping a day's score compares it with the latest score kept before: the day's o
 | Accept a finding, withdraw an acceptance, list the acceptances (`PostureService`) | In the tenant's unit of work: [acceptances](#acceptances); listing gives those in force and those that ended in the last 90 days, newest first |
 | Keep the day's score, read the trend, find the tenants whose posture is due | [The score of each day](#the-score-of-each-day); keeping it records [the posture getting worse](#the-posture-getting-worse); finding the tenants reads every active tenant of the directory, and gives those with no score computed in the last hour |
 | Claim, list, read, verify and release the tenant's domains (`DomainService`) | In the tenant's unit of work: [verified domains](#verified-domains); claiming and verifying first ask `DomainHolders` whether another tenant holds the name; verifying looks the record up through `DomainResolver` before the unit of work begins; listing gives every domain, ordered by name |
-| Check the domains that are due (`DomainChecker`) | Run by the worker: [checking again](#checking-again) |
+| Check the domains that are due (`DomainChecker`) | Run by the worker: [checking again](#checking-again). A domain lost with a host on it loses the host in the same unit of work |
+| Read, make and remove the tenant's host (`HostService`) | In the tenant's unit of work: [a tenant's host](#a-tenants-host). Releasing a domain with a host on it removes the host first |
+| Find the tenant of a host, say whether a name is a host, list every host (`HostDirectory`) | Across tenants: reads `platform.tenant_host` with `platform.verified_domain` and the directory. Used to resolve requests, by the operations listener, and by `hodor-cli tenant hosts` |
 | Change settings | Validates and replaces the settings |
 | Read and replace the brand, set and remove a logo, read a logo by its name, describe the tenant to the pages, write the theme's style sheet (`BrandingService`) | In the tenant's unit of work: [the brand](#the-brand). Replacing checks every rule and the theme's contrast before anything is stored; setting a logo decodes and writes it again before the unit of work begins |
 | Find by slug | Returns the identifier and status for a slug; used to resolve requests |
@@ -700,6 +792,8 @@ Keeping a day's score compares it with the latest score kept before: the day's o
 | `DomainHolders` | Say which tenant holds a name, if any | Across tenants: reads `platform.verified_domain` |
 | `DueDomainChecks` | Find the domains whose check is due, of tenants not deleted | Across tenants, through the platform connection |
 | `DomainResolver` | Look up the `TXT` records of a name, and say whether the name has none or the lookup failed | Not bound to a tenant; filled by the DNS adapter |
+| `HostStore` | Store, read and remove the tenant's host, with optimistic locking on its version | One tenant: takes a unit of work |
+| `HostDirectory` | Find the tenant and status of a host whose domain is held; list every such host with its tenant's slug | Across tenants: reads `platform.tenant_host`, `platform.verified_domain` and `platform.tenant_directory` |
 | `LogoStore` | Store, replace, read, find by name and remove the logo of the tenant or of one of its organizations | One tenant: takes a unit of work |
 | `ReportSigner` | Sign a report with the system tenant's ES256 key, made on demand, and give the public key of a version to check one. Filled by the keys context | The system tenant |
 
@@ -862,6 +956,21 @@ The tenant's [domains](#verified-domains), one row each, under row-level securit
 
 The worker finds the domains due by a partial index on `next_check_at` of the rows that have one. A trigger keeps [`platform.verified_domain`](#platformverified_domain) in step after every insert, change of `status` and removal.
 
+### `tenant.host`
+
+The tenant's [host](#a-tenants-host), one row at most, under row-level security (migration 0192).
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key. `tenant_id` is unique: one host a tenant |
+| `domain_id` | `uuid` | With `tenant_id`, a foreign key to `tenant.domain` that refuses to remove a domain a host is on |
+| `name` | `text` | The domain's name, copied when the host is made |
+| `made_by` | `jsonb` | An actor, as an audit record writes it |
+| `made_at` | `timestamptz` | |
+| `version` | `integer` | |
+
+A trigger refuses a row whose domain is not `verified` or `failing`, and a trigger of `tenant.domain` refuses to make a domain `unverified` while a host is on it. A trigger keeps [`platform.tenant_host`](#platformtenant_host) in step after every insert, change and removal. The purge removes it before the domains.
+
 ### `tenant.logo`
 
 The [logos](#logos) of the tenant and of its organizations, one row each, under row-level security (migration 0188).
@@ -894,7 +1003,7 @@ Resolving a request starts from a slug, before any tenant is known, so it cannot
 
 ### `platform.verified_domain`
 
-Which tenant holds each name that is verified, read before any tenant is known: to refuse a claim of a name another tenant holds; to say whether a tenant holds the domain of an address, for [routing](federation.md#which-rule-decides), read under that tenant's own identifier only; and, with Issue-186, to find the tenant of a host (migration 0178). Like the directory, it is deliberately **not** under row-level security and holds only what routing needs.
+Which tenant holds each name that is verified, read before any tenant is known: to refuse a claim of a name another tenant holds; to say whether a tenant holds the domain of an address, for [routing](federation.md#which-rule-decides), read under that tenant's own identifier only; and to check that the tenant of a [host](#a-tenants-host) still holds its domain (migration 0178). Like the directory, it is deliberately **not** under row-level security and holds only what routing needs.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -904,6 +1013,20 @@ Which tenant holds each name that is verified, read before any tenant is known: 
 
 - The trigger `platform.sync_verified_domain` of `tenant.domain`, which runs with the rights of the schema's owner, is its only writer: a row is added when a domain becomes `verified` and removed when it becomes `unverified` or is removed, by a release or by the purge of its tenant. A name another tenant holds makes the trigger refuse the change, as a violation of uniqueness that the adapter answers as `tenant.domain_taken`.
 - The application role can only read it. It holds no token, setting or name of a person.
+- It is on the short list of tables the schema rules exempt from tenant isolation, with this page as the justification.
+
+### `platform.tenant_host`
+
+Which tenant each [host](#a-tenants-host) belongs to, read before any tenant is known, to resolve a request by its host and to answer the operations listener's question (migration 0192). Like the directory, it is deliberately **not** under row-level security and holds only what routing needs.
+
+| Column | Type | Notes |
+|---|---|---|
+| `name` | `text` | Primary key: one tenant answers on a name |
+| `tenant_id` | `uuid` | Unique: one host a tenant |
+| `host_id` | `uuid` | Its host in `tenant.host` |
+
+- The trigger `platform.sync_tenant_host` of `tenant.host`, which runs with the rights of the schema's owner, is its only writer. The application role can only read it.
+- A row counts only while `platform.verified_domain` has the same name for the same tenant: the read that resolves a request joins the two, so a host whose domain is no longer held is never answered, even if a row were left behind.
 - It is on the short list of tables the schema rules exempt from tenant isolation, with this page as the justification.
 
 ## Command-line tool
@@ -923,7 +1046,9 @@ Which tenant holds each name that is verified, read before any tenant is known: 
 | `hodor-cli tenant domains --slug <slug>` | Lists the tenant's [domains](#verified-domains), ordered by name | One line per domain: `<id> <name> <status> <outcome of the last check or -> <next check or ->` |
 | `hodor-cli tenant claim-domain --slug <slug> --domain <name>` | Claims a domain | `<id> <name> unverified`, then the record to publish: `_hodor-challenge.<name> TXT hodor-domain-verification=<token>` |
 | `hodor-cli tenant verify-domain --slug <slug> --domain <name>` | Looks the domain's record up now, through `HODOR_DNS_RESOLVERS`, and records the check | `<name> <status> <outcome>`; exits with a non-zero status unless the record was found |
-| `hodor-cli tenant release-domain --slug <slug> --domain <name>` | Releases a domain, as Hodor itself | `<name> released` |
+| `hodor-cli tenant release-domain --slug <slug> --domain <name>` | Releases a domain, as Hodor itself, removing a host on it first | `<name> released` |
+| `hodor-cli tenant host --slug <slug> [--domain <name> \| --remove]` | Makes the tenant's [host](#a-tenants-host) on one of its verified domains, removes it, or, with neither, prints it | `<slug> host <name> issuer <issuer>`, `<slug> host removed`, or `<slug> host none` |
+| `hodor-cli tenant hosts` | Lists every host of the installation whose domain is held, ordered by name, for the operator's web server | One line per host: `<name> <slug> <status of the tenant>` |
 | `hodor-cli tenant branding --slug <slug> [--name <name>] [--default-language <en\|pt-BR>] [--sign-in-message <language>=<text> …] [--no-sign-in-message] [--theme <file>] [--no-theme]` | Replaces the [brand](#the-brand) with what is given, keeping what is not; `--sign-in-message` replaces every message with those given, `--no-sign-in-message` removes them; `--theme` reads a JSON file shaped as the theme of `PUT /branding`, `--no-theme` goes back to Hodor's colors; with none of them, prints it | `<slug> branding name <name> default-language <language> sign-in-messages <languages, separated by commas, or none> theme <custom\|none> logo <sha256\|none>` |
 | `hodor-cli tenant logo --slug <slug> [--organization <id>] (--png <file> \| --remove)` | Sets the tenant's logo, or an organization's, from a PNG file, or removes it | `<slug> logo <sha256> <width>x<height>`, or `<slug> logo removed` |
 | `hodor-cli tenant second-factor --slug <slug> --policy <required\|not-required>` | Sets the [authentication policy](#authentication-policy) | The policy now in force |
@@ -949,13 +1074,14 @@ The events these commands produce record the actor as the system, since no authe
 
 ## How the server resolves a tenant
 
-For every request under `/t/{slug}`, `hodor-server` looks the slug up in the directory and answers according to the status table in [lifecycle](#lifecycle). The lookup is one indexed read of a three-column table and is not cached yet.
+For every request under `/t/{slug}` on the installation's address, `hodor-server` looks the slug up in the directory and answers according to the status table in [lifecycle](#lifecycle). The lookup is one indexed read of a three-column table and is not cached yet. A request on a tenant's host is resolved by its host instead, and never by its path ([how a request finds its tenant](#how-a-request-finds-its-tenant)).
 
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
-| A tenant's own host on a verified domain, and its issuer there | Issue-186 |
+| More than one host a tenant, a tenant answered only on its host, and an address for mutual TLS of a host's own | Not scheduled ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)) |
+| Checking that a host's `CNAME` points at `HODOR_TENANT_HOST_TARGET` | Not scheduled: a name pointed elsewhere only fails to reach Hodor |
 | Checking unverified claims without being asked | Not scheduled: an administrator asks once the record is published ([Decision 0123](../../decisions/0123-verified-domains.md)) |
 | Validating DNSSEC in Hodor | Not planned: the operator names a validating resolver |
 | Quotas | Phase 7 |

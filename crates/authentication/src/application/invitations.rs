@@ -16,7 +16,7 @@ use hodor_kernel::{
     Timestamp, UnitOfWorkFactory, UserId,
 };
 use hodor_notification::api::{EnqueueMessage, Notifier, Template};
-use hodor_tenant::api::TenantService;
+use hodor_tenant::api::{HostService, TenantService};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -45,6 +45,9 @@ pub struct InvitationService {
     digest: Arc<dyn Digest>,
     random: Arc<dyn RandomSource>,
     public_url: String,
+    /// The tenants' hosts: an invitation links to the tenant's host when
+    /// it has one.
+    hosts: Option<HostService>,
 }
 
 impl std::fmt::Debug for InvitationService {
@@ -102,7 +105,28 @@ impl InvitationService {
             digest,
             random,
             public_url: public_url.trim_end_matches('/').to_owned(),
+            hosts: None,
         }
+    }
+
+    /// The same use cases, linking invitations to the tenant's own host,
+    /// read from `hosts`, when it has one.
+    #[must_use]
+    pub fn with_tenant_hosts(mut self, hosts: HostService) -> Self {
+        self.hosts = Some(hosts);
+        self
+    }
+
+    /// Where an invitation's link starts: no browser asked for it, so the
+    /// tenant's host when it has one, the installation's address
+    /// otherwise.
+    async fn base(&self, tenant: &TenantContext, slug: &str) -> Result<String, DomainError> {
+        if let Some(hosts) = &self.hosts
+            && let Some(issuer) = hosts.get(tenant).await?.issuer
+        {
+            return Ok(issuer);
+        }
+        Ok(format!("{}/t/{slug}", self.public_url))
     }
 
     /// Invites an address to an organization: makes the invitation and
@@ -125,17 +149,13 @@ impl InvitationService {
         let settings = settings.snapshot();
         let secret = VerificationSecret::generate(self.random.as_ref());
         let hash = self.digest.sha256(secret.expose().as_bytes());
+        let base = self.base(tenant, settings.slug.as_str()).await?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         let (invitation, found) = self
             .organizations
             .invite_in(uow.as_mut(), organization, email, units, hash, caller)
             .await?;
-        let link = format!(
-            "{}/t/{}/account/accept-invitation#token={}",
-            self.public_url,
-            settings.slug,
-            secret.expose()
-        );
+        let link = format!("{base}/account/accept-invitation#token={}", secret.expose());
         let variables: BTreeMap<String, String> = [
             ("link", link),
             ("tenant_name", settings.display_name.clone()),

@@ -657,6 +657,13 @@ async fn world_with_keys(with_keys: bool) -> World {
             dns.clone(),
             clock.clone(),
         ),
+        hosts: hodor_tenant::testing::in_memory_hosts(
+            units(),
+            domains.clone(),
+            tenant_rows.clone(),
+            clock.clone(),
+            host_offer(),
+        ),
         routing,
         branding: branding.clone(),
         posture: hodor_tenant::testing::in_memory_posture(
@@ -1047,7 +1054,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 255);
+    assert_eq!(served.len(), 258);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -2049,6 +2056,14 @@ async fn an_administrator_sees_and_ends_a_users_sessions() {
     assert_eq!(sessions.len(), 2);
     assert_eq!(sessions[0]["address"], "203.0.113.9");
     assert!(sessions[0].get("current").is_none());
+    // Started at the installation's address, on no tenant's host.
+    assert_eq!(sessions[0]["host"], serde_json::Value::Null);
+    assert!(
+        sessions[0]
+            .as_object()
+            .expect("a session")
+            .contains_key("host")
+    );
     // No token of any session is in the list.
     assert!(!listed.body.to_string().contains(token.expose()));
 
@@ -15842,4 +15857,185 @@ async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_c
         .await;
     assert_eq!(other.body["name"], "GLOBEX");
     assert_eq!(other.body["logo"], serde_json::Value::Null);
+}
+
+/// The hosts this installation offers in the tests: its tenants point
+/// their names at `tenants.hodor.test`, and its own address is reserved.
+fn host_offer() -> hodor_tenant::api::HostOffer {
+    hodor_tenant::api::HostOffer::new(
+        Some(hodor_tenant::api::DomainName::parse("tenants.hodor.test").expect("a name")),
+        443,
+        vec!["hodor.test".to_owned()],
+    )
+}
+
+/// Claims, publishes and verifies `name` in Acme, and answers its body.
+async fn verified_domain(world: &World, name: &str) -> serde_json::Value {
+    let claimed = claim_domain(world, name).await;
+    publish(world, &claimed);
+    let id = claimed["id"].as_str().expect("id");
+    let verified = world
+        .as_administrator(Method::POST, &format!("/domains/{id}:verify"), None)
+        .await;
+    assert_eq!(verified.body["status"], "verified", "{}", verified.body);
+    verified.body
+}
+
+#[tokio::test]
+async fn an_administrator_makes_replaces_and_removes_the_tenants_host() {
+    let world = world().await;
+    let none = world.as_administrator(Method::GET, "/host", None).await;
+    assert_eq!(none.status, StatusCode::OK, "{}", none.body);
+    assert_eq!(
+        none.body,
+        serde_json::json!({ "host": null, "target": "tenants.hodor.test" })
+    );
+
+    let login = verified_domain(&world, "login.acme.test").await;
+    let made = world
+        .as_administrator(
+            Method::PUT,
+            "/host",
+            Some(serde_json::json!({ "domain_id": login["id"] })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let host = &made.body["host"];
+    assert_eq!(host["name"], "login.acme.test");
+    assert_eq!(host["domain_id"], login["id"]);
+    assert_eq!(host["issuer"], "https://login.acme.test");
+    assert_eq!(
+        host["discovery"],
+        "https://login.acme.test/.well-known/openid-configuration"
+    );
+    assert_eq!(host["made_by"]["kind"], "user");
+    assert_eq!(made.body["target"], "tenants.hodor.test");
+    let read = world.as_administrator(Method::GET, "/host", None).await;
+    assert_eq!(read.body, made.body);
+    assert!(read.headers.get(header::ETAG).is_some());
+
+    // A provider is given an address at the host beside the other.
+    let provider = world
+        .as_administrator(
+            Method::POST,
+            "/identity-providers",
+            Some(new_provider("example")),
+        )
+        .await;
+    assert_eq!(provider.status, StatusCode::CREATED, "{}", provider.body);
+    assert_eq!(
+        provider.body["host_callback_address"],
+        "https://login.acme.test/account/providers/example/callback"
+    );
+    assert_eq!(
+        provider.body["callback_address"],
+        "https://auth.example/t/acme/account/providers/example/callback"
+    );
+
+    // Replaced by another verified domain: the event names the one before.
+    let id = verified_domain(&world, "id.acme.test").await;
+    let replaced = world
+        .as_administrator(
+            Method::PUT,
+            "/host",
+            Some(serde_json::json!({ "domain_id": id["id"] })),
+        )
+        .await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(replaced.body["host"]["name"], "id.acme.test");
+
+    let removed = world.as_administrator(Method::DELETE, "/host", None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let again = world.as_administrator(Method::DELETE, "/host", None).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    assert_eq!(again.code(), "tenant.host_not_found");
+
+    // Releasing the domain of a host removes the host.
+    world
+        .as_administrator(
+            Method::PUT,
+            "/host",
+            Some(serde_json::json!({ "domain_id": login["id"] })),
+        )
+        .await;
+    let login_id = login["id"].as_str().expect("id");
+    let released = world
+        .as_administrator(Method::DELETE, &format!("/domains/{login_id}"), None)
+        .await;
+    assert_eq!(released.status, StatusCode::NO_CONTENT, "{}", released.body);
+    let none = world.as_administrator(Method::GET, "/host", None).await;
+    assert_eq!(none.body["host"], serde_json::Value::Null);
+
+    let events: Vec<(String, serde_json::Value)> = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .filter(|event| event.event_type.starts_with("tenant.host"))
+        .map(|event| (event.event_type, event.payload))
+        .collect();
+    let types: Vec<&str> = events.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(
+        types,
+        [
+            "tenant.host_set",
+            "tenant.host_set",
+            "tenant.host_removed",
+            "tenant.host_set",
+            "tenant.host_removed",
+        ]
+    );
+    assert_eq!(events[1].1["replaced"], "login.acme.test");
+    assert_eq!(events[1].1["issuer"], "https://id.acme.test");
+    let reasons: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|(kind, _)| kind == "tenant.host_removed")
+        .map(|(_, payload)| &payload["reason"])
+        .collect();
+    assert_eq!(reasons, ["removed", "domain_released"]);
+}
+
+#[tokio::test]
+async fn a_host_that_breaks_a_rule_is_refused_with_its_code() {
+    let world = world().await;
+    let unverified = claim_domain(&world, "pending.acme.test").await;
+    let reserved = verified_domain(&world, "hodor.test").await;
+    let target = verified_domain(&world, "tenants.hodor.test").await;
+    for (body, status, code) in [
+        (
+            serde_json::json!({ "domain_id": unverified["id"] }),
+            StatusCode::CONFLICT,
+            "tenant.host_domain_not_verified",
+        ),
+        (
+            serde_json::json!({ "domain_id": reserved["id"] }),
+            StatusCode::CONFLICT,
+            "tenant.host_reserved",
+        ),
+        (
+            serde_json::json!({ "domain_id": target["id"] }),
+            StatusCode::CONFLICT,
+            "tenant.host_reserved",
+        ),
+        (
+            serde_json::json!({ "domain_id": "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f" }),
+            StatusCode::NOT_FOUND,
+            "tenant.domain_not_found",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/host", Some(body.clone()))
+            .await;
+        assert_eq!(refused.status, status, "{body}: {}", refused.body);
+        assert_eq!(refused.code(), code, "{body}");
+    }
+    let unknown_field = world
+        .as_administrator(
+            Method::PUT,
+            "/host",
+            Some(serde_json::json!({ "domain_id": unverified["id"], "name": "x.test" })),
+        )
+        .await;
+    assert_eq!(unknown_field.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let none = world.as_administrator(Method::GET, "/host", None).await;
+    assert_eq!(none.body["host"], serde_json::Value::Null);
 }

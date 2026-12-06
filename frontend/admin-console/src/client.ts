@@ -1783,6 +1783,22 @@ export interface Domain {
   nextCheckAt: string | null;
 }
 
+/** The tenant's own host: one of its verified domains, where it is its own issuer. */
+export interface TenantHost {
+  id: string;
+  name: string;
+  domainId: string;
+  issuer: string;
+  discovery: string;
+  madeAt: string;
+}
+
+/** The tenant's host, `null` without one, and the name a host is pointed at, `null` when none is offered. */
+export interface HostRead {
+  host: TenantHost | null;
+  target: string | null;
+}
+
 type Fetch = typeof globalThis.fetch;
 type Fields = Record<string, unknown>;
 
@@ -2638,11 +2654,12 @@ export class Client {
   readonly #activityListeners = new Set<(at: number) => void>();
   /** The tag of each read, by its path, as the server last answered it. */
   readonly #tags = new Map<string, string>();
-  readonly #tenant: string;
+  /** What every path of the tenant starts with: `/t/{slug}`, or nothing on its own host. */
+  readonly #base: string;
   readonly #fetch: Fetch;
 
-  constructor(tenant: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
-    this.#tenant = tenant;
+  constructor(base: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
+    this.#base = base;
     this.#fetch = fetch;
   }
 
@@ -2743,7 +2760,7 @@ export class Client {
     }
     let response: Response;
     try {
-      response = await this.#fetch(`/t/${this.#tenant}/${base}${path}`, {
+      response = await this.#fetch(`${this.#base}/${base}${path}`, {
         method,
         headers,
         body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
@@ -4486,6 +4503,41 @@ export class Client {
   async releaseDomain(id: string): Promise<void> {
     await this.#send("DELETE", `/domains/${encodeURIComponent(id)}`);
   }
+
+  /** The tenant's host, if it has one, and the name a host is pointed at. */
+  async getHost(): Promise<HostRead> {
+    return hostRead(await this.#send("GET", "/host"));
+  }
+
+  /** Makes the verified domain `domainId` the tenant's host, replacing the host it had. */
+  async makeHost(domainId: string): Promise<HostRead> {
+    return hostRead(await this.#send("PUT", "/host", { domain_id: domainId }));
+  }
+
+  /** Removes the tenant's host: its issuer stops answering at once. */
+  async removeHost(): Promise<void> {
+    await this.#send("DELETE", "/host");
+  }
+}
+
+/** The tenant's host as the server answers it. */
+function hostRead(body: Fields): HostRead {
+  const host = body["host"];
+  const made = typeof host === "object" && host !== null ? fields(host) : null;
+  return {
+    host:
+      made === null
+        ? null
+        : {
+            id: required(made["id"]),
+            name: required(made["name"]),
+            domainId: required(made["domain_id"]),
+            issuer: required(made["issuer"]),
+            discovery: required(made["discovery"]),
+            madeAt: required(made["made_at"]),
+          },
+    target: text(body["target"]),
+  };
 }
 
 function rolePath(resourceServerId: string, name: string): string {

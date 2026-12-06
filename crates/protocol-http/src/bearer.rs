@@ -123,12 +123,6 @@ pub(crate) fn credentials(headers: &HeaderMap) -> Result<Credentials<'_>, (Beare
     })
 }
 
-/// The address a request reached, as a proof's `htu` names it: built from
-/// the public address and the request's path, never from its `Host`.
-pub(crate) fn reached(public_url: &str, path: &str) -> String {
-    format!("{}{path}", public_url.trim_end_matches('/'))
-}
-
 /// `response` with the nonce a refused proof must use, in the
 /// `DPoP-Nonce` header, when there is one.
 pub(crate) fn with_dpop_nonce(mut response: Response, nonce: Option<String>) -> Response {
@@ -370,10 +364,6 @@ mod tests {
             credentials(&headers),
             Err((BearerRefusal::InvalidDpopProof(_), true))
         ));
-        assert_eq!(
-            reached("https://id.example.com/", "/t/acme/scim/v2/Users"),
-            "https://id.example.com/t/acme/scim/v2/Users"
-        );
     }
 
     #[test]

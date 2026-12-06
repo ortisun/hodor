@@ -190,7 +190,10 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /domains` | `domains:write` | Claim a domain, and be given the record that proves it |
 | `GET /domains/{domain_id}` | `domains:read` | Read one domain |
 | `POST /domains/{domain_id}:verify` | `domains:write` | Look the domain's record up now |
-| `DELETE /domains/{domain_id}` | `domains:write` | Release a domain |
+| `DELETE /domains/{domain_id}` | `domains:write` | Release a domain, and the host on it |
+| `GET /host` | `domains:read` | Read the tenant's [host](#the-host), where it is answered under an issuer of its own |
+| `PUT /host` | `domains:write` | Make one of the tenant's verified domains its host, or replace the host |
+| `DELETE /host` | `domains:write` | Remove the host |
 | `GET /support-grants` | `support-grants:read` | List the [support grants](#support-grants) asked of the tenant, newest first |
 | `GET /support-grants/{grant_id}` | `support-grants:read` | Read one |
 | `POST /support-grants/{grant_id}:approve` | `support-grants:write` | Approve a grant that waits for an answer |
@@ -585,8 +588,10 @@ The audit log records `credential.password_set`, with `must_change`, and `authen
 `GET /users/{user_id}/sessions` answers with the user's active sessions, newest first, as [a person sees their own](interaction-api.md#listing-sessions) but without `current`:
 
 ```json
-{ "items": [ { "session_id": "…", "started_at": "…", "last_activity_at": "…", "expires_at": "…", "address": "…", "description": "…" } ] }
+{ "items": [ { "session_id": "…", "started_at": "…", "last_activity_at": "…", "expires_at": "…", "address": "…", "description": "…", "host": null } ] }
 ```
+
+`host` is the tenant's [own host](#the-host) the session was made at, or `null` for the installation's address.
 
 `DELETE /sessions/{session_id}` ends a session: `204`. A session that does not exist is `404` with `session.not_found`; ending one that has already ended changes nothing and answers `204`.
 
@@ -893,7 +898,7 @@ An identity provider:
 }
 ```
 
-`callback_address` is the address to register at the provider as the place it sends people back to. It is `null` for a directory, which nobody leaves for.
+`callback_address` is the address to register at the provider as the place it sends people back to. It is `null` for a directory, which nobody leaves for. Once the tenant has a [host](#the-host), the provider also has `host_callback_address`, the same address on the host, `https://login.example.com/account/providers/google/callback`, which a sign-in on the host sends the provider; register both, or the host's alone when people sign in only there. It is `null` while the tenant has no host, and for a directory and a SAML provider, whose metadata names an assertion consumer at each address ([a provider's addresses on a tenant's host](../architecture/contexts/federation.md#a-providers-addresses-on-a-tenants-host)).
 
 A provider of the kind `ldap`, a [directory](../architecture/contexts/federation.md#signing-in-through-a-directory), also has `directory`; every other kind has it `null`:
 
@@ -2364,7 +2369,7 @@ The domains a tenant claims and proves with a DNS `TXT` record, specified in [th
 - `lookup_failing_since` is when the lookups of a `verified` or `failing` domain started failing, or `null`: the domain keeps its state, and is checked every hour, until DNS answers again.
 - `next_check_at` is when the worker checks it next, or `null` while it is `unverified`.
 
-`POST /domains` takes `{ "name": "example.com" }` and answers `201` with the domain, `unverified`, recorded as `tenant.domain_claimed`. `GET /domains` answers `{ "items": [ … ] }`, every domain of the tenant, at most 50, ordered by name. `POST /domains/{domain_id}:verify` takes no body, looks the record up now through the installation's resolver, and answers `200` with the domain as the check left it: `verified` when the record was found, and otherwise as it was, with `last_check` saying what was found. A domain that is `verified` or `failing` is checked the same way, as the worker checks it. `DELETE /domains/{domain_id}` releases the domain in any state, answers `204`, and is recorded as `tenant.domain_released`: routing and a host on it stop at once, and another tenant can hold its name. Through the console, releasing needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+`POST /domains` takes `{ "name": "example.com" }` and answers `201` with the domain, `unverified`, recorded as `tenant.domain_claimed`. `GET /domains` answers `{ "items": [ … ] }`, every domain of the tenant, at most 50, ordered by name. `POST /domains/{domain_id}:verify` takes no body, looks the record up now through the installation's resolver, and answers `200` with the domain as the check left it: `verified` when the record was found, and otherwise as it was, with `last_check` saying what was found. A domain that is `verified` or `failing` is checked the same way, as the worker checks it. `DELETE /domains/{domain_id}` releases the domain in any state, answers `204`, and is recorded as `tenant.domain_released`: routing and a host on it stop at once, and another tenant can hold its name. A [host](#the-host) on it is removed first, recorded as `tenant.host_removed` with the reason `domain_released`. Through the console, releasing needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
 
 | Situation | Status | Code |
 |---|---|---|
@@ -2374,6 +2379,41 @@ The domains a tenant claims and proves with a DNS `TXT` record, specified in [th
 | A fifty-first domain | `409` | `tenant.too_many_domains` |
 | The domain changed while it was being checked or released | `409` | `tenant.domain_changed` |
 | A name that is not a domain name Hodor takes ([names of domains](../architecture/contexts/tenant.md#names-of-domains)) | `422` | `tenant.domain_name_invalid` |
+
+### The host
+
+The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/t/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)). Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
+
+```json
+{
+  "host": {
+    "id": "0193f6c2-…",
+    "name": "login.example.com",
+    "domain_id": "0193f4b0-…",
+    "issuer": "https://login.example.com",
+    "discovery": "https://login.example.com/.well-known/openid-configuration",
+    "made_by": { "kind": "user", "id": "0193f0aa-…" },
+    "made_at": "2026-12-06T10:00:00Z"
+  },
+  "target": "tenants.hodor.example.net"
+}
+```
+
+- `host` is `null` while the tenant has none.
+- `target` is the name to point the host at with a DNS `CNAME` record, `HODOR_TENANT_HOST_TARGET` of the installation, or `null` when the installation offers no hosts.
+- `issuer` is the tenant's issuer on the host, with `:{port}` when the operator's web server answers hosts at another port than 443. The issuer at the installation's address, `{HODOR_PUBLIC_URL}/t/{slug}`, does not change.
+
+`PUT /host` takes `{ "domain_id": "0193f4b0-…" }`, a domain of the tenant that is `verified`, and answers `200` with the host as above. It is recorded as `tenant.host_set`. When the tenant has a host already, it is replaced: the old name stops being answered at once, and the event names it. `DELETE /host` answers `204`, and is recorded as `tenant.host_removed` with the reason `removed`. Both change the tenant's issuer for every application that uses the host, so through the console both need [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in). Releasing the domain removes the host too, and so does the domain losing its verification after its grace.
+
+| Situation | Status | Code |
+|---|---|---|
+| The installation offers no hosts: `HODOR_TENANT_HOST_TARGET` is unset | `409` | `tenant.hosts_not_offered` |
+| No domain of that identifier in the tenant | `404` | `tenant.domain_not_found` |
+| A domain that is `unverified` or `failing` | `409` | `tenant.host_domain_not_verified` |
+| The system tenant | `409` | `tenant.system_tenant_protected` |
+| The name of the installation's address, of its address for mutual TLS, or of the target | `409` | `tenant.host_reserved` |
+| No host to remove | `404` | `tenant.host_not_found` |
+| The host changed while it was being made or removed | `409` | `tenant.host_changed` |
 
 ### Tenants
 

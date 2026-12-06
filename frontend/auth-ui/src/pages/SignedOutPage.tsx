@@ -24,6 +24,7 @@ interface SignedOutPageProps extends PageProps {
  */
 export function SignedOutPage({
   tenant,
+  base,
   client,
   text,
   go,
@@ -42,13 +43,13 @@ export function SignedOutPage({
     }
     gone.current = true;
     if (continuesLogout) {
-      leave(`/t/${tenant}/oauth2/logout/finish`);
+      leave(`${base}/oauth2/logout/finish`);
     } else if (continuesSessions) {
       go("sessions", "application-signed-out");
     } else {
       go("sign-in", "signed-out");
     }
-  }, [continuesLogout, continuesSessions, go, leave, tenant]);
+  }, [base, continuesLogout, continuesSessions, go, leave]);
 
   useEffect(() => {
     let current = true;

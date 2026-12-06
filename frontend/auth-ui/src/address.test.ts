@@ -18,24 +18,25 @@ import {
 
 describe("placeOf", () => {
   it("reads the tenant and the page from the path", () => {
-    expect(placeOf("/t/acme/account/sign-in")).toEqual({ tenant: "acme", page: "sign-in" });
+    expect(placeOf("/t/acme/account/sign-in")).toEqual({ tenant: "acme", base: "/t/acme", page: "sign-in" });
     expect(placeOf("/t/acme-corp/account/reset-password")).toEqual({
       tenant: "acme-corp",
+      base: "/t/acme-corp",
       page: "reset-password",
     });
   });
 
   it("takes /account, with or without a final slash, as the account page", () => {
-    expect(placeOf("/t/acme/account")).toEqual({ tenant: "acme", page: "account" });
-    expect(placeOf("/t/acme/account/consent")).toEqual({ tenant: "acme", page: "consent" });
-    expect(placeOf("/t/acme/account/")).toEqual({ tenant: "acme", page: "account" });
-    expect(placeOf("/t/acme/account/sign-out")).toEqual({ tenant: "acme", page: "sign-out" });
-    expect(placeOf("/t/acme/account/sign-in-link")).toEqual({ tenant: "acme", page: "sign-in-link" });
-    expect(placeOf("/t/acme/account/signed-out")).toEqual({ tenant: "acme", page: "signed-out" });
-    expect(placeOf("/t/acme/account/confirm-email")).toEqual({ tenant: "acme", page: "confirm-email" });
-    expect(placeOf("/t/acme/account/sessions")).toEqual({ tenant: "acme", page: "sessions" });
-    expect(placeOf("/t/acme/account/identities")).toEqual({ tenant: "acme", page: "identities" });
-    expect(placeOf("/t/acme/account/data")).toEqual({ tenant: "acme", page: "data" });
+    expect(placeOf("/t/acme/account")).toEqual({ tenant: "acme", base: "/t/acme", page: "account" });
+    expect(placeOf("/t/acme/account/consent")).toEqual({ tenant: "acme", base: "/t/acme", page: "consent" });
+    expect(placeOf("/t/acme/account/")).toEqual({ tenant: "acme", base: "/t/acme", page: "account" });
+    expect(placeOf("/t/acme/account/sign-out")).toEqual({ tenant: "acme", base: "/t/acme", page: "sign-out" });
+    expect(placeOf("/t/acme/account/sign-in-link")).toEqual({ tenant: "acme", base: "/t/acme", page: "sign-in-link" });
+    expect(placeOf("/t/acme/account/signed-out")).toEqual({ tenant: "acme", base: "/t/acme", page: "signed-out" });
+    expect(placeOf("/t/acme/account/confirm-email")).toEqual({ tenant: "acme", base: "/t/acme", page: "confirm-email" });
+    expect(placeOf("/t/acme/account/sessions")).toEqual({ tenant: "acme", base: "/t/acme", page: "sessions" });
+    expect(placeOf("/t/acme/account/identities")).toEqual({ tenant: "acme", base: "/t/acme", page: "identities" });
+    expect(placeOf("/t/acme/account/data")).toEqual({ tenant: "acme", base: "/t/acme", page: "data" });
   });
 
   it("goes back to the sessions page after signing one application out, and nowhere it is not told", () => {
@@ -56,8 +57,8 @@ describe("placeOf", () => {
   });
 
   it("knows the tenant but no page for a name it does not have", () => {
-    expect(placeOf("/t/acme/account/elsewhere")).toEqual({ tenant: "acme", page: null });
-    expect(placeOf("/t/acme/account/account")).toEqual({ tenant: "acme", page: null });
+    expect(placeOf("/t/acme/account/elsewhere")).toEqual({ tenant: "acme", base: "/t/acme", page: null });
+    expect(placeOf("/t/acme/account/account")).toEqual({ tenant: "acme", base: "/t/acme", page: null });
   });
 
   it("refuses anything that is not a tenant's account path", () => {
@@ -67,11 +68,39 @@ describe("placeOf", () => {
   });
 });
 
+describe("a tenant's own host", () => {
+  it("reads the page from the path without the prefix, the tenant being the host", () => {
+    expect(placeOf("/account/sign-in", "login.acme.example")).toEqual({
+      tenant: "login.acme.example",
+      base: "",
+      page: "sign-in",
+    });
+    expect(placeOf("/account", "login.acme.example")).toEqual({
+      tenant: "login.acme.example",
+      base: "",
+      page: "account",
+    });
+    expect(placeOf("/account/providers/google/callback", "login.acme.example")).toEqual({
+      tenant: "login.acme.example",
+      base: "",
+      page: "provider-callback",
+      provider: "google",
+    });
+  });
+
+  it("writes every path without the prefix", () => {
+    expect(pathOf("", "sign-in", "registered")).toBe("/account/sign-in?notice=registered");
+    expect(pathOf("", "account")).toBe("/account");
+    expect(signInAgainPath("", "profile")).toBe("/account/sign-in?continue=profile");
+    expect(deviceSignInPath("")).toBe("/account/sign-in?continue=device");
+  });
+});
+
 describe("pathOf", () => {
   it("is what placeOf reads", () => {
-    expect(pathOf("acme", "sign-in")).toBe("/t/acme/account/sign-in");
-    expect(pathOf("acme", "account")).toBe("/t/acme/account");
-    expect(pathOf("acme", "sign-in", "registered")).toBe("/t/acme/account/sign-in?notice=registered");
+    expect(pathOf("/t/acme", "sign-in")).toBe("/t/acme/account/sign-in");
+    expect(pathOf("/t/acme", "account")).toBe("/t/acme/account");
+    expect(pathOf("/t/acme", "sign-in", "registered")).toBe("/t/acme/account/sign-in?notice=registered");
   });
 });
 
@@ -102,6 +131,7 @@ describe("the page a provider sends people back to", () => {
   it("is read from the path, with the provider's alias", () => {
     expect(placeOf("/t/acme/account/providers/google/callback")).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       page: "provider-callback",
       provider: "google",
     });
@@ -161,7 +191,7 @@ describe("what an application asked of the sign-in", () => {
 
 describe("signing in again", () => {
   it("knows the security page and what a sign-in continues", () => {
-    expect(placeOf("/t/acme/account/security")).toEqual({ tenant: "acme", page: "security" });
+    expect(placeOf("/t/acme/account/security")).toEqual({ tenant: "acme", base: "/t/acme", page: "security" });
     expect(continuationOf("?continue=authorization")).toBe("authorization");
     expect(continuationOf("?continue=security")).toBe("security");
     expect(continuationOf("?continue=account")).toBe("account");
@@ -171,18 +201,18 @@ describe("signing in again", () => {
     expect(continuationOf("?continue=sessions")).toBeNull();
     expect(continuationOf("?continue=https://elsewhere.example")).toBeNull();
     expect(continuationOf("")).toBeNull();
-    expect(signInAgainPath("acme")).toBe("/t/acme/account/sign-in?continue=security");
-    expect(signInAgainPath("acme", "profile")).toBe("/t/acme/account/sign-in?continue=profile");
-    expect(signInAgainPath("acme", "identities")).toBe("/t/acme/account/sign-in?continue=identities");
-    expect(signInAgainPath("acme", "data")).toBe("/t/acme/account/sign-in?continue=data");
+    expect(signInAgainPath("/t/acme")).toBe("/t/acme/account/sign-in?continue=security");
+    expect(signInAgainPath("/t/acme", "profile")).toBe("/t/acme/account/sign-in?continue=profile");
+    expect(signInAgainPath("/t/acme", "identities")).toBe("/t/acme/account/sign-in?continue=identities");
+    expect(signInAgainPath("/t/acme", "data")).toBe("/t/acme/account/sign-in?continue=data");
   });
 });
 
 describe("the device page", () => {
   it("is a page of its own, signed in to and come back to", () => {
-    expect(placeOf("/t/acme/account/device")).toEqual({ tenant: "acme", page: "device" });
-    expect(pathOf("acme", "device")).toBe("/t/acme/account/device");
-    expect(deviceSignInPath("acme")).toBe("/t/acme/account/sign-in?continue=device");
+    expect(placeOf("/t/acme/account/device")).toEqual({ tenant: "acme", base: "/t/acme", page: "device" });
+    expect(pathOf("/t/acme", "device")).toBe("/t/acme/account/device");
+    expect(deviceSignInPath("/t/acme")).toBe("/t/acme/account/sign-in?continue=device");
     expect(continuesDevice("?continue=device")).toBe(true);
     expect(continuesDevice("?continue=account")).toBe(false);
     // Coming back to the device page asks for no new sign-in.

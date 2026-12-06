@@ -316,6 +316,8 @@ export interface ListedSession {
   address: string | null;
   /** The browser's description seen when it started; the page reads a device from it. */
   description: string | null;
+  /** The tenant's own host the session was made at, `null` for the installation's address. */
+  host: string | null;
   applications: SignedInApplication[];
 }
 
@@ -511,6 +513,7 @@ function listedSessionOf(value: unknown): ListedSession[] {
       lastActivityAt,
       address: text(fields["address"]),
       description: text(fields["description"]),
+      host: text(fields["host"]),
       applications,
     },
   ];
@@ -620,11 +623,15 @@ export class Client {
   readonly #branding: string;
   readonly #fetch: Fetch;
 
-  constructor(tenant: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
-    this.#base = `/t/${tenant}/interaction`;
-    this.#continues = `/t/${tenant}/oauth2/`;
-    this.#stepUp = `/t/${tenant}/account/sign-in?continue=account`;
-    this.#branding = `/t/${tenant}/branding/`;
+  /**
+   * The client of the tenant whose paths start with `base`: `/t/{slug}` on
+   * the installation's address, nothing on the tenant's own host.
+   */
+  constructor(base: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
+    this.#base = `${base}/interaction`;
+    this.#continues = `${base}/oauth2/`;
+    this.#stepUp = `${base}/account/sign-in?continue=account`;
+    this.#branding = `${base}/branding/`;
     this.#fetch = fetch;
   }
 

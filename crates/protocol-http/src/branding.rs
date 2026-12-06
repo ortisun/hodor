@@ -6,8 +6,8 @@
 //! and `docs/architecture/contexts/tenant.md`, "Logos" and "The theme";
 //! the reasons are Decision 0129.
 
+use crate::address::RequestAddress;
 use crate::problem::Problem;
-use crate::tenant::TenantSlug;
 use axum::extract::{RawPathParams, State};
 use axum::http::header::{self, HeaderValue};
 use axum::http::{HeaderName, StatusCode};
@@ -42,14 +42,14 @@ impl std::fmt::Debug for BrandingState {
 
 /// Where Hodor serves a logo of a tenant: a path of this host.
 #[must_use]
-pub fn logo_address(slug: &str, sha256: &str) -> String {
-    format!("/t/{slug}/branding/logos/{sha256}.png")
+pub fn logo_address(here: &RequestAddress, sha256: &str) -> String {
+    format!("{here}/branding/logos/{sha256}.png")
 }
 
 /// Where Hodor serves the style sheet of a tenant's theme.
 #[must_use]
-pub fn theme_address(slug: &str, tag: &str) -> String {
-    format!("/t/{slug}/branding/theme/{tag}.css")
+pub fn theme_address(here: &RequestAddress, tag: &str) -> String {
+    format!("{here}/branding/theme/{tag}.css")
 }
 
 /// The tenant's description, to be mounted under a tenant at
@@ -81,7 +81,7 @@ struct DescriptionBody {
 async fn describe(
     State(state): State<BrandingState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
 ) -> Response {
     match state.branding.describe(&tenant).await {
         Ok(description) => {
@@ -93,8 +93,8 @@ async fn describe(
                 },
                 default_language: description.branding.default_language,
                 sign_in_message: description.branding.sign_in_message,
-                logo: description.logo.map(|sha256| logo_address(&slug, &sha256)),
-                theme: description.theme_tag.map(|tag| theme_address(&slug, &tag)),
+                logo: description.logo.map(|sha256| logo_address(&here, &sha256)),
+                theme: description.theme_tag.map(|tag| theme_address(&here, &tag)),
             };
             let mut response = Json(body).into_response();
             response

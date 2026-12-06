@@ -38,7 +38,15 @@ function page(script: Parameters<typeof scripted>[0]) {
   const { client, sent } = scripted(script);
   const go = vi.fn();
   const leave = vi.fn();
-  const props = { tenant: "acme", client, text: en, go, leave, path: (name: PageName) => pathOf("acme", name) };
+  const props = {
+    tenant: "acme",
+    base: "/t/acme",
+    client,
+    text: en,
+    go,
+    leave,
+    path: (name: PageName) => pathOf("/t/acme", name),
+  };
   return { props, sent, go, leave, user: userEvent.setup() };
 }
 

@@ -76,6 +76,7 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--domain-check-poll-interval-ms` | `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS` | 60000 |
 | `--dns-resolvers` | `HODOR_DNS_RESOLVERS` | empty: the servers of the host's own configuration; a value that does not read stops the worker |
 | `--public-url` | `HODOR_PUBLIC_URL` | unset: no logout token is sent |
+| `--tenant-host-port` | `HODOR_TENANT_HOST_PORT` | 443; the port of tenants' hosts, written in the issuer of a delivery made on a host when it is not 443 |
 | `--backchannel-logout-max-attempts` | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | 8, from 1 to 20 |
 | `--backchannel-logout-first-retry-ms` | `HODOR_BACKCHANNEL_LOGOUT_FIRST_RETRY_MS` | 30000 |
 | `--backchannel-logout-time-limit-seconds` | `HODOR_BACKCHANNEL_LOGOUT_TIME_LIMIT_SECONDS` | 10, from 1 to 30 |
@@ -148,7 +149,11 @@ Symbols:
   `HODOR_BACKCHANNEL_LOGOUT_*` settings into `LogoutDeliverySettings`; a
   value out of bounds stops the worker.
 - `TenantIssuers` implements the OAuth context's `TenantIssuer`:
-  `{HODOR_PUBLIC_URL}/t/{slug}`, the slug read through `TenantService::get`.
+  `{HODOR_PUBLIC_URL}/t/{slug}`, the slug read through `TenantService::get`,
+  or, for a delivery whose tenant context carries the host it was made on,
+  `hodor_tenant::api::origin_of(host, port)`, the host's issuer with
+  `HODOR_TENANT_HOST_PORT` (`--tenant-host-port`, default 443) when it is
+  not 443.
 - `sending_loop` runs one `LeasedSends` (implemented for `WebhookSender`,
   `BackChannelLogoutSender` and `BackchannelNotificationSender`), with the
   names of `WEBHOOKS`, `LOGOUT_TOKENS` or `NOTIFICATIONS`; the notifications

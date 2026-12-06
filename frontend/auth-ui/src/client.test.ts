@@ -160,7 +160,7 @@ describe("the client for the interaction interface", () => {
   });
 
   it("says the server is unreachable when no answer comes", async () => {
-    const client = new Client("acme", () => Promise.reject(new TypeError("network")));
+    const client = new Client("/t/acme", () => Promise.reject(new TypeError("network")));
     const failure = await client.startSignIn().catch((thrown: unknown) => thrown);
     expect(failure).toMatchObject({ unreachable: true });
   });
@@ -218,6 +218,7 @@ describe("the client for the interaction interface", () => {
               expires_at: "2026-12-05T10:00:00Z",
               address: "203.0.113.7",
               description: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+              host: "login.acme.example",
               applications: [{ client_id: "c-1", application: "Billing" }, { client_id: 7 }],
             },
             { session_id: "s-2" },
@@ -233,6 +234,7 @@ describe("the client for the interaction interface", () => {
         lastActivityAt: "2026-12-04T09:00:00Z",
         address: "203.0.113.7",
         description: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+        host: "login.acme.example",
         applications: [{ clientId: "c-1", application: "Billing" }],
       },
     ]);
@@ -598,6 +600,24 @@ describe("the client for the interaction interface", () => {
     const climbing = await client.tenantDescription();
     expect([climbing.logo, climbing.theme]).toEqual([null, null]);
     await expect(client.tenantDescription()).rejects.toBeInstanceOf(Failure);
+  });
+
+  it("on the tenant's own host asks and trusts the paths without the prefix", async () => {
+    const asked: string[] = [];
+    const client = new Client("", async (input) => {
+      asked.push(typeof input === "string" ? input : input.toString());
+      return json(200, {
+        name: "Acme",
+        registration: "closed",
+        default_language: "en",
+        logo: "/branding/logos/4b1c.png",
+        theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+      });
+    });
+    const described = await client.tenantDescription();
+    expect(asked).toEqual(["/interaction/tenant"]);
+    // The host's own logo, and nothing under another tenant's prefix.
+    expect([described.logo, described.theme]).toEqual(["/branding/logos/4b1c.png", null]);
   });
 
   it("reads the organization a request signs the person in for, with its logo only from this tenant", async () => {

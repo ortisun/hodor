@@ -1302,6 +1302,7 @@ pub fn stored_credential(
         name: "Blue key".to_owned(),
         created_at,
         last_used_at: None,
+        host: None,
     })
 }
 
@@ -1321,7 +1322,12 @@ pub async fn run_webauthn_contract(ports: WebAuthnPorts<'_>) {
         .as_bytes()
         .to_vec();
     let first = stored_credential(user, identifier.clone(), moment);
-    let second = stored_credential(user, vec![7; 64], moment + time::Duration::minutes(1));
+    // Made on a tenant's host: the host is kept with it.
+    let mut second = stored_credential(user, vec![7; 64], moment + time::Duration::minutes(1))
+        .snapshot()
+        .clone();
+    second.host = Some("login.example.com".to_owned());
+    let second = crate::api::WebAuthnCredential::from_snapshot(second);
 
     let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
     ports
@@ -1553,8 +1559,14 @@ pub async fn run_webauthn_contract(ports: WebAuthnPorts<'_>) {
     drop(uow);
 
     // A pending registration is taken once, in its own tenant only, and
-    // keeps whether it is for a passkey.
-    let pending = crate::api::PendingRegistration::begin(user, true, &ContractRandom, moment);
+    // keeps whether it is for a passkey and the host it was asked for on.
+    let pending = crate::api::PendingRegistration::begin(
+        user,
+        true,
+        Some("login.example.com"),
+        &ContractRandom,
+        moment,
+    );
     let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");
     ports
         .store

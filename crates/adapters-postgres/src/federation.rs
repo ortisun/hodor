@@ -378,6 +378,7 @@ fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
         nonce: row.try_get("nonce").map_err(get)?,
         code_verifier: SealedSecret::from_stored(row.try_get("code_verifier").map_err(get)?),
         redirect_uri: row.try_get("redirect_uri").map_err(get)?,
+        host: row.try_get("host").map_err(get)?,
         expires_at: row.try_get("expires_at").map_err(get)?,
         kept_answer,
         receipt_hash: row
@@ -961,11 +962,11 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         let stored = sqlx::query(
             "INSERT INTO federation.pending_authorization
                  (tenant_id, transaction_id, provider_id, state_hash, nonce, code_verifier,
-                  redirect_uri, expires_at, link_user_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                  redirect_uri, expires_at, link_user_id, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (tenant_id, transaction_id) DO UPDATE
              SET provider_id = EXCLUDED.provider_id, state_hash = EXCLUDED.state_hash,
-                 link_user_id = EXCLUDED.link_user_id,
+                 link_user_id = EXCLUDED.link_user_id, host = EXCLUDED.host,
                  nonce = EXCLUDED.nonce, code_verifier = EXCLUDED.code_verifier,
                  redirect_uri = EXCLUDED.redirect_uri, expires_at = EXCLUDED.expires_at,
                  answer_subject = NULL, answer_email = NULL, answer_name = NULL,
@@ -981,6 +982,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
         .bind(&pending.redirect_uri)
         .bind(pending.expires_at)
         .bind(pending.link_user_id.map(|user| user.as_uuid()))
+        .bind(pending.host.as_deref())
         .execute(connection(uow)?)
         .await;
         match stored {
@@ -1011,7 +1013,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
              RETURNING transaction_id, provider_id, state_hash, nonce, code_verifier,
                        redirect_uri, expires_at, answer_subject, answer_email, answer_name,
                        answer_refusal, receipt_hash, answer_claims, link_user_id,
-                       answer_email_verified",
+                       answer_email_verified, host",
         )
         .bind(tenant.as_uuid())
         .bind(transaction_id.as_uuid())
@@ -1040,7 +1042,7 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
              RETURNING transaction_id, provider_id, state_hash, nonce, code_verifier,
                        redirect_uri, expires_at, answer_subject, answer_email, answer_name,
                        answer_refusal, receipt_hash, answer_claims, link_user_id,
-                       answer_email_verified",
+                       answer_email_verified, host",
         )
         .bind(tenant.as_uuid())
         .bind(provider_id.as_uuid())

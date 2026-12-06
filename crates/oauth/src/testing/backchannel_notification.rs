@@ -172,7 +172,7 @@ impl DueBackchannelNotifications for InMemoryBackchannelNotifications {
         &self,
         now: Timestamp,
         limit: u32,
-    ) -> Result<Vec<(TenantId, BackchannelNotificationId)>, DomainError> {
+    ) -> Result<Vec<(TenantContext, BackchannelNotificationId)>, DomainError> {
         let mut due: Vec<(Timestamp, BackchannelNotificationId, TenantId)> = lock(&self.rows)
             .iter()
             .filter(|(_, notification)| notification.is_due(now))
@@ -184,7 +184,7 @@ impl DueBackchannelNotifications for InMemoryBackchannelNotifications {
         Ok(due
             .into_iter()
             .take(limit as usize)
-            .map(|(_, id, tenant)| (tenant, id))
+            .map(|(_, id, tenant)| (TenantContext::assume(tenant), id))
             .collect())
     }
 }
@@ -583,10 +583,7 @@ async fn due_notifications_are_found_across_tenants_longest_waiting_first(
     update(ports, &second, &set_aside).await;
 
     let now = base + Duration::seconds(10);
-    let mut expected = vec![
-        (first.tenant_id(), oldest.id()),
-        (second.tenant_id(), newer.id()),
-    ];
+    let mut expected = vec![(first.clone(), oldest.id()), (second.clone(), newer.id())];
     assert_eq!(ports.due.due(now, 100).await.expect("due"), expected);
     expected.truncate(1);
     assert_eq!(ports.due.due(now, 1).await.expect("due"), expected);
@@ -596,6 +593,6 @@ async fn due_notifications_are_found_across_tenants_longest_waiting_first(
             .due(base + Duration::seconds(60), 100)
             .await
             .expect("due")
-            .contains(&(first.tenant_id(), leased.id()))
+            .contains(&(first.clone(), leased.id()))
     );
 }

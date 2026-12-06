@@ -8,6 +8,7 @@
 //! management", and Decision 0088. The browser state itself, and
 //! `session_state`, are the OAuth context's.
 
+use crate::address::RequestAddress;
 use crate::authorize::AuthorizationState;
 use crate::interaction::{cookie, set_cookie};
 use crate::problem::Problem;
@@ -32,7 +33,7 @@ pub(crate) const CHECK_SESSION_SCRIPT: &str = include_str!("check_session.js");
 /// nothing else; any page served over HTTPS may frame it, which is what it
 /// is for.
 pub const CHECK_SESSION_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
-     script-src 'sha256-SJamrmZW7x+X7ru3lITMeuQSFGitR7Df02cS7PPzgnc='; \
+     script-src 'sha256-DeZ+IPImhb1GMKxuIy5Erl47r/kB/bgVFBbRmnSszb4='; \
      connect-src 'self'; \
      base-uri 'none'; \
      form-action 'none'; \
@@ -43,18 +44,24 @@ pub const CHECK_SESSION_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
 /// The cookie that gives the browser `value` as its browser state, living
 /// `max_age` seconds, or tells it to forget its own with an empty value and
 /// no life.
-pub(crate) fn browser_state_cookie(slug: &str, value: &str, max_age: i64) -> String {
+pub(crate) fn browser_state_cookie(here: &RequestAddress, value: &str, max_age: i64) -> String {
     format!(
-        "{BROWSER_STATE_COOKIE}={value}; Path=/t/{slug}; Max-Age={max_age}; Secure; SameSite=None"
+        "{}={value}; Path={}; Max-Age={max_age}; Secure; SameSite=None",
+        here.cookie_name(BROWSER_STATE_COOKIE),
+        here.cookie_path("")
     )
 }
 
 /// Tells the browser to forget its browser state, when the request carried
 /// one: at every sign-in and every sign-out. A tenant that never turned
 /// session management on never set one, so nothing is written there.
-pub(crate) fn forget_browser_state(response: &mut Response, headers: &HeaderMap, slug: &str) {
+pub(crate) fn forget_browser_state(
+    response: &mut Response,
+    headers: &HeaderMap,
+    here: &RequestAddress,
+) {
     if cookie(headers, BROWSER_STATE_COOKIE).is_some() {
-        set_cookie(response, &browser_state_cookie(slug, "", 0));
+        set_cookie(response, &browser_state_cookie(here, "", 0));
     }
 }
 
@@ -199,12 +206,15 @@ mod tests {
     }
 
     #[test]
-    fn the_script_reads_the_browser_state_cookie_by_its_name() {
+    fn the_script_reads_the_browser_state_cookie_by_its_name_at_each_address() {
         let named = format!("\"{BROWSER_STATE_COOKIE}=\"");
         assert!(CHECK_SESSION_SCRIPT.contains(&named));
+        let on_a_host =
+            RequestAddress::tenant_host("acme", "login.acme.test", "https://login.acme.test");
+        let named = format!("\"{}=\"", on_a_host.cookie_name(BROWSER_STATE_COOKIE));
+        assert!(CHECK_SESSION_SCRIPT.contains(&named), "{named}");
         assert!(
-            CHECK_SESSION_SCRIPT
-                .contains(&format!(".substring({})", BROWSER_STATE_COOKIE.len() + 1)),
+            CHECK_SESSION_SCRIPT.contains(".substring(named.length)"),
             "the value starts after the name and `=`"
         );
     }
@@ -242,23 +252,34 @@ mod tests {
     #[test]
     fn the_cookie_is_readable_by_script_and_sent_in_frames_of_other_sites() {
         assert_eq!(
-            browser_state_cookie("acme", "value", 60),
+            browser_state_cookie(&RequestAddress::installation("acme"), "value", 60),
             "__Secure-hodor_browser_state=value; Path=/t/acme; Max-Age=60; Secure; SameSite=None"
         );
-        assert!(!browser_state_cookie("acme", "value", 60).contains("HttpOnly"));
+        assert!(
+            !browser_state_cookie(&RequestAddress::installation("acme"), "value", 60)
+                .contains("HttpOnly")
+        );
     }
 
     #[test]
     fn a_sign_in_or_out_forgets_the_browser_state_only_when_the_browser_has_one() {
         let mut response = StatusCode::NO_CONTENT.into_response();
-        forget_browser_state(&mut response, &HeaderMap::new(), "acme");
+        forget_browser_state(
+            &mut response,
+            &HeaderMap::new(),
+            &RequestAddress::installation("acme"),
+        );
         assert!(response.headers().get(header::SET_COOKIE).is_none());
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
             HeaderValue::from_static("__Secure-hodor_browser_state=abc"),
         );
-        forget_browser_state(&mut response, &headers, "acme");
+        forget_browser_state(
+            &mut response,
+            &headers,
+            &RequestAddress::installation("acme"),
+        );
         assert_eq!(
             response.headers()[header::SET_COOKIE],
             "__Secure-hodor_browser_state=; Path=/t/acme; Max-Age=0; Secure; SameSite=None"

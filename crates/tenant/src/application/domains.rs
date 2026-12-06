@@ -5,12 +5,16 @@
 //! domains", and Decision 0123. A lookup is made outside any transaction,
 //! and its result recorded only if the domain is still as it was read.
 
-use crate::application::ports::{DomainHolders, DomainResolver, DomainStore, DueDomainChecks};
-use crate::domain::domains::{
-    CheckOutcome, DomainName, LOOKUP_TIME_LIMIT, MOST_DOMAINS, TenantDomain, TenantDomainEvent,
-    TenantDomainId, VerificationToken, domain_already_claimed, domain_changed, domain_not_found,
-    domain_taken, too_many_domains,
+use crate::application::host::remove_host_on;
+use crate::application::ports::{
+    DomainHolders, DomainResolver, DomainStore, DueDomainChecks, HostStore,
 };
+use crate::domain::domains::{
+    CheckOutcome, DomainName, DomainStatus, LOOKUP_TIME_LIMIT, MOST_DOMAINS, TenantDomain,
+    TenantDomainEvent, TenantDomainId, VerificationToken, domain_already_claimed, domain_changed,
+    domain_not_found, domain_taken, too_many_domains,
+};
+use crate::domain::host::HostRemoval;
 use hodor_kernel::{
     Caller, Clock, DomainError, EventEnvelope, EventMetadata, RandomSource, TenantContext,
     TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
@@ -26,6 +30,8 @@ pub struct DomainPorts {
     pub store: Arc<dyn DomainStore>,
     /// Which tenant holds a name.
     pub holders: Arc<dyn DomainHolders>,
+    /// The tenant's host, removed with the domain it is on.
+    pub hosts: Arc<dyn HostStore>,
     /// Looks records up.
     pub resolver: Arc<dyn DomainResolver>,
     /// Makes tokens.
@@ -191,6 +197,8 @@ impl DomainService {
         }
         let outcome = domain.outcome_of(&answer);
         let event = domain.record_check(outcome, ports.clock.now());
+        self.remove_host_if_lost(uow.as_mut(), &domain, caller)
+            .await?;
         ports.store.update(uow.as_mut(), &domain).await?;
         if let Some(event) = &event {
             self.record(uow.as_mut(), caller, event)?;
@@ -218,6 +226,15 @@ impl DomainService {
             .get(uow.as_mut(), id)
             .await?
             .ok_or_else(domain_not_found)?;
+        remove_host_on(
+            ports.hosts.as_ref(),
+            uow.as_mut(),
+            ports.clock.as_ref(),
+            id,
+            HostRemoval::DomainReleased,
+            caller,
+        )
+        .await?;
         if !ports
             .store
             .remove(uow.as_mut(), id, domain.version())
@@ -227,6 +244,29 @@ impl DomainService {
         }
         self.record(uow.as_mut(), caller, &domain.released())?;
         uow.commit().await
+    }
+
+    /// Removes the host on `domain` when its check made it lose its
+    /// verification, before the domain is stored, which the database
+    /// refuses while a host is on it.
+    async fn remove_host_if_lost(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        domain: &TenantDomain,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        if domain.status() != DomainStatus::Unverified {
+            return Ok(());
+        }
+        remove_host_on(
+            self.ports.hosts.as_ref(),
+            uow,
+            self.ports.clock.as_ref(),
+            domain.id(),
+            HostRemoval::DomainLost,
+            caller,
+        )
+        .await
     }
 
     fn record(
@@ -474,6 +514,9 @@ impl DomainChecker {
         }
         let outcome: CheckOutcome = domain.outcome_of(&answer);
         let event = domain.record_check(outcome, ports.clock.now());
+        service
+            .remove_host_if_lost(uow.as_mut(), &domain, Caller::system())
+            .await?;
         ports.store.update(uow.as_mut(), &domain).await?;
         if let Some(event) = &event {
             service.record(uow.as_mut(), Caller::system(), event)?;

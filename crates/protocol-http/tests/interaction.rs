@@ -1465,6 +1465,9 @@ async fn a_person_sees_their_own_sessions_and_which_one_is_this() {
         for field in ["started_at", "last_activity_at", "expires_at"] {
             assert!(session[field].is_string(), "{field}");
         }
+        // Both started at the installation's address, on no tenant's host.
+        assert!(session.as_object().expect("a session").contains_key("host"));
+        assert_eq!(session["host"], serde_json::Value::Null);
     }
     // No token, of this session or of the other, is in the list.
     let shown = serde_json::Value::Array(listed).to_string();

@@ -10,6 +10,7 @@ mod client_certificate_authorities;
 mod decisions;
 mod domains;
 mod held_keys;
+mod hosts;
 mod lists;
 mod memberships;
 mod mesh;
@@ -1350,6 +1351,36 @@ enum TenantCommand {
         #[arg(long)]
         domain: String,
     },
+    /// Make a tenant's own host on one of its verified domains, replacing
+    /// the host it had, remove it, or, with neither, print it.
+    Host {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The verified domain to make the host.
+        #[arg(long, conflicts_with = "remove")]
+        domain: Option<String>,
+        /// Remove the host.
+        #[arg(long)]
+        remove: bool,
+        /// The name tenants point their host at; empty when the
+        /// installation offers no hosts.
+        #[arg(long, env = "HODOR_TENANT_HOST_TARGET", default_value = "")]
+        target: String,
+        /// The port the web server in front answers hosts at.
+        #[arg(long, env = "HODOR_TENANT_HOST_PORT", default_value_t = 443)]
+        port: u16,
+        /// The installation's address, whose host no tenant may take.
+        #[arg(long, env = "HODOR_PUBLIC_URL", default_value = "")]
+        public_url: String,
+        /// The installation's address for mutual TLS, whose host no
+        /// tenant may take either.
+        #[arg(long, env = "HODOR_MTLS_PUBLIC_URL", default_value = "")]
+        mtls_public_url: String,
+    },
+    /// List every host of the installation whose domain is held, ordered
+    /// by name, for the web server in front.
+    Hosts,
     /// Change a tenant's brand: its name, the language its pages fall back
     /// to, its messages on the sign-in page and its theme, keeping what is
     /// not given. Without an option, print it.
@@ -1692,9 +1723,33 @@ async fn run_tenant(
     grants: &SupportGrantService,
     domains: &DomainService,
     brand: &hodor_tenant::api::BrandingService,
+    hosts: &hodor_tenant::api::HostService,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
     match command {
+        TenantCommand::Host {
+            slug,
+            domain,
+            remove,
+            ..
+        } => {
+            let entry = existing(service, &slug).await?;
+            let asked = match (&domain, remove) {
+                (Some(name), _) => hosts::Asked::Make(name),
+                (None, true) => hosts::Asked::Remove,
+                (None, false) => hosts::Asked::Read,
+            };
+            hosts::host(
+                hosts,
+                domains,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                asked,
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::Hosts => Ok(hosts::lines(&hosts.list().await?)),
         TenantCommand::Branding {
             slug,
             name,
@@ -3722,7 +3777,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
             };
             let domains = domains::service(&database, resolvers)?;
             let brand = branding::service(&database);
-            match run_tenant(&service, &purge, &grants, &domains, &brand, command).await {
+            let offer = match &command {
+                TenantCommand::Host {
+                    target,
+                    port,
+                    public_url,
+                    mtls_public_url,
+                    ..
+                } => hodor_tenant::api::HostOffer::configured(
+                    target,
+                    *port,
+                    &[public_url, mtls_public_url],
+                )
+                .map_err(|error| format!("{}: {}", error.code(), error.message()))?,
+                _ => hodor_tenant::api::HostOffer::none(),
+            };
+            let hosts = hosts::service(&database, offer);
+            match run_tenant(&service, &purge, &grants, &domains, &brand, &hosts, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) if error.code() == domains::NOT_VERIFIED => {

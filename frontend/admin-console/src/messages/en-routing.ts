@@ -157,6 +157,41 @@ export const enRouting = {
   releaseDomainOthers: "Another tenant",
   releaseDomainOthersValue: "can hold its name",
   domainReleased: (domain: string) => `${domain} is released.`,
+
+  // The tenant's host
+  hostTitle: "The tenant's host",
+  hostLead:
+    "One verified domain may be the tenant's host, where every address of the tenant is answered without /t/ and its slug, and the issuer is the host itself.",
+  hostNone: "The tenant has no host. Make one from the page of a verified domain.",
+  hostsNotOffered: "This installation offers no hosts of their own to tenants.",
+  hostNameLabel: "Host",
+  hostIssuerLabel: "Issuer",
+  hostDiscoveryLabel: "Discovery",
+  hostTargetLabel: "Point it at",
+  hostTargetLead: (target: string) => `Give the host a CNAME record whose value is ${target}.`,
+  copyIssuer: "Copy the issuer",
+  copyTarget: "Copy the name to point at",
+  hostMadeAtLabel: "Made",
+  hostBadge: "Host",
+  domainIsHostLabel: "The tenant's host",
+  domainIsHost: "Yes",
+  domainIsNotHost: "No",
+  makeHost: "Make it the tenant's host",
+  makeHostTitle: (domain: string) => `Make ${domain} the tenant's host`,
+  makeHostIssuer: "A second issuer",
+  makeHostIssuerValue: (issuer: string) => `${issuer}, beside the installation's address`,
+  makeHostKeys: "Security keys and passkeys",
+  makeHostKeysValue: "people register them again on the host",
+  makeHostReplaces: "The current host",
+  makeHostReplacesValue: (host: string) => `${host} stops answering at once`,
+  hostMade: (host: string) => `${host} is the tenant's host.`,
+  removeHost: "Remove the host",
+  removeHostTitle: (host: string) => `Remove the host ${host}`,
+  removeHostIssuer: "Its issuer",
+  removeHostIssuerValue: "stops answering at once",
+  removeHostSessions: "Sessions and tokens made there",
+  removeHostSessionsValue: "are no longer accepted",
+  hostRemoved: (host: string) => `${host} is no longer the tenant's host.`,
 };
 
 /** Why the server refused a value of the routing rules and domains screens, by the code it answered. */
@@ -174,4 +209,9 @@ export const enRoutingInvalid: Record<string, string> = {
   "tenant.domain_changed": "The domain changed while it was being checked or released. Look at it again.",
   "tenant.domain_name_invalid":
     "This is not a domain name Hodor takes: at least two labels of letters, digits and hyphens, at most 253 characters, an internationalized name in its xn-- form.",
+  "tenant.hosts_not_offered": "This installation offers no hosts of their own to tenants.",
+  "tenant.host_domain_not_verified": "A host is made only on a domain that is verified.",
+  "tenant.host_reserved": "This name is the installation's own and cannot be a tenant's host.",
+  "tenant.host_not_found": "The tenant has no host.",
+  "tenant.host_changed": "The host changed a moment ago. Look at it again.",
 };

@@ -177,6 +177,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `trustedProxies`, `forwardedHeader` | Empty; `x-forwarded-for` | The address ranges of the ingress controller and of any load balancer in front of it, and the header they write, or `none`. See [the address of each client](#the-address-of-each-client) |
 | `clientIdentityHeader` | Empty | The header a trusted proxy writes the caller's identity into: `client-cert`, `x-forwarded-client-cert` or `l5d-client-id`. See [the identity of a workload](#the-identity-of-a-workload) |
 | `mtlsPublicUrl` | Empty | The second address, where the web server in front asks for client certificates, as `HODOR_MTLS_PUBLIC_URL`. See [clients of mutual TLS](#clients-of-mutual-tls) |
+| `tenantHosts.target`, `tenantHosts.port`, `tenantHosts.names` | Empty; `443`; empty | The name tenants point their own hosts at, `HODOR_TENANT_HOST_TARGET`; the port the Ingress answers them at; and the hosts the Ingress serves, each with a certificate of its own. See [tenants' own hosts](#tenants-own-hosts) |
 | `keyProvider.signingKeys` | `local` | Where new signing keys are made: `local`, or `openbao`, which needs `keyProvider.openbao.enabled`. See [keys in OpenBao](keys-in-openbao.md) |
 | `keyProvider.openbao.enabled`, `address`, `transitMount` | `false`; none; `hodor-transit` | Whether the servers and workers use OpenBao, its address, and Hodor's Transit mount. Keep it enabled while a key made there may sign |
 | `keyProvider.openbao.authMethod` | `kubernetes` | `kubernetes`: the pods present a token of the release's service account made for the audience `keyProvider.openbao.tokenAudience` alone, mounted for that purpose, under the role `kubernetesRole`. `approle`: the identifiers in the Secret |
@@ -193,6 +194,29 @@ Changing the Secret does not restart anything. After changing it, restart the po
 ```bash
 kubectl rollout restart --namespace hodor deployment/hodor-server deployment/hodor-worker
 ```
+
+### Tenants' own hosts
+
+A tenant can be answered on a host of its own, such as `login.example.com`, one of its verified domains, besides `publicUrl` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The Ingress ends TLS for each host with a certificate a certificate manager obtains; Hodor never holds one.
+
+```yaml
+tenantHosts:
+  target: tenants.hodor.example.net
+  names:
+    - login.example.com
+    - sso.example.org
+ingress:
+  enabled: true
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+```
+
+- **`tenantHosts.target`** is the name tenants point their host at with a `CNAME` record; make it resolve to the Ingress controller. It is the servers' `HODOR_TENANT_HOST_TARGET`: until it is set, no tenant can make a host.
+- **`tenantHosts.names`** are the hosts the Ingress serves. Each becomes a rule of the Ingress, to the servers' public port, and an entry of its TLS with a Secret of its own, `<release>-host-<name, its dots written as hyphens>`, which cert-manager fills through the Ingress's annotation, so that one name whose certificate cannot be obtained holds up no other. `hodor-cli tenant hosts` prints every host of the installation: add a name once its tenant has made it, and run `helm upgrade`. A name in the list that is not a tenant's host is answered as the installation's address, so a name removed from Hodor can wait for the next upgrade.
+- **`tenantHosts.port`** is the port the Ingress answers hosts at, `443` unless the cluster is reached at another, as kind's is: it is written into the hosts' issuers.
+- **The Ingress passes the host on unchanged**, which ingress-nginx and the Gateway API's implementations do. Hodor reads `Host` and never `X-Forwarded-Host`.
+
+An Ingress controller that obtains certificates on demand, such as Caddy's, can ask the servers' operations port `GET /tenant-hosts?domain=<name>` instead of being given the list; the chart does not publish that port, so such a controller needs a Service of yours to it.
 
 ### Network policy
 

@@ -3,7 +3,7 @@
 
 use crate::domain::backchannel::{LogoutDelivery, LogoutDeliveryId};
 use crate::domain::client::ClientId;
-use hodor_kernel::{DomainError, TenantContext, TenantId, Timestamp, UnitOfWork};
+use hodor_kernel::{DomainError, TenantContext, Timestamp, UnitOfWork};
 use hodor_session::api::SessionId;
 
 /// The clients a person signed in to with a session. Works inside the
@@ -118,7 +118,9 @@ pub trait LogoutDeliveryStore: Send + Sync {
 #[async_trait::async_trait]
 pub trait DueLogoutDeliveries: Send + Sync {
     /// Up to `limit` pending deliveries due at `now` and not leased past
-    /// it, the longest waiting first.
+    /// it, the longest waiting first, each with the context of its tenant
+    /// at the host its session was at, whose issuer the logout token
+    /// names.
     ///
     /// # Errors
     ///
@@ -127,11 +129,12 @@ pub trait DueLogoutDeliveries: Send + Sync {
         &self,
         now: Timestamp,
         limit: u32,
-    ) -> Result<Vec<(TenantId, LogoutDeliveryId)>, DomainError>;
+    ) -> Result<Vec<(TenantContext, LogoutDeliveryId)>, DomainError>;
 }
 
-/// The issuer of a tenant, `{public address}/t/{slug}`, for the worker,
-/// which has no request to read it from.
+/// The issuer of a tenant, `{public address}/t/{slug}`, or its host's when
+/// the context names one, for the worker, which has no request to read it
+/// from.
 #[async_trait::async_trait]
 pub trait TenantIssuer: Send + Sync {
     /// The issuer of `tenant`.

@@ -137,7 +137,7 @@ The file:
 |---|---|
 | `hodor.url` | Where `hodor-ext-authz` reaches Hodor, `http` or `https`, with no path. Inside a mesh, the plain address of Hodor's Service: the sidecar adds mutual TLS |
 | `hodor.tenant` | The tenant's slug |
-| `hodor.issuer` | The tenant's issuer, as tokens name it in `iss`: Hodor's public address followed by `/t/<slug>`. Default: `hodor.url` followed by `/t/<slug>`, right only when the two addresses are the same. The key set is read at `hodor.url` whatever the issuer is |
+| `hodor.issuer` | The tenant's issuer, as tokens name it in `iss`: Hodor's public address followed by `/t/<slug>`. Default: `hodor.url` followed by `/t/<slug>`, right only when the two addresses are the same. The key set is read at `hodor.url` whatever the issuer is. Once the tenant has [a host of its own](../architecture/contexts/tenant.md#a-tenants-host), the applications that sign in there are given tokens whose `iss` is `https://<host>`: name that issuer here for them. One issuer is accepted, and the key set is the same at both |
 | `hodor.timeout_milliseconds` | How long one call to Hodor may take, the fetch of the key set included, from 1 to 60000, default 1000. Keep it under the proxy's own timeout for the check |
 | `token` | `"bearer"`: the bearer token in `Authorization` is read, and its signature checked against the tenant's key set. `{"header": "<name>"}` and `{"metadata": {"namespace": …, "key": …}}`, written before, mean the same with one more rule each ([the subject](#the-subject)). Left out: no token is read, and the subject is always the caller's identity |
 | `applications[].destination` | The protected workload's identity, as Envoy gives it in `destination.principal`. Each one once |

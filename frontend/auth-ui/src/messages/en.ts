@@ -390,6 +390,7 @@ export const en = {
     return system !== null ? `A browser on ${system}` : "An unknown device";
   },
   sessionFrom: (address: string) => `From ${address}`,
+  sessionAt: (host: string) => `Signed in at ${host}`,
   sessionStarted: (when: string) => `Started on ${when}`,
   sessionLastUsed: (when: string) => `Last used on ${when}`,
   sessionApplications: "Applications signed in with it",

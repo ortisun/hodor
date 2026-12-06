@@ -49,11 +49,14 @@ impl SessionStore for InMemorySessions {
         hash: &TokenHash,
     ) -> Result<Option<Session>, DomainError> {
         let tenant = uow.tenant().tenant_id();
+        let host = uow.tenant().host();
         Ok(self
             .rows()
             .iter()
             .find(|((owner, _), session)| {
-                *owner == tenant && &session.snapshot().token_hash == hash
+                *owner == tenant
+                    && &session.snapshot().token_hash == hash
+                    && session.snapshot().host.as_deref() == host
             })
             .map(|(_, session)| session.clone()))
     }
@@ -309,6 +312,44 @@ pub async fn run_contract(ports: Ports<'_>) {
     an_update_cannot_reach_another_tenant(&ports, &random).await;
     a_users_sessions_are_listed_newest_first_without_ended_ones(&ports, &random).await;
     a_raised_session_is_stored_with_its_methods_and_their_times(&ports, &random).await;
+    a_session_is_found_by_its_token_only_at_the_address_it_was_made_at(&ports, &random).await;
+}
+
+async fn a_session_is_found_by_its_token_only_at_the_address_it_was_made_at(
+    ports: &Ports<'_>,
+    random: &SequentialRandom,
+) {
+    let installation = tenant();
+    let host = installation
+        .clone()
+        .at_host(Some("login.example.com".to_owned()));
+    let other_host = installation
+        .clone()
+        .at_host(Some("id.example.com".to_owned()));
+    let (made_there, there) = new_session(random, UserId::generate(), MOMENT);
+    let made_there = made_there.at_host(Some("login.example.com".to_owned()));
+    insert(ports, &host, &made_there).await;
+    let (made_here, here) = new_session(random, UserId::generate(), MOMENT);
+    insert(ports, &installation, &made_here).await;
+
+    assert_eq!(
+        find(ports, &host, &there).await.map(|s| s.id()),
+        Some(made_there.id())
+    );
+    assert_eq!(find(ports, &installation, &there).await, None);
+    assert_eq!(find(ports, &other_host, &there).await, None);
+    assert_eq!(find(ports, &host, &here).await, None);
+    assert_eq!(
+        find(ports, &installation, &here).await.map(|s| s.id()),
+        Some(made_here.id())
+    );
+    // Read by its identifier, as a person's list of sessions reads it, it
+    // says where it was made, at either address.
+    let read = get(ports, &installation, made_there.id())
+        .await
+        .expect("exists");
+    assert_eq!(read.snapshot().host.as_deref(), Some("login.example.com"));
+    assert_eq!(get(ports, &host, made_here.id()).await, Some(made_here));
 }
 
 async fn a_raised_session_is_stored_with_its_methods_and_their_times(

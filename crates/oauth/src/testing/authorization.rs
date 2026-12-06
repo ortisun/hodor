@@ -10,6 +10,7 @@ use crate::api::{
     ReferenceHash, SignedInPerson, TakenReference,
 };
 use hodor_kernel::random::testing::FakeDigest;
+use hodor_kernel::tenant::testing::RowHosts;
 use hodor_kernel::{
     DomainError, OrganizationId, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
     UserId,
@@ -38,6 +39,10 @@ pub struct InMemoryAuthorizationRequests {
     clients: InMemoryClients,
     rows: Arc<Mutex<BTreeMap<(TenantId, PendingAuthorizationId), PendingAuthorization>>>,
     pushed: Arc<Mutex<PushedRows>>,
+    /// The host each pending request was received at.
+    hosts: RowHosts<(TenantId, PendingAuthorizationId)>,
+    /// The host each pushed request was pushed at.
+    pushed_hosts: RowHosts<(TenantId, ReferenceHash)>,
 }
 
 impl InMemoryAuthorizationRequests {
@@ -48,6 +53,8 @@ impl InMemoryAuthorizationRequests {
             clients: clients.clone(),
             rows: Arc::default(),
             pushed: Arc::default(),
+            hosts: RowHosts::default(),
+            pushed_hosts: RowHosts::default(),
         }
     }
 
@@ -75,6 +82,7 @@ impl AuthorizationRequestStore for InMemoryAuthorizationRequests {
             return Err(client_not_found());
         }
         lock(&self.rows).insert((tenant, pending.id), pending.clone());
+        self.hosts.record((tenant, pending.id), uow.tenant());
         Ok(())
     }
 
@@ -83,9 +91,11 @@ impl AuthorizationRequestStore for InMemoryAuthorizationRequests {
         uow: &mut dyn UnitOfWork,
         id: PendingAuthorizationId,
     ) -> Result<Option<PendingAuthorization>, DomainError> {
-        Ok(lock(&self.rows)
-            .get(&(uow.tenant().tenant_id(), id))
-            .cloned())
+        let key = (uow.tenant().tenant_id(), id);
+        if !self.hosts.same(&key, uow.tenant()) {
+            return Ok(None);
+        }
+        Ok(lock(&self.rows).get(&key).cloned())
     }
 
     async fn remove(
@@ -142,6 +152,8 @@ impl AuthorizationRequestStore for InMemoryAuthorizationRequests {
             rows.remove(&(tenant, hash));
         }
         rows.insert((tenant, pushed.reference_hash), (pushed.clone(), false));
+        self.pushed_hosts
+            .record((tenant, pushed.reference_hash), uow.tenant());
         Ok(())
     }
 
@@ -153,6 +165,9 @@ impl AuthorizationRequestStore for InMemoryAuthorizationRequests {
         _now: Timestamp,
     ) -> Result<Option<TakenReference>, DomainError> {
         let key = (uow.tenant().tenant_id(), *hash);
+        if !self.pushed_hosts.same(&key, uow.tenant()) {
+            return Ok(None);
+        }
         let mut rows = lock(&self.pushed);
         match rows.get_mut(&key) {
             Some((pushed, taken)) if pushed.request.client_id == client => {
@@ -282,6 +297,8 @@ type CodeRows = BTreeMap<(TenantId, [u8; 32]), AuthorizationCode>;
 pub struct InMemoryAuthorizationCodes {
     grants: InMemoryGrants,
     rows: Arc<Mutex<CodeRows>>,
+    /// The host each code was issued at.
+    hosts: RowHosts<(TenantId, [u8; 32])>,
 }
 
 impl InMemoryAuthorizationCodes {
@@ -291,6 +308,7 @@ impl InMemoryAuthorizationCodes {
         Self {
             grants: grants.clone(),
             rows: Arc::default(),
+            hosts: RowHosts::default(),
         }
     }
 }
@@ -307,6 +325,8 @@ impl AuthorizationCodeStore for InMemoryAuthorizationCodes {
             return Err(grant_not_found());
         }
         lock(&self.rows).insert((tenant, *code.hash.as_bytes()), code.clone());
+        self.hosts
+            .record((tenant, *code.hash.as_bytes()), uow.tenant());
         Ok(())
     }
 
@@ -315,9 +335,11 @@ impl AuthorizationCodeStore for InMemoryAuthorizationCodes {
         uow: &mut dyn UnitOfWork,
         hash: &CodeHash,
     ) -> Result<Option<AuthorizationCode>, DomainError> {
-        Ok(lock(&self.rows)
-            .get(&(uow.tenant().tenant_id(), *hash.as_bytes()))
-            .cloned())
+        let key = (uow.tenant().tenant_id(), *hash.as_bytes());
+        if !self.hosts.same(&key, uow.tenant()) {
+            return Ok(None);
+        }
+        Ok(lock(&self.rows).get(&key).cloned())
     }
 
     async fn redeem(
@@ -326,8 +348,12 @@ impl AuthorizationCodeStore for InMemoryAuthorizationCodes {
         hash: &CodeHash,
         at: Timestamp,
     ) -> Result<bool, DomainError> {
+        let key = (uow.tenant().tenant_id(), *hash.as_bytes());
+        if !self.hosts.same(&key, uow.tenant()) {
+            return Ok(false);
+        }
         let mut rows = lock(&self.rows);
-        match rows.get_mut(&(uow.tenant().tenant_id(), *hash.as_bytes())) {
+        match rows.get_mut(&key) {
             Some(code) if code.redeemed_at.is_none() => {
                 code.redeemed_at = Some(at);
                 Ok(true)
@@ -460,6 +486,7 @@ pub async fn run_authorization_contract(ports: AuthorizationStorePorts<'_>) {
     a_grant_is_stored_and_its_revocation_kept(ports).await;
     the_active_grants_of_a_person_for_a_client_are_listed(ports).await;
     a_code_is_found_by_its_hash_and_redeemed_once(ports).await;
+    what_is_carried_is_found_only_at_the_address_it_was_made_at(ports).await;
     rows_reference_their_own_tenant(ports).await;
 }
 
@@ -1025,6 +1052,137 @@ async fn a_code_is_found_by_its_hash_and_redeemed_once(ports: AuthorizationStore
         .expect("find")
         .expect("found");
     assert_eq!(stored.redeemed_at, Some(at));
+}
+
+/// A pending request, a pushed request and a code made at the tenant's
+/// host are unknown at the installation's address and at another host,
+/// as each made at the installation's address is unknown at the host.
+async fn what_is_carried_is_found_only_at_the_address_it_was_made_at(
+    ports: AuthorizationStorePorts<'_>,
+) {
+    let installation = tenant();
+    let host = installation
+        .clone()
+        .at_host(Some("login.example.com".to_owned()));
+    let other_host = installation
+        .clone()
+        .at_host(Some("id.example.com".to_owned()));
+    let client = a_client(ports, &installation).await;
+
+    let (pending, _) = PendingAuthorization::hold(
+        request_for(client.id()),
+        moment(),
+        &super::DistinctRandom,
+        &FakeDigest,
+    );
+    let (on_installation, _) = PendingAuthorization::hold(
+        request_for(client.id()),
+        moment(),
+        &super::DistinctRandom,
+        &FakeDigest,
+    );
+    let pushed = pushed_for(client.id(), moment());
+    let request = request_for(client.id());
+    let person = person();
+    let grant = Grant::make(&request, &person, moment());
+    let (code, value) = AuthorizationCode::issue(
+        &grant,
+        &request,
+        &person,
+        moment(),
+        &super::DistinctRandom,
+        &FakeDigest,
+    );
+    let mut uow = ports.units_of_work.begin(&host).await.expect("begin");
+    ports
+        .requests
+        .insert(uow.as_mut(), &pending)
+        .await
+        .expect("insert");
+    ports
+        .requests
+        .push(uow.as_mut(), &pushed, 5)
+        .await
+        .expect("push");
+    ports
+        .grants
+        .insert(uow.as_mut(), &grant)
+        .await
+        .expect("grant");
+    ports.codes.insert(uow.as_mut(), &code).await.expect("code");
+    uow.commit().await.expect("commit");
+    let mut uow = ports
+        .units_of_work
+        .begin(&installation)
+        .await
+        .expect("begin");
+    ports
+        .requests
+        .insert(uow.as_mut(), &on_installation)
+        .await
+        .expect("insert");
+    uow.commit().await.expect("commit");
+
+    let hash = CodeHash::of_presented(value.expose(), &FakeDigest).expect("shaped");
+    for elsewhere in [&installation, &other_host] {
+        let mut uow = ports.units_of_work.begin(elsewhere).await.expect("begin");
+        assert_eq!(
+            ports
+                .requests
+                .get(uow.as_mut(), pending.id)
+                .await
+                .expect("get"),
+            None,
+            "a pending request made at the host"
+        );
+        assert_eq!(
+            ports.codes.find(uow.as_mut(), &hash).await.expect("find"),
+            None,
+            "a code issued at the host"
+        );
+        assert!(
+            !ports
+                .codes
+                .redeem(uow.as_mut(), &hash, moment())
+                .await
+                .expect("redeem"),
+            "a code issued at the host is not redeemed elsewhere"
+        );
+        uow.commit().await.expect("commit");
+        assert_eq!(
+            take(ports, elsewhere, client.id(), &pushed.reference_hash).await,
+            None,
+            "a request pushed at the host"
+        );
+    }
+    let mut uow = ports.units_of_work.begin(&host).await.expect("begin");
+    assert_eq!(
+        ports
+            .requests
+            .get(uow.as_mut(), on_installation.id)
+            .await
+            .expect("get"),
+        None,
+        "a pending request made at the installation's address"
+    );
+    assert_eq!(
+        ports
+            .requests
+            .get(uow.as_mut(), pending.id)
+            .await
+            .expect("get"),
+        Some(pending.clone())
+    );
+    assert_eq!(
+        ports.codes.find(uow.as_mut(), &hash).await.expect("find"),
+        Some(code.clone())
+    );
+    uow.commit().await.expect("commit");
+    assert_eq!(
+        take(ports, &host, client.id(), &pushed.reference_hash).await,
+        Some(TakenReference::First(pushed.clone())),
+        "taken at the host it was pushed at"
+    );
 }
 
 async fn rows_reference_their_own_tenant(ports: AuthorizationStorePorts<'_>) {

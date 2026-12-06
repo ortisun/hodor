@@ -1,75 +1,106 @@
 import { describe, expect, it } from "vitest";
-import { isIdentifier, isWholeNumber, pathOf, placeOf } from "./address";
+import { accountPath, isIdentifier, isWholeNumber, pathOf, placeOf, securityPath, signInPath } from "./address";
 
 const ID = "0193f1c2-0000-7000-8000-000000000001";
 
 describe("placeOf", () => {
   it("reads the tenant and the screen from the address", () => {
-    expect(placeOf("/t/acme/console")).toEqual({ tenant: "acme", screen: { name: "home" } });
-    expect(placeOf("/t/acme/console/")).toEqual({ tenant: "acme", screen: { name: "home" } });
-    expect(placeOf("/t/acme/console/users")).toEqual({ tenant: "acme", screen: { name: "users" } });
-    expect(placeOf(`/t/acme/console/users/${ID}`)).toEqual({ tenant: "acme", screen: { name: "user", id: ID } });
-    expect(placeOf("/t/acme/console/audit")).toEqual({ tenant: "acme", screen: { name: "audit" } });
-    expect(placeOf("/t/acme/console/audit/42")).toEqual({ tenant: "acme", screen: { name: "auditRecord", number: "42" } });
-    expect(placeOf("/t/acme/console/posture")).toEqual({ tenant: "acme", screen: { name: "posture" } });
-    expect(placeOf("/t/acme/console/identity-providers")).toEqual({ tenant: "acme", screen: { name: "providers" } });
+    expect(placeOf("/t/acme/console")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "home" } });
+    expect(placeOf("/t/acme/console/")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "home" } });
+    expect(placeOf("/t/acme/console/users")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "users" } });
+    expect(placeOf(`/t/acme/console/users/${ID}`)).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "user", id: ID } });
+    expect(placeOf("/t/acme/console/audit")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "audit" } });
+    expect(placeOf("/t/acme/console/audit/42")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "auditRecord", number: "42" } });
+    expect(placeOf("/t/acme/console/posture")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "posture" } });
+    expect(placeOf("/t/acme/console/identity-providers")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "providers" } });
     expect(placeOf(`/t/acme/console/identity-providers/${ID}`)).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "provider", id: ID },
     });
     expect(placeOf(`/t/acme/console/service-accounts/${ID}`)).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "serviceAccount", id: ID },
     });
-    expect(placeOf(`/t/acme/console/agents/${ID}`)).toEqual({ tenant: "acme", screen: { name: "agent", id: ID } });
-    expect(placeOf(`/t/acme/console/webhooks/${ID}`)).toEqual({ tenant: "acme", screen: { name: "webhook", id: ID } });
-    expect(placeOf("/t/acme/console/trust-domains")).toEqual({ tenant: "acme", screen: { name: "trustDomains" } });
+    expect(placeOf(`/t/acme/console/agents/${ID}`)).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "agent", id: ID } });
+    expect(placeOf(`/t/acme/console/webhooks/${ID}`)).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "webhook", id: ID } });
+    expect(placeOf("/t/acme/console/trust-domains")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "trustDomains" } });
     expect(placeOf(`/t/acme/console/trust-domains/${ID}`)).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "trustDomain", id: ID },
     });
-    expect(placeOf("/t/acme/console/oauth-settings")).toEqual({ tenant: "acme", screen: { name: "oauthSettings" } });
+    expect(placeOf("/t/acme/console/oauth-settings")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "oauthSettings" } });
     expect(placeOf("/t/acme/console/client-registration")).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "clientRegistration" },
     });
     expect(placeOf(`/t/acme/console/resource-servers/${ID}`)).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "resourceServer", id: ID },
     });
-    expect(placeOf("/t/acme/console/policies")).toEqual({ tenant: "acme", screen: { name: "policies" } });
+    expect(placeOf("/t/acme/console/policies")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "policies" } });
     expect(placeOf("/t/acme/console/policies/12")).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "policyVersion", number: "12" },
     });
-    expect(placeOf("/t/acme/console/decisions")).toEqual({ tenant: "acme", screen: { name: "decisions" } });
+    expect(placeOf("/t/acme/console/decisions")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "decisions" } });
   });
 
   it("names no screen for an address of the console that has none", () => {
-    expect(placeOf("/t/acme/console/no-such-screen")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/users/not-an-identifier")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf(`/t/acme/console/users/${ID}/more`)).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/groups/finance")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf(`/t/acme/console/organizations/${ID}/units`)).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf(`/t/acme/console/service-accounts/${ID}/api-keys`)).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/agents/helper")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/webhook-endpoints")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/trust-domains/cluster.local")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf(`/t/acme/console/trust-domains/${ID}/bundle`)).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/no-such-screen")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/users/not-an-identifier")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf(`/t/acme/console/users/${ID}/more`)).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/groups/finance")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf(`/t/acme/console/organizations/${ID}/units`)).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf(`/t/acme/console/service-accounts/${ID}/api-keys`)).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/agents/helper")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/webhook-endpoints")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/trust-domains/cluster.local")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf(`/t/acme/console/trust-domains/${ID}/bundle`)).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
     // A policy version is named by its number, never 0 nor with a leading zero.
-    expect(placeOf("/t/acme/console/policies/0")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/policies/012")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/policies/draft")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/resource-servers/https%3A%2F%2Fapi")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/posture/findings")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/audit/042")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/audit/-1")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/policies/0")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/policies/012")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/policies/draft")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/resource-servers/https%3A%2F%2Fapi")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/posture/findings")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/audit/042")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/audit/-1")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
   });
 
   it("is not the console's when the address is elsewhere", () => {
     expect(placeOf("/t/acme/account")).toBeNull();
     expect(placeOf("/console")).toBeNull();
     expect(placeOf("/t/Not A Tenant/console")).toBeNull();
+  });
+});
+
+describe("a tenant's own host", () => {
+  it("reads the screen from the path without the prefix, the tenant being the host", () => {
+    expect(placeOf("/console", "login.acme.example")).toEqual({
+      tenant: "login.acme.example",
+      base: "",
+      screen: { name: "home" },
+    });
+    expect(placeOf(`/console/users/${ID}`, "login.acme.example")).toEqual({
+      tenant: "login.acme.example",
+      base: "",
+      screen: { name: "user", id: ID },
+    });
+    expect(placeOf("/console/domains", "login.acme.example")?.screen).toEqual({ name: "domains" });
+    expect(placeOf("/account", "login.acme.example")).toBeNull();
+  });
+
+  it("writes every address without the prefix", () => {
+    expect(pathOf("", { name: "domains" })).toBe("/console/domains");
+    expect(pathOf("", { name: "home" })).toBe("/console");
+    expect(signInPath("")).toBe("/account/sign-in");
+    expect(accountPath("")).toBe("/account");
+    expect(securityPath("")).toBe("/account/security");
   });
 });
 
@@ -82,13 +113,15 @@ describe("a number in the address", () => {
     // Past 2^53 a JavaScript number would round it: the address keeps every digit.
     expect(placeOf("/t/acme/console/audit/9223372036854775807")).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "auditRecord", number: "9223372036854775807" },
     });
     expect(placeOf("/t/acme/console/audit/9007199254740993")).toEqual({
       tenant: "acme",
+      base: "/t/acme",
       screen: { name: "auditRecord", number: "9007199254740993" },
     });
-    expect(placeOf("/t/acme/console/audit/1")).toEqual({ tenant: "acme", screen: { name: "auditRecord", number: "1" } });
+    expect(placeOf("/t/acme/console/audit/1")).toEqual({ tenant: "acme", base: "/t/acme", screen: { name: "auditRecord", number: "1" } });
   });
 
   it("is refused past the largest signed 64-bit integer, with a leading zero, or when it is not digits", () => {
@@ -100,8 +133,8 @@ describe("a number in the address", () => {
     expect(isWholeNumber("")).toBe(false);
     expect(isWholeNumber("1e3")).toBe(false);
     expect(isWholeNumber("+1")).toBe(false);
-    expect(placeOf("/t/acme/console/audit/9223372036854775808")).toEqual({ tenant: "acme", screen: null });
-    expect(placeOf("/t/acme/console/audit/0042")).toEqual({ tenant: "acme", screen: null });
+    expect(placeOf("/t/acme/console/audit/9223372036854775808")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
+    expect(placeOf("/t/acme/console/audit/0042")).toEqual({ tenant: "acme", base: "/t/acme", screen: null });
   });
 });
 
@@ -137,7 +170,7 @@ describe("pathOf", () => {
       { name: "auditRecord", number: "9223372036854775807" },
     ] as const;
     for (const screen of screens) {
-      expect(placeOf(pathOf("acme", screen))).toEqual({ tenant: "acme", screen });
+      expect(placeOf(pathOf("/t/acme", screen))).toEqual({ tenant: "acme", base: "/t/acme", screen });
     }
   });
 });

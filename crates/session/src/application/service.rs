@@ -84,6 +84,8 @@ impl SessionService {
             self.random.as_ref(),
             self.digest.as_ref(),
         )?;
+        // Made at the address the sign-in reached, and good only there.
+        let session = session.at_host(tenant.host().map(str::to_owned));
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.sessions.insert(uow.as_mut(), &session).await?;
         self.record(uow.as_mut(), caller, &event)?;
