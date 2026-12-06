@@ -612,6 +612,27 @@ async fn a_person_is_traded_for_an_access_token_and_nothing_else() {
         "{:?}",
         world.units.committed_event_types()
     );
+
+    // Under `user_id`, a workload names nobody, and so does a person of
+    // another tenant.
+    let workload = UserId::generate();
+    world
+        .subjects
+        .workload(tenant.tenant_id(), workload, "service_account");
+    let elsewhere = UserId::generate();
+    world.subjects.person(TenantId::generate(), elsewhere);
+    for (sub, jti) in [(workload, "workload"), (elsewhere, "elsewhere")] {
+        let refused = present(
+            &world,
+            &tenant,
+            &partner,
+            &assertion(&world, &sub.to_string(), jti, &public),
+            &[],
+        )
+        .await
+        .expect_err("nobody");
+        assert_eq!(refused.error, "invalid_grant", "{jti}");
+    }
 }
 
 #[tokio::test]
@@ -894,6 +915,14 @@ async fn every_refusal_of_an_assertion_reads_the_same_and_only_those_after_the_s
 
     let mut refused = vec![
         ("not three parts", "a.b".to_owned()),
+        (
+            "unsigned",
+            format!(
+                "{}.{}.",
+                encode(&json!({"alg": "none"})),
+                encode(&claims(&world, &sub, "0"))
+            ),
+        ),
         (
             "an unknown issuer",
             with(
@@ -1352,6 +1381,25 @@ async fn an_issuers_keys_are_fetched_at_its_address_and_kept() {
         .await
         .expect("a token");
     assert_eq!(world.addresses.asked(), asked, "the kept set is used");
+
+    // A burst of `kid` values the issuer does not have fetches its set once
+    // a minute at most.
+    world.clock.advance(Duration::minutes(2));
+    for one in 0..5 {
+        let unknown = signed(
+            &json!({"alg": "ES256", "kid": format!("unknown-{one}")}),
+            &claims(&world, &sub, &format!("burst-{one}")),
+            &public,
+        );
+        present(&world, &tenant, &partner, &unknown, &[])
+            .await
+            .expect_err("an unknown key");
+    }
+    assert_eq!(
+        world.addresses.asked(),
+        asked + 1,
+        "one fetch for the burst"
+    );
 }
 
 #[tokio::test]

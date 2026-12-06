@@ -7,7 +7,8 @@ use hodor_adapters_postgres::{
     ExpiredKind, ExpiredRowCleanup, PgAccessTokenRecordStore, PgApplicationStore,
     PgAssertionIssuerStore, PgClientStore, PgJwtBearerAssertionStore,
 };
-use hodor_kernel::{Clock as _, SystemClock};
+use hodor_kernel::{Clock as _, SystemClock, TenantContext, TenantId, UnitOfWorkFactory};
+use hodor_oauth::api::JwtBearerAssertionStore as _;
 use hodor_oauth::testing::{
     AssertionIssuerStorePorts, run_assertion_issuer_contract, run_jwt_bearer_assertion_contract,
 };
@@ -31,6 +32,29 @@ async fn the_postgres_issuer_store_passes_the_contract() {
 async fn the_postgres_assertion_store_passes_the_contract() {
     let database = TestDatabase::start().await;
     run_jwt_bearer_assertion_contract(database.app(), &PgJwtBearerAssertionStore).await;
+}
+
+#[tokio::test]
+async fn of_two_requests_with_the_same_assertion_at_once_exactly_one_is_first() {
+    let database = TestDatabase::start().await;
+    let tenant = TenantContext::assume(TenantId::generate());
+    let until = SystemClock.now() + Duration::minutes(5);
+    for round in 0..10 {
+        let jti = format!("at-once-{round}");
+        let remember = || async {
+            let mut uow = UnitOfWorkFactory::begin(database.app(), &tenant)
+                .await
+                .expect("begin");
+            let first = PgJwtBearerAssertionStore
+                .remember(uow.as_mut(), "https://ci.example.com", &jti, until)
+                .await
+                .expect("remember");
+            uow.commit().await.expect("commit");
+            first
+        };
+        let (one, other) = tokio::join!(remember(), remember());
+        assert!(one ^ other, "round {round}: {one} and {other}");
+    }
 }
 
 #[tokio::test]
