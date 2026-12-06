@@ -1739,13 +1739,13 @@ The tenant's one sign-in flow, which every sign-in, step-up and console step-up 
 ```json
 {
   "in_force": 4,
-  "report_only": { "version": 5, "started_at": "2026-12-05T09:00:00Z", "until": "2026-12-12T09:00:00Z", "records": 1832 },
+  "report_only": { "version": 5, "started_at": "2026-12-05T09:00:00Z", "until": "2026-12-12T09:00:00Z" },
   "latest_publication": { "sequence": 3, "version": 4, "previous_version": 2, "rollback": false,
                           "published_by": "0193f1c2-…", "published_at": "2026-12-04T17:20:00Z" }
 }
 ```
 
-`in_force` is `"built-in"` while the tenant has published nothing, or after a rollback to it; `report_only` and `latest_publication` are `null` when there is none. `GET /flow/publications` answers every publication in that shape, newest first, `limit` and `cursor` as for [the lists](admin-conventions.md#lists), without filters. `GET /flow/built-in` answers the built-in flow as a document, and `GET /flow/authenticators` what a document may name:
+`in_force` is `"built-in"` while the tenant has published nothing, or after a rollback to it; `report_only` and `latest_publication` are `null` when there is none. It carries no count of the records of report-only, so that its tag changes only when what is in force or in report-only does, and not with every sign-in; the count is the summary of [the records](#report-only). `GET /flow/publications` answers every publication in that shape, newest first, `limit` and `cursor` as for [the lists](admin-conventions.md#lists), without filters. `GET /flow/built-in` answers the built-in flow as a document, and `GET /flow/authenticators` what a document may name:
 
 ```json
 {
