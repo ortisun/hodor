@@ -1384,18 +1384,6 @@ fn authorization(
     })
 }
 
-/// The host of an address written as `HODOR_PUBLIC_URL` is: a scheme, a
-/// host and perhaps a port.
-fn host_of_address(address: &str) -> Option<String> {
-    let authority = address
-        .split_once("://")
-        .map_or(address, |(_, rest)| rest)
-        .split('/')
-        .next()?;
-    let authority: axum::http::uri::Authority = authority.parse().ok()?;
-    Some(authority.host().trim_end_matches('.').to_ascii_lowercase())
-}
-
 /// What the installation offers tenants for their own hosts, from
 /// `HODOR_TENANT_HOST_TARGET` and `HODOR_TENANT_HOST_PORT`, with the
 /// installation's own names reserved.
@@ -1407,36 +1395,11 @@ fn host_of_address(address: &str) -> Option<String> {
 /// `HODOR_MTLS_PUBLIC_URL`, and `configuration.tenant_host_port_invalid`
 /// for the port 0.
 fn host_offer(config: &Config) -> Result<HostOffer, DomainError> {
-    if config.tenant_host_port == 0 {
-        return Err(DomainError::invalid(
-            "configuration.tenant_host_port_invalid",
-            "HODOR_TENANT_HOST_PORT is a port from 1 to 65535",
-        ));
-    }
-    let reserved: Vec<String> = [config.public_url.as_str(), config.mtls_public_url.as_str()]
-        .into_iter()
-        .filter(|address| !address.trim().is_empty())
-        .filter_map(host_of_address)
-        .collect();
-    let given = config.tenant_host_target.trim();
-    if given.is_empty() {
-        return Ok(HostOffer::new(None, config.tenant_host_port, reserved));
-    }
-    let invalid = || {
-        DomainError::invalid(
-            "configuration.tenant_host_target_invalid",
-            "HODOR_TENANT_HOST_TARGET is a domain name, not the host of HODOR_PUBLIC_URL or of              HODOR_MTLS_PUBLIC_URL",
-        )
-    };
-    let target = hodor_tenant::api::DomainName::parse(given).map_err(|_| invalid())?;
-    if reserved.iter().any(|name| name == target.as_str()) {
-        return Err(invalid());
-    }
-    Ok(HostOffer::new(
-        Some(target),
+    HostOffer::configured(
+        &config.tenant_host_target,
         config.tenant_host_port,
-        reserved,
-    ))
+        &[&config.public_url, &config.mtls_public_url],
+    )
 }
 
 /// A tenant's own host, made on one of its verified domains (Decision

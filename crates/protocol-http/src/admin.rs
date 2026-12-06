@@ -83,6 +83,7 @@ mod decisions;
 mod domains;
 mod factors;
 mod groups;
+mod host;
 mod organizations;
 mod people;
 mod posture;
@@ -893,6 +894,9 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("POST", "/domains", Permission::DomainsWrite),
     ("GET", "/domains/{domain_id}", Permission::DomainsRead),
     ("DELETE", "/domains/{domain_id}", Permission::DomainsWrite),
+    ("GET", "/host", Permission::DomainsRead),
+    ("PUT", "/host", Permission::DomainsWrite),
+    ("DELETE", "/host", Permission::DomainsWrite),
     (
         "POST",
         "/domains/{domain_id}:verify",
@@ -1454,6 +1458,8 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "/domains/{domain_id}",
         IfMatch::Taken,
     ),
+    ("PUT", "/host", "/host", IfMatch::Taken),
+    ("DELETE", "/host", "/host", IfMatch::Taken),
     (
         "POST",
         "/support-grants/{grant_id}:approve",
@@ -1694,6 +1700,8 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("DELETE", "/users/{user_id}/break-glass"),
     ("POST", "/support-grants/{grant_id}:approve"),
     ("DELETE", "/domains/{domain_id}"),
+    ("PUT", "/host"),
+    ("DELETE", "/host"),
     ("POST", "/identity-providers/{provider_id}:disable"),
     ("DELETE", "/routing-rules/{rule_id}"),
     ("POST", "/applications/{application_id}:disable"),
@@ -2039,6 +2047,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(break_glass::routes())
         .merge(support_grants::routes())
         .merge(domains::routes())
+        .merge(host::routes())
         .merge(branding::routes())
         .merge(routing::routes())
 }

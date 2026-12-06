@@ -58,6 +58,53 @@ impl HostOffer {
         }
     }
 
+    /// What the installation's settings offer: `target`, the value of
+    /// `HODOR_TENANT_HOST_TARGET`, empty when hosts are not offered;
+    /// `port`, of `HODOR_TENANT_HOST_PORT`; and `own_addresses`, the
+    /// installation's addresses, `HODOR_PUBLIC_URL` and
+    /// `HODOR_MTLS_PUBLIC_URL`, whose hosts are reserved, empty ones left
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// `configuration.tenant_host_port_invalid` for the port 0;
+    /// `configuration.tenant_host_target_invalid` for a target that is not
+    /// a domain name, or is the host of one of the installation's
+    /// addresses.
+    pub fn configured(
+        target: &str,
+        port: u16,
+        own_addresses: &[&str],
+    ) -> Result<Self, DomainError> {
+        if port == 0 {
+            return Err(DomainError::invalid(
+                "configuration.tenant_host_port_invalid",
+                "HODOR_TENANT_HOST_PORT is a port from 1 to 65535",
+            ));
+        }
+        let reserved: Vec<String> = own_addresses
+            .iter()
+            .map(|address| address.trim())
+            .filter(|address| !address.is_empty())
+            .filter_map(host_of_address)
+            .collect();
+        let target = target.trim();
+        if target.is_empty() {
+            return Ok(Self::new(None, port, reserved));
+        }
+        let invalid = || {
+            DomainError::invalid(
+                "configuration.tenant_host_target_invalid",
+                "HODOR_TENANT_HOST_TARGET is a domain name, not the host of HODOR_PUBLIC_URL or of HODOR_MTLS_PUBLIC_URL",
+            )
+        };
+        let target = DomainName::parse(target).map_err(|_| invalid())?;
+        if reserved.iter().any(|name| name == target.as_str()) {
+            return Err(invalid());
+        }
+        Ok(Self::new(Some(target), port, reserved))
+    }
+
     /// The name tenants point their host at, when the installation offers
     /// hosts.
     #[must_use]
@@ -91,6 +138,27 @@ impl HostOffer {
     pub fn origin_of(&self, name: &str) -> String {
         origin_of(name, self.port)
     }
+}
+
+/// The host of an address written as `HODOR_PUBLIC_URL` is, a scheme, a
+/// host and perhaps a port and a path: lowercased, without its port and
+/// one final dot.
+fn host_of_address(address: &str) -> Option<String> {
+    let authority = address
+        .split_once("://")
+        .map_or(address, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()?;
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        bracketed.split_once(']')?.0
+    } else {
+        authority.split(':').next()?
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
 }
 
 /// The origin, and the issuer, of the host `name` answered at `port`:
@@ -323,6 +391,59 @@ impl DomainEvent for TenantHostEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_reserve_the_installations_own_names() {
+        let offer = HostOffer::configured(
+            "Tenants.Hodor.Example.NET.",
+            8443,
+            &[
+                "https://Hodor.example.net:8443/",
+                "",
+                "https://mtls.hodor.example.net",
+            ],
+        )
+        .expect("offered");
+        assert_eq!(
+            offer.target().map(DomainName::as_str),
+            Some("tenants.hodor.example.net")
+        );
+        assert_eq!(offer.port(), 8443);
+        for reserved in [
+            "hodor.example.net",
+            "mtls.hodor.example.net",
+            "tenants.hodor.example.net",
+        ] {
+            assert!(offer.is_reserved(&DomainName::parse(reserved).expect("a name")));
+        }
+        assert!(!offer.is_reserved(&DomainName::parse("login.example.com").expect("a name")));
+        assert!(
+            !HostOffer::configured("", 443, &["https://hodor.example.net"])
+                .expect("none")
+                .is_offered()
+        );
+        for (target, port, code) in [
+            (
+                "tenants.example.net",
+                0,
+                "configuration.tenant_host_port_invalid",
+            ),
+            (
+                "not a name",
+                443,
+                "configuration.tenant_host_target_invalid",
+            ),
+            (
+                "hodor.example.net",
+                443,
+                "configuration.tenant_host_target_invalid",
+            ),
+        ] {
+            let refused = HostOffer::configured(target, port, &["https://hodor.example.net"])
+                .expect_err(target);
+            assert_eq!(refused.code(), code, "{target}");
+        }
+    }
     use crate::domain::domains::{CheckOutcome, VerificationToken};
     use hodor_kernel::random::testing::CountingRandom;
 

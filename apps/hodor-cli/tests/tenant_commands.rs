@@ -1403,3 +1403,125 @@ async fn a_logo_is_set_from_a_png_file_written_again_and_removed() {
     );
     std::fs::remove_dir_all(directory).expect("removed");
 }
+
+/// Marks `name`, claimed by the tenant, verified, as a check that found
+/// its record would: the trigger of the domains writes it into the
+/// platform's table of held names.
+async fn verified_by_hand(database: &TestDatabase, name: &str) {
+    sqlx::query(
+        "UPDATE tenant.domain
+         SET status = 'verified', verified_at = now(), next_check_at = now() + interval '1 day',
+             checked_at = now(), check_outcome = 'found', version = version + 1
+         WHERE name = $1",
+    )
+    .bind(name)
+    .execute(database.owner())
+    .await
+    .expect("verified");
+}
+
+fn cli_offering_hosts(database: &TestDatabase, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+        .arg("tenant")
+        .args(arguments)
+        .env("HODOR_DATABASE_URL", database.app_url())
+        .env("HODOR_TENANT_HOST_TARGET", "tenants.hodor.test")
+        .env("HODOR_PUBLIC_URL", "https://hodor.test")
+        .output()
+        .expect("the command-line tool should run")
+}
+
+#[tokio::test]
+async fn an_operator_makes_lists_and_removes_a_tenants_host() {
+    let database = TestDatabase::start().await;
+    cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    for name in ["login.acme.test", "hodor.test"] {
+        cli(
+            &database,
+            &["claim-domain", "--slug", "acme", "--domain", name],
+        );
+        verified_by_hand(&database, name).await;
+    }
+
+    let none = cli_offering_hosts(&database, &["host", "--slug", "acme"]);
+    assert!(none.status.success(), "{}", stderr(&none));
+    assert_eq!(stdout(&none), "acme host none");
+
+    // Without a target the installation offers no hosts.
+    let not_offered = cli(
+        &database,
+        &["host", "--slug", "acme", "--domain", "login.acme.test"],
+    );
+    assert!(!not_offered.status.success());
+    assert!(
+        stderr(&not_offered).contains("tenant.hosts_not_offered"),
+        "{}",
+        stderr(&not_offered)
+    );
+    let reserved = cli_offering_hosts(
+        &database,
+        &["host", "--slug", "acme", "--domain", "hodor.test"],
+    );
+    assert!(
+        stderr(&reserved).contains("tenant.host_reserved"),
+        "{}",
+        stderr(&reserved)
+    );
+
+    let made = cli_offering_hosts(
+        &database,
+        &["host", "--slug", "acme", "--domain", "login.acme.test"],
+    );
+    assert!(made.status.success(), "{}", stderr(&made));
+    assert_eq!(
+        stdout(&made),
+        "acme host login.acme.test issuer https://login.acme.test"
+    );
+    let read = cli_offering_hosts(&database, &["host", "--slug", "acme"]);
+    assert_eq!(stdout(&read), stdout(&made));
+    let listed = cli(&database, &["hosts"]);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert_eq!(stdout(&listed), "login.acme.test acme active");
+
+    let removed = cli_offering_hosts(&database, &["host", "--slug", "acme", "--remove"]);
+    assert_eq!(stdout(&removed), "acme host removed");
+    let again = cli_offering_hosts(&database, &["host", "--slug", "acme", "--remove"]);
+    assert!(
+        stderr(&again).contains("tenant.host_not_found"),
+        "{}",
+        stderr(&again)
+    );
+    assert_eq!(stdout(&cli(&database, &["hosts"])), "");
+
+    // Releasing the domain of a host removes the host.
+    cli_offering_hosts(
+        &database,
+        &["host", "--slug", "acme", "--domain", "login.acme.test"],
+    );
+    let released = cli(
+        &database,
+        &[
+            "release-domain",
+            "--slug",
+            "acme",
+            "--domain",
+            "login.acme.test",
+        ],
+    );
+    assert!(released.status.success(), "{}", stderr(&released));
+    assert_eq!(stdout(&cli(&database, &["hosts"])), "");
+
+    let invalid_port = Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
+        .args(["tenant", "host", "--slug", "acme"])
+        .env("HODOR_DATABASE_URL", database.app_url())
+        .env("HODOR_TENANT_HOST_TARGET", "tenants.hodor.test")
+        .env("HODOR_TENANT_HOST_PORT", "0")
+        .output()
+        .expect("the command-line tool should run");
+    assert!(!invalid_port.status.success());
+    assert!(
+        stderr(&invalid_port).contains("configuration.tenant_host_port_invalid"),
+        "{}",
+        stderr(&invalid_port)
+    );
+}
