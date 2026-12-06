@@ -372,6 +372,7 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
 
       {open?.what === "change" ? (
         <ClientForm
+          client={client}
           current={found}
           text={text}
           onClose={close}

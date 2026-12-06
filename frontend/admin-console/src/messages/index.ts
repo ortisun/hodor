@@ -52,6 +52,10 @@ const NAMES_ITS_REASON = new Set([
   "tenant.theme_invalid",
   "tenant.branding_invalid",
   "tenant.logo_invalid",
+  "oauth.authorization_details_type_invalid",
+  "oauth.authorization_details_schema_invalid",
+  "oauth.authorization_details_schema_unsupported",
+  "oauth.authorization_details_display_invalid",
 ]);
 
 /** What to tell a person about a failure, in their language. */

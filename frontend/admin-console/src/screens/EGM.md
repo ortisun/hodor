@@ -274,8 +274,23 @@ change sends the tag of what the person saw (Decision 0118).
   `Confirm` `removePermission`, the permission typed), its roles (those of
   `client.listRoles` of its audience; define or change in `RoleForm`, the
   role read first; remove, `Confirm` `removeRole`, the role typed),
-  `BindingSection` and `AccessEntries`. `ResourceServerSection.tsx:Section`
-  is the frame of each part.
+  `BindingSection`, `AccessEntries` and, with `applications:read`,
+  `DetailsTypes`. `ResourceServerSection.tsx:Section` is the frame of each
+  part.
+- `DetailsTypes.tsx:DetailsTypes` - the types of authorization details of a
+  resource server (Issue-197): a table of each type, its name and summary
+  in each language as text and its schema folded in a `details` element;
+  register or change in `DetailsTypeForm` (the type, only when
+  registering; the name and the summary in English and, both or neither,
+  in Brazilian Portuguese; the schema as JSON in a text area, refused as
+  not JSON or not an object before sending; the server's refusal, with the
+  JSON pointer of its `detail`, shown in the form), the type read first for
+  a change, whose `PUT` sends its tag; check a sample detail in `CheckForm`
+  (`checkDetailsType`), which shows the summary of each language as the
+  consent page would, words as text and each value in a `q` of its own, or
+  the first failure by its pointer and reason; remove, the type read first,
+  with a `Confirm` (`removeDetailsType`) that says every client allowed it
+  loses it.
 - `RoleForm.tsx:RoleForm` - a role's description, permissions one a line as
   `name` or `name if condition` (`permissionLines`, `readPermissionLines`)
   and included roles one a line as `<audience>#<role>` (`reference`,
@@ -468,7 +483,12 @@ change sends the tag of what the person saw (Decision 0118).
   create a client (`ClientForm`, `client.addClient`) and register or change the
   resource server (`ResourceServerForm`).
 - `ClientForm.tsx:ClientForm` - the general settings, to create a client or
-  change one: name, type (only when creating), method (a `RadioList` of the
+  change one, given the `Client` to read the tenant's types of
+  authorization details with (`client.allDetailsTypes`), which "Authorization
+  details types it may ask for" offers as checkboxes, each type's English
+  name and resource server, with any the client has that the list lacks;
+  not shown for a client that registered itself; the list is sent only
+  once read and when it names a type or the client had one: name, type (only when creating), method (a `RadioList` of the
   confidential methods, `client_secret_basic`, `client_secret_post`,
   `private_key_jwt`, `self_signed_tls_client_auth` and those of a workload's
   identity, each with its sentence from `text.methodHints`; not for a public

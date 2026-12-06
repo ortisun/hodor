@@ -450,7 +450,8 @@ describe("the general form of a client", () => {
     "GET /console/api/me": [json(200, meBody())],
     [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
     [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-    "GET /console/api/resource-servers": [json(200, { items: [] })],
+    // The page's list, then the form's, which gathers the tenant's types of authorization details.
+    "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
   });
 
   it("creates a client of a secret with its first secret's lifetime, acting as a service account", async () => {

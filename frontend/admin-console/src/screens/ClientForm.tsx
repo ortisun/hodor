@@ -12,13 +12,15 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { isIdentifier } from "../address";
 import {
   DEFAULT_CONTENT_ENCRYPTION,
   ENCRYPTED,
   type ApplicationClient,
+  type Client,
   type ClientSettings,
+  type DetailsTypeChoice,
   type Encrypted,
   type Encryption,
   type Failure,
@@ -123,7 +125,12 @@ const NO_ENCRYPTION: Record<Encrypted, Encryption | null> = {
   request_object: null,
 };
 
+/** The tenant's types of authorization details, as the form reads them when it opens. */
+type Choices = { state: "loading" } | { state: "failed" } | { state: "loaded"; types: DetailsTypeChoice[] };
+
 interface Props {
+  /** Reads the tenant's types of authorization details for the client to choose among. */
+  client: Client;
   /** The client being changed; `null` to create one. */
   current: ApplicationClient | null;
   /** Creates or changes; a failure it throws is shown and the form stays open. */
@@ -138,7 +145,7 @@ interface Props {
  * offered a secret, and a client of a workload's identity is offered only
  * client credentials and the identity its method takes.
  */
-export function ClientForm({ current, submit, onClose, text }: Props) {
+export function ClientForm({ client, current, submit, onClose, text }: Props) {
   const [type, setType] = useState(current?.type ?? "confidential");
   const [name, setName] = useState(current?.name ?? "");
   const [method, setMethod] = useState(current?.authenticationMethod ?? "client_secret_basic");
@@ -170,9 +177,50 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const [encryption, setEncryption] = useState<Record<Encrypted, Encryption | null>>(
     current?.encryption ?? NO_ENCRYPTION,
   );
+  const had = current?.authorizationDetailsTypes ?? [];
+  const [detailsTypes, setDetailsTypes] = useState<string[]>(had);
+  const [choices, setChoices] = useState<Choices>({ state: "loading" });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [notPrincipal, setNotPrincipal] = useState(false);
+  // A client that registered itself is given no type: the server refuses one.
+  const mayAskDetails = !(current?.registered ?? false);
+
+  useEffect(() => {
+    if (!mayAskDetails) {
+      return;
+    }
+    let open = true;
+    client.allDetailsTypes().then(
+      (types) => {
+        if (open) {
+          setChoices({ state: "loaded", types });
+        }
+      },
+      () => {
+        if (open) {
+          setChoices({ state: "failed" });
+        }
+      },
+    );
+    return () => {
+      open = false;
+    };
+  }, [client, mayAskDetails]);
+
+  // The tenant's types, and any the client has that the tenant no longer lists, so that none is dropped unseen.
+  const offeredTypes: DetailsTypeChoice[] =
+    choices.state === "loaded"
+      ? [
+          ...choices.types,
+          ...had
+            .filter((type) => !choices.types.some((choice) => choice.type === type))
+            .map((type) => ({ type, name: type, resourceServer: "" })),
+        ]
+      : [];
+  // Sent only once the tenant's types were read, and only when there is a list to give or one to take away.
+  const sentTypes =
+    mayAskDetails && choices.state === "loaded" && (detailsTypes.length > 0 || had.length > 0) ? detailsTypes : null;
   const isPublic = type === "public";
   const chosenMethod = isPublic ? "none" : method;
   const identity = identityOf(chosenMethod, chosenIdentity);
@@ -254,6 +302,7 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         frontchannelLogoutSessionRequired: frontchannelSession,
         allowedOrigins: linesOf(origins),
         allowedScopes: scopesOf(scopes),
+        authorizationDetailsTypes: sentTypes,
         // Emptied, a client that acted as someone and is no workload sends an empty one, which
         // removes it; left empty, it sends none, which leaves its principal as it is.
         principal:
@@ -497,6 +546,15 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
             hasSpellCheck={false}
             width="100%"
           />
+          {mayAskDetails ? (
+            <DetailsTypesField
+              choices={choices}
+              offered={offeredTypes}
+              chosen={detailsTypes}
+              onChange={setDetailsTypes}
+              text={text}
+            />
+          ) : null}
           {isPublic ? null : (
             <VStack gap={1}>
               <Text>{text.introspectionAlgorithmLabel}</Text>
@@ -597,5 +655,66 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
         </VStack>
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * The types of authorization details a client may ask for, chosen among
+ * the tenant's, which the form gathers from the lists of its resource
+ * servers. See docs/architecture/admin-console.md, "Types of
+ * authorization details".
+ */
+function DetailsTypesField({
+  choices,
+  offered,
+  chosen,
+  onChange,
+  text,
+}: {
+  choices: Choices;
+  offered: DetailsTypeChoice[];
+  chosen: string[];
+  onChange: (chosen: string[]) => void;
+  text: Messages;
+}) {
+  if (choices.state === "loading") {
+    return null;
+  }
+  if (choices.state === "failed") {
+    return (
+      <VStack gap={1}>
+        <Text>{text.detailsTypesChoiceLabel}</Text>
+        <Text type="supporting" color="secondary">
+          {text.detailsTypesNotRead}
+        </Text>
+      </VStack>
+    );
+  }
+  if (offered.length === 0) {
+    return (
+      <VStack gap={1}>
+        <Text>{text.detailsTypesChoiceLabel}</Text>
+        <Text type="supporting" color="secondary">
+          {text.noDetailsTypesToChoose}
+        </Text>
+      </VStack>
+    );
+  }
+  return (
+    <CheckboxList
+      label={text.detailsTypesChoiceLabel}
+      description={text.detailsTypesChoiceHint}
+      value={chosen}
+      onChange={onChange}
+    >
+      {offered.map((choice) => (
+        <CheckboxListItem
+          key={choice.type}
+          value={choice.type}
+          label={choice.resourceServer === "" ? choice.name : text.detailsTypeChoice(choice.name, choice.resourceServer)}
+          description={<span className="console-mono">{choice.type}</span>}
+        />
+      ))}
+    </CheckboxList>
   );
 }

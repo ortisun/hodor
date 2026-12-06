@@ -42,6 +42,8 @@ export const READS = [
   "GET /resource-servers/{resource_server_id}/roles/{role}",
   "GET /resource-servers/{resource_server_id}/binding",
   "GET /resource-servers/{resource_server_id}/access-entries",
+  "GET /resource-servers/{resource_server_id}/authorization-details-types",
+  "GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
   "GET /access-entries/{entry_id}",
   "GET /pushed-authorization-requests",
   "GET /dpop",
@@ -147,6 +149,12 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /client-registration/software-statement-issuers/{issuer_id}":
     "/client-registration/software-statement-issuers/{issuer_id}",
   "PATCH /resource-servers/{resource_server_id}": "/resource-servers/{resource_server_id}",
+  "PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}":
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+  "DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}":
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+  "POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check":
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
   "PUT /pushed-authorization-requests": "/pushed-authorization-requests",
   "PUT /dpop": "/dpop",
   "PUT /session-management": "/session-management",

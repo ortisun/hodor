@@ -901,6 +901,8 @@ export interface ApplicationClient {
   /** The origins a program running in a browser calls the token endpoint, revocation and UserInfo from. */
   allowedOrigins: string[];
   allowedScopes: string[];
+  /** The types of authorization details it may ask for. */
+  authorizationDetailsTypes: string[];
   requirePkce: boolean;
   tokenPolicy: TokenPolicy;
   secrets: { id: string; createdAt: string; expiresAt: string }[];
@@ -1063,6 +1065,12 @@ export interface ClientSettings {
   allowedOrigins: string[];
   allowedScopes: string[];
   /**
+   * The types of authorization details it may ask for, the list replacing
+   * the client's; `null` to send none, which leaves a changed client's as
+   * they are and gives a new one none.
+   */
+  authorizationDetailsTypes: string[] | null;
+  /**
    * The service account or agent the client acts as; `null` to send none,
    * which leaves a changed client's principal as it is, and empty to remove it.
    */
@@ -1124,6 +1132,65 @@ export interface ResourceServer {
   scopes: Scope[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** The languages the words of a type of authorization details are written in; English always. */
+export const DETAIL_LANGUAGES = ["en", "pt-BR"] as const;
+export type DetailLanguage = (typeof DETAIL_LANGUAGES)[number];
+
+/** What a type of authorization details says on the consent page in one language. */
+export interface DetailWords {
+  name: string;
+  /** The summary, with `{/pointer}` for each value of a detail. */
+  summary: string;
+}
+
+/**
+ * A type a detail of `authorization_details` may have at a resource
+ * server: its schema and its words for the consent page. See
+ * docs/api/admin-api.md, "Authorization details types".
+ */
+export interface DetailsType {
+  id: string;
+  resourceServerId: string;
+  /** What a detail's `type` holds. It never changes. */
+  type: string;
+  /** By language; English always. */
+  display: Partial<Record<DetailLanguage, DetailWords>>;
+  /** The JSON Schema, as the server keeps it. */
+  schema: unknown;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What an administrator decides about a type: its type only when it is registered. */
+export interface DetailsTypeSettings {
+  display: Partial<Record<DetailLanguage, DetailWords>>;
+  schema: unknown;
+}
+
+/** A value of a detail, as the server gives it back in a summary. */
+export type DetailValue = string | number | boolean | null | (string | number | boolean | null)[];
+
+/** A part of a summary: the administrator's words, a value of the detail, or a value it does not hold. */
+export type SummaryPart = { kind: "text"; text: string } | { kind: "value"; value: DetailValue } | { kind: "missing" };
+
+/**
+ * What a check of a sample detail answered: the summary as the consent
+ * page would show it, in each language of the type, or the first failure,
+ * with its place and never the value.
+ */
+export type DetailCheck =
+  | { valid: true; summaries: Partial<Record<string, SummaryPart[]>> }
+  | { valid: false; pointer: string; reason: string };
+
+/** A type of the tenant, as the form of a client offers it. */
+export interface DetailsTypeChoice {
+  type: string;
+  /** Its name in English. */
+  name: string;
+  /** The name of its resource server. */
+  resourceServer: string;
 }
 
 export interface Page<T> {
@@ -2177,6 +2244,7 @@ function applicationClient(body: Fields): ApplicationClient {
     frontchannelLogoutSessionRequired: body["frontchannel_logout_session_required"] === true,
     allowedOrigins: strings(body["allowed_origins"]),
     allowedScopes: strings(body["allowed_scopes"]),
+    authorizationDetailsTypes: strings(body["authorization_details_types"]),
     requirePkce: body["require_pkce"] === true,
     tokenPolicy: {
       accessTokenSeconds: seconds(policy["access_token_seconds"]),
@@ -2286,6 +2354,86 @@ function resourceServer(body: Fields): ResourceServer {
   };
 }
 
+function detailsTypesPath(resourceServerId: string): string {
+  return `/resource-servers/${encodeURIComponent(resourceServerId)}/authorization-details-types`;
+}
+
+function detailsTypePath(resourceServerId: string, id: string): string {
+  return `${detailsTypesPath(resourceServerId)}/${encodeURIComponent(id)}`;
+}
+
+function detailWords(value: unknown): DetailWords | undefined {
+  const words = fields(value);
+  const name = text(words["name"]);
+  return name === null ? undefined : { name, summary: text(words["summary"]) ?? "" };
+}
+
+function detailsType(body: Fields): DetailsType {
+  const display = fields(body["display"]);
+  const words: Partial<Record<DetailLanguage, DetailWords>> = {};
+  for (const language of DETAIL_LANGUAGES) {
+    const found = detailWords(display[language]);
+    if (found !== undefined) {
+      words[language] = found;
+    }
+  }
+  return {
+    id: required(body["id"]),
+    resourceServerId: required(body["resource_server_id"]),
+    type: required(body["type"]),
+    display: words,
+    schema: body["schema"] ?? {},
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+/** The display and the schema, each language with a name; a language left empty is not sent. */
+function detailsTypeBody(settings: DetailsTypeSettings): Fields {
+  const display: Fields = {};
+  for (const language of DETAIL_LANGUAGES) {
+    const words = settings.display[language];
+    if (words !== undefined) {
+      display[language] = { name: words.name.trim(), summary: words.summary.trim() };
+    }
+  }
+  return { display, schema: settings.schema };
+}
+
+function detailValue(value: unknown): DetailValue | undefined {
+  const scalar = (each: unknown): each is string | number | boolean | null =>
+    each === null || typeof each === "string" || typeof each === "number" || typeof each === "boolean";
+  if (scalar(value) || (Array.isArray(value) && value.every(scalar))) {
+    return value;
+  }
+  return undefined;
+}
+
+function summaryParts(value: unknown): SummaryPart[] {
+  return list(value).flatMap((part): SummaryPart[] => {
+    if (typeof part["text"] === "string") {
+      return [{ kind: "text", text: part["text"] }];
+    }
+    if (part["missing"] === true) {
+      return [{ kind: "missing" }];
+    }
+    const found = detailValue(part["value"]);
+    return found === undefined ? [] : [{ kind: "value", value: found }];
+  });
+}
+
+function detailCheck(body: Fields): DetailCheck {
+  if (body["valid"] === true) {
+    const summaries: Partial<Record<string, SummaryPart[]>> = {};
+    for (const [language, parts] of Object.entries(fields(body["summaries"]))) {
+      summaries[language] = summaryParts(parts);
+    }
+    return { valid: true, summaries };
+  }
+  const error = fields(body["error"]);
+  return { valid: false, pointer: text(error["pointer"]) ?? "", reason: required(error["reason"]) };
+}
+
 function named(body: Fields): Named {
   return {
     id: required(body["id"]),
@@ -2351,6 +2499,9 @@ function clientBody(settings: ClientSettings): Fields {
       settings.frontchannelLogoutUri !== null && settings.frontchannelLogoutSessionRequired,
     allowed_origins: settings.allowedOrigins,
     allowed_scopes: settings.allowedScopes,
+    ...(settings.authorizationDetailsTypes === null
+      ? {}
+      : { authorization_details_types: settings.authorizationDetailsTypes }),
     ...(settings.principal === null
       ? {}
       : { principal: settings.principal.trim() === "" ? null : settings.principal.trim() }),
@@ -3573,6 +3724,48 @@ export class Client {
     return resourceServer(
       await this.#send("PATCH", `/resource-servers/${encodeURIComponent(id)}`, { name: name.trim(), scopes }),
     );
+  }
+
+  async listDetailsTypes(resourceServerId: string): Promise<DetailsType[]> {
+    return list((await this.#send("GET", detailsTypesPath(resourceServerId)))["items"]).map(detailsType);
+  }
+
+  /** Every type of the tenant, gathered from the lists of its resource servers, ordered by type. */
+  async allDetailsTypes(): Promise<DetailsTypeChoice[]> {
+    const servers = await this.listResourceServers();
+    const lists = await Promise.all(
+      servers.map(async (server) =>
+        (await this.listDetailsTypes(server.id)).map((each) => ({
+          type: each.type,
+          name: each.display.en?.name ?? each.type,
+          resourceServer: server.name,
+        })),
+      ),
+    );
+    return lists.flat().sort((one, other) => (one.type < other.type ? -1 : one.type > other.type ? 1 : 0));
+  }
+
+  async getDetailsType(resourceServerId: string, id: string): Promise<DetailsType> {
+    return detailsType(await this.#send("GET", detailsTypePath(resourceServerId, id)));
+  }
+
+  async registerDetailsType(resourceServerId: string, type: string, settings: DetailsTypeSettings): Promise<DetailsType> {
+    return detailsType(
+      await this.#send("POST", detailsTypesPath(resourceServerId), { type: type.trim(), ...detailsTypeBody(settings) }),
+    );
+  }
+
+  async changeDetailsType(resourceServerId: string, id: string, settings: DetailsTypeSettings): Promise<DetailsType> {
+    return detailsType(await this.#send("PUT", detailsTypePath(resourceServerId, id), detailsTypeBody(settings)));
+  }
+
+  async removeDetailsType(resourceServerId: string, id: string): Promise<void> {
+    await this.#send("DELETE", detailsTypePath(resourceServerId, id));
+  }
+
+  /** Checks a sample detail against a type, changing nothing. */
+  async checkDetail(resourceServerId: string, id: string, detail: unknown): Promise<DetailCheck> {
+    return detailCheck(await this.#send("POST", `${detailsTypePath(resourceServerId, id)}:check`, { detail }));
   }
 
   async listGroups(cursor: string | null = null): Promise<Page<Group>> {

@@ -149,7 +149,11 @@ component. `App.tsx` decides what a person sees from who they are
   `retryAuditStream` (1), all `webhooks:write`; `changeBranding`,
   `setLogo` and `removeLogo` (1, `branding:write`), and
   `setOrganizationLogo` and `removeOrganizationLogo` (1,
-  `organizations:write`), Decision 0129.
+  `organizations:write`), Decision 0129. Issue-197 adds
+  `registerDetailsType`, `changeDetailsType` and `removeDetailsType` (1,
+  `applications:write`) and `checkDetailsType` (0, `applications:read`,
+  `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check`,
+  which changes nothing).
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
@@ -215,6 +219,10 @@ component. `App.tsx` decides what a person sees from who they are
   | `listResourceServers()`, `getResourceServer(id)` | `GET /resource-servers`, `GET /resource-servers/{id}` |
   | `addResourceServer(applicationId, audience, name, scopes)` | `POST /resource-servers` |
   | `changeResourceServer(id, name, scopes)` | `PATCH /resource-servers/{id}` |
+  | `listDetailsTypes(resourceServerId)`, `getDetailsType(resourceServerId, id)` | `GET /resource-servers/{id}/authorization-details-types`, `GET /resource-servers/{id}/authorization-details-types/{typeId}` |
+  | `registerDetailsType(resourceServerId, type, settings)`, `changeDetailsType(resourceServerId, id, settings)`, `removeDetailsType(resourceServerId, id)` | `POST /resource-servers/{id}/authorization-details-types` with `{ type, display, schema }`, `PUT` of one type with `{ display, schema }`, `DELETE` of one type; a language without a name is not sent |
+  | `checkDetail(resourceServerId, id, detail)` | `POST /resource-servers/{id}/authorization-details-types/{typeId}:check` with `{ detail }`, answering a `DetailCheck`: the summary of each language as `SummaryPart`s, or the failure's `pointer` and `reason` |
+  | `allDetailsTypes()` | `GET /resource-servers`, then the types of each: every type of the tenant as a `DetailsTypeChoice` (`type`, its English `name`, its `resourceServer`'s name), ordered by type; there is no list of the whole tenant |
   | `listAuditRecords(filter = NO_AUDIT_FILTER, cursor)` | `GET /audit-records?limit=50[&cursor=]` with `filter[actor]`, `filter[action]`, `filter[target]`, `filter[client]`, `filter[address]`, `filter[since]` and `filter[until]` for each part of the filter typed, and `sort=-sequence` for newest first |
   | `listRoles()`, `getRole(resourceServerId, name)` | `GET /roles`, `GET /resource-servers/{id}/roles/{name}` |
   | `defineRole(resourceServerId, role)`, `removeRole(resourceServerId, name)` | `PUT` and `DELETE /resource-servers/{id}/roles/{name}` |
@@ -379,7 +387,12 @@ component. `App.tsx` decides what a person sees from who they are
   `Retention` (with `accountDeletionGraceDays`, sent back in every change),
   `AuditChain`, `AuditExport`, `Found`, `Alert`, `Alerts`,
   `AuditStreamFormat`, `AuditStream` (never its secret),
-  `AuditStreamSettings` and `SignedAuditStream`.
+  `AuditStreamSettings` and `SignedAuditStream`. Issue-197 adds
+  `DETAIL_LANGUAGES` (`en`, `pt-BR`), `DetailLanguage`, `DetailWords`,
+  `DetailsType`, `DetailsTypeSettings`, `DetailValue`, `SummaryPart`,
+  `DetailCheck` and `DetailsTypeChoice`; `ApplicationClient` has
+  `authorizationDetailsTypes`, and `ClientSettings` has it too, `null` to
+  send none, which leaves a changed client's as they are.
 - `client.ts:CLAIMS` - the standard claims in the order the console shows
   them: `given_name`, `middle_name`, `family_name`, `nickname`, `gender`,
   `birthdate`, `zoneinfo`, `profile`, `picture`, `website`, `phone_number`,
@@ -504,6 +517,8 @@ component. `App.tsx` decides what a person sees from who they are
   of routing rules and domains against answers written as the server writes
   them), `webauthn.test.ts`,
   `messages/messages.test.ts`, `parts/ChooseByName.test.tsx`,
+  `details.test.tsx` (the types of authorization details of a resource
+  server, and those a client may ask for),
   `screens/PostureScreen.test.tsx`; every operation's place is one of the
   three but the export, the one `GET` an action names),
   `npm run typecheck`, `npm run lint`.
