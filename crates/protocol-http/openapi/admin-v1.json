@@ -22269,6 +22269,398 @@
           }
         }
       }
+    },
+    "/assertion-issuers": {
+      "get": {
+        "operationId": "listAssertionIssuers",
+        "summary": "List the issuers of assertions the tenant trusts for the JWT bearer grant, newest first",
+        "x-hodor-permission": "applications:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuers of assertions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AssertionIssuer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "addAssertionIssuer",
+        "summary": "Name an issuer of assertions: its keys or key set address, the clients that may present its assertions, its scopes and its subject rule",
+        "x-hodor-permission": "applications:write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAssertionIssuer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The issuer of assertions, as it is named.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssertionIssuer"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant already names an issuer of assertions with this `iss` (`oauth.assertion_issuer_taken`), or names 20 (`oauth.too_many_assertion_issuers`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An issuer, a name, algorithms, scopes or a most lifetime that break their rule, the tenant's own issuer, keys that fit none of the algorithms, or keys and a key set address both or neither (`oauth.assertion_issuer_invalid`); a key or a key set address that breaks its rule (`oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable`); a client that is not a confidential client of the tenant without a principal (`oauth.assertion_issuer_client_invalid`); a subject rule that breaks its rule (`oauth.assertion_issuer_subject_invalid`); or a body that is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ]
+      }
+    },
+    "/assertion-issuers/{issuer_id}": {
+      "get": {
+        "operationId": "getAssertionIssuer",
+        "summary": "Read one issuer of assertions, with its tag",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuer of assertions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssertionIssuer"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such issuer of assertions in this tenant (`oauth.assertion_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceAssertionIssuer",
+        "summary": "Replace everything of an issuer of assertions but its issuer, as a whole. Tokens already issued stay in force",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssertionIssuerSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The issuer of assertions, as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssertionIssuer"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such issuer of assertions in this tenant (`oauth.assertion_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An issuer, a name, algorithms, scopes or a most lifetime that break their rule, the tenant's own issuer, keys that fit none of the algorithms, or keys and a key set address both or neither (`oauth.assertion_issuer_invalid`); a key or a key set address that breaks its rule (`oauth.client_key_invalid`, `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden`, `oauth.client_jwks_uri_unresolvable`); a client that is not a confidential client of the tenant without a principal (`oauth.assertion_issuer_client_invalid`); a subject rule that breaks its rule (`oauth.assertion_issuer_subject_invalid`); or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeAssertionIssuer",
+        "summary": "Remove an issuer of assertions: its assertions are refused from the next request, and every access token issued for one stops being in force",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "issuer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The issuer of assertions is removed."
+          },
+          "404": {
+            "description": "No such issuer of assertions in this tenant (`oauth.assertion_issuer_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -31557,6 +31949,308 @@
               "unlink"
             ],
             "description": "The disable policy of this time; the provider's `on_disable` unless given."
+          }
+        }
+      },
+      "AssertionSubjectRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "user_id",
+              "linked_identity",
+              "workload_bindings"
+            ],
+            "description": "How `sub` is mapped: a person's user identifier; a person's subject at the identity provider; or the subject of one of the bindings, each naming a service account or an agent."
+          },
+          "identity_provider_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The identity provider of the tenant, for `linked_identity` only."
+          },
+          "bindings": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "For `workload_bindings` only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "subject",
+                "workload_id"
+              ],
+              "properties": {
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255,
+                  "description": "Compared exactly, once per issuer."
+                },
+                "workload_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "A service account or an agent of the tenant."
+                }
+              }
+            }
+          }
+        }
+      },
+      "AssertionIssuerSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "client_ids",
+          "scopes",
+          "subject_rule"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, each a JSON Web Key with a `kid`; empty when it has a `jwks_uri`. Never with `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its key set address, an HTTPS address. Never with `keys`."
+          },
+          "algorithms": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "enum": [
+                "ES256",
+                "RS256",
+                "PS256"
+              ]
+            },
+            "description": "All three unless given."
+          },
+          "client_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The confidential clients of the tenant without a principal that may present its assertions."
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            },
+            "description": "The most a token of its assertions may carry; none of OpenID Connect's."
+          },
+          "max_lifetime_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600,
+            "description": "How long one of its assertions may live, from `iat` to `exp`; 300 unless given."
+          },
+          "subject_rule": {
+            "$ref": "#/components/schemas/AssertionSubjectRule"
+          }
+        }
+      },
+      "NewAssertionIssuer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "name",
+          "client_ids",
+          "scopes",
+          "subject_rule"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The text an assertion's `iss` must hold, compared exactly. Never the tenant's own issuer, and never changed."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, each a JSON Web Key with a `kid`; empty when it has a `jwks_uri`. Never with `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its key set address, an HTTPS address. Never with `keys`."
+          },
+          "algorithms": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "enum": [
+                "ES256",
+                "RS256",
+                "PS256"
+              ]
+            },
+            "description": "All three unless given."
+          },
+          "client_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The confidential clients of the tenant without a principal that may present its assertions."
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            },
+            "description": "The most a token of its assertions may carry; none of OpenID Connect's."
+          },
+          "max_lifetime_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600,
+            "description": "How long one of its assertions may live, from `iat` to `exp`; 300 unless given."
+          },
+          "subject_rule": {
+            "$ref": "#/components/schemas/AssertionSubjectRule"
+          }
+        }
+      },
+      "AssertionIssuer": {
+        "type": "object",
+        "required": [
+          "id",
+          "issuer",
+          "name",
+          "keys",
+          "jwks_uri",
+          "algorithms",
+          "client_ids",
+          "scopes",
+          "max_lifetime_seconds",
+          "subject_rule",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The text an assertion's `iss` must hold, compared exactly. Never the tenant's own issuer, and never changed."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "keys": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object"
+            },
+            "description": "Its public keys, as JSON Web Keys; empty when it has a `jwks_uri`."
+          },
+          "jwks_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its key set address, in place of keys."
+          },
+          "algorithms": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "enum": [
+                "ES256",
+                "RS256",
+                "PS256"
+              ]
+            }
+          },
+          "client_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The confidential clients of the tenant without a principal that may present its assertions."
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            },
+            "description": "The most a token of its assertions may carry; none of OpenID Connect's."
+          },
+          "max_lifetime_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600
+          },
+          "subject_rule": {
+            "$ref": "#/components/schemas/AssertionSubjectRule"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       }

@@ -775,6 +775,9 @@ pub enum GrantType {
     /// A device without a keyboard polls for the tokens while a person
     /// types the code it shows (RFC 8628).
     DeviceCode,
+    /// A confidential client trades an assertion of an issuer the tenant
+    /// trusts for an access token (RFC 7523, section 2.1).
+    JwtBearer,
 }
 
 /// The name of the token exchange grant, as RFC 8693 writes it.
@@ -786,6 +789,9 @@ pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
 
 /// The name of the device authorization grant, as RFC 8628 writes it.
 pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// The name of the JWT bearer grant, as RFC 7523 writes it.
+pub const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /// How a client of the backchannel authentication grant gets its tokens,
 /// its `backchannel_token_delivery_mode`. See
@@ -957,6 +963,7 @@ impl GrantType {
             Self::TokenExchange => TOKEN_EXCHANGE_GRANT,
             Self::Ciba => CIBA_GRANT,
             Self::DeviceCode => DEVICE_CODE_GRANT,
+            Self::JwtBearer => JWT_BEARER_GRANT,
         }
     }
 
@@ -973,6 +980,7 @@ impl GrantType {
             TOKEN_EXCHANGE_GRANT => Ok(Self::TokenExchange),
             CIBA_GRANT => Ok(Self::Ciba),
             DEVICE_CODE_GRANT => Ok(Self::DeviceCode),
+            JWT_BEARER_GRANT => Ok(Self::JwtBearer),
             _ => Err(grants_invalid("the grant is not one Hodor knows")),
         }
     }
@@ -1567,6 +1575,12 @@ impl ClientSettings {
         if grant_types.contains(&GrantType::ClientCredentials) && client_type == ClientType::Public
         {
             return Err(grants_invalid("`client_credentials` for a public client"));
+        }
+        // An assertion is never enough by itself: the client that presents
+        // it proves who it is (Decision 0133). One with a principal is
+        // refused below, as it may have no grant but its own two.
+        if grant_types.contains(&GrantType::JwtBearer) && client_type == ClientType::Public {
+            return Err(grants_invalid("the JWT bearer grant for a public client"));
         }
         let exchanges = grant_types.contains(&GrantType::TokenExchange);
         if self.principal.is_some()
@@ -2716,6 +2730,63 @@ mod tests {
         // Never for a client with a principal.
         let mut workload = television(ClientType::Confidential);
         workload.grant_types = vec![GrantType::ClientCredentials, GrantType::DeviceCode];
+        workload.principal = Some(UserId::generate());
+        assert_eq!(
+            workload
+                .checked(ClientType::Confidential)
+                .expect_err("principal")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+    }
+
+    #[test]
+    fn only_a_confidential_client_without_a_principal_may_have_the_jwt_bearer_grant() {
+        let partner = |client_type: ClientType, grants: Vec<GrantType>| {
+            ClientSettings::new("Partner", client_type, grants, Vec::new())
+        };
+        let checked = partner(ClientType::Confidential, vec![GrantType::JwtBearer])
+            .checked(ClientType::Confidential)
+            .expect("kept");
+        assert_eq!(checked.grant_types, vec![GrantType::JwtBearer]);
+        assert!(checked.response_types.is_empty());
+        assert_eq!(
+            GrantType::parse(JWT_BEARER_GRANT).expect("known"),
+            GrantType::JwtBearer
+        );
+        assert_eq!(
+            GrantType::JwtBearer.as_str(),
+            "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        );
+
+        // Never for a public client.
+        let mut public = partner(ClientType::Public, vec![GrantType::JwtBearer]);
+        public.authentication_method = AuthenticationMethod::None;
+        assert_eq!(
+            public
+                .checked(ClientType::Public)
+                .expect_err("public")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Never with `refresh_token` alone: the grant gives none.
+        assert_eq!(
+            partner(
+                ClientType::Confidential,
+                vec![GrantType::JwtBearer, GrantType::RefreshToken],
+            )
+            .checked(ClientType::Confidential)
+            .expect_err("refresh")
+            .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Never for a client with a principal.
+        let mut workload = partner(
+            ClientType::Confidential,
+            vec![GrantType::ClientCredentials, GrantType::JwtBearer],
+        );
         workload.principal = Some(UserId::generate());
         assert_eq!(
             workload

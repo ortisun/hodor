@@ -151,6 +151,7 @@ fn a_policy_never_allows_the_grants_of_workloads() {
         GrantType::ClientCredentials,
         GrantType::TokenExchange,
         GrantType::DeviceCode,
+        GrantType::JwtBearer,
     ] {
         let detail = refused_policy(RegistrationPolicy {
             grant_types: vec![GrantType::AuthorizationCode, grant],
@@ -478,6 +479,16 @@ fn each_limit_of_the_policy_refuses_what_it_does_not_list() {
     assert_eq!(
         refused(a_request(
             &[GrantType::DeviceCode],
+            &code,
+            &openid,
+            &callback
+        )),
+        "oauth.registration_grant_not_allowed"
+    );
+    // Nor is the JWT bearer grant (Decision 0133).
+    assert_eq!(
+        refused(a_request(
+            &[GrantType::JwtBearer],
             &code,
             &openid,
             &callback

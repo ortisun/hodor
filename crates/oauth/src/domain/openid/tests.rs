@@ -633,6 +633,13 @@ fn discovery_names_only_what_is_built() {
             .expect("a list")
             .contains(&json!("urn:ietf:params:oauth:grant-type:device_code"))
     );
+    // The JWT bearer grant is named in every tenant (Decision 0133).
+    assert!(
+        document["grant_types_supported"]
+            .as_array()
+            .expect("a list")
+            .contains(&json!("urn:ietf:params:oauth:grant-type:jwt-bearer"))
+    );
     assert_eq!(
         document["device_authorization_endpoint"],
         format!("{ISSUER}/oauth2/device-authorization")

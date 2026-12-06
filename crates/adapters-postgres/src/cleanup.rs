@@ -175,6 +175,9 @@ pub enum ExpiredKind {
     RefreshTokenFamilies,
     /// Remembered `jti` of client assertions that expired.
     ClientAssertions,
+    /// Remembered `jti` of the assertions of the JWT bearer grant that
+    /// expired.
+    JwtBearerAssertions,
     /// Consents withdrawn or expired. Their history stays.
     Consents,
     /// Access tokens of the administration interface that expired or were
@@ -285,7 +288,7 @@ const SESSIONS: (&str, &str) = (
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Sessions,
         Self::SignIns,
         Self::PendingLinks,
@@ -298,6 +301,7 @@ impl ExpiredKind {
         Self::RevokedGrants,
         Self::RefreshTokenFamilies,
         Self::ClientAssertions,
+        Self::JwtBearerAssertions,
         Self::Consents,
         Self::AdministrationAccessTokens,
         Self::WebhookDeliveries,
@@ -328,6 +332,7 @@ impl ExpiredKind {
             Self::RevokedGrants => "revoked_grants",
             Self::RefreshTokenFamilies => "refresh_token_families",
             Self::ClientAssertions => "client_assertions",
+            Self::JwtBearerAssertions => "jwt_bearer_assertions",
             Self::Consents => "consents",
             Self::AdministrationAccessTokens => "administration_access_tokens",
             Self::WebhookDeliveries => "webhook_deliveries",
@@ -352,6 +357,7 @@ impl ExpiredKind {
             | Self::WebauthnRegistrations
             | Self::AuthorizationRequests
             | Self::ClientAssertions
+            | Self::JwtBearerAssertions
             | Self::FrontChannelLogouts
             | Self::DpopProofs
             | Self::RequestCounters
@@ -413,6 +419,9 @@ impl ExpiredKind {
                 "(expires_at <= $1 OR (status = 'revoked' AND revoked_at <= $1))"
             ),
             Self::ClientAssertions => expired_rows!("oauth.client_assertion", "expires_at <= $1"),
+            Self::JwtBearerAssertions => {
+                expired_rows!("oauth.jwt_bearer_assertion", "expires_at <= $1")
+            }
             Self::Consents => {
                 expired_rows!("oauth.consent", "(withdrawn_at <= $1 OR expires_at <= $1)")
             }

@@ -124,6 +124,7 @@ fn the_backchannel_grant_is_required_and_no_grant_but_refresh_beside_it() {
         GrantType::AuthorizationCode,
         GrantType::ClientCredentials,
         GrantType::DeviceCode,
+        GrantType::JwtBearer,
     ] {
         let mut settings = kept();
         settings.grant_types.push(other);

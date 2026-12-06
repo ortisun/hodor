@@ -215,11 +215,12 @@ pub struct TokenService {
     pub(crate) client_keys: Option<ClientKeySets>,
     pub(crate) dpop: Option<DpopProofs>,
     pub(crate) client_certificate_authorities: Option<Arc<dyn ClientCertificateAuthorityStore>>,
-    endpoint_aliases: Option<EndpointAliases>,
+    pub(crate) endpoint_aliases: Option<EndpointAliases>,
     pub(crate) backchannel: Option<BackchannelPorts>,
     pub(crate) device:
         Option<Arc<dyn crate::application::device_authorization::DeviceAuthorizationStore>>,
     pub(crate) encryption: Option<Arc<dyn hodor_kernel::JsonWebEncryption>>,
+    pub(crate) jwt_bearer: Option<crate::application::jwt_bearer::JwtBearerPorts>,
 }
 
 /// The second public address the web server in front asks for client
@@ -299,6 +300,7 @@ impl TokenService {
             backchannel: None,
             device: None,
             encryption: None,
+            jwt_bearer: None,
         }
     }
 
@@ -562,6 +564,25 @@ impl TokenService {
                 )
                 .await
             }
+            GrantRequest::JwtBearer {
+                assertion,
+                scope,
+                resource,
+            } => {
+                self.jwt_bearer(
+                    tenant,
+                    issuer,
+                    &client,
+                    crate::application::jwt_bearer::Presented {
+                        assertion: assertion.expose(),
+                        scope: scope.as_deref(),
+                        resource: resource.as_deref(),
+                        bound,
+                    },
+                    correlation_id,
+                )
+                .await
+            }
             GrantRequest::TokenExchange {
                 subject_token,
                 actor_token,
@@ -787,7 +808,7 @@ impl TokenService {
     /// Signs an access token about `subject` for `client`, bound to the
     /// certificate and the key of `bound` if any, with the claims its
     /// mappers add.
-    async fn sign(
+    pub(crate) async fn sign(
         &self,
         tenant: &TenantContext,
         issuer: Issuer<'_>,

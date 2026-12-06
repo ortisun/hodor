@@ -68,6 +68,7 @@ use time::format_description::well_known::Rfc3339;
 mod access_lists;
 mod alerts;
 mod applications;
+mod assertion_issuers;
 mod attributes;
 mod audit;
 mod audit_streams;
@@ -436,6 +437,23 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     (
         "DELETE",
         "/client-registration/software-statement-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
+    ("GET", "/assertion-issuers", Permission::ApplicationsRead),
+    ("POST", "/assertion-issuers", Permission::ApplicationsWrite),
+    (
+        "GET",
+        "/assertion-issuers/{issuer_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "PUT",
+        "/assertion-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/assertion-issuers/{issuer_id}",
         Permission::ApplicationsWrite,
     ),
     (
@@ -1207,6 +1225,18 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     (
+        "PUT",
+        "/assertion-issuers/{issuer_id}",
+        "/assertion-issuers/{issuer_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/assertion-issuers/{issuer_id}",
+        "/assertion-issuers/{issuer_id}",
+        IfMatch::Taken,
+    ),
+    (
         "PATCH",
         "/resource-servers/{resource_server_id}",
         "/resource-servers/{resource_server_id}",
@@ -1555,6 +1585,7 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "a creation",
     ),
     ("POST", "/client-certificate-authorities", "a creation"),
+    ("POST", "/assertion-issuers", "a creation"),
     ("POST", "/resource-servers", "a creation"),
     (
         "POST",
@@ -1724,6 +1755,8 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("PUT", "/pushed-authorization-requests"),
     ("PUT", "/dpop"),
     ("PUT", "/backchannel-authentication"),
+    ("POST", "/assertion-issuers"),
+    ("PUT", "/assertion-issuers/{issuer_id}"),
     ("PUT", "/decision-log"),
     ("DELETE", "/groups/{group_id}"),
     ("DELETE", "/organizations/{organization_id}"),
@@ -1809,6 +1842,9 @@ pub struct AdminState {
     pub client_registration: hodor_oauth::api::ClientRegistrationService,
     /// The tenant's authorities for client certificates.
     pub client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService,
+    /// The issuers of assertions the tenant trusts for the JWT bearer
+    /// grant.
+    pub assertion_issuers: hodor_oauth::api::AssertionIssuerService,
     /// The tenant, for its assurance levels.
     pub tenants: TenantService,
     /// The users' second factors, which an administrator sees and removes.
@@ -2023,6 +2059,7 @@ fn shared_routes() -> Router<Shared> {
             get(read_backchannel_authentication).put(set_backchannel_authentication),
         )
         .merge(applications::routes())
+        .merge(assertion_issuers::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
         .merge(client_certificate_authorities::routes())

@@ -6,6 +6,7 @@
 
 use crate::domain::authorization::GrantId;
 use crate::domain::client::ClientId;
+use crate::domain::jwt_bearer::AssertionIssuerId;
 use crate::domain::openid::ReadAccessToken;
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::token::{BasicCredentials, PresentedClient, TokenError, presented_client};
@@ -182,6 +183,10 @@ pub struct AccessTokenRecord {
     /// The `jti` of the token it was exchanged from; none unless it was
     /// made by exchange.
     pub parent_token_id: Option<String>,
+    /// The issuer of the assertion it was issued for, by the JWT bearer
+    /// grant: its principal is then a person or a workload, and the record
+    /// goes with the issuer. None otherwise.
+    pub assertion_issuer_id: Option<AssertionIssuerId>,
     /// When it expires.
     pub expires_at: Timestamp,
     /// When it was revoked.
@@ -207,6 +212,7 @@ impl AccessTokenRecord {
             family_id,
             principal_id: None,
             parent_token_id: None,
+            assertion_issuer_id: None,
             expires_at,
             revoked_at: None,
             revocation_reason: None,
@@ -217,6 +223,13 @@ impl AccessTokenRecord {
     #[must_use]
     pub const fn for_principal(mut self, principal: Option<UserId>) -> Self {
         self.principal_id = principal;
+        self
+    }
+
+    /// The same record, for a token issued for an assertion of `issuer`.
+    #[must_use]
+    pub const fn for_assertion_of(mut self, issuer: AssertionIssuerId) -> Self {
+        self.assertion_issuer_id = Some(issuer);
         self
     }
 

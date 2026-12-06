@@ -67,6 +67,10 @@ pub mod api {
     pub use crate::application::introspection::{
         AccessTokenRegister, IntrospectionAnswer, WorkloadTokens,
     };
+    pub use crate::application::jwt_bearer::{
+        AssertionIssuerPorts, AssertionIssuerService, AssertionIssuerStore, AssertionSubject,
+        AssertionSubjects, FoundSubject, JwtBearerAssertionStore, JwtBearerPorts,
+    };
     pub use crate::application::logout::{LogoutPorts, LogoutRefusal, LogoutService};
     pub use crate::application::pairwise::{PairwisePorts, PairwiseSubjects};
     pub use crate::application::ports::{
@@ -156,8 +160,8 @@ pub mod api {
         ApplicationType, AuthenticationMethod, BackchannelDeliveryMode,
         BackchannelSigningAlgorithm, CIBA_GRANT, Client, ClientId, ClientSettings, ClientSnapshot,
         ClientType, DEVICE_CODE_GRANT, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
-        MAX_CLIENTS, MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm,
-        SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
+        JWT_BEARER_GRANT, MAX_CLIENTS, MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES,
+        RequestObjectAlgorithm, SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
     };
     pub use crate::domain::client_certificate::{
         Attribute, AuthorityCertificate, CertificateDetails, CertificateSubject,
@@ -187,7 +191,7 @@ pub mod api {
         PROOF_WINDOW, ProofExpectation, ProofRefusal, check_proof, nonce_window,
         proof_access_token_hash,
     };
-    pub use crate::domain::event::OauthEvent;
+    pub use crate::domain::event::{DescribedAssertionIssuer, OauthEvent};
     pub use crate::domain::exchange::{
         MAX_ACTORS, act_claim, actors, chain_length, exchanged_scopes,
     };
@@ -213,6 +217,18 @@ pub mod api {
         AccessTokenRecord, ActiveRefreshToken, REVOKED_BY_CLIENT, SIGNED_INTROSPECTION_MEDIA_TYPE,
         SIGNED_INTROSPECTION_TYPE, TokenQuery, TokenTypeHint, active_access_token,
         active_refresh_token, asks_for_signed_answer, inactive, signed_introspection_claims,
+    };
+    pub use crate::domain::jwt_bearer::{
+        AssertionAlgorithm, AssertionIssuer, AssertionIssuerId, AssertionIssuerSettings,
+        AssertionIssuerSnapshot, AssertionRefusal, BearerAudience, BindingForm,
+        CheckedBearerAssertion, CheckedIssuerSettings, DEFAULT_ASSERTION_LIFETIME,
+        LONGEST_ASSERTION_LIFETIME, LinkedProviderId, MAX_ASSERTION_ISSUERS,
+        MAX_ASSERTION_TEXT_LENGTH, MAX_ISSUER_CLIENTS, MAX_ISSUER_SCOPES,
+        MAX_JWT_BEARER_ASSERTION_BYTES, MAX_SUBJECT_BINDINGS, ReadBearerAssertion,
+        SHORTEST_ASSERTION_LIFETIME, SubjectBinding, SubjectRule, SubjectRuleForm,
+        assertion_issuer_not_found, assertion_issuer_taken, check_bearer_assertion,
+        issuer_client_invalid, issuer_subject_invalid, read_bearer_assertion,
+        too_many_assertion_issuers,
     };
     pub use crate::domain::key::{ClientKey, MAX_KEYS};
     pub use crate::domain::key_set::{

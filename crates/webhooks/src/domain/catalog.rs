@@ -136,6 +136,11 @@ mod tests {
             "oauth.device_authorization_requested",
             "oauth.device_authorization_approved",
             "oauth.device_authorization_denied",
+            "oauth.jwt_bearer_token_issued",
+            "oauth.jwt_bearer_assertion_refused",
+            "oauth.assertion_issuer_added",
+            "oauth.assertion_issuer_changed",
+            "oauth.assertion_issuer_removed",
             "identity.user_created ",
             "",
         ] {

@@ -5,6 +5,7 @@
 //! address", and Decision 0079.
 
 use crate::domain::client::{Client, ClientId, EncryptionChoice};
+use crate::domain::jwt_bearer::AssertionIssuerId;
 use crate::domain::key::{ClientKey, recipient_among};
 use crate::domain::key_set::{
     KEY_SET_ACCEPT, KEY_SET_TIME_LIMIT, KeptSet, KeySetStep, MAX_KEY_SET_BYTES, next_step,
@@ -21,12 +22,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The most clients whose sets one server keeps.
 pub const MAX_KEPT_KEY_SETS: usize = 10_000;
 
-/// Whose keys a kept set holds: a client's, or an issuer's of software
-/// statements.
+/// Whose keys a kept set holds: a client's, an issuer's of software
+/// statements, or an issuer's of assertions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Owner {
     Client(ClientId),
     Issuer(SoftwareStatementIssuerId),
+    AssertionIssuer(AssertionIssuerId),
 }
 
 type Kept = HashMap<(TenantId, Owner), KeptSet>;
@@ -40,9 +42,10 @@ fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
 /// when a signature of the client is checked, kept for the tenant, the
 /// client and the address for an hour at most, and fetched again for a
 /// key the kept set lacks, at most once a minute per client. One for the
-/// server, shared by every endpoint that checks a client's signature, and
-/// by the registration endpoint for the keys of the issuers of software
-/// statements, kept alike.
+/// server, shared by every endpoint that checks a client's signature, by
+/// the registration endpoint for the keys of the issuers of software
+/// statements, and by the token endpoint for those of the issuers of
+/// assertions, kept alike.
 #[derive(Clone)]
 pub struct ClientKeySets {
     http: Arc<dyn HttpClient>,
@@ -142,6 +145,26 @@ impl ClientKeySets {
     ) -> Vec<ClientKey> {
         self.at_address(tenant, Owner::Issuer(issuer), address, Some(statement))
             .await
+    }
+
+    /// The keys to check `assertion`, an assertion of `issuer` in
+    /// `tenant` for the JWT bearer grant, with: those at the issuer's
+    /// address, fetched and kept as a client's are, at most once a minute
+    /// per issuer.
+    pub(crate) async fn of_assertion_issuer(
+        &self,
+        tenant: TenantId,
+        issuer: AssertionIssuerId,
+        address: &str,
+        assertion: &str,
+    ) -> Vec<ClientKey> {
+        self.at_address(
+            tenant,
+            Owner::AssertionIssuer(issuer),
+            address,
+            Some(assertion),
+        )
+        .await
     }
 }
 

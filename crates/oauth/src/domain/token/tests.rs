@@ -109,6 +109,55 @@ fn a_device_poll_is_read_with_its_device_code() {
     assert!(SUPPORTED_GRANT_TYPES.contains(&"urn:ietf:params:oauth:grant-type:device_code"));
 }
 
+#[test]
+fn an_assertion_of_the_jwt_bearer_grant_is_read_once_with_its_scope_and_resource() {
+    let grant = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+    let basic = || {
+        Some(BasicCredentials {
+            client_id: "one".to_owned(),
+            secret: Secret::from("s".to_owned()),
+        })
+    };
+    let request = TokenRequest::parse(
+        basic(),
+        pairs(&[
+            ("grant_type", grant),
+            ("assertion", "a.b.c"),
+            ("scope", "invoices:read"),
+            ("resource", "https://api.example.com"),
+        ]),
+    )
+    .expect("an assertion");
+    assert_eq!(
+        request.client.method(),
+        AuthenticationMethod::ClientSecretBasic
+    );
+    assert_eq!(
+        request.grant,
+        GrantRequest::JwtBearer {
+            assertion: Secret::from("a.b.c".to_owned()),
+            scope: Some("invoices:read".to_owned()),
+            resource: Some("https://api.example.com".to_owned()),
+        }
+    );
+    // Missing, or given twice, the request is malformed.
+    let missing = refused(TokenRequest::parse(
+        basic(),
+        pairs(&[("grant_type", grant)]),
+    ));
+    assert_eq!(missing.error, "invalid_request");
+    let twice = refused(TokenRequest::parse(
+        basic(),
+        pairs(&[
+            ("grant_type", grant),
+            ("assertion", "a.b.c"),
+            ("assertion", "d.e.f"),
+        ]),
+    ));
+    assert_eq!(twice.error, "invalid_request");
+    assert!(SUPPORTED_GRANT_TYPES.contains(&grant));
+}
+
 /// The `Basic` credentials and the form of a request, and the error it gets.
 type Case = (
     Option<BasicCredentials>,

@@ -14,6 +14,7 @@ pub(crate) mod exchange;
 pub(crate) mod forwarded;
 pub(crate) mod frontchannel;
 pub(crate) mod introspection;
+pub(crate) mod jwt_bearer;
 pub(crate) mod logout;
 pub(crate) mod pairwise;
 pub(crate) mod ports;

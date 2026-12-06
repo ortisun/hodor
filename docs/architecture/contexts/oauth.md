@@ -4134,7 +4134,7 @@ Migration 0196 holds the issuers; migration 0197 the register of assertions seen
 | `identity_provider_id` | `uuid` | The provider of `linked_identity`, and only then; not a reference, since contexts do not reference each other's tables |
 | `created_at`, `updated_at` | `timestamptz` | |
 
-`oauth.assertion_issuer_client` holds `tenant_id`, `issuer_id` and `client_id`, the three its primary key, referencing the issuer and the client within the tenant, so that a row goes when either goes. `oauth.assertion_issuer_binding` holds `tenant_id`, `issuer_id`, `subject`, 1 to 255 characters, and `workload_id`, with the tenant, the issuer and the subject as primary key, referencing the issuer; the workload is not a reference. Both are indexed by their issuer.
+`oauth.assertion_issuer_client` holds `tenant_id`, `issuer_id` and `client_id`, the three its primary key, referencing the issuer and the client within the tenant, so that a row goes when either goes. `oauth.assertion_issuer_binding` holds `tenant_id`, `issuer_id`, `subject`, 1 to 255 characters, and `workload_id`, with the tenant, the issuer and the subject as primary key, referencing the issuer; the workload is not a reference. Both are indexed by their issuer. A binding names a workload, never a person, so [erasing a person](identity.md#erasure) leaves it.
 
 `oauth.access_token` gains `assertion_issuer_id`, `uuid` or null, referencing `oauth.assertion_issuer` within the tenant and removed with it, so that removing an issuer leaves its tokens without a record, which is [not in force](#the-register-of-access-tokens).
 

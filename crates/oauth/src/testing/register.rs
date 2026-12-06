@@ -4,7 +4,8 @@
 use super::{InMemoryClients, lock};
 use crate::api::{
     AccessTokenRecord, AccessTokenRecordStore, Application, ApplicationSettings, ApplicationStore,
-    Client, ClientId, ClientSecret, ClientSettings, ClientStore, ClientType, GrantType,
+    AssertionIssuerId, Client, ClientId, ClientSecret, ClientSettings, ClientStore, ClientType,
+    GrantType,
 };
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{
@@ -44,6 +45,14 @@ impl InMemoryAccessTokenRecords {
             .filter(|((owner, _), _)| *owner == tenant)
             .map(|(_, record)| record.clone())
             .collect()
+    }
+
+    /// Forgets the records of the tokens issued for the assertions of
+    /// `issuer`, as the database does when the issuer is removed.
+    pub(crate) fn forget_issuer(&self, tenant: TenantId, issuer: AssertionIssuerId) {
+        lock(&self.rows).retain(|(owner, _), record| {
+            *owner != tenant || record.assertion_issuer_id != Some(issuer)
+        });
     }
 }
 

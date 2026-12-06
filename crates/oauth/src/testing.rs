@@ -24,6 +24,7 @@ mod consent;
 mod device_authorization;
 mod dpop;
 mod frontchannel;
+mod jwt_bearer;
 mod pairwise;
 mod refresh;
 mod register;
@@ -58,6 +59,11 @@ pub use device_authorization::{
 pub use dpop::{DpopProofStorePorts, InMemoryDpopProofs, TestDpopKey, run_dpop_proof_contract};
 pub use frontchannel::{
     FrontChannelLogoutStorePorts, InMemoryFrontChannelLogouts, run_frontchannel_logout_contract,
+};
+pub use jwt_bearer::{
+    AssertionIssuerStorePorts, AssertionSubjectsOf, InMemoryAssertionIssuers,
+    InMemoryJwtBearerAssertions, assertion_issuer_service, run_assertion_issuer_contract,
+    run_jwt_bearer_assertion_contract,
 };
 pub use pairwise::{
     FakeHmac, InMemoryPairwiseSecrets, PairwiseSecretStorePorts, SectorDocuments,

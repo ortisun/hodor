@@ -3,6 +3,7 @@
 //! applications, recovery codes and checking the audit log.
 
 mod applications;
+mod assertion_issuers;
 mod attributes;
 mod authority;
 mod branding;
@@ -361,6 +362,40 @@ enum Command {
         development_hosts: Vec<String>,
         #[command(subcommand)]
         command: registration::RegistrationCommand,
+    },
+
+    /// Name, list and remove the issuers of assertions a tenant trusts for
+    /// the JWT bearer grant.
+    AssertionIssuer {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        /// The address people reach this installation at, without a path:
+        /// the tenant's own issuer is formed from it.
+        #[arg(
+            long,
+            env = "HODOR_PUBLIC_URL",
+            default_value = "http://localhost:8080",
+            global = true
+        )]
+        public_url: String,
+        /// Hosts with their ports that an issuer's key set address may
+        /// name over plain HTTP, separated by commas, as the server has
+        /// them. For a development stack; never set it anywhere real.
+        #[arg(
+            long,
+            env = "HODOR_OUTBOUND_DEVELOPMENT_HOSTS",
+            value_delimiter = ',',
+            global = true
+        )]
+        development_hosts: Vec<String>,
+        #[command(subcommand)]
+        command: assertion_issuers::AssertionIssuerCommand,
     },
 
     /// Manage the authorities whose certificates may authenticate a
@@ -3965,6 +4000,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let database = connect(database_url).await?;
             print(registration::run(&database, command, &development_hosts).await)?;
+        }
+        Command::AssertionIssuer {
+            database_url,
+            public_url,
+            development_hosts,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(
+                assertion_issuers::run(&database, command, &public_url, &development_hosts).await,
+            )?;
         }
         Command::ClientCertificateAuthority {
             database_url,

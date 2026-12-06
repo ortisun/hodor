@@ -89,6 +89,11 @@ pub const KEPT_TABLES: [(&str, &str); 35] = [
         "revoked, by hash; its own cleanup removes it",
     ),
     (
+        "oauth.assertion_issuer_binding",
+        "the subject of an issuer's assertions bound to a service account or an agent, never to \
+         a person",
+    ),
+    (
         "oauth.authorization_code",
         "revoked, by hash; its own cleanup removes it",
     ),
