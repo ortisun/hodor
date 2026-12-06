@@ -32,8 +32,8 @@ function newNumber(): string {
 async function codeTextedTo(number: string, count: number): Promise<string> {
   for (let tries = 0; tries < 50; tries += 1) {
     const response = await fetch(`${TEXTS}/received?to=${encodeURIComponent(number)}`);
-    const texts = (await response.json()) as { body: string }[];
-    const found = /\b(\d{6})\b/.exec(texts[count - 1]?.body ?? "");
+    const { items } = (await response.json()) as { items: { body: string }[] };
+    const found = /\b(\d{6})\b/.exec(items[count - 1]?.body ?? "");
     if (found?.[1] !== undefined) {
       return found[1];
     }
