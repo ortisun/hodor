@@ -25,7 +25,7 @@ pub mod api {
     pub use crate::application::service::{CredentialService, NewPassword, PasswordCheck};
     pub use crate::application::totp::{HmacSha1, TotpCheck, TotpService, TotpStore, totp_code_at};
     pub use crate::application::webauthn::{
-        AssertionChallenge, BegunRegistration, WebAuthnService, WebAuthnStore,
+        AssertionChallenge, BegunRegistration, PersonNames, WebAuthnService, WebAuthnStore,
     };
     pub use crate::domain::access_token::{
         AccessToken, AccessTokenEvent, AccessTokenHash, AccessTokenId, AccessTokenSecret,

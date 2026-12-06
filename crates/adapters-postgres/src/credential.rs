@@ -556,7 +556,7 @@ pub struct PgWebAuthnStore;
 const CREDENTIAL_CONSTRAINT: &str = "webauthn_credential_id_unique";
 
 const WEBAUTHN_COLUMNS: &str = "id, user_id, credential_id, public_key, algorithm, sign_count,
-     backup_eligible, backed_up, discoverable, transports, name, created_at, last_used_at";
+     backup_eligible, backed_up, discoverable, transports, name, created_at, last_used_at, host";
 
 type WebAuthnRow = (
     Uuid,
@@ -572,7 +572,12 @@ type WebAuthnRow = (
     String,
     Timestamp,
     Option<Timestamp>,
+    Option<String>,
 );
+
+/// A pending registration as it is taken: its user, challenge, kind, times
+/// and host.
+type RegistrationRow = Option<(Uuid, Vec<u8>, bool, Timestamp, Timestamp, Option<String>)>;
 
 fn to_webauthn(row: WebAuthnRow) -> Result<WebAuthnCredential, DomainError> {
     let (
@@ -589,6 +594,7 @@ fn to_webauthn(row: WebAuthnRow) -> Result<WebAuthnCredential, DomainError> {
         name,
         created_at,
         last_used_at,
+        host,
     ) = row;
     Ok(WebAuthnCredential::from_snapshot(
         WebAuthnCredentialSnapshot {
@@ -607,6 +613,7 @@ fn to_webauthn(row: WebAuthnRow) -> Result<WebAuthnCredential, DomainError> {
             name,
             created_at,
             last_used_at,
+            host,
         },
     ))
 }
@@ -622,8 +629,8 @@ impl WebAuthnStore for PgWebAuthnStore {
         let state = registration.snapshot();
         sqlx::query(
             "INSERT INTO credential.webauthn_registration
-                 (tenant_id, id, user_id, challenge, passkey, created_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 (tenant_id, id, user_id, challenge, passkey, created_at, expires_at, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -632,6 +639,7 @@ impl WebAuthnStore for PgWebAuthnStore {
         .bind(state.passkey)
         .bind(state.created_at)
         .bind(state.expires_at)
+        .bind(state.host.as_deref())
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -646,31 +654,34 @@ impl WebAuthnStore for PgWebAuthnStore {
         let tenant = uow.tenant().tenant_id();
         // Deleting and returning in one statement: of any number of
         // requests at once, one gets the row.
-        let row: Option<(Uuid, Vec<u8>, bool, Timestamp, Timestamp)> = sqlx::query_as(
+        let row: RegistrationRow = sqlx::query_as(
             "DELETE FROM credential.webauthn_registration
              WHERE tenant_id = $1 AND id = $2
-             RETURNING user_id, challenge, passkey, created_at, expires_at",
+             RETURNING user_id, challenge, passkey, created_at, expires_at, host",
         )
         .bind(tenant.as_uuid())
         .bind(id.as_uuid())
         .fetch_optional(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
-        row.map(|(user_id, challenge, passkey, created_at, expires_at)| {
-            let challenge: [u8; 32] = challenge
-                .try_into()
-                .map_err(|_| out_of_range("challenge is not 32 bytes"))?;
-            Ok(PendingRegistration::from_snapshot(
-                PendingRegistrationSnapshot {
-                    id,
-                    user_id: UserId::from_uuid(user_id),
-                    challenge: Challenge(challenge),
-                    passkey,
-                    created_at,
-                    expires_at,
-                },
-            ))
-        })
+        row.map(
+            |(user_id, challenge, passkey, created_at, expires_at, host)| {
+                let challenge: [u8; 32] = challenge
+                    .try_into()
+                    .map_err(|_| out_of_range("challenge is not 32 bytes"))?;
+                Ok(PendingRegistration::from_snapshot(
+                    PendingRegistrationSnapshot {
+                        id,
+                        user_id: UserId::from_uuid(user_id),
+                        challenge: Challenge(challenge),
+                        passkey,
+                        created_at,
+                        expires_at,
+                        host,
+                    },
+                ))
+            },
+        )
         .transpose()
     }
 
@@ -685,8 +696,8 @@ impl WebAuthnStore for PgWebAuthnStore {
             "INSERT INTO credential.webauthn_credential
                  (tenant_id, id, user_id, credential_id, public_key, algorithm, sign_count,
                   backup_eligible, backed_up, discoverable, transports, name, created_at,
-                  last_used_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                  last_used_at, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -702,6 +713,7 @@ impl WebAuthnStore for PgWebAuthnStore {
         .bind(&state.name)
         .bind(state.created_at)
         .bind(state.last_used_at)
+        .bind(state.host.as_deref())
         .execute(connection(uow)?)
         .await;
         match result {
