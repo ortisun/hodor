@@ -19,7 +19,7 @@ hodor_kernel::define_id!(
 pub const LONGEST_SUPPORT_REASON: usize = 1000;
 
 /// Most permissions a grant holds.
-pub const MOST_SUPPORT_PERMISSIONS: usize = 20;
+pub const MOST_SUPPORT_PERMISSIONS: usize = 21;
 
 /// Fewest minutes a grant lasts once approved.
 pub const FEWEST_SUPPORT_MINUTES: u32 = 15;
@@ -589,7 +589,7 @@ mod tests {
             let error = asked(&scope, minutes).expect_err("refused");
             assert_eq!(error.code(), code, "{scope:?} {minutes}");
         }
-        let many: Vec<String> = (0..21)
+        let many: Vec<String> = (0..22)
             .map(|index| format!("r{}:read", "a".repeat(index)))
             .collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();

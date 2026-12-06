@@ -38,15 +38,15 @@ component. `App.tsx` decides what a person sees from who they are
   alone and first, so that `/` sends whoever holds `audit:read` to it),
   Directory (users, groups,
   organizations, service accounts, agents, custom attributes), Access
-  (identity providers, routing rules, applications, OAuth settings, client
-  registration, client certificate authorities), Authorization (roles and
+  (identity providers, routing rules, the sign-in flow, applications, OAuth
+  settings, client registration, client certificate authorities), Authorization (roles and
   permissions, policies, decisions), Security (signing keys, certificate
   authority, trust domains, break-glass accounts, support grants), Audit
   (audit records, webhooks, security alerts, audit streams) and Settings
   (tenant settings, domains), each entry shown only with its
   permission (`users:read`, `groups:read`, `organizations:read`,
   `workloads:read`, `identity-providers:read` for providers and routing
-  rules, `applications:read`, `roles:read`, `policies:read`,
+  rules, `flows:read` for the sign-in flow, `applications:read`, `roles:read`, `policies:read`,
   `decisions:read`, `keys:read`, `certificate-authority:read`, which `/me`
   lists only when the installation turns the authority on,
   `support-grants:read`, `audit:read`, `webhooks:read`, `domains:read`;
@@ -73,7 +73,8 @@ component. `App.tsx` decides what a person sees from who they are
   `clientCertificateAuthorities` (`client-certificate-authorities`), `keys`,
   `certificateAuthority` (`certificate-authority`), `supportGrants`
   (`support-grants`), `settings`, `routingRules` (`routing-rules`),
-  `routingRule`, `domains` and `domain`. `Screen` is derived
+  `routingRule`, `domains`, `domain`, and from Issue-191 `flow` and
+  `flowVersion` (`flow/versions/{number}`). `Screen` is derived
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
@@ -149,7 +150,12 @@ component. `App.tsx` decides what a person sees from who they are
   `retryAuditStream` (1), all `webhooks:write`; `changeBranding`,
   `setLogo` and `removeLogo` (1, `branding:write`), and
   `setOrganizationLogo` and `removeOrganizationLogo` (1,
-  `organizations:write`), Decision 0129.
+  `organizations:write`), Decision 0129. Issue-191 adds the sign-in flow's:
+  `draftFlowVersion`, `changeFlowVersion`, `removeFlowVersion`,
+  `simulateFlowVersion` (0), `startFlowReportOnly` (1, `PUT
+  /flow/report-only`), `endFlowReportOnly` (1, `DELETE /flow/report-only`),
+  `rollBackFlow` (2, `POST /flow:rollback`) and `publishFlowVersion` (3,
+  `POST /flow/versions/{number}:publish`), all `flows:write`.
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
@@ -284,6 +290,12 @@ component. `App.tsx` decides what a person sees from who they are
   | `listDomains()`, `getDomain(id)` | `GET /domains` (every domain, by name, no pages), `GET /domains/{id}` |
   | `getHost()` | `GET /host`, answering `HostRead`: `host`, a `TenantHost` (`id`, `name`, `domainId`, `issuer`, `discovery`, `madeAt`) or `null`, and `target`, the name to point the host at, `null` when the installation offers none |
   | `makeHost(domainId)`, `removeHost()` | `PUT /host` with `{ domain_id }`, answering `HostRead`; `DELETE /host` |
+  | `getFlow()`, `getBuiltInFlow()`, `flowAuthenticators()` | `GET /flow` (the version in force, the version in report-only with its start and end, the latest publication), `GET /flow/built-in` (the built-in flow's document), `GET /flow/authenticators` (each authenticator, whether the tenant offers it, and what it is used as) |
+  | `listFlowPublications(cursor)`, `listFlowVersions(cursor)`, `getFlowVersion(number)`, `getFlowReport(number)` | `GET /flow/publications` and `GET /flow/versions` (pages of 50), `GET /flow/versions/{number}`, `GET /flow/versions/{number}/report` (the problems, each with its severity, code, the key of its step or `null` for the whole version, the server's sentence and the people it names) |
+  | `draftFlowVersion(source)`, `changeFlowVersion(number, document)`, `removeFlowVersion(number)` | `POST /flow/versions` with `{ document }` or `{ from }` (a version's number or `"built-in"`); `PUT /flow/versions/{number}` with `{ document }`; `DELETE /flow/versions/{number}`. A document is sent in snake case, a step's `condition` only when its requirement is conditional and `substitutes` only when it has some |
+  | `simulateFlowVersion(number, cases)` | `POST /flow/versions/{number}/simulations` with `{ cases }`, each a person (`user_id`, or `means` and `groups`) and a context whose empty members are left out, `step_up` only when true; answering for each case the decision of the version and of the flow in force, and whether they differ |
+  | `publishFlowVersion(number, digest)`, `rollBackFlow(version)` | `POST /flow/versions/{number}:publish` with `{ digest }`, the digest the screen read; `POST /flow:rollback` with `{}` for the version before the current publication or `{ version }`. Both answer the flow |
+  | `startFlowReportOnly(version, days)`, `endFlowReportOnly()`, `flowReportOnlyResults(filter, cursor)` | `PUT /flow/report-only` with `{ version, days }`, answering the flow; `DELETE /flow/report-only`; `GET /flow/report-only/results?limit=50`, with `filter[comparison]` and `filter[application_id]` when given |
   | `claimDomain(name)`, `verifyDomain(id)`, `releaseDomain(id)` | `POST /domains` with `{ name }`, `POST /domains/{id}:verify` with no body, answering the domain as the check left it; `DELETE /domains/{id}` |
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
@@ -379,7 +391,16 @@ component. `App.tsx` decides what a person sees from who they are
   `Retention` (with `accountDeletionGraceDays`, sent back in every change),
   `AuditChain`, `AuditExport`, `Found`, `Alert`, `Alerts`,
   `AuditStreamFormat`, `AuditStream` (never its secret),
-  `AuditStreamSettings` and `SignedAuditStream`.
+  `AuditStreamSettings` and `SignedAuditStream`. Issue-191 adds the
+  sign-in flow's: `FLOW_ASSURANCES`, `FLOW_REQUIREMENTS`, `FLOW_COMBINERS`,
+  `FLOW_LISTS`, `FlowCondition` (a fact, a list of values, all or any of
+  some parts, or the opposite of one part), `FlowStep`, `FlowDocument`,
+  `FlowVersionName` (a number or `"built-in"`), `Flow`, `FlowPublication`,
+  `FlowAuthenticator`, `FlowVersion` (with its `digest`), `FlowProblem`,
+  `FlowReport`, `SIMULATED_MEANS`, `FlowCase`, `FlowDecision`,
+  `FlowSimulationResult`, `FLOW_COMPARISONS`, `FlowReportOnlyRecord`,
+  `FlowReportOnlyResults` and `FlowReportOnlyFilter`; `Permission` has
+  `flows:read` and `flows:write`.
 - `client.ts:CLAIMS` - the standard claims in the order the console shows
   them: `given_name`, `middle_name`, `family_name`, `nickname`, `gender`,
   `birthdate`, `zoneinfo`, `profile`, `picture`, `website`, `phone_number`,
@@ -416,7 +437,8 @@ component. `App.tsx` decides what a person sees from who they are
   permissions, one resource server, policies, one policy version, decisions,
   trust domains, one trust domain, webhooks, one endpoint, audit, custom
   attributes, break-glass accounts, client certificate authorities, signing
-  keys, the certificate authority, support grants, the tenant's settings).
+  keys, the certificate authority, support grants, the tenant's settings,
+  the sign-in flow and one version of it).
 
 ## Invariants
 
@@ -464,7 +486,8 @@ component. `App.tsx` decides what a person sees from who they are
   `SETTINGS_READS`); a forbidden screen shows the same not-found page as an
   unknown address. `home` goes to the first allowed entry in the order of
   `SECTIONS`: the posture, users, groups, organizations, service accounts,
-  agents, custom attributes, identity providers, applications, OAuth
+  agents, custom attributes, identity providers, the sign-in
+  flow, applications, OAuth
   settings, client registration, client certificate authorities, roles and
   permissions, policies, decisions, signing keys, certificate authority,
   trust domains, break-glass accounts, support grants, audit records,
@@ -502,7 +525,9 @@ component. `App.tsx` decides what a person sees from who they are
   `policies.test.tsx`, `directory.test.tsx`, `security.test.tsx`,
   `tenant.test.tsx`, `providers.test.tsx`, `routing.test.tsx` (the screens
   of routing rules and domains against answers written as the server writes
-  them), `webauthn.test.ts`,
+  them), `flow.test.tsx` (the sign-in flow: its screen, the editor, the
+  report on the steps, publishing, rolling back, report-only and the
+  simulation, Issue-191), `webauthn.test.ts`,
   `messages/messages.test.ts`, `parts/ChooseByName.test.tsx`,
   `screens/PostureScreen.test.tsx`; every operation's place is one of the
   three but the export, the one `GET` an action names),

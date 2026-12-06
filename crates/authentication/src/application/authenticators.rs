@@ -213,6 +213,20 @@ impl Authenticator for PasswordAuthenticator {
         }
     }
 
+    /// Whether the person has a password. Never asked of a required step,
+    /// which is always performed; asked when a simulation or report-only
+    /// reads what a person could answer.
+    async fn has_means(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+    ) -> Result<bool, DomainError> {
+        match transaction.candidate() {
+            Some(user) => self.credentials.has_password(tenant, user).await,
+            None => Ok(false),
+        }
+    }
+
     async fn perform(
         &self,
         tenant: &TenantContext,
@@ -674,6 +688,25 @@ impl Authenticator for PasskeyAuthenticator {
             second_factor: Some(Factor::Inherence),
             method: Some(Self::KIND),
         }
+    }
+
+    /// Whether the person has a passkey: a credential the browser can
+    /// offer without being told whose it is. Asked when a simulation or
+    /// report-only reads what a person could use.
+    async fn has_means(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+    ) -> Result<bool, DomainError> {
+        let Some(user) = transaction.candidate() else {
+            return Ok(false);
+        };
+        Ok(self
+            .webauthn
+            .list(tenant, user)
+            .await?
+            .iter()
+            .any(|credential| credential.snapshot().discoverable == Some(true)))
     }
 
     async fn perform(

@@ -14,9 +14,10 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 30] = [
+pub const ERASED_TABLES: [&str; 31] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
+    "authentication.flow_report",
     "authentication.text_message_code",
     "authentication.transaction",
     "authentication.verification_token",
@@ -49,7 +50,7 @@ pub const ERASED_TABLES: [&str; 30] = [
 
 /// The tables that can name a person and keep what they hold of them, and
 /// why. See `docs/architecture/contexts/identity.md`, "Erasure".
-pub const KEPT_TABLES: [(&str, &str); 36] = [
+pub const KEPT_TABLES: [(&str, &str); 38] = [
     (
         "identity.user",
         "the person's row: identifier, kind, status Deleted and times",
@@ -158,6 +159,14 @@ pub const KEPT_TABLES: [(&str, &str); 36] = [
         "a provider's settings, of no person",
     ),
     (
+        "authentication.flow_version",
+        "the administrator who drafted a version of the flow",
+    ),
+    (
+        "authentication.flow_publication",
+        "the administrator who published a version of the flow",
+    ),
+    (
         "authorization.policy_bundle",
         "the administrator who wrote a policy",
     ),
@@ -186,7 +195,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 28] = [
+const BY_PERSON: [&str; 29] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -217,6 +226,7 @@ const BY_PERSON: [&str; 28] = [
      (SELECT phone_number FROM authentication.text_message_code WHERE tenant_id = $1 \
      AND user_id = $2 AND phone_number IS NOT NULL)",
     "DELETE FROM authentication.text_message_code WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM authentication.flow_report WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.consent WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.backchannel_authentication_request WHERE tenant_id = $1 AND user_id = $2",

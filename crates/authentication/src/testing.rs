@@ -21,6 +21,9 @@ use std::sync::{Arc, Mutex};
 use time::Duration;
 use uuid::Uuid;
 
+mod flows;
+pub use flows::{FlowStorePorts, InMemoryFlows, NamedAdministrators, run_flow_contract};
+
 /// A question the routing rules were asked, as [`StubRouting`] keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskedRoute {
@@ -107,6 +110,7 @@ impl SignInRouting for StubRouting {
 #[derive(Debug, Clone, Default)]
 pub struct TestSecondFactor {
     enrolled: Arc<Mutex<BTreeSet<UserId>>>,
+    turned_off: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TestSecondFactor {
@@ -128,6 +132,12 @@ impl TestSecondFactor {
 
     fn is_enrolled(&self, user: Option<UserId>) -> bool {
         user.is_some_and(|user| self.enrolled.lock().expect("enrolled").contains(&user))
+    }
+
+    /// Turns it off for every tenant, as a tenant turns a method off.
+    pub fn turn_off(&self) {
+        self.turned_off
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -170,6 +180,10 @@ impl Authenticator for TestSecondFactor {
         transaction: &AuthTransaction,
     ) -> Result<bool, DomainError> {
         Ok(self.is_enrolled(transaction.candidate()))
+    }
+
+    async fn offered(&self, _tenant: &TenantContext) -> Result<bool, DomainError> {
+        Ok(!self.turned_off.load(std::sync::atomic::Ordering::SeqCst))
     }
 }
 

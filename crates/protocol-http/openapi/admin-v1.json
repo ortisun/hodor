@@ -22920,6 +22920,1423 @@
           }
         }
       }
+    },
+    "/flow": {
+      "get": {
+        "operationId": "readFlow",
+        "summary": "Read what is in force, what runs in report-only and the latest publication",
+        "x-hodor-permission": "flows:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The flow, with the tag publishing, rolling back and report-only require.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Flow"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      }
+    },
+    "/flow/built-in": {
+      "get": {
+        "operationId": "readBuiltInFlow",
+        "summary": "Read the installation's built-in flow as a document",
+        "x-hodor-permission": "flows:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The built-in flow.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowDocument"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/flow/authenticators": {
+      "get": {
+        "operationId": "listFlowAuthenticators",
+        "summary": "List what a version may name: each kind, where, and whether the tenant may use it",
+        "x-hodor-permission": "flows:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The kinds, the facts of conditions and the members that build them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowAuthenticators"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/flow/publications": {
+      "get": {
+        "operationId": "listFlowPublications",
+        "summary": "List every publication and rollback, newest first",
+        "x-hodor-permission": "flows:read",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `next_cursor` of the page before."
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A page of publications.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FlowPublication"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Present when more results exist."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.query_invalid`: a limit outside 1 to 200, or a filter the records do not take.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/flow/versions": {
+      "get": {
+        "operationId": "listFlowVersions",
+        "summary": "List the versions, newest first, without their document",
+        "x-hodor-permission": "flows:read",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `next_cursor` of the page before."
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A page of versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FlowVersion"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "description": "Present when more results exist."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.query_invalid`: a limit outside 1 to 200, or a filter the records do not take.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "draftFlowVersion",
+        "summary": "Draft a version from a document, or from a version or the built-in flow",
+        "x-hodor-permission": "flows:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "document": {
+                    "$ref": "#/components/schemas/FlowDocument"
+                  },
+                  "from": {
+                    "$ref": "#/components/schemas/FlowVersionName"
+                  }
+                },
+                "description": "Either `document` or `from`."
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The draft, kept even when its report has errors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowVersion"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A twenty-first draft or a five hundred and first version: `authentication.too_many_flow_versions`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "A document larger than 32 kibibytes: `request.body_too_large`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A document that breaks a rule of its shape, or a body that names both or neither of `document` and `from`: `request.body_invalid`. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/flow/versions/{number}": {
+      "get": {
+        "operationId": "readFlowVersion",
+        "summary": "Read a version with its document",
+        "x-hodor-permission": "flows:read",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The number of the version."
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowVersion"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "changeFlowVersion",
+        "summary": "Replace a draft's document",
+        "x-hodor-permission": "flows:write",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The number of the version."
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "document"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "document": {
+                    "$ref": "#/components/schemas/FlowDocument"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The draft as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowVersion"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version is final: `authentication.flow_version_final`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "413": {
+            "description": "A document larger than 32 kibibytes: `request.body_too_large`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A document that breaks a rule of its shape: `request.body_invalid`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeFlowVersion",
+        "summary": "Remove a draft",
+        "x-hodor-permission": "flows:write",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The number of the version."
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed."
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version is final: `authentication.flow_version_final`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/flow/versions/{number}/report": {
+      "get": {
+        "operationId": "readFlowVersionReport",
+        "summary": "Check a version now, against the installation and the tenant as they are",
+        "x-hodor-permission": "flows:read",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The number of the version."
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/flow/versions/{number}/simulations": {
+      "post": {
+        "operationId": "simulateFlowVersion",
+        "summary": "Simulate sign-ins under a version and the flow in force, keeping nothing and sending nothing",
+        "x-hodor-permission": "flows:write",
+        "description": "Naming a user is recorded as `authentication.flow_simulated`.",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The number of the version."
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FlowSimulation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "For each case, what the version and the flow in force decide.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowSimulationResults"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "No case or more than 20, a user or an application of another tenant or of none, an address that is not one, a level the tenant does not have: `authentication.flow_simulation_invalid`; another body: `request.body_invalid`. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/flow/versions/{number}:publish": {
+      "post": {
+        "operationId": "publishFlowVersion",
+        "summary": "Publish a version: it becomes final and in force for every sign-in that starts after",
+        "x-hodor-permission": "flows:write",
+        "description": "`If-Match` carries the tag of `GET /flow`. Runs the check against locking out.",
+        "parameters": [
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "The number of the version."
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "digest"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "digest": {
+                    "type": "string",
+                    "description": "The digest of the version as it was read."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The flow as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Flow"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The draft's digest is not the one given: `authentication.flow_version_changed`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "The version has errors, listed in the problem's `errors`: `authentication.flow_invalid`. No administrator who can repair the flow, or not the person publishing, could sign in under the version; the problem's `people` names who could not: `authentication.flow_would_lock_out`. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          }
+        }
+      }
+    },
+    "/flow:rollback": {
+      "post": {
+        "operationId": "rollBackFlow",
+        "summary": "Put back the version in force before the current publication, or a version that was in force",
+        "x-hodor-permission": "flows:write",
+        "description": "`{}` puts back the version in force before the current publication. `If-Match` carries the tag of `GET /flow`. A rollback to anything but `built-in` runs the check against locking out.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "$ref": "#/components/schemas/FlowVersionName"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The flow as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Flow"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was in force before, or the version named never was: `authentication.flow_nothing_to_roll_back`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "No administrator who can repair the flow, or not the person publishing, could sign in under the version; the problem's `people` names who could not: `authentication.flow_would_lock_out`. Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          }
+        }
+      }
+    },
+    "/flow/report-only": {
+      "put": {
+        "operationId": "startFlowReportOnly",
+        "summary": "Put a version in report-only: for 1 to 30 days, record what it would have asked of each sign-in",
+        "x-hodor-permission": "flows:write",
+        "description": "The version becomes final. `If-Match` carries the tag of `GET /flow`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 7
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The flow as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Flow"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such version in this tenant: `authentication.flow_version_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A version is in report-only already: `authentication.flow_report_only_running`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "The version has errors, listed in the problem's `errors`: `authentication.flow_invalid`. Days outside 1 to 30, or another body: `request.body_invalid`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "stopFlowReportOnly",
+        "summary": "End report-only",
+        "x-hodor-permission": "flows:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatchRequired"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Ended."
+          },
+          "409": {
+            "description": "No version is in report-only: `authentication.flow_report_only_not_running`. Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
+          }
+        }
+      }
+    },
+    "/flow/report-only/results": {
+      "get": {
+        "operationId": "listFlowReportOnlyResults",
+        "summary": "List the records of the run in report-only, or of the latest run while they are kept, newest first, with the summary of the whole run",
+        "x-hodor-permission": "flows:read",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `next_cursor` of the page before."
+          },
+          {
+            "name": "filter[comparison]",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "same",
+                "asks_more",
+                "asks_less",
+                "asks_otherwise",
+                "cannot_complete"
+              ]
+            }
+          },
+          {
+            "name": "filter[application_id]",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A page of records with the summary.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowReportOnlyResults"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`request.query_invalid`: a limit outside 1 to 200, or a filter the records do not take.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -29525,6 +30942,7 @@
               "registration_without_pkce",
               "identity_provider_trusts_email",
               "domain_verification_failing",
+              "flow_method_turned_off",
               "password_policy_below_baseline",
               "client_secret_expiring",
               "session_lifetime_above_baseline"
@@ -30770,7 +32188,7 @@
               "type": "string"
             },
             "minItems": 1,
-            "maxItems": 20,
+            "maxItems": 21,
             "description": "The permissions, sorted, each once."
           },
           "minutes": {
@@ -30879,7 +32297,7 @@
           "scope": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 20,
+            "maxItems": 21,
             "items": {
               "type": "string",
               "enum": [
@@ -30900,7 +32318,10 @@
                 "workloads:read",
                 "webhooks:read",
                 "access-entries:read",
-                "certificate-authority:read"
+                "certificate-authority:read",
+                "domains:read",
+                "branding:read",
+                "flows:read"
               ]
             },
             "description": "Permissions of the tenant auditor role but `tenants:read` and `support-grants:read`."
@@ -30976,6 +32397,7 @@
               "registration_without_pkce",
               "identity_provider_trusts_email",
               "domain_verification_failing",
+              "flow_method_turned_off",
               "password_policy_below_baseline",
               "client_secret_expiring",
               "session_lifetime_above_baseline"
@@ -31030,6 +32452,7 @@
               "registration_without_pkce",
               "identity_provider_trusts_email",
               "domain_verification_failing",
+              "flow_method_turned_off",
               "password_policy_below_baseline",
               "client_secret_expiring",
               "session_lifetime_above_baseline"
@@ -31127,6 +32550,7 @@
                     "registration_without_pkce",
                     "identity_provider_trusts_email",
                     "domain_verification_failing",
+                    "flow_method_turned_off",
                     "password_policy_below_baseline",
                     "client_secret_expiring",
                     "session_lifetime_above_baseline"
@@ -32585,6 +34009,753 @@
             "format": "date-time"
           }
         }
+      },
+      "FlowVersionName": {
+        "oneOf": [
+          {
+            "type": "integer",
+            "minimum": 1
+          },
+          {
+            "type": "string",
+            "enum": [
+              "built-in"
+            ]
+          }
+        ],
+        "description": "The number of one of the tenant's versions, or `built-in`."
+      },
+      "FlowPublication": {
+        "type": "object",
+        "required": [
+          "sequence",
+          "version",
+          "previous_version",
+          "rollback",
+          "published_by",
+          "published_at"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "version": {
+            "$ref": "#/components/schemas/FlowVersionName"
+          },
+          "previous_version": {
+            "$ref": "#/components/schemas/FlowVersionName"
+          },
+          "rollback": {
+            "type": "boolean"
+          },
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person who published; `null` for `hodor-cli` and Hodor itself."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Flow": {
+        "type": "object",
+        "required": [
+          "in_force",
+          "report_only",
+          "latest_publication"
+        ],
+        "properties": {
+          "in_force": {
+            "$ref": "#/components/schemas/FlowVersionName"
+          },
+          "report_only": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "version",
+                  "started_at",
+                  "until"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "started_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "until": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ],
+            "description": "The version in report-only while it runs."
+          },
+          "latest_publication": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlowPublication"
+              }
+            ]
+          }
+        }
+      },
+      "FlowDocument": {
+        "type": "object",
+        "required": [
+          "minimum_assurance",
+          "steps"
+        ],
+        "additionalProperties": false,
+        "description": "A version of the flow, as `docs/architecture/contexts/authentication.md`, \"Editing a tenant's flow\", specifies it. At most 32 kibibytes.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "minimum_assurance": {
+            "type": "string",
+            "enum": [
+              "single_factor",
+              "multi_factor",
+              "phishing_resistant"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "requirement"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "authenticator": {
+                  "type": "string",
+                  "description": "The kind of a step of one authenticator, which is also its key."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "The key of a choice."
+                },
+                "choice": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 2,
+                  "maxItems": 5,
+                  "description": "The options of a choice, in the order offered."
+                },
+                "requirement": {
+                  "type": "string",
+                  "enum": [
+                    "required",
+                    "optional",
+                    "conditional"
+                  ]
+                },
+                "condition": {
+                  "type": "object",
+                  "description": "One member: `fact`, `application_in`, `address_in`, `member_of`, `all`, `any` or `not`."
+                },
+                "substitutes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "authenticator"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "authenticator": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "FlowVersion": {
+        "type": "object",
+        "required": [
+          "number",
+          "state",
+          "in_force",
+          "in_report_only",
+          "digest",
+          "drafted_from",
+          "drafted_by",
+          "drafted_at",
+          "changed_at"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "final"
+            ]
+          },
+          "in_force": {
+            "type": "boolean"
+          },
+          "in_report_only": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string",
+            "description": "SHA-256 of the canonical document, in hexadecimal."
+          },
+          "drafted_from": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlowVersionName"
+              }
+            ]
+          },
+          "drafted_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "drafted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "document": {
+            "$ref": "#/components/schemas/FlowDocument"
+          }
+        }
+      },
+      "FlowProblem": {
+        "type": "object",
+        "required": [
+          "severity",
+          "code",
+          "step",
+          "message",
+          "people"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of the step or alternative concerned; `null` for the whole version."
+          },
+          "message": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "FlowReport": {
+        "type": "object",
+        "required": [
+          "number",
+          "digest",
+          "valid",
+          "problems"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "digest": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FlowProblem"
+            }
+          }
+        }
+      },
+      "FlowAuthenticators": {
+        "type": "object",
+        "required": [
+          "authenticators",
+          "facts",
+          "members"
+        ],
+        "properties": {
+          "authenticators": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "identifies",
+                "proves",
+                "resists_phishing",
+                "used_as",
+                "offered"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "identifies": {
+                  "type": "boolean"
+                },
+                "proves": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "knowledge",
+                    "possession",
+                    "inherence",
+                    null
+                  ]
+                },
+                "resists_phishing": {
+                  "type": "boolean"
+                },
+                "used_as": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "step",
+                      "option",
+                      "substitute",
+                      "alternative"
+                    ]
+                  }
+                },
+                "offered": {
+                  "type": "boolean"
+                },
+                "why_not": {
+                  "type": "string",
+                  "enum": [
+                    "not_offered_by_the_installation",
+                    "turned_off_by_the_tenant"
+                  ]
+                }
+              }
+            }
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "FlowSimulation": {
+        "type": "object",
+        "required": [
+          "cases"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "cases": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "required": [
+                "person"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "person": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "user_id"
+                      ],
+                      "properties": {
+                        "user_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "means"
+                      ],
+                      "properties": {
+                        "means": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "password",
+                              "totp",
+                              "webauthn",
+                              "passkey",
+                              "recovery_code",
+                              "external"
+                            ]
+                          }
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "context": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "application_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "address": {
+                      "type": "string"
+                    },
+                    "acr_values": {
+                      "type": "string"
+                    },
+                    "max_age": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "step_up": {
+                      "type": "boolean"
+                    },
+                    "carried": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "alternative": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "FlowDecision": {
+        "type": "object",
+        "required": [
+          "steps",
+          "alternatives",
+          "outcome"
+        ],
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "decision"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "performed",
+                    "passed_over"
+                  ]
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The options a choice offers."
+                },
+                "because": {
+                  "type": "string",
+                  "enum": [
+                    "condition_false",
+                    "no_means",
+                    "carried",
+                    "not_offered"
+                  ]
+                }
+              }
+            }
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "completes",
+              "cannot_complete"
+            ]
+          },
+          "because": {
+            "type": "string",
+            "enum": [
+              "assurance_not_reachable",
+              "may_not_sign_in"
+            ]
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "assurance": {
+            "type": "string",
+            "enum": [
+              "single_factor",
+              "multi_factor",
+              "phishing_resistant"
+            ]
+          },
+          "acr": {
+            "type": "string"
+          }
+        }
+      },
+      "FlowSimulationResults": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "case",
+                "version",
+                "in_force",
+                "differs"
+              ],
+              "properties": {
+                "case": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "version": {
+                  "$ref": "#/components/schemas/FlowDecision"
+                },
+                "in_force": {
+                  "$ref": "#/components/schemas/FlowDecision"
+                },
+                "differs": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "FlowReportOnlyResults": {
+        "type": "object",
+        "required": [
+          "version",
+          "in_force",
+          "summary",
+          "items"
+        ],
+        "properties": {
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The version of the run the records belong to; `null` when none is kept."
+          },
+          "in_force": {
+            "$ref": "#/components/schemas/FlowVersionName"
+          },
+          "summary": {
+            "type": "object",
+            "description": "How many records of each comparison, for the whole run.",
+            "properties": {
+              "same": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "asks_more": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "asks_less": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "asks_otherwise": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cannot_complete": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "recorded_at",
+                "transaction_id",
+                "user_id",
+                "application_id",
+                "step_up",
+                "ended",
+                "asked",
+                "would_ask",
+                "would_complete",
+                "comparison"
+              ],
+              "properties": {
+                "recorded_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "transaction_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "user_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "application_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "step_up": {
+                  "type": "boolean"
+                },
+                "ended": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed"
+                  ]
+                },
+                "asked": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "would_ask": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "would_complete": {
+                  "type": "boolean"
+                },
+                "comparison": {
+                  "type": "string",
+                  "enum": [
+                    "same",
+                    "asks_more",
+                    "asks_less",
+                    "asks_otherwise",
+                    "cannot_complete"
+                  ]
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Present when more results exist."
+          }
+        }
       }
     },
     "parameters": {
@@ -32601,7 +34772,7 @@
         "name": "If-Match",
         "in": "header",
         "required": true,
-        "description": "The tags of the versions the change is meant for, as the resource's `ETag` gave them, or `*`. Required: this document is replaced whole. The change is made only if the resource is still at one of them; `412` otherwise, `428` without it.",
+        "description": "The tags of the versions the change is meant for, as the resource's `ETag` gave them, or `*`. Required: the change replaces a document whole, or changes what every sign-in of the tenant runs. The change is made only if the resource is still at one of them; `412` otherwise, `428` without it.",
         "schema": {
           "type": "string"
         }

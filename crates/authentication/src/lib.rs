@@ -25,13 +25,19 @@ pub mod api {
         FactorService, Factors, PhoneFactor, RECENT_SIGN_IN, RegisteredKey, Remover,
         recent_sign_in_required, recent_sign_in_until, signed_in_recently,
     };
+    pub use crate::application::flows::{
+        CaseContext, CaseOutcome, CasePerson, CaseResult, DraftSource, FlowPorts, FlowRead,
+        FlowService, MOST_CASES, Refusal, Report, Results, ResultsFilter, SimulationCase,
+        VersionRead,
+    };
     pub use crate::application::guard::AttemptGuard;
     pub use crate::application::invitations::{
         InvitationContexts, InvitationDescription, InvitationService,
     };
     pub use crate::application::ports::{
-        AttemptStore, EmailSignInStore, RoutingQuestion, SignInCompletion, SignInRouting,
-        TextMessageCodeStore, TransactionStore, VerificationTokenStore,
+        Administrators, AttemptStore, EmailSignInStore, FlowApplications, FlowReportStore,
+        FlowStore, RecordBudget, RecordFilter, RecordWork, RoutingQuestion, SignInCompletion,
+        SignInRouting, TextMessageCodeStore, TransactionStore, VerificationTokenStore,
     };
     pub use crate::application::service::{
         AuthenticationService, NEW_PASSWORD, ProvenSignIn, SignIn, SignInOrigin, StartedSignIn,
@@ -48,10 +54,26 @@ pub mod api {
     pub use crate::domain::email::{
         EmailMethod, EmailSecret, EmailSecretHash, EmailSignIn, EmailSignInSnapshot, EmailUse,
     };
-    pub use crate::domain::engine::{FlowEngine, Progress, Submitted, method_not_offered};
+    pub use crate::domain::engine::{
+        CannotComplete, Decision, FlowEngine, GroupMemberships, PassedOver, Progress, Simulated,
+        Submitted, method_not_offered,
+    };
     pub use crate::domain::enrollment::{BegunEnrollment, Enrolled, EnrollmentKind};
     pub use crate::domain::event::AuthenticationEvent;
-    pub use crate::domain::flow::{AuthFlow, Condition, FlowStep, Requirement};
+    pub use crate::domain::flow::{
+        AddressRange, AuthFlow, BUILT_IN, Condition, FlowStep, Requirement, TENANT,
+    };
+    pub use crate::domain::flow_check::{
+        Availability, Catalog, CatalogKind, Problem as FlowProblem, Severity,
+    };
+    pub use crate::domain::flow_document::{FlowDocument, LARGEST_DOCUMENT};
+    pub use crate::domain::flow_version::{
+        Comparison, Ended, FlowRef, FlowReportRecord, FlowVersion, FlowVersionSnapshot,
+        MOST_DRAFTS, MOST_RECORDS, MOST_VERSIONS, Publication, RECORDS_KEPT, REPORT_ONLY_DAYS,
+        ReportOnlyRun, RunEnd, TenantFlowSnapshot, VersionState, flow_changed,
+        report_only_not_running, report_only_running, version_changed, version_final,
+        version_not_found,
+    };
     pub use crate::domain::text_message::{
         TextMessageCode, TextMessageCodeHash, TextMessageCodeId, TextMessageCodeSnapshot,
         TextMessagePurpose, TextMessageUse, number_hint,

@@ -332,6 +332,8 @@ function screenOf(type: string, id: string): { screen: Screen; needs: Permission
       return { screen: { name: "client", id }, needs: "applications:read" };
     case "identity_provider":
       return { screen: { name: "provider", id }, needs: "identity-providers:read" };
+    case "flow_version":
+      return { screen: { name: "flowVersion", number: id }, needs: "flows:read" };
     default:
       return null;
   }

@@ -45,6 +45,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A resource server, one of its roles, its binding | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding` |
 | An entry of an access control list | `GET /access-entries/{entry_id}` |
 | A policy version | `GET /policy-versions/{number}` |
+| The sign-in flow, one of its versions | `GET /flow`, `GET /flow/versions/{number}` (Issue-191) |
 | A group, an organization | `GET /groups/{group_id}`, `GET /organizations/{organization_id}` |
 | A service account, an agent | `GET /service-accounts/{service_account_id}`, `GET /agents/{agent_id}` |
 | A webhook endpoint, with its subscriptions | `GET /webhook-endpoints/{endpoint_id}` |
@@ -108,6 +109,9 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/binding` | The binding |
 | `DELETE /access-entries/{entry_id}` | The entry |
 | `POST /policy-versions/{number}:validate`, `POST /policy-versions/{number}:test` | The policy version |
+| `PUT /flow/versions/{number}` | The version of the flow. **Required** |
+| `DELETE /flow/versions/{number}` | The version of the flow |
+| `POST /flow/versions/{number}:publish`, `POST /flow:rollback`, `PUT /flow/report-only`, `DELETE /flow/report-only` | The flow. **Required** |
 | `PATCH` and `DELETE /groups/{group_id}` | The group |
 | `PATCH` and `DELETE /organizations/{organization_id}` | The organization |
 | `PATCH`, `DELETE`, `:disable` and `:enable` of `/service-accounts/{service_account_id}` and `/agents/{agent_id}` | The service account or the agent |
@@ -115,7 +119,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PUT /assurance-levels`, `PUT /request-limits` | The setting. **Required** |
 | `PUT` of every other setting: `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy`, `/scim-deprovisioning`, `/breached-passwords`, `/email-sign-in`, `/pushed-authorization-requests`, `/dpop`, `/session-management`, `/backchannel-authentication`, `/decision-log` | The setting |
 
-**Required** means a change without `If-Match` is refused with `428`. These three documents hold a list of entries and are replaced whole, so a caller builds the new one from what it read; without a tag, it would silently remove an entry another administrator added in between. Every other change is made without `If-Match` when none is sent, as before.
+**Required** means a change without `If-Match` is refused with `428`. These three documents hold a list of entries and are replaced whole, so a caller builds the new one from what it read; without a tag, it would silently remove an entry another administrator added in between. The changes of [the sign-in flow](admin-api.md#the-sign-in-flow) that require it do so for the same reason: a draft is replaced whole, and publishing, rolling back and report-only change what every sign-in of the tenant runs, which nobody should do over a change they did not see. Every other change is made without `If-Match` when none is sent, as before.
 
 A `PUT` that makes a role, a binding or a custom attribute that does not exist yet has no version to match: it is answered as the operation answers, without `If-Match` being compared.
 

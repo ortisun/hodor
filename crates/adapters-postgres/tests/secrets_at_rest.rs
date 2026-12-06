@@ -338,6 +338,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "digest",
         "the SHA-256 of a policy version's files",
     ),
+    (
+        "authentication.flow_version",
+        "digest",
+        "the SHA-256 of a version of a tenant's flow, shown to administrators",
+    ),
     ("session.session", "token_hash", "a hash of a random token"),
     (
         "oauth.refresh_token_family",

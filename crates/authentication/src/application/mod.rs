@@ -5,6 +5,7 @@ pub(crate) mod authenticators;
 pub(crate) mod email;
 pub(crate) mod enrollment;
 pub(crate) mod factors;
+pub(crate) mod flows;
 pub(crate) mod guard;
 pub(crate) mod invitations;
 pub(crate) mod links;

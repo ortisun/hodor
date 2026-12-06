@@ -69,6 +69,8 @@ pub const CONSOLE_PATHS: &[&str] = &[
     "/console/routing-rules/{rule}",
     "/console/domains",
     "/console/domains/{domain}",
+    "/console/flow",
+    "/console/flow/versions/{version}",
     "/console/applications",
     "/console/applications/{application}",
     "/console/clients/{client}",

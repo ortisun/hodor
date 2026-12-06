@@ -357,6 +357,7 @@ async fn world() -> World {
     let idempotency_keys = hodor_tenant::testing::InMemoryIdempotencyKeys::default();
     let resource_locks = hodor_tenant::testing::InMemoryResourceLocks::default();
     let administration = AdminState {
+        flows: None,
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),

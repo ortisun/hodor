@@ -709,6 +709,35 @@ export const ACTIONS = {
       "DELETE /host",
     ],
   },
+  // Issue-191: the tenant's sign-in flow. Nothing reaches a sign-in until a version is published.
+  /** A form or a button: a draft reaches no sign-in. */
+  draftFlowVersion: { level: 0, permission: "flows:write", operations: ["POST /flow/versions"] },
+  /** Saves a draft's whole document, with the tag of its read; it still reaches no sign-in. */
+  changeFlowVersion: { level: 0, permission: "flows:write", operations: ["PUT /flow/versions/{number}"] },
+  /** A draft reaches no sign-in: removing it changes none. */
+  removeFlowVersion: { level: 0, permission: "flows:write", operations: ["DELETE /flow/versions/{number}"] },
+  /** Changes nothing and sends nothing; naming a real person is recorded. */
+  simulateFlowVersion: { level: 0, permission: "flows:write", operations: ["POST /flow/versions/{number}/simulations"] },
+  /** Records what the version would decide beside every sign-in, for the days given; changes none; the version becomes final. */
+  startFlowReportOnly: { level: 1, permission: "flows:write", operations: ["PUT /flow/report-only"] },
+  /** Stops recording; what was recorded is kept 30 days. */
+  endFlowReportOnly: { level: 1, permission: "flows:write", operations: ["DELETE /flow/report-only"] },
+  /** Every sign-in that starts from then on runs the version. */
+  publishFlowVersion: {
+    level: 3,
+    permission: "flows:write",
+    operations: [
+      "POST /flow/versions/{number}:publish",
+    ],
+  },
+  /** The version named is in force again for every sign-in that starts from then on. */
+  rollBackFlow: {
+    level: 2,
+    permission: "flows:write",
+    operations: [
+      "POST /flow:rollback",
+    ],
+  },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

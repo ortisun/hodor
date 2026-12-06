@@ -224,4 +224,15 @@ pub trait Authenticator: Send + Sync {
     async fn offered(&self, _tenant: &TenantContext) -> Result<bool, DomainError> {
         Ok(true)
     }
+
+    /// Whether an answer submitted to this alternative while the tenant
+    /// does not offer it is still given to the authenticator, which
+    /// rejects it itself and records why, rather than refused as not
+    /// offered. The identity providers' authenticator does: a person who
+    /// left for a provider the tenant has since disabled, or who brings
+    /// another tenant's answer, is told their sign-in was rejected, as
+    /// for any other answer the provider's checks refuse.
+    fn rejects_when_not_offered(&self) -> bool {
+        false
+    }
 }

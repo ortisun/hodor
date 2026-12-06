@@ -256,6 +256,10 @@ struct SignInBody {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     step: Option<String>,
+    /// The options of a choice step, in the flow's order: each is
+    /// submitted under its own kind. Absent for any other step.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    options: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attempts_left: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -570,6 +574,7 @@ fn answer(
     match outcome {
         SignIn::Pending {
             step,
+            options,
             recovery_codes,
             ..
         } => (
@@ -577,6 +582,7 @@ fn answer(
             Json(SignInBody {
                 status: "pending",
                 step: Some(step),
+                options,
                 attempts_left: None,
                 csrf_token: token(),
                 continue_to: None,
@@ -587,6 +593,7 @@ fn answer(
             .into_response(),
         SignIn::Rejected {
             step,
+            options,
             attempts_left,
             ..
         } => (
@@ -594,6 +601,7 @@ fn answer(
             Json(SignInBody {
                 status: "rejected",
                 step: Some(step),
+                options,
                 attempts_left: Some(attempts_left),
                 csrf_token: token(),
                 continue_to: None,
@@ -608,6 +616,7 @@ fn answer(
                 Json(SignInBody {
                     status: "failed",
                     step: None,
+                    options: Vec::new(),
                     attempts_left: None,
                     csrf_token: None,
                     continue_to: None,
@@ -632,6 +641,7 @@ fn answer(
                 Json(SignInBody {
                     status: "completed",
                     step: None,
+                    options: Vec::new(),
                     attempts_left: None,
                     csrf_token: None,
                     continue_to: crate::authorize::waiting(headers, here),
@@ -715,6 +725,7 @@ async fn start_sign_in(
         Json(SignInBody {
             status: "pending",
             step: Some(started.step),
+            options: started.options,
             attempts_left: None,
             csrf_token: Some(csrf_token(state.digest.as_ref(), secret)),
             continue_to: None,
@@ -2266,6 +2277,7 @@ async fn signed_in_at_the_end(
                 SignIn::Pending {
                     transaction_id: started.transaction_id,
                     step: started.step,
+                    options: started.options,
                     recovery_codes: Vec::new(),
                 },
             );
@@ -2282,6 +2294,7 @@ async fn signed_in_at_the_end(
             Json(SignInBody {
                 status: "failed",
                 step: None,
+                options: Vec::new(),
                 attempts_left: None,
                 csrf_token: None,
                 continue_to: None,

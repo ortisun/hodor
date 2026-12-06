@@ -128,11 +128,19 @@ pub enum Permission {
     /// Changing the tenant's brand and setting or removing its logo
     /// (Decision 0129).
     BrandingWrite,
+    /// Seeing the tenant's sign-in flow: the version in force, the
+    /// versions and their reports, the publications and the records of
+    /// report-only.
+    FlowsRead,
+    /// Drafting, changing and removing versions of the sign-in flow,
+    /// simulating them, putting one in report-only, publishing and rolling
+    /// back (Decision 0135).
+    FlowsWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -181,6 +189,8 @@ impl Permission {
         Self::UsersExport,
         Self::BrandingRead,
         Self::BrandingWrite,
+        Self::FlowsRead,
+        Self::FlowsWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -235,6 +245,8 @@ impl Permission {
             Self::UsersExport => "users:export",
             Self::BrandingRead => "branding:read",
             Self::BrandingWrite => "branding:write",
+            Self::FlowsRead => "flows:read",
+            Self::FlowsWrite => "flows:write",
         }
     }
 
@@ -380,6 +392,7 @@ impl Role {
                 Permission::SupportGrantsRead,
                 Permission::DomainsRead,
                 Permission::BrandingRead,
+                Permission::FlowsRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
@@ -470,7 +483,7 @@ mod tests {
             .filter(|permission| permission.is_grantable_to_support())
             .map(Permission::as_str)
             .collect();
-        assert_eq!(grantable.len(), 20);
+        assert_eq!(grantable.len(), 21);
         assert!(grantable.iter().all(|name| name.ends_with(":read")));
         assert!(!grantable.contains(&"tenants:read"));
         assert!(!grantable.contains(&"support-grants:read"));
@@ -478,6 +491,7 @@ mod tests {
         assert!(grantable.contains(&"audit:read"));
         assert!(grantable.contains(&"domains:read"));
         assert!(grantable.contains(&"branding:read"));
+        assert!(grantable.contains(&"flows:read"));
     }
 
     #[test]
