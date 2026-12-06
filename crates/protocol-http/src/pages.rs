@@ -100,6 +100,7 @@ pub const CONSOLE_PATHS: &[&str] = &[
     "/console/keys",
     "/console/certificate-authority",
     "/console/support-grants",
+    "/console/messages",
     "/console/settings",
 ];
 
@@ -124,13 +125,16 @@ pub const PAGES_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
      trusted-types 'none'";
 
 /// The policy sent with the admin console: everything it loads comes from
-/// files served by this server, images included.
+/// files served by this server, images included. Its one frame shows the
+/// preview of a message, an answer of this server with a policy of its
+/// own, in a sandboxed frame.
 pub const CONSOLE_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
      script-src 'self'; \
      style-src 'self'; \
      font-src 'self'; \
      img-src 'self'; \
      connect-src 'self'; \
+     frame-src 'self'; \
      form-action 'none'; \
      base-uri 'none'; \
      frame-ancestors 'none'; \

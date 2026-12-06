@@ -116,6 +116,9 @@ export const READS = [
   "GET /domains/{domain_id}",
   "GET /host",
   "GET /branding",
+  "GET /message-templates",
+  "GET /message-templates/{template}/{language}",
+  "GET /message-sender",
 ] as const;
 
 /**
@@ -228,6 +231,10 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /branding/logo": "/branding",
   "PUT /organizations/{organization_id}/logo": "/organizations/{organization_id}",
   "DELETE /organizations/{organization_id}/logo": "/organizations/{organization_id}",
+  "PUT /message-templates/{template}/{language}": "/message-templates/{template}/{language}",
+  "DELETE /message-templates/{template}/{language}": "/message-templates/{template}/{language}",
+  "PUT /message-sender": "/message-sender",
+  "DELETE /message-sender": "/message-sender",
 };
 
 const PLATFORM =

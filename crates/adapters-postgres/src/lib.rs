@@ -64,6 +64,7 @@ mod tenant;
 mod tenant_domain;
 mod tenant_host;
 mod tenant_logo;
+mod tenant_messages;
 mod tenant_purge;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -157,6 +158,7 @@ pub use tenant::{PgTenantDirectory, PgTenantRepository};
 pub use tenant_domain::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
 pub use tenant_host::{PgHostDirectory, PgHostStore};
 pub use tenant_logo::PgLogoStore;
+pub use tenant_messages::{PgMessageBrand, PgMessageSenders, PgMessageTemplates, PgSenderDomains};
 pub use tenant_purge::{
     KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,
     children_first, tenant_tables_in_purge_order,

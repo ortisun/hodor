@@ -4,7 +4,7 @@ The `notification` context sends messages to people: email, and text messages to
 
 It decides nothing about why a message is sent. The authentication context decides that a person must verify an email address; this context sends the message that lets them.
 
-Built today: email in plain text, written with Hodor's built-in templates and sent from the installation's one address, and [text messages](#text-messages), built in Milestone 26 (Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). [A tenant's messages](#a-tenants-messages), its own templates per language, HTML with a text alternative and a sender on its own domain, are specified for Issue-188 and not built yet ([Decision 0132](../../decisions/0132-a-tenants-messages.md)).
+Built today: email, written as HTML with a plain text alternative from Hodor's built-in templates or from [a tenant's own versions](#a-tenants-messages) of them per language, and sent from the installation's address or from a sender on the tenant's verified domain ([Decision 0132](../../decisions/0132-a-tenants-messages.md)); and [text messages](#text-messages), built in Milestone 26 (Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)), which keep Hodor's own words.
 
 ## How a message gets sent
 
@@ -57,7 +57,7 @@ Events about messages carry the message's identifier, its template and its statu
 
 ## Templates
 
-A template is a subject and a body, in plain text, with named placeholders. Templates are built into Hodor, in English and in Brazilian Portuguese. A tenant's own versions of them, and the HTML every message gains, are [a tenant's messages](#a-tenants-messages), not built yet.
+A template is a subject and a body, written in [the template language](#the-template-language), with named placeholders. Templates are built into Hodor, in English and in Brazilian Portuguese. A tenant may write its own versions of them, in any language ([a tenant's messages](#a-tenants-messages)).
 
 | Template | Sent when | Variables |
 |---|---|---|
@@ -80,10 +80,10 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 
 Rules:
 
-- **Language.** The message is written in the requested locale if there is a template for it; otherwise in the same language without the region, so `pt-PT` falls back to `pt-BR`'s language; otherwise in English. With a tenant's messages, the tenant's versions and its default language come into this order ([choosing the version](#choosing-the-version)).
+- **Language.** The message is written in the requested locale if there is a version for it; otherwise in the same language with another region or none, so `pt-PT` is written in `pt-BR`; otherwise in the tenant's default language, then in English. The tenant's versions come before Hodor's own in each language ([choosing the version](#choosing-the-version)).
 - **Every placeholder must be given.** A message with a missing variable is not sent; it fails at once, since trying again would not help.
-- **Plain text only.** No HTML, no images, no tracking of any kind. With a tenant's messages, every message gains HTML that Hodor writes, still without images or tracking ([the HTML and the text alternative](#the-html-and-the-text-alternative)).
-- **Values are inserted as they are.** In plain text there is nothing to escape, but a value that contains a line break is refused, so that a variable can never add lines of its own to a message.
+- **HTML that Hodor writes, with a text alternative.** No images, no remote content and no tracking of any kind ([the HTML and the text alternative](#the-html-and-the-text-alternative)).
+- **Values are inserted as text.** A value that contains a line break is refused when the message is queued, so that a variable can never add lines of its own to a message; in the HTML every value is escaped.
 - **Moments are written the same in every language.** `expires_at` is a date and time such as `2026-11-21 14:00 UTC`, so that the context asking for a message needs to know nothing about languages.
 - **No secrets in subjects.** Subjects are shown in notifications and lists.
 
@@ -142,9 +142,6 @@ No tenant, number or template is a label. Every text costs money; a sudden rise 
 
 ## A tenant's messages
 
-> [!NOTE]
-> Specified for Issue-188 and not built yet ([Decision 0132](../../decisions/0132-a-tenants-messages.md)). Until it is, every tenant sends Hodor's built-in templates, in plain text, from `HODOR_MAIL_FROM`, as the sections above say.
-
 A tenant writes its own version of any of the [templates](#templates), in any language, and may send its messages from an address on a domain it [verified](tenant.md#verified-domains). Hodor writes every message, the tenant's and its own, as HTML with a text alternative, from a template written in a small part of Markdown. How an administrator does it is [write a tenant's messages](../../guide/tenants/write-a-tenants-messages.md).
 
 ![How a tenant's message is written and sent: Acme's administrator previews and saves a version of a template and the tenant's sender at the administration interface, which keeps them with Acme's templates, sender and messages; hodor-worker reads a message with the version chosen for its language and the sender, and hands it to the installation's mail relay outside Hodor, which delivers it to the person's mail server; the person's mail server reads Acme's DNS records to check the message](../../images/diagrams/notification-tenant-messages.svg)
@@ -163,7 +160,7 @@ A **version** is a tenant's subject and body for one template in one language. A
 
 | Field | Rule |
 |---|---|
-| Template | One of the fourteen [templates](#templates) of email, by its name, such as `email_verification`. The [templates of text messages](#templates-of-text-messages) keep Hodor's own texts |
+| Template | One of the sixteen [templates](#templates) of email, by its name, such as `email_verification`. The [templates of text messages](#templates-of-text-messages) keep Hodor's own texts |
 | Language | A language of two or three lowercase letters, optionally a hyphen and a region of two uppercase letters: `en`, `pt-BR`, `es`, `fr-CA`. Written in this form when saved, so `pt-br` is kept as `pt-BR` |
 | Subject | One line of text with [placeholders](#the-template-language), 1 to 200 characters |
 | Body | The [template language](#the-template-language), 1 to 10,000 characters |
@@ -180,7 +177,7 @@ A template may name only the variables of its message, listed with [the template
 | `sign_in_code` | `code` |
 | `account_deletion_requested` | `due_at` |
 | `security_alert` | `alert` |
-| `already_registered`, `password_changed`, `second_factor_added`, `email_in_use`, `email_changed` | Nothing more than the text |
+| `already_registered`, `password_changed`, `second_factor_added`, `email_in_use`, `email_changed`, `phone_number_added`, `phone_number_removed` | Nothing more than the text |
 
 - A placeholder of any other name is refused with `notification.template_variable_unknown`, which names it.
 - A version without the variable its template must use is refused with `notification.template_variable_required`, which names it.
@@ -220,7 +217,7 @@ There are no conditions, loops, filters, includes or expressions: a template rea
 Hodor writes both forms from the parsed template, for a tenant's version and for its own alike:
 
 - **The HTML** is Hodor's layout: one column at most 600 pixels wide on a white background, the tenant's name at the top and again at the end, and the body between. The colors are those of the light appearance of the tenant's [theme](tenant.md#the-theme), already checked against white for level AA, or Hodor's own when it has none. Every style is written by Hodor in `style` attributes from colors it formats itself. There is no image, no style sheet, font or frame from anywhere, no script, no form and nothing that reports a message opened; the only address is the message's link.
-- **The text alternative** is the template written as plain text, as the table above says. Hodor's own templates read in it as they do today.
+- **The text alternative** is the template written as plain text, as the table above says. Hodor's own templates read in it as they did when messages were plain text alone.
 - **The message** is `multipart/alternative`, the text first and the HTML second, both UTF-8, with the header `Auto-Submitted: auto-generated`.
 
 ### Choosing the version
@@ -243,14 +240,14 @@ A preview writes a subject and a body that are not saved, with sample values, an
 |---|---|
 | `tenant_name` | The tenant's name |
 | `application_name`, `organization_name` | `Example` |
-| `link` | The address of the page of the tenant's account the template's link opens, with the token `preview`, such as `https://login.example.com/t/acme/account/complete-registration#token=preview` |
+| `link` | The address of the page of the tenant's account the template's link opens, with the token `preview`, starting where the administrator is, as a message's link starts where the person was ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)): `https://login.example.com/t/acme/account/complete-registration#token=preview` on the installation's address, `https://login.acme.example/account/complete-registration#token=preview` on the tenant's own host. The command-line tool starts it at the installation's address |
 | `code` | `123456` |
 | `expires_at`, `due_at`, `occurred_at` | One hour from now, written as messages write moments |
 | `alert`, `severity`, `alert_id` | A sample alert of severity `medium` |
 
 **The console saves only what it previewed.** Its **Save** is enabled once the subject and the body on the screen were previewed as they are. The administration interface and `hodor-cli` do not require a preview.
 
-**The console shows the HTML in a frame of its own.** Its preview is kept for five minutes, for the person who asked, in [`notification.message_preview`](#notificationmessage_preview), and served at `GET /t/{slug}/console/api/message-previews/{preview_id}` as `text/html` with:
+**The console shows the HTML in a frame of its own.** Its preview is kept for five minutes, for the person who asked, in [`notification.message_preview`](#notificationmessage_preview), and served at `GET /t/{slug}/console/api/message-previews/{preview_id}`, or `GET /console/api/message-previews/{preview_id}` on the tenant's own host, as `text/html` with:
 
 | Header | Value |
 |---|---|
@@ -329,18 +326,18 @@ They need `HODOR_DATABASE_URL`, like the tenant commands, and `HODOR_MAIL_TENANT
 | Use case | What it does |
 |---|---|
 | Enqueue | Puts a message in the queue, inside the caller's unit of work. Checks that the template's variables are all given |
-| Deliver pending | Takes a batch of pending messages, across tenants, and tries to deliver each. With a tenant's messages, it chooses each message's version and sender at delivery |
-| Read, save and remove a version | A tenant's [version](#versions-per-template-and-language) of a template in a language, checked against [the template language](#the-template-language) when saved. Issue-188, not built yet |
-| Preview a version | Writes a version that is not saved with sample values, and answers the subject, the HTML and the text. Issue-188, not built yet |
-| Set and remove the sender | The tenant's [sender](#the-sender), on a domain it holds verified. Issue-188, not built yet |
+| Deliver pending | Takes a batch of pending messages, across tenants, and tries to deliver each. It chooses each message's version and sender at delivery |
+| Read, save and remove a version | A tenant's [version](#versions-per-template-and-language) of a template in a language, checked against [the template language](#the-template-language) when saved. |
+| Preview a version | Writes a version that is not saved with sample values, and answers the subject, the HTML and the text. |
+| Set and remove the sender | The tenant's [sender](#the-sender), on a domain it holds verified. |
 
 ### Events
 
 | Event type | When |
 |---|---|
-| `notification.message_sent` | The mail server, or the text message gateway, accepted a message; carries the channel. With a tenant's messages an email also carries `language`, the tag of the version used, `template_source`, `tenant` or `built_in`, and `sender`, `tenant` or `installation` |
+| `notification.message_sent` | The mail server, or the text message gateway, accepted a message; carries the channel. An email also carries `language`, the tag of the version used, `template_source`, `tenant` or `built_in`, and `sender`, `tenant` or `installation` |
 | `notification.message_failed` | A message failed for good or expired |
-| `notification.template_changed`, `notification.template_removed`, `notification.sender_changed`, `notification.sender_removed` | A tenant's version or sender changed ([rights and events](#rights-and-events)). Issue-188, not built yet |
+| `notification.template_changed`, `notification.template_removed`, `notification.sender_changed`, `notification.sender_removed` | A tenant's version or sender changed ([rights and events](#rights-and-events)). |
 
 ### Ports
 
@@ -348,12 +345,12 @@ They need `HODOR_DATABASE_URL`, like the tenant commands, and `HODOR_MAIL_TENANT
 |---|---|
 | `MessageQueue` | Store a message of a tenant; take one for delivery so that no other worker takes it; store what delivery did to it |
 | `PendingMessages` | Find the messages that are due, across tenants. The one port of this context that is not bound to a tenant; only the worker is given it |
-| `EmailSender` | Hand a rendered message to a mail server. An error of the kind "invalid" means the message can never be sent; any other error means: try again. With a tenant's messages, the message it is handed carries its sender, its text and its HTML |
+| `EmailSender` | Hand a rendered message to a mail server. An error of the kind "invalid" means the message can never be sent; any other error means: try again. The message it is handed carries its sender, its text and its HTML |
 | `TextMessageSender` | Hand a rendered text to the installation's text message gateway, with the same two kinds of error. Issue-190 |
-| `MessageTemplates` | Store, read and remove a tenant's versions, and keep the previews of the console for five minutes. Issue-188, not built yet |
-| `MessageSenders` | Store, read and remove a tenant's sender. Issue-188, not built yet |
-| `MessageBrand` | Read the tenant's name, default language and theme, answered by the tenant context. Issue-188, not built yet |
-| `SenderDomains` | Say whether the tenant holds a domain `verified` or `failing`, answered by the tenant context from `platform.verified_domain`. Issue-188, not built yet |
+| `MessageTemplates` | Store, read and remove a tenant's versions, and keep the previews of the console for five minutes. |
+| `MessageSenders` | Store, read and remove a tenant's sender. |
+| `MessageBrand` | Read the tenant's name, default language and theme, answered by the tenant context. |
+| `SenderDomains` | Say whether the tenant holds a domain `verified` or `failing`, answered by the tenant context from `platform.verified_domain`. |
 
 `EmailSender` is implemented by the `adapters-smtp` crate. Any number of workers can deliver at once: a message being delivered is locked, and other workers skip it.
 
@@ -380,7 +377,7 @@ A tenant table under row-level security. The worker finds pending messages with 
 
 ### `notification.message_template`
 
-A tenant's [versions](#versions-per-template-and-language), under row-level security (migration 0194). Issue-188, not built yet.
+A tenant's [versions](#versions-per-template-and-language), under row-level security (migration 0194)..
 
 | Column | Type | Notes |
 |---|---|---|
@@ -394,7 +391,7 @@ A tenant's [versions](#versions-per-template-and-language), under row-level secu
 
 ### `notification.message_preview`
 
-The previews the console shows, under row-level security (migration 0194). Issue-188, not built yet.
+The previews the console shows, under row-level security (migration 0194)..
 
 | Column | Type | Notes |
 |---|---|---|
@@ -405,7 +402,7 @@ The previews the console shows, under row-level security (migration 0194). Issue
 
 ### `notification.message_sender`
 
-A tenant's [sender](#the-sender), at most one row, under row-level security (migration 0195). Issue-188, not built yet.
+A tenant's [sender](#the-sender), at most one row, under row-level security (migration 0195)..
 
 | Column | Type | Notes |
 |---|---|---|
@@ -421,9 +418,9 @@ A tenant's [sender](#the-sender), at most one row, under row-level security (mig
 |---|---|
 | `HODOR_SMTP_URL` | Where to send mail, for example `smtps://user:password@mail.example.com:465`. Without it the worker delivers no email, and emails wait: untouched when it has no gateway either, looked at again every minute when it sends texts |
 | `HODOR_MAIL_FROM` | The address messages are sent from, for example `Hodor <no-reply@example.com>` |
-| `HODOR_MAIL_TENANT_SENDERS` | `on` lets tenants send from [their own address](#the-sender); `off`, the default, refuses a sender and uses none. Read by the server and the worker. Issue-188, not built yet |
+| `HODOR_MAIL_TENANT_SENDERS` | `on` lets tenants send from [their own address](#the-sender); `off`, the default, refuses a sender and uses none. Read by the server and the worker. |
 
-One sender address serves the whole installation until a tenant's own sender is built. `HODOR_SMTP_URL` and `HODOR_MAIL_FROM` belong to `hodor-worker`; see [local setup](../../development/local-setup.md#hodor-worker) for every setting of the worker.
+One sender address, `HODOR_MAIL_FROM`, serves every tenant that names no sender of its own, and every tenant while `HODOR_MAIL_TENANT_SENDERS` is `off`. `HODOR_SMTP_URL` and `HODOR_MAIL_FROM` belong to `hodor-worker`; see [local setup](../../development/local-setup.md#hodor-worker) for every setting of the worker.
 
 The text message gateway is set on the worker too, Issue-190:
 
@@ -444,7 +441,6 @@ The development stack includes a mail server that accepts every message and deli
 
 | Item | Planned in |
 |---|---|
-| [A tenant's messages](#a-tenants-messages): its versions of the templates per language, HTML with a text alternative for every message, the preview, and a sender on its verified domain | Issue-188 ([Decision 0132](../../decisions/0132-a-tenants-messages.md)) |
 | Images in a message, the tenant's logo included | Not scheduled ([Decision 0132](../../decisions/0132-a-tenants-messages.md)) |
 | A mail relay per tenant, and Hodor signing messages itself | Not planned: the installation's relay sends and signs ([Decision 0132](../../decisions/0132-a-tenants-messages.md)) |
 | Amazon Simple Notification Service and Vonage as adapters of their own | Not scheduled: the relay adapter reaches them ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |

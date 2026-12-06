@@ -42,6 +42,9 @@ use hodor_adapters_postgres::{
     PgVerificationTokenStore, PgVerifiedDomains, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgHostDirectory, PgHostStore};
+use hodor_adapters_postgres::{
+    PgMessageBrand, PgMessageSenders, PgMessageTemplates, PgSenderDomains,
+};
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, Condition, EmailAuthenticator,
@@ -77,7 +80,7 @@ use hodor_keys::api::{
     AuthorityPorts, AuthorityService, AuthoritySetting, ImportedKeys, KeyProviders, KeyService,
     RotationPolicy, TenantSecretBox, TrustDomainPorts, TrustDomainService,
 };
-use hodor_notification::api::Notifier;
+use hodor_notification::api::{MessagePorts, MessageService, Notifier};
 use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AssertionIssuerPorts,
     AssertionIssuerService, AuthorizationCodePorts, AuthorizationCodeService,
@@ -355,6 +358,16 @@ struct Config {
     /// in a host's issuer and its WebAuthn origin when it is not 443.
     #[arg(long, env = "HODOR_TENANT_HOST_PORT", default_value_t = 443)]
     tenant_host_port: u16,
+
+    /// `on` lets a tenant name a sender on its verified domain; `off`, the
+    /// default, refuses it. Set the worker's the same.
+    #[arg(
+        long,
+        env = "HODOR_MAIL_TENANT_SENDERS",
+        default_value = "off",
+        value_parser = ["on", "off"]
+    )]
+    mail_tenant_senders: String,
 }
 
 /// Resolves tenants through the directory, by their slug or their own
@@ -1269,6 +1282,22 @@ fn branding(database: &Database) -> BrandingService {
         Arc::new(PgLogoStore),
         Arc::new(Sha256Digest),
         Arc::new(SystemClock),
+    )
+}
+
+/// A tenant's versions of the message templates, their previews and its
+/// sender (Decision 0132).
+fn messages(config: &Config, database: &Database) -> MessageService {
+    MessageService::new(
+        MessagePorts {
+            units_of_work: Arc::new(database.clone()),
+            templates: Arc::new(PgMessageTemplates),
+            senders: Arc::new(PgMessageSenders),
+            brand: Arc::new(PgMessageBrand),
+            domains: Arc::new(PgSenderDomains),
+            clock: Arc::new(SystemClock),
+        },
+        config.mail_tenant_senders == "on",
     )
 }
 
@@ -2770,6 +2799,7 @@ fn administration(
         domains: domains(config, database)?,
         hosts: host_service(database, host_offer(config)?),
         branding: branding(database),
+        messages: messages(config, database),
         routing: routing_service(database),
         posture: posture(database),
         personal_data: personal_data(config, database)?,

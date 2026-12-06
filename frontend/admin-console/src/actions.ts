@@ -733,6 +733,20 @@ export const ACTIONS = {
       "DELETE /host",
     ],
   },
+  /** Saves the tenant's words for a template in a language: the next message of it is written with them. */
+  saveMessageTemplate: { level: 1, permission: "messages:write", operations: ["PUT /message-templates/{template}/{language}"] },
+  /** The template is sent in that language as Hodor writes it. */
+  removeMessageTemplate: { level: 1, permission: "messages:write", operations: ["DELETE /message-templates/{template}/{language}"] },
+  /** Writes a version with sample values; nothing is saved. A step of writing, so it needs the same permission. */
+  previewMessageTemplate: {
+    level: 1,
+    permission: "messages:write",
+    operations: ["POST /message-templates/{template}/{language}:preview"],
+  },
+  /** The tenant's messages go from the address while its domain stays verified. */
+  setMessageSender: { level: 1, permission: "messages:write", operations: ["PUT /message-sender"] },
+  /** The tenant's messages go from the installation's address. */
+  removeMessageSender: { level: 1, permission: "messages:write", operations: ["DELETE /message-sender"] },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

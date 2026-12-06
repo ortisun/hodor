@@ -528,6 +528,8 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{audit_stream_id}", &globex.ana.to_string())
                 .replace("{domain_id}", &globex.ana.to_string())
                 .replace("{rule_id}", &globex.ana.to_string())
+                .replace("{template}", "email_verification")
+                .replace("{language}", "en")
                 .replace("{name}", "department");
             let method: Method = method.to_uppercase().parse().expect("method");
             let (status, body) = world
@@ -547,7 +549,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 273, "every documented operation was tried");
+    assert_eq!(tried, 281, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -15547,4 +15549,92 @@ async fn one_tenants_types_of_authorization_details_are_out_of_reach_of_another(
     .await
     .expect("rows");
     assert_eq!(rows, [("acme".to_owned(), 1), ("globex".to_owned(), 1)]);
+}
+
+#[tokio::test]
+async fn one_tenants_messages_and_sender_are_its_own() {
+    let world = world_with(&[("HODOR_MAIL_TENANT_SENDERS", "on")]).await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    let version = "/message-templates/email_verification/en";
+    let (status, saved) = call(
+        &world,
+        acme,
+        Method::PUT,
+        version.to_owned(),
+        Some(serde_json::json!({
+            "subject": "Welcome to Acme",
+            "body": "[Confirm your address at Acme]({{link}})"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["source"], "tenant");
+
+    // Globex sends Hodor's own words, and lists no version of its own.
+    let (_, read) = call(&world, globex, Method::GET, version.to_owned(), None).await;
+    assert_eq!(read["source"], "built_in");
+    assert!(!read.to_string().contains("Acme"));
+    let (_, listed) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/message-templates".to_owned(),
+        None,
+    )
+    .await;
+    assert!(
+        listed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["languages"] == serde_json::json!([]))
+    );
+    // Removing it in Globex finds nothing to remove; Acme's stays.
+    let (status, removed) = call(&world, globex, Method::DELETE, version.to_owned(), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(removed["code"], "notification.template_not_found");
+
+    // A domain Acme holds is no domain Globex holds.
+    sqlx::query(
+        "INSERT INTO platform.verified_domain (name, tenant_id, domain_id)
+         VALUES ('acme.example', $1, gen_random_uuid())",
+    )
+    .bind(acme.context.tenant_id().as_uuid())
+    .execute(world.database.owner())
+    .await
+    .expect("a verified domain");
+    let sender = serde_json::json!({ "display_name": "Acme", "address": "no-reply@acme.example" });
+    let (status, refused) = call(
+        &world,
+        globex,
+        Method::PUT,
+        "/message-sender".to_owned(),
+        Some(sender.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused["code"], "notification.sender_domain_not_verified");
+    let (status, set) = call(
+        &world,
+        acme,
+        Method::PUT,
+        "/message-sender".to_owned(),
+        Some(sender),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["in_use"], true);
+    let (status, none) = call(
+        &world,
+        globex,
+        Method::GET,
+        "/message-sender".to_owned(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(none["code"], "notification.sender_not_found");
+
+    let (_, still) = call(&world, acme, Method::GET, version.to_owned(), None).await;
+    assert_eq!(still["source"], "tenant");
 }

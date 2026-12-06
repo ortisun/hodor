@@ -18,7 +18,8 @@ read it from a `Messages` object.
   sent (the codes of `NAMES_ITS_REASON`: a certificate authority's or an
   intermediate's request, a SAML certificate, a setting of the tenant, a
   claim, a custom attribute, or a brand, its theme or its logo, such as the
-  pair of colors below level AA), `text.serverReason` follows what the console
+  pair of colors below level AA, or a version of a message template or a
+  sender, such as the line that breaks the template language), `text.serverReason` follows what the console
   says of the code with the server's reason.
 - `index.ts:moment(written, text)` - a time written by the server, formatted
   for the language of `text`.
@@ -57,7 +58,10 @@ read it from a `Messages` object.
   `routingSends(parts)`, the sentence of whom a rule sends where from its
   `RoutingSentenceParts`, `routingOwnWaysOff` and `routingOwnWaysOn`, and
   the lookup tables `domainStatuses`, `checkOutcomes` and
-  `domainStateLeads`); and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
+  `domainStateLeads`); Issue-188 adds `en-messages.ts:enMessages` (the
+  screen of a tenant's messages and its sender, with the lookup tables
+  `messageTemplateNames` by template and `senderNotInUse` by reason) and
+  `enMessagesInvalid`; and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
   `chooseGroupHint`, `chooseNothingFound`) and `serverReason`. Issue-190
   adds to `en-tenant.ts` the card of text messages (`textMessagesTitle`,
   `textMessagesLead`, the switches `phoneNumbersLabel`, `textSignInLabel`,
@@ -91,7 +95,8 @@ read it from a `Messages` object.
   as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
   `pt-BR-authorization.ts`, `pt-BR-policies.ts`, `pt-BR-posture.ts`,
   `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts`,
-  `pt-BR-providers.ts`, `pt-BR-alerts.ts` and `pt-BR-routing.ts` as `en.ts` spreads its
+  `pt-BR-providers.ts`, `pt-BR-alerts.ts`, `pt-BR-routing.ts` and
+  `pt-BR-messages.ts` as `en.ts` spreads its
   area files; each is typed `typeof` its English one.
 - A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
   them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other

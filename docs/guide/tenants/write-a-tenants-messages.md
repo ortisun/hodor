@@ -2,9 +2,6 @@
 
 A tenant can write its own words for every message Hodor sends its people, the verification of an address, a password recovery, a code to sign in and the others, in each language its people read, and send them from an address on its own domain. Hodor writes every message as HTML with a plain text alternative, in the tenant's colors, and checks that nothing in a template can carry a script, an image or a link of its own ([a tenant's messages](../../architecture/contexts/notification.md#a-tenants-messages), [Decision 0132](../../decisions/0132-a-tenants-messages.md)).
 
-> [!NOTE]
-> Specified for Issue-188 and not built yet. Until it is, every tenant sends Hodor's built-in messages in plain text from the installation's address, and the requests on this page answer `404`.
-
 ![How a tenant's message is written and sent: Acme's administrator previews and saves a version of a template and the tenant's sender at the administration interface, which keeps them with Acme's templates, sender and messages; hodor-worker reads a message with the version chosen for its language and the sender, and hands it to the installation's mail relay outside Hodor, which delivers it to the person's mail server; the person's mail server reads Acme's DNS records to check the message](../../images/diagrams/notification-tenant-messages.svg)
 
 1. You preview your version of a template. Hodor answers the subject, the HTML and the text, written with sample values.

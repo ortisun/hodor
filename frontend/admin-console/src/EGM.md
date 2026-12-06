@@ -43,13 +43,14 @@ component. `App.tsx` decides what a person sees from who they are
   permissions, policies, decisions), Security (signing keys, certificate
   authority, trust domains, break-glass accounts, support grants), Audit
   (audit records, webhooks, security alerts, audit streams) and Settings
-  (tenant settings, domains), each entry shown only with its
+  (tenant settings, domains, messages), each entry shown only with its
   permission (`users:read`, `groups:read`, `organizations:read`,
   `workloads:read`, `identity-providers:read` for providers and routing
   rules, `applications:read`, `roles:read`, `policies:read`,
   `decisions:read`, `keys:read`, `certificate-authority:read`, which `/me`
   lists only when the installation turns the authority on,
-  `support-grants:read`, `audit:read`, `webhooks:read`, `domains:read`;
+  `support-grants:read`, `audit:read`, `webhooks:read`, `domains:read`,
+  `messages:read`;
   tenant settings with any one of the permissions its cards read). An
   entry is selected when the shown screen's
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
@@ -73,7 +74,7 @@ component. `App.tsx` decides what a person sees from who they are
   `clientCertificateAuthorities` (`client-certificate-authorities`), `keys`,
   `certificateAuthority` (`certificate-authority`), `supportGrants`
   (`support-grants`), `settings`, `routingRules` (`routing-rules`),
-  `routingRule`, `domains` and `domain`. `Screen` is derived
+  `routingRule`, `domains`, `domain` and `messages`. `Screen` is derived
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
@@ -149,7 +150,10 @@ component. `App.tsx` decides what a person sees from who they are
   `retryAuditStream` (1), all `webhooks:write`; `changeBranding`,
   `setLogo` and `removeLogo` (1, `branding:write`), and
   `setOrganizationLogo` and `removeOrganizationLogo` (1,
-  `organizations:write`), Decision 0129. Issue-197 adds
+  `organizations:write`), Decision 0129; `saveMessageTemplate`,
+  `removeMessageTemplate`, `previewMessageTemplate`, `setMessageSender` and
+  `removeMessageSender` (1, `messages:write`), Decision 0132: a preview is a
+  step of writing, so it needs the permission that saves. Issue-197 adds
   `registerDetailsType`, `changeDetailsType` and `removeDetailsType` (1,
   `applications:write`) and `checkDetailsType` (0, `applications:read`,
   `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check`,
@@ -293,12 +297,18 @@ component. `App.tsx` decides what a person sees from who they are
   | `getHost()` | `GET /host`, answering `HostRead`: `host`, a `TenantHost` (`id`, `name`, `domainId`, `issuer`, `discovery`, `madeAt`) or `null`, and `target`, the name to point the host at, `null` when the installation offers none |
   | `makeHost(domainId)`, `removeHost()` | `PUT /host` with `{ domain_id }`, answering `HostRead`; `DELETE /host` |
   | `claimDomain(name)`, `verifyDomain(id)`, `releaseDomain(id)` | `POST /domains` with `{ name }`, `POST /domains/{id}:verify` with no body, answering the domain as the check left it; `DELETE /domains/{id}` |
+  | `listMessageTemplates()`, `getMessageTemplate(template, language)` | `GET /message-templates` (every template with `variables`, `required`, `languages` and `built_in_languages`), `GET /message-templates/{template}/{language}` (the tenant's version, or Hodor's own marked `source: built_in`) |
+  | `saveMessageTemplate(template, language, { subject, body })`, `removeMessageTemplate(template, language)` | `PUT /message-templates/{template}/{language}` with `{ subject, body }` and the tag of its read; `DELETE` the same |
+  | `previewMessageTemplate(template, language, { subject, body })` | `POST /message-templates/{template}/{language}:preview`, answering `subject`, `text`, `html` and `htmlAddress`: the console interface's `html_address`, kept only when it is a path of this tenant's `/console/api/message-previews/` under the client's base, `/t/{slug}` or nothing on the tenant's own host, otherwise `null` |
+  | `getMessageSender()`, `setMessageSender(displayName, address)`, `removeMessageSender()` | `GET /message-sender`, `null` for `404` `notification.sender_not_found`; `PUT /message-sender` with `{ display_name, address }`, both trimmed; `DELETE /message-sender` |
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,
   `needsStepUp` for `401` with `console.step_up_required` or
   `console.reauthentication_required`, `stale` for `412`), `Permission`
-  (with `users:export`, `domains:read`, `domains:write`, `branding:read` and
-  `branding:write`), `Logo` (`sha256`, `width`, `height`, `address`,
+  (with `users:export`, `domains:read`, `domains:write`, `branding:read`,
+  `branding:write`, `messages:read` and `messages:write`),
+  `MessageTemplate`, `MessageTemplateVersion`, `MessagePreview`,
+  `MessageSender`, `Logo` (`sha256`, `width`, `height`, `address`,
   `changedAt`), `OrganizationRead`, `Branding`, `Theme`, `ThemeColors`,
   `BRAND_LANGUAGES` (`en`, `pt-BR`), `Identifier`,
   `User` (with `deletionDueAt`),
@@ -481,7 +491,7 @@ component. `App.tsx` decides what a person sees from who they are
   settings, client registration, client certificate authorities, roles and
   permissions, policies, decisions, signing keys, certificate authority,
   trust domains, break-glass accounts, support grants, audit records,
-  webhooks, tenant settings. A person with
+  webhooks, tenant settings, domains, messages. A person with
   no allowed entry sees only the no-access notice.
 - `App.tsx:Frame` signs out by calling `client.signOut()` and always leaves for
   the sign-in page afterwards, even when sign-out fails.
@@ -515,7 +525,10 @@ component. `App.tsx` decides what a person sees from who they are
   `policies.test.tsx`, `directory.test.tsx`, `security.test.tsx`,
   `tenant.test.tsx`, `providers.test.tsx`, `routing.test.tsx` (the screens
   of routing rules and domains against answers written as the server writes
-  them), `webauthn.test.ts`,
+  them), `messages-screen.test.tsx` (the screen of a tenant's messages:
+  Save only after a preview of what is on the screen, the preview's frame
+  with an empty `sandbox`, a refusal naming its line, removing a version,
+  a new language, a reader, the sender's card), `webauthn.test.ts`,
   `messages/messages.test.ts`, `parts/ChooseByName.test.tsx`,
   `details.test.tsx` (the types of authorization details of a resource
   server, and those a client may ask for),

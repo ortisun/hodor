@@ -264,8 +264,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /message-templates/{template}/{language}` | `messages:read` |
 | `PUT /message-templates/{template}/{language}` | `messages:write` |
 | `DELETE /message-templates/{template}/{language}` | `messages:write` |
-| `POST /message-templates/{template}/{language}:preview` | `messages:write`. Also answers `html_address`, the preview below. Issue-188, not built yet |
-| `GET /message-previews/{preview_id}` | `messages:write`, and only the person who asked for the preview. Answers its HTML as `text/html`, for five minutes, with a policy of its own ([the preview](../architecture/contexts/notification.md#the-preview)). Issue-188, not built yet |
+| `POST /message-templates/{template}/{language}:preview` | `messages:write`. Also answers `html_address`, the preview below |
+| `GET /message-previews/{preview_id}` | `messages:write`, and only the person who asked for the preview. Answers its HTML as `text/html`, for five minutes, with a policy of its own ([the preview](../architecture/contexts/notification.md#the-preview)) |
 | `GET /message-sender` | `messages:read` |
 | `PUT /message-sender` | `messages:write` |
 | `DELETE /message-sender` | `messages:write` |

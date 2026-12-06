@@ -63,7 +63,7 @@ crates and of this crate itself.
 ## Verification
 
 - Run: `cargo test -p hodor-adapters-postgres`
-- Requires a running Docker daemon. All thirty-five integration test files
+- Requires a running Docker daemon. All fifty-four integration test files
   in `tests/` use `TestDatabase`, which starts a PostgreSQL container
   (`testcontainers_modules::postgres::Postgres`, tag `17-alpine`) through
   `hodor-test-containers` (`src/testing.rs`), with its port published on

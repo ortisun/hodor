@@ -12,7 +12,8 @@ server with its permissions, roles, binding and access control list,
 policies and one policy version, the record of decisions, the trust domains
 and one trust domain, webhook endpoints and one endpoint with its
 deliveries, the audit log with its chain and export, routing rules and one
-rule, the tenant's verified domains and one domain, and, from Issue-175,
+rule, the tenant's verified domains and one domain, the tenant's messages
+(Issue-188), and, from Issue-175,
 a person's forms, custom attributes, break-glass accounts, signing keys, the
 certificate authority, client certificate authorities, support grants and
 the tenant's settings. `registry.tsx` says which screen each address
@@ -38,7 +39,7 @@ change sends the tag of what the person saw (Decision 0118).
   `policyVersion` `policies:read`, `decisions` `decisions:read`; `posture`
   and `auditRecord` (selected under `audit`) need `audit:read`;
   `routingRules` and `routingRule` `identity-providers:read`, `domains` and
-  `domain` `domains:read`.
+  `domain` `domains:read`, `messages` `messages:read`.
 
 - `shared.tsx:ScreenProps` - what every screen receives: `client`,
   `tenant` (the slug, typed to confirm a level-2 form of the tenant's
@@ -225,6 +226,32 @@ change sends the tag of what the person saw (Decision 0118).
   `client.replaceRoutingRule`, the answer replaces the shown rule; a `412`
   offers the latest) and remove it (`Confirm` `removeRoutingRule`, level 2,
   the name typed, then `go` to `routingRules`).
+- `MessagesScreen.tsx:MessagesScreen` - the tenant's messages
+  (Decision 0132): the sender's card (`client.getMessageSender`: none, or
+  its display name, address, whether it is in use and, when not, why in
+  words from `text.senderNotInUse`, `domain_not_verified` or `not_allowed`;
+  set or change it in a `SettingsForm` `setMessageSender`, remove it with
+  `Confirm` `removeMessageSender`, both level 1), then a table of every
+  template (`client.listMessageTemplates`) with its name in words from
+  `text.messageTemplateNames`, the tenant's languages and Hodor's, a button
+  per language of either and "Another language", a dialog that takes a tag
+  (`isLanguageTag`, written by `writtenTag` as `fr-CA`). An opened version
+  is a `section` named by its template and language: the version
+  (`client.getMessageTemplate`; for a language nobody writes, `404`
+  `notification.template_not_found`, what the tenant sends in English, marked
+  not written yet), a badge of whose it is, the subject and the body in a
+  text area of a fixed-width font, the variables it may use and the one it
+  must use; with `messages:write`, **Preview**
+  (`client.previewMessageTemplate`), **Save** (`saveMessageTemplate`),
+  enabled only while the subject and the body are exactly those of the last
+  preview that succeeded, and **Remove** for the tenant's own
+  (`Confirm` `removeMessageTemplate`, then Hodor's own again, or the editor
+  closes for a language Hodor has not). Beside it, the preview: its subject,
+  the HTML in an `iframe` with an empty `sandbox` attribute whose `src` is
+  the preview's `htmlAddress`, never the HTML written into the page, and the
+  text alternative; a warning when the text changed since. A refusal is
+  shown with the line the server names. `languagesOf(template)` is the
+  tenant's and Hodor's languages together, by tag.
 - `DomainsScreen.tsx:DomainsScreen` - the tenant's domains
   (`client.listDomains`) by name: `DomainStatus`, `LastCheck` and
   `nextCheck`. "Claim a domain" (`claimDomain`, level 0, a `SettingsForm`

@@ -234,14 +234,14 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /branding` | `branding:write` | Replace its name, default language, message on the sign-in page and theme |
 | `PUT /branding/logo` | `branding:write` | Set the tenant's logo, from a PNG file |
 | `DELETE /branding/logo` | `branding:write` | Remove it |
-| `GET /message-templates` | `messages:read` | List the [message templates](#messages), each with its variables and the languages written. Issue-188, not built yet |
-| `GET /message-templates/{template}/{language}` | `messages:read` | Read the tenant's version of a template in a language, or Hodor's own. Issue-188, not built yet |
-| `PUT /message-templates/{template}/{language}` | `messages:write` | Save the tenant's version. Issue-188, not built yet |
-| `DELETE /message-templates/{template}/{language}` | `messages:write` | Remove it, going back to Hodor's own. Issue-188, not built yet |
-| `POST /message-templates/{template}/{language}:preview` | `messages:write` | Write a version that is not saved with sample values: its subject, HTML and text. Issue-188, not built yet |
-| `GET /message-sender` | `messages:read` | Read the tenant's sender, and whether it is in use. Issue-188, not built yet |
-| `PUT /message-sender` | `messages:write` | Set it, on a domain the tenant holds verified. Issue-188, not built yet |
-| `DELETE /message-sender` | `messages:write` | Remove it. Issue-188, not built yet |
+| `GET /message-templates` | `messages:read` | List the [message templates](#messages), each with its variables and the languages written. |
+| `GET /message-templates/{template}/{language}` | `messages:read` | Read the tenant's version of a template in a language, or Hodor's own. |
+| `PUT /message-templates/{template}/{language}` | `messages:write` | Save the tenant's version. |
+| `DELETE /message-templates/{template}/{language}` | `messages:write` | Remove it, going back to Hodor's own. |
+| `POST /message-templates/{template}/{language}:preview` | `messages:write` | Write a version that is not saved with sample values: its subject, HTML and text. |
+| `GET /message-sender` | `messages:read` | Read the tenant's sender, and whether it is in use. |
+| `PUT /message-sender` | `messages:write` | Set it, on a domain the tenant holds verified. |
+| `DELETE /message-sender` | `messages:write` | Remove it. |
 | `GET /users/{user_id}/backchannel-authentication-requests` | `backchannel-authentication:answer` | List the backchannel authentication requests waiting for a person |
 | `POST /backchannel-authentication-requests/{request_id}:approve` | `backchannel-authentication:answer` | Approve one on the person's behalf, vouching for an assurance |
 | `POST /backchannel-authentication-requests/{request_id}:deny` | `backchannel-authentication:answer` | Deny one on the person's behalf |
@@ -2520,9 +2520,6 @@ How the tenant's [hosted pages](../architecture/hosted-pages.md#the-tenants-bran
 | No organization of that identifier | `404` | `identity.organization_not_found` |
 
 ### Messages
-
-> [!NOTE]
-> Specified for Issue-188 and not built yet ([Decision 0132](../decisions/0132-a-tenants-messages.md)).
 
 A tenant's versions of the message templates and its sender, specified in [the notification context](../architecture/contexts/notification.md#a-tenants-messages). Reading them needs `messages:read`, which the tenant auditor holds; changing and previewing them need `messages:write`. `{template}` is a template's name, such as `email_verification`, and `{language}` a tag, such as `pt-BR`.
 

@@ -125,6 +125,10 @@ struct World {
     /// The domains of every tenant, and the records DNS answers.
     domains: hodor_tenant::testing::InMemoryDomains,
     dns: hodor_tenant::testing::FakeResolver,
+    /// The tenants' versions of the message templates, previews and
+    /// senders, and the domains each holds for a sender.
+    tenant_messages: hodor_notification::testing::tenant_messages::InMemoryTenantMessages,
+    sender_domains: hodor_notification::testing::tenant_messages::HeldDomains,
 }
 
 /// Ends a person's sessions when they are suspended or removed, as the
@@ -578,6 +582,20 @@ async fn world_with_keys(with_keys: bool) -> World {
         hodor_tenant::testing::InMemoryLogos::default(),
         clock.clone(),
     );
+    let tenant_messages =
+        hodor_notification::testing::tenant_messages::InMemoryTenantMessages::default();
+    let sender_domains = hodor_notification::testing::tenant_messages::HeldDomains::default();
+    let message_service = hodor_notification::api::MessageService::new(
+        hodor_notification::api::MessagePorts {
+            units_of_work: units(),
+            templates: Arc::new(tenant_messages.clone()),
+            senders: Arc::new(tenant_messages.clone()),
+            brand: Arc::new(hodor_notification::testing::tenant_messages::FixedBrand::default()),
+            domains: Arc::new(sender_domains.clone()),
+            clock: clock.clone(),
+        },
+        true,
+    );
     let state = AdminState {
         accounts: accounts.clone(),
         tokens: tokens.clone(),
@@ -695,6 +713,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         ),
         routing,
         branding: branding.clone(),
+        messages: message_service,
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
@@ -758,6 +777,8 @@ async fn world_with_keys(with_keys: bool) -> World {
         support_grants,
         domains,
         dns,
+        tenant_messages,
+        sender_domains,
     };
     let acme = world.acme.clone();
     let (administrator, token) = world
@@ -1039,6 +1060,8 @@ impl Operation {
                 .replace("{request_id}", &UserId::generate().to_string())
                 .replace("{grant_id}", &UserId::generate().to_string())
                 .replace("{type_id}", &UserId::generate().to_string())
+                .replace("{template}", "email_verification")
+                .replace("{language}", "pt-BR")
         )
     }
 }
@@ -1085,7 +1108,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 273);
+    assert_eq!(served.len(), 281);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -10785,9 +10808,11 @@ async fn every_operation_is_tried_with_and_without_the_headers() {
             );
             assert!(!reply.status.is_server_error(), "{label}");
             assert_ne!(reply.status, StatusCode::FORBIDDEN, "{label}");
-            // Only a tenant's settings and its key sets always exist.
-            let exists =
-                !operation.template.contains('{') || operation.template.starts_with("/keys/");
+            // Only a tenant's settings, its key sets and the versions of
+            // the templates Hodor writes always exist.
+            let exists = !operation.template.contains('{')
+                || operation.template.starts_with("/keys/")
+                || operation.template.starts_with("/message-templates/");
             if !exists {
                 assert_ne!(reply.status, StatusCode::PRECONDITION_FAILED, "{label}");
             }
@@ -10795,9 +10820,10 @@ async fn every_operation_is_tried_with_and_without_the_headers() {
     }
 
     // The tenant's settings exist: their reads answer a tag, and a stale
-    // one refuses each of their changes.
+    // one refuses each of their changes. A tenant has no sender until it
+    // sets one.
     for (method, change, read, _) in hodor_protocol_http::ADMIN_CONDITIONAL_CHANGES {
-        if change.contains('{') || *method != "PUT" {
+        if change.contains('{') || *method != "PUT" || *change == "/message-sender" {
             continue;
         }
         let before = world.as_administrator(Method::GET, read, None).await;
@@ -16850,4 +16876,420 @@ async fn an_administrator_sees_and_removes_a_persons_hotp_token_and_phone_number
         .expect("recorded");
     assert_eq!(removed.payload["reason"], "removed");
     assert_eq!(removed.payload["identifier_kind"], "phone");
+}
+
+/// The types of the events of a tenant's messages committed so far.
+fn message_events(world: &World) -> Vec<String> {
+    world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .map(|event| event.event_type)
+        .filter(|name| {
+            name.starts_with("notification.template") || name.starts_with("notification.sender")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_administrator_reads_previews_saves_and_removes_a_version_of_a_template() {
+    let world = world().await;
+    let listed = world
+        .as_administrator(Method::GET, "/message-templates", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    let items = listed.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 16);
+    assert_eq!(
+        items[0],
+        serde_json::json!({
+            "template": "email_verification",
+            "variables": ["link", "tenant_name", "expires_at"],
+            "required": ["link"],
+            "languages": [],
+            "built_in_languages": ["en", "pt-BR"]
+        })
+    );
+
+    // Hodor's own, to start from, with a tag.
+    let path = "/message-templates/email_verification/pt-BR";
+    let own = world.as_administrator(Method::GET, path, None).await;
+    assert_eq!(own.status, StatusCode::OK);
+    assert_eq!(own.body["source"], "built_in");
+    assert_eq!(own.body["changed_at"], serde_json::Value::Null);
+    assert!(
+        own.body["body"]
+            .as_str()
+            .expect("body")
+            .contains("({{link}})")
+    );
+    assert!(own.headers.get(header::ETAG).is_some());
+
+    // A preview writes what would be sent, and keeps nothing at this
+    // interface.
+    let written = serde_json::json!({
+        "subject": "Confirme seu endereço em {{tenant_name}}",
+        "body": "Olá,\n\n[Confirmar o endereço]({{link}})\n\nAté {{expires_at}}.\n"
+    });
+    let preview = world
+        .as_administrator(
+            Method::POST,
+            "/message-templates/email_verification/pt-BR:preview",
+            Some(written.clone()),
+        )
+        .await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.body);
+    assert_eq!(preview.body["subject"], "Confirme seu endereço em Example");
+    assert!(
+        preview.body["text"]
+            .as_str()
+            .expect("text")
+            .contains("https://auth.example/t/acme/account/complete-registration#token=preview")
+    );
+    let html = preview.body["html"].as_str().expect("html");
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    assert!(html.contains("lang=\"pt-BR\""), "{html}");
+    assert!(preview.body.get("html_address").is_none());
+    assert_eq!(world.tenant_messages.previews_kept(), 0);
+    assert!(
+        message_events(&world).is_empty(),
+        "a preview records nothing"
+    );
+
+    // Saved against the tag of what was read.
+    let tag = own.headers[header::ETAG].to_str().expect("tag").to_owned();
+    let saved = world
+        .as_administrator_with(Method::PUT, path, &[("if-match", &tag)], Some(written))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["source"], "tenant");
+    assert_eq!(saved.body["language"], "pt-BR");
+    assert!(saved.body["changed_at"].is_string());
+    let stale = world
+        .as_administrator_with(
+            Method::PUT,
+            path,
+            &[("if-match", &tag)],
+            Some(serde_json::json!({ "subject": "Outro", "body": "[Ir]({{link}})" })),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let listed = world
+        .as_administrator(Method::GET, "/message-templates", None)
+        .await;
+    assert_eq!(
+        listed.body["items"][0]["languages"],
+        serde_json::json!(["pt-BR"])
+    );
+    // A tag written in lowercase reads the same version.
+    let lower = world
+        .as_administrator(
+            Method::GET,
+            "/message-templates/email_verification/pt-br",
+            None,
+        )
+        .await;
+    assert_eq!(lower.body["source"], "tenant");
+
+    let removed = world.as_administrator(Method::DELETE, path, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let back = world.as_administrator(Method::GET, path, None).await;
+    assert_eq!(back.body["source"], "built_in");
+    let again = world.as_administrator(Method::DELETE, path, None).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    assert_eq!(again.code(), "notification.template_not_found");
+
+    assert_eq!(
+        message_events(&world),
+        [
+            "notification.template_changed",
+            "notification.template_removed"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_version_that_breaks_a_rule_is_refused_with_its_code() {
+    let world = world().await;
+    let put = |path: &'static str, subject: &'static str, body: &'static str| {
+        let world = &world;
+        async move {
+            world
+                .as_administrator(
+                    Method::PUT,
+                    path,
+                    Some(serde_json::json!({ "subject": subject, "body": body })),
+                )
+                .await
+        }
+    };
+    let good = "[Confirm]({{link}})";
+    let verification = "/message-templates/email_verification/en";
+    for (path, subject, body, status, code) in [
+        (
+            "/message-templates/no_such_template/en",
+            "Hello",
+            good,
+            StatusCode::NOT_FOUND,
+            "notification.unknown_template",
+        ),
+        // A text message keeps Hodor's own words.
+        (
+            "/message-templates/sign_in_code_text/en",
+            "Hello",
+            "{{code}}",
+            StatusCode::NOT_FOUND,
+            "notification.unknown_template",
+        ),
+        (
+            "/message-templates/email_verification/en_GB",
+            "Hello",
+            good,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.language_invalid",
+        ),
+        (
+            verification,
+            "Hello",
+            "<b>Confirm</b> {{link}}",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.template_invalid",
+        ),
+        (
+            verification,
+            "Hello",
+            "Visit https://example.com\n\n[Confirm]({{link}})",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.template_invalid",
+        ),
+        (
+            verification,
+            "Hello {{user_name}}",
+            good,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.template_variable_unknown",
+        ),
+        (
+            verification,
+            "Your link {{link}}",
+            good,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.template_variable_required",
+        ),
+        (
+            verification,
+            "Hello",
+            "No link here.",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.template_variable_required",
+        ),
+        (
+            verification,
+            "Hello",
+            "",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "notification.template_invalid",
+        ),
+    ] {
+        let reply = put(path, subject, body).await;
+        assert_eq!(reply.status, status, "{body}: {}", reply.body);
+        assert_eq!(reply.code(), code, "{body}");
+    }
+    // The detail names the line.
+    let reply = put(
+        verification,
+        "Hello",
+        "Fine.\n\n<b>x</b>\n\n[Confirm]({{link}})",
+    )
+    .await;
+    assert!(
+        reply.body["detail"]
+            .as_str()
+            .expect("detail")
+            .contains("line 3"),
+        "{}",
+        reply.body
+    );
+    // A body of the wrong shape.
+    let reply = world
+        .as_administrator(
+            Method::PUT,
+            verification,
+            Some(serde_json::json!({ "subject": "Hello" })),
+        )
+        .await;
+    assert_eq!(reply.code(), "request.body_invalid");
+    // No version in a language nobody writes, and no such action.
+    let reply = world
+        .as_administrator(
+            Method::GET,
+            "/message-templates/email_verification/fr",
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.code(), "notification.template_not_found");
+    let reply = world
+        .as_administrator(
+            Method::POST,
+            "/message-templates/email_verification/en:publish",
+            Some(serde_json::json!({ "subject": "Hello", "body": good })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+
+    // Ten languages at most.
+    for language in ["en", "es", "fr", "de", "it", "nl", "pl", "sv", "da", "fi"] {
+        let reply = world
+            .as_administrator(
+                Method::PUT,
+                &format!("/message-templates/password_recovery/{language}"),
+                Some(serde_json::json!({ "subject": "Hello", "body": good })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{language}: {}", reply.body);
+    }
+    let reply = world
+        .as_administrator(
+            Method::PUT,
+            "/message-templates/email_verification/nb",
+            Some(serde_json::json!({ "subject": "Hello", "body": good })),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.code(), "notification.too_many_languages");
+    assert_eq!(message_events(&world).len(), 10);
+}
+
+#[tokio::test]
+async fn an_administrator_sets_a_sender_on_a_domain_the_tenant_holds() {
+    let world = world().await;
+    let read = world
+        .as_administrator(Method::GET, "/message-sender", None)
+        .await;
+    assert_eq!(read.status, StatusCode::NOT_FOUND);
+    assert_eq!(read.code(), "notification.sender_not_found");
+
+    let sender = serde_json::json!({ "display_name": "Acme", "address": "no-reply@Acme.Example" });
+    let refused = world
+        .as_administrator(Method::PUT, "/message-sender", Some(sender.clone()))
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "notification.sender_domain_not_verified");
+    // A domain another tenant holds is one nobody holds.
+    world
+        .sender_domains
+        .hold(world.globex.tenant_id(), "acme.example");
+    let refused = world
+        .as_administrator(Method::PUT, "/message-sender", Some(sender.clone()))
+        .await;
+    assert_eq!(refused.code(), "notification.sender_domain_not_verified");
+    let invalid = world
+        .as_administrator(
+            Method::PUT,
+            "/message-sender",
+            Some(serde_json::json!({ "display_name": "Acme", "address": "Acme <a@acme.example>" })),
+        )
+        .await;
+    assert_eq!(invalid.code(), "notification.sender_invalid");
+
+    world
+        .sender_domains
+        .hold(world.acme.tenant_id(), "acme.example");
+    let set = world
+        .as_administrator(Method::PUT, "/message-sender", Some(sender))
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(set.body["address"], "no-reply@acme.example");
+    assert_eq!(set.body["domain"], "acme.example");
+    assert_eq!(set.body["in_use"], true);
+    assert_eq!(set.body["not_in_use_because"], serde_json::Value::Null);
+
+    // Released: kept, and not in use.
+    world
+        .sender_domains
+        .release(world.acme.tenant_id(), "acme.example");
+    let read = world
+        .as_administrator(Method::GET, "/message-sender", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["in_use"], false);
+    assert_eq!(read.body["not_in_use_because"], "domain_not_verified");
+    assert!(read.headers.get(header::ETAG).is_some());
+
+    let removed = world
+        .as_administrator(Method::DELETE, "/message-sender", None)
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let again = world
+        .as_administrator(Method::DELETE, "/message-sender", None)
+        .await;
+    assert_eq!(again.code(), "notification.sender_not_found");
+    assert_eq!(
+        message_events(&world),
+        ["notification.sender_changed", "notification.sender_removed"]
+    );
+}
+
+#[tokio::test]
+async fn an_auditor_reads_the_messages_and_changes_and_previews_none() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (_, token) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {token}");
+    let base = "/t/acme/api/v1/admin";
+    for path in [
+        "/message-templates",
+        "/message-templates/email_verification/en",
+    ] {
+        let reply = world
+            .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}");
+    }
+    let reply = world
+        .send(
+            Method::GET,
+            &format!("{base}/message-sender"),
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert_eq!(reply.code(), "notification.sender_not_found");
+    let version = serde_json::json!({ "subject": "Hello", "body": "[Go]({{link}})" });
+    for (method, path, body) in [
+        (
+            Method::PUT,
+            "/message-templates/email_verification/en",
+            Some(version.clone()),
+        ),
+        (
+            Method::DELETE,
+            "/message-templates/email_verification/en",
+            None,
+        ),
+        (
+            Method::POST,
+            "/message-templates/email_verification/en:preview",
+            Some(version.clone()),
+        ),
+        (
+            Method::PUT,
+            "/message-sender",
+            Some(serde_json::json!({ "display_name": "Acme", "address": "a@acme.example" })),
+        ),
+        (Method::DELETE, "/message-sender", None),
+    ] {
+        let reply = world
+            .send(
+                method.clone(),
+                &format!("{base}{path}"),
+                Some(&bearer),
+                body,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+    }
 }

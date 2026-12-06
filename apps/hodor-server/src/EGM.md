@@ -47,6 +47,7 @@ Configuration (`Config`, clap, command name `hodor-server`):
 | `--password-hash-queue` | `HODOR_PASSWORD_HASH_QUEUE` | four times the concurrency |
 | `--breached-passwords-range-url` | `HODOR_BREACHED_PASSWORDS_RANGE_URL` | `https://api.pwnedpasswords.com/range/` (`DEFAULT_RANGE_ADDRESS`) |
 | `--breached-passwords-file` | `HODOR_BREACHED_PASSWORDS_FILE` | unset; set and not empty, `BreachedPasswordFile::open` must succeed or the server does not start, and the range service is not asked |
+| `--mail-tenant-senders` | `HODOR_MAIL_TENANT_SENDERS` | `off`, which refuses a tenant's own sender; `on` lets a tenant name a sender on a domain it holds verified (Decision 0132). The worker's must be the same |
 | `--dns-resolvers` | `HODOR_DNS_RESOLVERS` | empty: the servers of the host's own configuration; IP addresses with an optional port separated by commas, and a value that does not read stops the server (`configuration.dns_resolvers_invalid`) |
 
 Routers, as assembled in `run`:
@@ -326,7 +327,10 @@ send to a provider is refused every way of Hodor's own), `routing_service`
 `administration`, `domains` (`DomainService` over `PgDomainStore`,
 `PgDomainHolders` and `hodor_adapters_dns::DnsResolver` on the servers of
 `HODOR_DNS_RESOLVERS`, given to `administration`), `branding` (given to
-`administration` as `AdminState.branding`), `posture` (`PostureService` over `PgPostureStore` and
+`administration` as `AdminState.branding`), `messages` (`MessageService`
+over `PgMessageTemplates`, `PgMessageSenders`, `PgMessageBrand` and
+`PgSenderDomains`, tenant senders allowed when `HODOR_MAIL_TENANT_SENDERS` is
+`on`, given to `administration` as `AdminState.messages`, Decision 0132), `posture` (`PostureService` over `PgPostureStore` and
 `PgTenantDirectory`, given to `administration`; a third
 `AdminState` is handed to `record_postures`, spawned at start, which every
 `POSTURE_PASS` = one hour computes and keeps the posture of each active

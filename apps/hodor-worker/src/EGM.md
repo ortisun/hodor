@@ -45,6 +45,7 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--outbox-poll-interval-ms` | `HODOR_OUTBOX_POLL_INTERVAL_MS` | 500 |
 | `--smtp-url` | `HODOR_SMTP_URL` | unset: no mail is delivered |
 | `--mail-from` | `HODOR_MAIL_FROM` | unset; requires `--smtp-url` |
+| `--mail-tenant-senders` | `HODOR_MAIL_TENANT_SENDERS` (`on` or `off`) | `off`: every message is sent from `HODOR_MAIL_FROM`; `on` sends a tenant's messages from its own sender while it holds the sender's domain verified (Decision 0132). The server's must be the same |
 | `--mail-batch-size` | `HODOR_MAIL_BATCH_SIZE` | 50 |
 | `--mail-poll-interval-ms` | `HODOR_MAIL_POLL_INTERVAL_MS` | 1000 |
 | `--cleanup-interval-ms` | `HODOR_CLEANUP_INTERVAL_MS` | 60000 |
@@ -99,7 +100,11 @@ Symbols:
   `PgPendingMessages::new(platform)`, `SmtpSender`, `SystemClock`, and
   `with_text_messages` the sender of `text_message_sender` when a gateway is
   set; with a gateway and no mail server,
-  `DeliveryService::for_text_messages_only`; with neither, none),
+  `DeliveryService::for_text_messages_only`; with neither, none; and
+  `with_tenant_messages(TenantMessagePorts { PgMessageTemplates,
+  PgMessageSenders, PgMessageBrand, PgSenderDomains, senders_allowed })`, so
+  that an email is written with the tenant's version, brand and sender,
+  Decision 0132),
   `AuditService` (with `PgAuditLog`, `Sha256Digest`), and
   `PendingAuthorizationCleanup::new(platform, database)`,
   `AccessTokenCleanup::new(platform, database)`,
