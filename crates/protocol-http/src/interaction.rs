@@ -389,6 +389,9 @@ struct ListedSession {
     expires_at: String,
     address: Option<String>,
     description: Option<String>,
+    /// The tenant's host the session was made at, `None` for the
+    /// installation's address.
+    host: Option<String>,
     applications: Vec<ListedApplication>,
 }
 
@@ -1841,6 +1844,7 @@ async fn list_sessions(
                         expires_at: written(session.expires_at()),
                         address: stored.client.address.clone(),
                         description: stored.client.description.clone(),
+                        host: stored.host.clone(),
                         applications: of_session
                             .into_iter()
                             .map(|signed_in| ListedApplication {

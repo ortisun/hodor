@@ -3243,6 +3243,9 @@ struct SessionBody {
     expires_at: String,
     address: Option<String>,
     description: Option<String>,
+    /// The tenant's host the session was made at, `None` for the
+    /// installation's address.
+    host: Option<String>,
 }
 
 impl From<&Session> for SessionBody {
@@ -3255,6 +3258,7 @@ impl From<&Session> for SessionBody {
             expires_at: written(session.expires_at()),
             address: state.client.address.clone(),
             description: state.client.description.clone(),
+            host: state.host.clone(),
         }
     }
 }

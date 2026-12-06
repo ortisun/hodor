@@ -22468,6 +22468,13 @@
               "string",
               "null"
             ]
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tenant's own host the session was made at, or null for the installation's address."
           }
         }
       },

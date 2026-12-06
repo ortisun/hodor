@@ -2056,6 +2056,14 @@ async fn an_administrator_sees_and_ends_a_users_sessions() {
     assert_eq!(sessions.len(), 2);
     assert_eq!(sessions[0]["address"], "203.0.113.9");
     assert!(sessions[0].get("current").is_none());
+    // Started at the installation's address, on no tenant's host.
+    assert_eq!(sessions[0]["host"], serde_json::Value::Null);
+    assert!(
+        sessions[0]
+            .as_object()
+            .expect("a session")
+            .contains_key("host")
+    );
     // No token of any session is in the list.
     assert!(!listed.body.to_string().contains(token.expose()));
 
