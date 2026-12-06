@@ -1067,7 +1067,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 - `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name;
 - `organization` is there when the request named [an organization](../architecture/contexts/oauth.md#the-organization-of-a-sign-in): its name, and the path of [its logo](../architecture/contexts/tenant.md#logos), or `null` when it has none. A request that names none carries no `organization`.
 
-**Authorization details.** From Issue-197, not built yet, a request with [rich authorization requests](../architecture/contexts/oauth.md#what-the-person-is-asked) also carries `authorization_details`, one entry per detail, in the order the client sent them:
+**Authorization details.** From Issue-197, a request with [rich authorization requests](../architecture/contexts/oauth.md#what-the-person-is-asked) also carries `authorization_details`, one entry per detail, in the order the client sent them:
 
 ```json
 "authorization_details": [

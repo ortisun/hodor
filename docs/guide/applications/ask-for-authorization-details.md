@@ -2,9 +2,6 @@
 
 A scope says "make payments"; an application that is about to make one payment of 45 euros to one merchant can ask for exactly that with rich authorization requests ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396)). The application sends `authorization_details`, a JSON array of details; the person reads each detail on the consent page, in words the tenant's administrator wrote, before allowing it; and the resource server reads what was allowed in the access token. This page is for the administrator who registers the types of details an interface accepts, and for the developer of the application that asks for them.
 
-> [!NOTE]
-> Rich authorization requests are specified and not built yet: Issue-197 of Milestone 27 builds them ([progress](../../product/progress.md#milestone-27--devices-assertions-and-detailed-requests)). The commands and answers on this page are what Hodor will do once it is built.
-
 ## Before you begin
 
 - A resource server for your interface ([register a client](register-a-client.md)), and the permission `applications:write`, or `hodor-cli` on a machine that reaches the tenant's database.

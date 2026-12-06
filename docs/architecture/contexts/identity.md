@@ -113,7 +113,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a [pending link](federation.md#linking-at-a-sign-in) waiting for the person to prove their account; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
 | [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
 | [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
-| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person; device requests the person answered |
+| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person; device requests the person answered; the [authorization details](oauth.md#what-the-person-is-asked) of their grants, and those their refresh token families' last moves asked for, set to null |
 | [Notification](notification.md) | Messages to the person's addresses, waiting, sent, failed or expired |
 | This context | Invitations to the person's addresses, and the mark of a [break-glass account](../admin-console.md#break-glass-accounts); then the person's identifiers, profile, claims, attributes and memberships, as marking Deleted says |
 | [Provisioning](provisioning.md) | What SCIM set of the person: the external identifier, the enterprise attributes and the types of their addresses |
@@ -124,7 +124,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | Kept | Why |
 |---|---|
 | The person's row here: identifier, kind, status Deleted, when it was created and changed | Every other record refers to it. It goes with [the purge](tenant.md#deletion-and-the-purge) of the tenant |
-| Grants, authorization codes and refresh token families, revoked; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
+| Grants, authorization codes and refresh token families, revoked, without their authorization details; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
 | Roles given to the identifier, and the ownership of workloads | They name the identifier only; a review shows that the owner or holder left |
 | Who did an administrator's work: who wrote a policy, accepted a finding of the posture, claimed a domain, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
 | The [audit log](audit.md#a-person-erased) | Its records are never changed. They name the person by identifier, and keep the addresses the person's requests came from until the tenant's retention removes them |
