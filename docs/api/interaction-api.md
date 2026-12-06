@@ -480,7 +480,7 @@ The cookie holds nothing but the token. Whether the session is still valid is de
 
 **The browser state.** In a tenant that turns [session management](../architecture/contexts/oauth.md#session-management) on, the browser also keeps the cookie `__Secure-hodor_browser_state`, which the authorization endpoint writes and a script may read ([the browser state](../architecture/contexts/oauth.md#the-browser-state)). It is not the session and holds nothing of its token. A completed sign-in, `DELETE /interaction/session` and ending the current session from the list of sessions tell the browser to forget it, when the request carried it, so that the applications that watch the session see it change.
 
-On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's own host the cookies use the stricter `__Host-` prefix. That variant comes with custom domains in Phase 3.
+On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) every cookie of this page is written with the stricter `__Host-` prefix in place of `__Secure-`, with `Path=/` and without `Domain`, such as `__Host-hodor_session`; a cookie with the `__Secure-` prefix is not read there.
 
 ### Routes for a signed-in person
 
@@ -574,6 +574,7 @@ They are the ones the server kept when the session ended, read by the handle in 
       "expires_at": "2026-11-20T14:50:00Z",
       "address": "203.0.113.9",
       "description": "Mozilla/5.0 …",
+      "host": null,
       "applications": [
         { "client_id": "0193f1d0-…", "application": "Billing" }
       ]
@@ -582,7 +583,7 @@ They are the ones the server kept when the session ended, read by the handle in 
 }
 ```
 
-`current` marks the session of the browser that asks. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
+`current` marks the session of the browser that asks. `host` is the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) the session was made at, such as `"login.example.com"`, or `null` for the installation's address: a session is good only at the address it was made at, and the list shows the sessions of both. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
 
 ### Ending other sessions
 
@@ -1279,9 +1280,3 @@ Every request under `/interaction` is counted per address and per tenant, as the
 | Too many requests from this address, or to this tenant, in the current minute | `429`, with `Retry-After`, `RateLimit-Policy` and `RateLimit` | `request.too_many_requests` |
 
 Every answer of these paths carries `RateLimit-Policy` and `RateLimit`. People behind one address, such as a company's network, share its bound: 1,200 requests a minute by default, which the operator may raise.
-
-## Not built yet
-
-| Item | Planned in |
-|---|---|
-| The `__Host-` cookie variant for a tenant's own host | Phase 3 |

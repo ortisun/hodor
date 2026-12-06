@@ -588,8 +588,10 @@ The audit log records `credential.password_set`, with `must_change`, and `authen
 `GET /users/{user_id}/sessions` answers with the user's active sessions, newest first, as [a person sees their own](interaction-api.md#listing-sessions) but without `current`:
 
 ```json
-{ "items": [ { "session_id": "…", "started_at": "…", "last_activity_at": "…", "expires_at": "…", "address": "…", "description": "…" } ] }
+{ "items": [ { "session_id": "…", "started_at": "…", "last_activity_at": "…", "expires_at": "…", "address": "…", "description": "…", "host": null } ] }
 ```
+
+`host` is the tenant's [own host](#the-host) the session was made at, or `null` for the installation's address.
 
 `DELETE /sessions/{session_id}` ends a session: `204`. A session that does not exist is `404` with `session.not_found`; ending one that has already ended changes nothing and answers `204`.
 
