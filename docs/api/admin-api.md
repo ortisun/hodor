@@ -1728,6 +1728,7 @@ The tenant's [text message policy](../architecture/contexts/tenant.md#text-messa
 |---|---|---|
 | `sign_in` or `second_factor` on while `phone_numbers` is off; `phone_numbers` on with no country; more than 50 countries, one given twice, or one that is not a country calling code | `422` | `tenant.settings_invalid` |
 | Another body | `422` | `request.body_invalid` |
+
 ### The sign-in flow
 
 The tenant's one sign-in flow, which every sign-in, step-up and console step-up of the tenant runs, specified in [editing a tenant's flow](../architecture/contexts/authentication.md#editing-a-tenants-flow); how an administrator uses these routes is [edit the sign-in flow](../guide/people/edit-the-sign-in-flow.md). Reading needs `flows:read`, which the tenant auditor holds; every other route needs `flows:write`.
