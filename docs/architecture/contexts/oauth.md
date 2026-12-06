@@ -3976,7 +3976,7 @@ A tenant names the **issuers of assertions** it trusts. They are not the [issuer
 
 | Property | Rule |
 |---|---|
-| Issuer | The text an assertion's `iss` must hold, compared exactly, character by character: 1 to 2000 characters without control characters, an address or a name as the issuer writes it. Once per tenant. **Never the tenant's own issuer**, so that none of Hodor's own tokens can be presented as an assertion. Never changed |
+| Issuer | The text an assertion's `iss` must hold, compared exactly, character by character: 1 to 2000 characters without control characters, an address or a name as the issuer writes it. Once per tenant. **Never the tenant's own issuer**, at the installation's address or at its own host, so that none of Hodor's own tokens can be presented as an assertion. Never changed |
 | Name | 1 to 100 characters without control characters, for administrators |
 | Keys | 1 to 5 public keys, each checked as [a client's key](#keys) is: a `kid` once among them, no private part, an accepted kind, `use` `sig` or none. Each fits at least one of the issuer's algorithms |
 | Key set address | In place of keys, never with them: an HTTPS address, checked as a client's [key set address](#keys-at-the-clients-address) is, and its destination through the `DestinationCheck` port when it is new |
@@ -4042,7 +4042,7 @@ The assertion is checked in this order. The first rule it breaks is answered `in
 | 3. Issuer | Its `iss` is not an issuer of assertions of this tenant, or the issuer does not list the client |
 | 4. Header | `alg` is not one of the issuer's algorithms; it holds `crit`; or `typ` is `at+jwt` or `application/at+jwt`, an access token. `jku`, `jwk`, `x5u` and `x5c` are never read: no key comes from the assertion |
 | 5. Key and signature | As for [a client's assertion](#checking-a-client-assertion): the header names a `kid` the issuer does not have, or none while more than one of its keys fits the algorithm; the key does not fit the algorithm; or the signature does not verify over the first two parts, exactly as they arrived |
-| 6. `aud` | It is not one value, a text or an array of one, or that value is neither the tenant's issuer nor its token endpoint, `{issuer}/oauth2/token`, nor the token endpoint at [the address for mutual TLS](#the-endpoints-for-mutual-tls) when the operator gives one. Compared exactly |
+| 6. `aud` | It is not one value, a text or an array of one, or that value is neither the tenant's issuer nor its token endpoint, `{issuer}/oauth2/token`, nor the token endpoint at [the address for mutual TLS](#the-endpoints-for-mutual-tls) when the operator gives one. The issuer is that of the address the request reached: `https://{host}` at [the tenant's host](tenant.md#a-tenants-host), the installation's `/t/{slug}` issuer otherwise, so that an assertion made for one address is refused at the other. Compared exactly |
 | 7. Times | `exp` is missing or in the past; `iat` is missing or in the future; `exp` minus `iat` is more than the issuer's most lifetime; `nbf` is in the future. Each is a whole number of seconds since 1970, and 60 seconds are allowed for clocks |
 | 8. Claims | `jti` or `sub` is missing, is not text or is longer than 255 characters; `client_id`, when present, is not the client's identifier; `scope`, when present, is not text |
 | 9. Used once | Its `jti` was seen before for this issuer in this tenant |
