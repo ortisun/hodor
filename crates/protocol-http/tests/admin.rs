@@ -8672,6 +8672,11 @@ async fn an_administrator_registers_checks_changes_and_removes_types_of_authoriz
             .await;
         assert_eq!(refused.status, status, "{code}: {}", refused.body);
         assert_eq!(refused.code(), code);
+        // The place and the keyword are named, as the console shows them.
+        if code == "oauth.authorization_details_schema_unsupported" {
+            let detail = refused.body["detail"].as_str().expect("a detail");
+            assert!(detail.contains("anyOf"), "{detail}");
+        }
     }
 
     let read = world.as_administrator(Method::GET, &one, None).await;

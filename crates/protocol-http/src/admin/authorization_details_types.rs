@@ -6,6 +6,7 @@
 //! The rules are the OAuth context's; these handlers translate them.
 
 use super::{Shared, authorize, body, failed, parameter, problem, respond, written};
+use crate::problem::Problem;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
@@ -42,6 +43,32 @@ pub(super) fn routes() -> Router<Shared> {
                 .delete(remove_type)
                 .post(check_type),
         )
+}
+
+/// The refusals of a type whose detail says where and why, a JSON pointer
+/// and a keyword or a reason, and never a value the administrator gave.
+const SAID_WHERE: [&str; 4] = [
+    "oauth.authorization_details_type_invalid",
+    "oauth.authorization_details_schema_invalid",
+    "oauth.authorization_details_schema_unsupported",
+    "oauth.authorization_details_display_invalid",
+];
+
+/// A refusal of a registration or a change: the refusals of
+/// [`SAID_WHERE`] answer their detail after their message, as
+/// `docs/api/admin-api.md` says; every other error as usual.
+fn refused(error: DomainError) -> Box<Response> {
+    match error.detail() {
+        Some(reason) if SAID_WHERE.contains(&error.code()) => Box::new(
+            Problem::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                error.code(),
+                format!("{}: {reason}", error.message()),
+            )
+            .into_response(),
+        ),
+        _ => failed(error),
+    }
 }
 
 fn resource_server_not_found() -> Box<Response> {
@@ -233,7 +260,7 @@ async fn register_type(
                     caller,
                 )
                 .await
-                .map_err(failed)?;
+                .map_err(refused)?;
             Ok((StatusCode::CREATED, Json(TypeBody::from(&kind))).into_response())
         }
         .await,
@@ -279,7 +306,7 @@ async fn change_type(
                 .applications
                 .change_authorization_details_type(&tenant, server, id, given.into(), caller)
                 .await
-                .map_err(failed)?;
+                .map_err(refused)?;
             Ok(Json(TypeBody::from(&kind)).into_response())
         }
         .await,
