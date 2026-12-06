@@ -805,7 +805,7 @@ The person comes back to a page, not to an interface: the cookie that ties a sig
 
 ### A provider's addresses on a tenant's host
 
-Issue-186, not built yet ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)). A tenant that has a [host](tenant.md#a-tenants-host) is signed in to at two addresses, and a provider is sent the addresses of the one the sign-in is on:
+A tenant that has a [host](tenant.md#a-tenants-host) is signed in to at two addresses ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)), and a provider is sent the addresses of the one the sign-in is on:
 
 | Address | At the installation's address | On the tenant's host |
 |---|---|---|

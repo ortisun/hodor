@@ -588,9 +588,6 @@ The worker leases the domains that are `verified` or `failing` and whose check i
 
 A tenant's **host** is one of its [verified domains](#verified-domains), such as `login.example.com`, on which Hodor answers every address of the tenant without the path prefix, under an issuer of its own, `https://login.example.com`. The installation's address goes on answering the tenant at `/t/{slug}`, under the issuer it had. Why it is made this way is [Decision 0131](../../decisions/0131-a-tenants-own-host.md); how an administrator does it is [serve a tenant on its own host](../../guide/tenants/serve-a-tenant-on-its-own-host.md); the operations are in [the administration interface](../../api/admin-api.md#the-host).
 
-> [!NOTE]
-> Specified, not built yet: Issue-186 builds what this section says.
-
 ![How a tenant is answered on its own host: Acme's administrator makes a verified domain the host at hodor-server and points it at the installation at Acme's DNS provider; the person's browser reaches the web server in the operator's network, which asks Hodor's operations listener whether the name is a host, obtains a certificate from a certificate authority on the internet, and passes the request to hodor-server, which finds the tenant among the hosts and domains](../../images/diagrams/tenant-host.svg)
 
 1. Acme's administrator makes `login.example.com`, a domain Acme verified, its host.
@@ -1083,7 +1080,6 @@ For every request under `/t/{slug}` on the installation's address, `hodor-server
 
 | Item | Planned in |
 |---|---|
-| A tenant's own host on a verified domain, and its issuer there, as [a tenant's host](#a-tenants-host) specifies | Issue-186 |
 | More than one host a tenant, a tenant answered only on its host, and an address for mutual TLS of a host's own | Not scheduled ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)) |
 | Checking that a host's `CNAME` points at `HODOR_TENANT_HOST_TARGET` | Not scheduled: a name pointed elsewhere only fails to reach Hodor |
 | Checking unverified claims without being asked | Not scheduled: an administrator asks once the record is published ([Decision 0123](../../decisions/0123-verified-domains.md)) |

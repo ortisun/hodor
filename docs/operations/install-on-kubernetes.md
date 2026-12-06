@@ -177,7 +177,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `trustedProxies`, `forwardedHeader` | Empty; `x-forwarded-for` | The address ranges of the ingress controller and of any load balancer in front of it, and the header they write, or `none`. See [the address of each client](#the-address-of-each-client) |
 | `clientIdentityHeader` | Empty | The header a trusted proxy writes the caller's identity into: `client-cert`, `x-forwarded-client-cert` or `l5d-client-id`. See [the identity of a workload](#the-identity-of-a-workload) |
 | `mtlsPublicUrl` | Empty | The second address, where the web server in front asks for client certificates, as `HODOR_MTLS_PUBLIC_URL`. See [clients of mutual TLS](#clients-of-mutual-tls) |
-| `tenantHosts.target`, `tenantHosts.port`, `tenantHosts.names` | Empty; `443`; empty | The name tenants point their own hosts at, `HODOR_TENANT_HOST_TARGET`; the port the Ingress answers them at; and the hosts the Ingress serves, each with a certificate of its own. See [tenants' own hosts](#tenants-own-hosts). Issue-186, not built yet |
+| `tenantHosts.target`, `tenantHosts.port`, `tenantHosts.names` | Empty; `443`; empty | The name tenants point their own hosts at, `HODOR_TENANT_HOST_TARGET`; the port the Ingress answers them at; and the hosts the Ingress serves, each with a certificate of its own. See [tenants' own hosts](#tenants-own-hosts) |
 | `keyProvider.signingKeys` | `local` | Where new signing keys are made: `local`, or `openbao`, which needs `keyProvider.openbao.enabled`. See [keys in OpenBao](keys-in-openbao.md) |
 | `keyProvider.openbao.enabled`, `address`, `transitMount` | `false`; none; `hodor-transit` | Whether the servers and workers use OpenBao, its address, and Hodor's Transit mount. Keep it enabled while a key made there may sign |
 | `keyProvider.openbao.authMethod` | `kubernetes` | `kubernetes`: the pods present a token of the release's service account made for the audience `keyProvider.openbao.tokenAudience` alone, mounted for that purpose, under the role `kubernetesRole`. `approle`: the identifiers in the Secret |
@@ -198,9 +198,6 @@ kubectl rollout restart --namespace hodor deployment/hodor-server deployment/hod
 ### Tenants' own hosts
 
 A tenant can be answered on a host of its own, such as `login.example.com`, one of its verified domains, besides `publicUrl` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The Ingress ends TLS for each host with a certificate a certificate manager obtains; Hodor never holds one.
-
-> [!NOTE]
-> Specified, not built yet: Issue-186 builds the values this section describes.
 
 ```yaml
 tenantHosts:

@@ -6,7 +6,7 @@ The pages decide nothing. They ask the server which step comes next, show the fo
 
 ## The pages
 
-All paths are relative to the tenant: `https://{host}/t/{slug}` on the installation's address, and, once Issue-186 is built, `https://{host}` on the tenant's [own host](contexts/tenant.md#a-tenants-host), where every path is the same without `/t/{slug}`. The pages call that prefix their **base**, and write every address they call or go to after it.
+All paths are relative to the tenant: `https://{host}/t/{slug}` on the installation's address, and `https://{host}` on the tenant's [own host](contexts/tenant.md#a-tenants-host), where every path is the same without `/t/{slug}`. The pages call that prefix their **base**, and write every address they call or go to after it.
 
 | Path | What the person does there | Requests it makes |
 |---|---|---|
@@ -467,7 +467,6 @@ The browser tests read the messages from the development mail server of the Comp
 
 | Item | Planned in |
 |---|---|
-| The pages on a tenant's own host, with their base read from the address | Issue-186 |
 | Browsers other than Chromium in the browser tests | Hardening pass |
 | Enrolling a second factor during a sign-in in the browser tests. Today the pages are checked by their unit tests, and the whole sign-in against the real server by the tests of the server binary | Issue-104 |
 | The approximate place of a session, recognizing a device again, and the history of sign-ins | Issue-193 |

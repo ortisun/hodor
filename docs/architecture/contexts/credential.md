@@ -232,7 +232,7 @@ The **relying party** is who a credential is made for. A browser lets a page use
 
 Every tenant is served under the same public address, at `/t/{slug}`, so every tenant has the same relying party. What keeps tenants apart is where a credential is stored: in the tenant it was registered in, under row-level security. A credential registered in one tenant is unknown in every other, and a challenge belongs to one sign-in of one tenant.
 
-**On a tenant's own host** (Issue-186, not built yet, [Decision 0131](../../decisions/0131-a-tenants-own-host.md)) the relying party is the host, and the tenant's alone:
+**On a tenant's own host** ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)) the relying party is the host, and the tenant's alone:
 
 | Part | On a [tenant's host](tenant.md#a-tenants-host) |
 |---|---|

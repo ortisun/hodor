@@ -33,7 +33,7 @@ The other pages of this guide, how tenants work, their concepts, getting started
 :   Each tenant's pages show its name, logo, accent colors, a message on the sign-in page and its default language, with colors checked for contrast and a logo Hodor serves itself. [Brand a tenant](brand-a-tenant.md)
 
 **A host of its own**
-:   A tenant makes one of its verified domains its host, where every address is answered under the issuer `https://{host}`, with cookies and passkeys of that host alone; the installation's address keeps working. Specified, built in Issue-186. [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
+:   A tenant makes one of its verified domains its host, where every address is answered under the issuer `https://{host}`, with cookies and passkeys of that host alone; the installation's address keeps working. [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
 
 **Policies of its own**
 :   Each tenant sets its password, session, second factor, registration and other policies. [Settings](../../architecture/contexts/tenant.md#settings)

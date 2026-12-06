@@ -163,9 +163,6 @@ Caddy writes the certificate as `Client-Cert` wants it with `{http.request.tls.c
 
 A tenant can be answered on a host of its own, such as `login.example.com`, one of its verified domains, besides the installation's address ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). Hodor never ends TLS and never obtains a certificate itself: the web server in front does both for every host, as it does for `HODOR_PUBLIC_URL`, and Hodor tells it which names are hosts.
 
-> [!NOTE]
-> Specified, not built yet: Issue-186 builds the settings and the files this section describes.
-
 1. **Choose the name tenants point their host at**, such as `tenants.hodor.example.net`, and make it resolve to this machine. Set `HODOR_TENANT_HOST_TARGET` in `.env` to it. Until it is set, no tenant can make a host.
 2. **Let the web server obtain a certificate for each host when it is first asked for one**, and only for a host. With the profile `https`, Caddy does it with the configuration below, `deploy/install/docker/Caddyfile`: before it asks an authority for a certificate of a name it has none for, it asks Hodor's operations port, `GET http://server:9090/tenant-hosts?domain=<name>`, which answers `200` only for the host of an active tenant whose domain is verified. A name anyone points at the machine gets no certificate and no answer.
 

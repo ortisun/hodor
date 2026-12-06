@@ -191,7 +191,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /domains/{domain_id}` | `domains:read` | Read one domain |
 | `POST /domains/{domain_id}:verify` | `domains:write` | Look the domain's record up now |
 | `DELETE /domains/{domain_id}` | `domains:write` | Release a domain, and the host on it |
-| `GET /host` | `domains:read` | Read the tenant's [host](#the-host), where it is answered under an issuer of its own (Issue-186, not built yet) |
+| `GET /host` | `domains:read` | Read the tenant's [host](#the-host), where it is answered under an issuer of its own |
 | `PUT /host` | `domains:write` | Make one of the tenant's verified domains its host, or replace the host |
 | `DELETE /host` | `domains:write` | Remove the host |
 | `GET /support-grants` | `support-grants:read` | List the [support grants](#support-grants) asked of the tenant, newest first |
@@ -898,7 +898,7 @@ An identity provider:
 }
 ```
 
-`callback_address` is the address to register at the provider as the place it sends people back to. It is `null` for a directory, which nobody leaves for. Once the tenant has a [host](#the-host), Issue-186, the provider also has `host_callback_address`, the same address on the host, `https://login.example.com/account/providers/google/callback`, which a sign-in on the host sends the provider; register both, or the host's alone when people sign in only there. It is `null` while the tenant has no host, and for a directory and a SAML provider, whose metadata names an assertion consumer at each address ([a provider's addresses on a tenant's host](../architecture/contexts/federation.md#a-providers-addresses-on-a-tenants-host)).
+`callback_address` is the address to register at the provider as the place it sends people back to. It is `null` for a directory, which nobody leaves for. Once the tenant has a [host](#the-host), the provider also has `host_callback_address`, the same address on the host, `https://login.example.com/account/providers/google/callback`, which a sign-in on the host sends the provider; register both, or the host's alone when people sign in only there. It is `null` while the tenant has no host, and for a directory and a SAML provider, whose metadata names an assertion consumer at each address ([a provider's addresses on a tenant's host](../architecture/contexts/federation.md#a-providers-addresses-on-a-tenants-host)).
 
 A provider of the kind `ldap`, a [directory](../architecture/contexts/federation.md#signing-in-through-a-directory), also has `directory`; every other kind has it `null`:
 
@@ -2382,7 +2382,7 @@ The domains a tenant claims and proves with a DNS `TXT` record, specified in [th
 
 ### The host
 
-The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/t/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)); Issue-186 builds it, and these routes are not served yet. Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
+The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/t/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)). Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
 
 ```json
 {

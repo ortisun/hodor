@@ -2,9 +2,6 @@
 
 A tenant can be answered on a host of its own, such as `login.example.com`, instead of the installation's address followed by `/t/acme`. Its people sign in on a page whose address is their organization's, its cookies and passkeys belong to that host alone, and its applications use the issuer `https://login.example.com`. The installation's address keeps working as before, so applications move to the host one at a time ([a tenant's host](../../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../../decisions/0131-a-tenants-own-host.md)).
 
-> [!NOTE]
-> Specified, not built yet: Issue-186 builds what this page describes. The routes, commands and console screens below are not served until then.
-
 ![How a tenant is answered on its own host: Acme's administrator makes a verified domain the host at hodor-server and points it at the installation at Acme's DNS provider; the person's browser reaches the web server in the operator's network, which asks Hodor's operations listener whether the name is a host, obtains a certificate from a certificate authority on the internet, and passes the request to hodor-server, which finds the tenant among the hosts and domains](../../images/diagrams/tenant-host.svg)
 
 1. You make `login.example.com`, a domain your tenant verified, its host.

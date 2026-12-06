@@ -6,7 +6,7 @@ The administration interface also has a machine-readable OpenAPI 3.1 document, w
 
 ## Surfaces
 
-All paths are relative to the tenant base: `https://{host}/t/{tenant}` on the installation's address, or `https://{host}` on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), one of its verified domains (Issue-186, not built yet).
+All paths are relative to the tenant base: `https://{host}/t/{tenant}` on the installation's address, or `https://{host}` on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), one of its verified domains.
 
 | Surface | Base path | Audience | Authentication |
 |---|---|---|---|
@@ -20,7 +20,7 @@ All paths are relative to the tenant base: `https://{host}/t/{tenant}` on the in
 | SAML | `/saml` | SAML peers | Per protocol |
 | Open Policy Agent service API | `/opa` | Open Policy Agent instances | Per-instance bearer token or mTLS |
 | Platform API | `https://{host}/platform/v1` | Platform operators | Token from the `system` tenant with `platform:*` scopes |
-| Operations | `/livez`, `/readyz`, `/startupz`, `/metrics`, and `/tenant-hosts?domain=<name>`, which tells a web server whether a name is a [tenant's host](../architecture/contexts/tenant.md#certificates) (Issue-186) | Infrastructure | Separate listener, not internet-facing |
+| Operations | `/livez`, `/readyz`, `/startupz`, `/metrics`, and `/tenant-hosts?domain=<name>`, which tells a web server whether a name is a [tenant's host](../architecture/contexts/tenant.md#certificates) | Infrastructure | Separate listener, not internet-facing |
 
 ## Conventions for the JSON APIs
 
@@ -178,7 +178,7 @@ The server refuses to start with a value that is not such an address, or with th
 
 ### A tenant's own host
 
-A tenant may make one of its verified domains its host, where its addresses are answered without `/t/{slug}` under the issuer `https://{host}` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md); Issue-186, not built yet). The server finds the tenant from the host of the request: the authority of its target in HTTP/2, the `Host` header in HTTP/1.1. It never reads `X-Forwarded-Host` or `Forwarded`, so the web server in front must pass the host it received unchanged: nginx with `proxy_set_header Host $host`; Caddy, Envoy and the common Ingress controllers do so unless told otherwise.
+A tenant may make one of its verified domains its host, where its addresses are answered without `/t/{slug}` under the issuer `https://{host}` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The server finds the tenant from the host of the request: the authority of its target in HTTP/2, the `Host` header in HTTP/1.1. It never reads `X-Forwarded-Host` or `Forwarded`, so the web server in front must pass the host it received unchanged: nginx with `proxy_set_header Host $host`; Caddy, Envoy and the common Ingress controllers do so unless told otherwise.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -189,7 +189,7 @@ The server refuses to start with a target that is not a domain name, or that is 
 
 ## OAuth 2.x and OpenID Connect
 
-The paths are relative to the tenant, `https://{host}/t/{slug}`, whose issuer is `{HODOR_PUBLIC_URL}/t/{slug}`; on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), once Issue-186 is built, they are relative to `https://{host}`, which is the issuer there. The authorization endpoint, the token endpoint and the OpenID Provider are specified in [the OAuth context](../architecture/contexts/oauth.md#authorization-endpoint).
+The paths are relative to the tenant, `https://{host}/t/{slug}`, whose issuer is `{HODOR_PUBLIC_URL}/t/{slug}`; on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), they are relative to `https://{host}`, which is the issuer there. The authorization endpoint, the token endpoint and the OpenID Provider are specified in [the OAuth context](../architecture/contexts/oauth.md#authorization-endpoint).
 
 | Method and path | Purpose | Standard |
 |---|---|---|
