@@ -603,6 +603,7 @@ describe("the client of the console interface", () => {
       frontchannelLogoutSessionRequired: true,
       allowedOrigins: ["https://export.example.com"],
       allowedScopes: [],
+      authorizationDetailsTypes: null,
       principal: ` ${EXPORT} `,
       spiffeId: " spiffe://prod.example.com/ns/payroll/sa/nightly-export ",
       linkerdIdentity: null,
@@ -648,6 +649,8 @@ describe("the client of the console interface", () => {
     expect(sent[3]?.body).not.toHaveProperty("introspection_signed_response_alg");
     expect(sent[3]?.body).not.toHaveProperty("spiffe_id");
     expect(sent[3]?.body).not.toHaveProperty("linkerd_identity");
+    // Without a list of types, a client's stay as they are.
+    expect(sent[3]?.body).not.toHaveProperty("authorization_details_types");
   });
 
   it("reads and sends a client's DPoP binding, pushed requests, security profile and encryption", async () => {
@@ -705,6 +708,7 @@ describe("the client of the console interface", () => {
       frontchannelLogoutSessionRequired: false,
       allowedOrigins: [],
       allowedScopes: ["openid"],
+      authorizationDetailsTypes: ["payment_initiation"],
       principal: null,
       spiffeId: null,
       linkerdIdentity: null,
@@ -729,6 +733,7 @@ describe("the client of the console interface", () => {
       introspection_encrypted_response_alg: null,
       request_object_encryption_alg: "ECDH-ES",
       request_object_encryption_enc: "A128CBC-HS256",
+      authorization_details_types: ["payment_initiation"],
     });
     expect(sent.at(-1)?.body).not.toHaveProperty("userinfo_encrypted_response_enc");
   });

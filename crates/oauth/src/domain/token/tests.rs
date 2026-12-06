@@ -703,6 +703,7 @@ fn a_token_about_a_client_has_no_auth_time() {
         principal_kind: None,
         act: None,
         amr: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     };
     let claims = super::claims_for(
         ISSUER,
@@ -733,6 +734,7 @@ fn person_subject(
         principal_kind: None,
         act: None,
         amr: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     }
 }
 

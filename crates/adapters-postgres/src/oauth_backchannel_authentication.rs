@@ -8,9 +8,9 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, SealedSecret, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    AnswerChannel, ApprovingSignIn, AuthRequestHash, BackchannelDeliveryMode, BackchannelRequest,
-    BackchannelRequestId, BackchannelRequestSnapshot, BackchannelRequestStore, BackchannelStatus,
-    ClientId, GrantId, NotificationSecrets, WaitingCount,
+    AnswerChannel, ApprovingSignIn, AuthRequestHash, AuthorizationDetails, BackchannelDeliveryMode,
+    BackchannelRequest, BackchannelRequestId, BackchannelRequestSnapshot, BackchannelRequestStore,
+    BackchannelStatus, ClientId, GrantId, NotificationSecrets, WaitingCount,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -24,7 +24,7 @@ const COLUMNS: &str = "id, request_hash, client_id, user_id, scopes, audiences, 
      binding_message, status, interval_seconds, last_polled_at, received_at, expires_at, \
      answered_at, answered_through, session_id, signed_in_at, methods, acr, grant_id, \
      redeemed_at, delivery_mode, \
-     sealed_notification_token, sealed_auth_req_id";
+     sealed_notification_token, sealed_auth_req_id, authorization_details";
 
 fn corrupted(what: &str) -> DomainError {
     DomainError::internal(
@@ -88,6 +88,9 @@ fn request_from(row: &PgRow) -> Result<BackchannelRequest, DomainError> {
             user_id: UserId::from_uuid(row.try_get("user_id").map_err(get)?),
             scopes: row.try_get("scopes").map_err(get)?,
             audiences: row.try_get("audiences").map_err(get)?,
+            authorization_details: AuthorizationDetails::from_optional_value(
+                row.try_get("authorization_details").map_err(get)?,
+            ),
             acr_values: row.try_get("acr_values").map_err(get)?,
             binding_message: row.try_get("binding_message").map_err(get)?,
             status,
@@ -145,9 +148,10 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
             "INSERT INTO oauth.backchannel_authentication_request
                  (tenant_id, id, request_hash, client_id, user_id, scopes, audiences,
                   acr_values, binding_message, status, interval_seconds, received_at,
-                  expires_at, delivery_mode, sealed_notification_token, sealed_auth_req_id, host)
+                  expires_at, delivery_mode, sealed_notification_token, sealed_auth_req_id, host,
+                  authorization_details)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                     $17)",
+                     $17, $18)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -166,6 +170,7 @@ impl BackchannelRequestStore for PgBackchannelRequestStore {
         .bind(sealed_token(state))
         .bind(sealed_auth_req_id(state))
         .bind(uow.tenant().host().map(str::to_owned))
+        .bind(state.authorization_details.to_optional_value())
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {

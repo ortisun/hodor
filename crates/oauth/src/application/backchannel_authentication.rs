@@ -5,6 +5,7 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "Client-initiated
 //! backchannel authentication", and Decisions 0095 and 0100.
 
+use crate::application::authorization_details::DetailsTypes;
 use crate::application::client_keys::keys_of;
 use crate::application::consent::{AskedScope, asked_scopes, shown_name};
 use crate::application::logout::opened_hint;
@@ -14,6 +15,7 @@ use crate::application::token::{IssuedTokens, Issuer, TokenService};
 use crate::application::userinfo::published_keys;
 use crate::domain::authorization::GrantId;
 use crate::domain::authorization::{SignedInPerson, requested_scopes, requested_targets};
+use crate::domain::authorization_details::ShownDetail;
 use crate::domain::backchannel_authentication::BackchannelStatus;
 use crate::domain::backchannel_authentication::{
     AnswerChannel, Approval, AuthRequestHash, AuthRequestId, BackchannelForm, BackchannelRequest,
@@ -361,13 +363,21 @@ impl TokenService {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
         drop(uow);
-        let audiences = match requested_targets(&parameters, &servers, &scopes) {
-            Ok(targets) => targets
-                .iter()
-                .map(|server| server.snapshot().audience.as_str().to_owned())
-                .collect(),
+        let mut targets = match requested_targets(&parameters, &servers, &scopes) {
+            Ok(targets) => targets,
             Err((error, why)) => return Ok(Err(TokenError::refused(error, why))),
         };
+        let authorization_details = match self
+            .requested_details(tenant, &parameters, &client, &servers, &mut targets)
+            .await?
+        {
+            Ok(details) => details,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let audiences = targets
+            .iter()
+            .map(|server| server.snapshot().audience.as_str().to_owned())
+            .collect();
 
         // Only now is the hint read, and the person it names looked for.
         let user = match self
@@ -385,6 +395,7 @@ impl TokenService {
                 user_id: user,
                 scopes,
                 audiences,
+                authorization_details,
                 acr_values: read.acr_values,
                 binding_message: read.binding_message,
                 lifetime: request_lifetime(read.requested_expiry, bounds.lifetime),
@@ -611,7 +622,7 @@ impl TokenService {
                     client,
                     &code,
                     &grant,
-                    bound,
+                    (bound, None),
                     correlation_id,
                     None,
                 )
@@ -776,7 +787,7 @@ impl PushedTokens for TokenService {
                 client,
                 &code,
                 &grant,
-                Binding::NONE,
+                (Binding::NONE, None),
                 Caller::system().correlation_id,
                 Some(auth_req_id),
             )
@@ -837,6 +848,8 @@ pub struct WaitingRequest {
     pub scopes: Vec<AskedScope>,
     /// Whether it asks for access while the person is not there.
     pub offline_access: bool,
+    /// Its authorization details, as the pages show them.
+    pub authorization_details: Vec<ShownDetail>,
 }
 
 /// What an authentication device service vouches for when it approves.
@@ -877,13 +890,29 @@ impl fmt::Debug for BackchannelAnswerPorts {
 #[derive(Debug, Clone)]
 pub struct BackchannelAnswers {
     ports: BackchannelAnswerPorts,
+    details_types: DetailsTypes,
 }
 
 impl BackchannelAnswers {
     /// Wires the use cases to their ports.
     #[must_use]
-    pub const fn new(ports: BackchannelAnswerPorts) -> Self {
-        Self { ports }
+    pub fn new(ports: BackchannelAnswerPorts) -> Self {
+        Self {
+            ports,
+            details_types: DetailsTypes::default(),
+        }
+    }
+
+    /// Shows the authorization details of a request with the words of the
+    /// tenant's types in `types`. Without them, a request's details are
+    /// not shown.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        types: Arc<dyn crate::application::ports::AuthorizationDetailsTypeStore>,
+    ) -> Self {
+        self.details_types = DetailsTypes::of(types);
+        self
     }
 
     fn record(
@@ -1081,11 +1110,16 @@ impl BackchannelAnswers {
                 );
             let scopes = asked_scopes(&snapshot.scopes, &snapshot.audiences, &servers);
             let offline_access = snapshot.scopes.iter().any(|scope| scope == OFFLINE_ACCESS);
+            let authorization_details = self
+                .details_types
+                .shown(uow.as_mut(), &servers, &snapshot.authorization_details)
+                .await?;
             listed.push(WaitingRequest {
                 request,
                 application,
                 scopes,
                 offline_access,
+                authorization_details,
             });
         }
         Ok(listed)

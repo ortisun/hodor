@@ -310,6 +310,7 @@ async fn signed_in(
         .insert(
             uow.as_mut(),
             &Grant {
+                authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
                 id: GrantId::generate(),
                 client_id: client.id(),
                 user_id: user,

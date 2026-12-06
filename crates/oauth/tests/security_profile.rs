@@ -674,13 +674,13 @@ async fn a_request_that_was_not_pushed_is_refused() {
         let AuthorizationRefusal::Redirect(error) = refusal else {
             panic!("answered at the redirect address");
         };
-        (error.error, error.description)
+        (error.error, error.description.into_owned())
     };
     assert_eq!(
         not_pushed().await,
         (
             "invalid_request",
-            "this client must push its authorization requests"
+            "this client must push its authorization requests".to_owned()
         )
     );
     // Its setting changed in storage: it no longer keeps its profile.

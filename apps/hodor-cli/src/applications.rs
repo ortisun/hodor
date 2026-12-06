@@ -11,8 +11,9 @@ use clap::Subcommand;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy};
 use hodor_adapters_postgres::{
-    Database, PgApplicationStore, PgClaimMapperStore, PgClientRegistrationStore, PgClientStore,
-    PgResourceServerStore, PgTenantDirectory, PgTenantRepository,
+    Database, PgApplicationStore, PgAuthorizationDetailsTypeStore, PgClaimMapperStore,
+    PgClientRegistrationStore, PgClientStore, PgResourceServerStore, PgTenantDirectory,
+    PgTenantRepository,
 };
 use hodor_identity::api::UserKind;
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
@@ -122,6 +123,10 @@ pub(crate) enum ClientCommand {
         /// A scope it may ask for; given once per scope.
         #[arg(long = "scope")]
         scopes: Vec<String>,
+        /// A type of authorization details of the tenant it may ask for;
+        /// given once per type.
+        #[arg(long = "authorization-details-type")]
+        authorization_details_types: Vec<String>,
         /// How it proves who it is; `client_secret_basic` for a
         /// confidential client and `none` for a public one unless given.
         #[arg(long)]
@@ -459,6 +464,64 @@ pub(crate) enum ResourceServerCommand {
         #[arg(long)]
         tenant: String,
     },
+    /// List the types of authorization details of a resource server.
+    DetailsTypes {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The resource server's identifier.
+        #[arg(long)]
+        resource_server: String,
+    },
+    /// Register a type of authorization details on a resource server.
+    AddDetailsType {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The resource server's identifier.
+        #[arg(long)]
+        resource_server: String,
+        /// What a detail's `type` holds. Never changes.
+        #[arg(long = "type")]
+        type_name: String,
+        #[command(flatten)]
+        settings: crate::details_types::TypeOptions,
+    },
+    /// Replace the schema and the display of a type of authorization
+    /// details.
+    ChangeDetailsType {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The type's identifier.
+        #[arg(long)]
+        id: String,
+        #[command(flatten)]
+        settings: crate::details_types::TypeOptions,
+    },
+    /// Remove a type of authorization details, and remove it from every
+    /// client's allowed types.
+    RemoveDetailsType {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The type's identifier.
+        #[arg(long)]
+        id: String,
+    },
+    /// Check a sample detail against a type of authorization details, as
+    /// a request would. Changes nothing; exits with 1 on a failure.
+    CheckDetailsType {
+        /// Slug of the tenant.
+        #[arg(long)]
+        tenant: String,
+        /// The type's identifier.
+        #[arg(long)]
+        id: String,
+        /// A file of JSON holding one detail.
+        #[arg(long)]
+        detail: String,
+    },
 }
 
 /// More days than any lifetime the OAuth context accepts, so that a large
@@ -513,7 +576,8 @@ pub(crate) async fn open(
     })
     // A client is not held to a security profile while the tenant allows
     // open registration.
-    .with_registration_settings(Arc::new(PgClientRegistrationStore));
+    .with_registration_settings(Arc::new(PgClientRegistrationStore))
+    .with_authorization_details_types(Arc::new(PgAuthorizationDetailsTypeStore));
     // The command-line tool is one of the places allowed to establish a
     // tenant context: the operator names the tenant.
     Ok((TenantContext::assume(entry.tenant_id), service))
@@ -648,6 +712,7 @@ pub(crate) async fn run_client(
             redirect_uris,
             post_logout_redirect_uris,
             scopes,
+            authorization_details_types,
             method,
             secret_days,
             without_pkce,
@@ -728,6 +793,7 @@ pub(crate) async fn run_client(
             }
             settings.post_logout_redirect_uris = post_logout_redirect_uris;
             settings.allowed_scopes = scopes;
+            settings.authorization_details_types = authorization_details_types;
             settings.require_pkce = !without_pkce;
             settings.require_pushed_requests = require_pushed_authorization_requests;
             settings.request_uris = request_uris;
@@ -1081,12 +1147,55 @@ async fn set_client(
     ))
 }
 
-/// Runs a resource server command.
+/// Runs a resource server command. The inner `Err` is a sample detail
+/// a type refused, which the tool exits with as a failure.
 pub(crate) async fn run_resource_server(
+    database: &Database,
+    command: ResourceServerCommand,
+) -> Result<Result<String, String>, DomainError> {
+    if let ResourceServerCommand::CheckDetailsType { tenant, id, detail } = &command {
+        let (tenant, service) = open(database, tenant).await?;
+        return crate::details_types::check(&service, &tenant, id, detail).await;
+    }
+    run_server_command(database, command).await.map(Ok)
+}
+
+async fn run_server_command(
     database: &Database,
     command: ResourceServerCommand,
 ) -> Result<String, DomainError> {
     match command {
+        ResourceServerCommand::DetailsTypes {
+            tenant,
+            resource_server,
+        } => {
+            let (tenant, service) = open(database, &tenant).await?;
+            crate::details_types::list(&service, &tenant, &resource_server).await
+        }
+        ResourceServerCommand::AddDetailsType {
+            tenant,
+            resource_server,
+            type_name,
+            settings,
+        } => {
+            let (tenant, service) = open(database, &tenant).await?;
+            crate::details_types::add(&service, &tenant, &resource_server, type_name, &settings)
+                .await
+        }
+        ResourceServerCommand::ChangeDetailsType {
+            tenant,
+            id,
+            settings,
+        } => {
+            let (tenant, service) = open(database, &tenant).await?;
+            crate::details_types::change(&service, &tenant, &id, &settings).await
+        }
+        ResourceServerCommand::RemoveDetailsType { tenant, id } => {
+            let (tenant, service) = open(database, &tenant).await?;
+            crate::details_types::remove(&service, &tenant, &id).await
+        }
+        // Answered above, by `run_resource_server`.
+        ResourceServerCommand::CheckDetailsType { .. } => Ok(String::new()),
         ResourceServerCommand::Add {
             tenant,
             application,

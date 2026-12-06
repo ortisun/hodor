@@ -138,7 +138,8 @@ fn applications(
             digest: Arc::new(FakeDigest),
             random: Arc::new(hodor_oauth::testing::DistinctRandom),
             clock,
-        });
+        })
+        .with_authorization_details_types(Arc::new(stores.authorization_details_types));
     (
         applications,
         consents,

@@ -73,6 +73,7 @@ mod attributes;
 mod audit;
 mod audit_streams;
 mod authorization;
+mod authorization_details_types;
 mod branding;
 mod break_glass;
 mod certificate_authority;
@@ -497,6 +498,36 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "PATCH",
         "/resource-servers/{resource_server_id}",
         Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/resource-servers/{resource_server_id}/authorization-details-types",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check",
+        Permission::ApplicationsRead,
     ),
     ("GET", "/password-policy", Permission::UsersRead),
     ("PUT", "/password-policy", Permission::UsersWrite),
@@ -1256,6 +1287,24 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
     ),
     (
         "PUT",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
         "/password-policy",
         "/password-policy",
         IfMatch::Taken,
@@ -1610,6 +1659,11 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ("POST", "/client-certificate-authorities", "a creation"),
     ("POST", "/assertion-issuers", "a creation"),
     ("POST", "/resource-servers", "a creation"),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types",
+        "a creation",
+    ),
     (
         "POST",
         "/backchannel-authentication-requests/{request_id}:approve",
@@ -2090,6 +2144,7 @@ fn shared_routes() -> Router<Shared> {
         )
         .merge(applications::routes())
         .merge(assertion_issuers::routes())
+        .merge(authorization_details_types::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
         .merge(client_certificate_authorities::routes())

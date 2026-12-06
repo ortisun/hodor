@@ -12,6 +12,7 @@ use crate::domain::authorization::{
     AuthorizationRequest, Given, MAX_OPAQUE_LENGTH, PendingAuthorizationId, TOKEN_LENGTH,
     check_arrived, is_base64url, is_printable, random_token, unread_error_mode,
 };
+use crate::domain::authorization_details::AuthorizationDetailsType;
 use crate::domain::client::Client;
 use crate::domain::profile::SecurityProfile;
 use crate::domain::request_object::RequestObjectCheck;
@@ -228,7 +229,7 @@ pub(crate) fn refused_reference(
             client_id: client.id(),
             redirect_uri: redirect_uri.to_owned(),
             error,
-            description,
+            description: description.into(),
             state: outside
                 .once("state")
                 .filter(|value| value.len() <= MAX_OPAQUE_LENGTH && is_printable(value))
@@ -304,7 +305,7 @@ pub fn check_reference(
                 client_id: request.client_id,
                 redirect_uri: request.redirect_uri,
                 error: "invalid_request_uri",
-                description: "the request_uri was used before",
+                description: "the request_uri was used before".into(),
                 state: request.state,
                 mode: request.response_mode,
             }));
@@ -328,7 +329,7 @@ pub fn check_reference(
             client_id: request.client_id,
             redirect_uri: request.redirect_uri.clone(),
             error,
-            description,
+            description: description.into(),
             state: request.state.clone(),
             mode: request.response_mode,
         })
@@ -465,7 +466,7 @@ pub fn check_pushed_request(
     parameters: AuthorizationParameters,
     client: &Client,
     application: &Application,
-    servers: &[ResourceServer],
+    targets: (&[ResourceServer], &[AuthorizationDetailsType]),
     objects: RequestObjectCheck<'_>,
 ) -> Result<AuthorizationRequest, TokenError> {
     if parameters
@@ -482,7 +483,7 @@ pub fn check_pushed_request(
         &parameters,
         Some(client),
         Some(application),
-        servers,
+        targets,
         objects,
         Arrival {
             pushed_only: false,
@@ -501,7 +502,7 @@ pub fn check_pushed_request(
             "redirect_uri is missing, or not one of the client's redirect addresses",
         ),
         AuthorizationRefusal::Redirect(error) => {
-            TokenError::refused(error.error, error.description)
+            TokenError::refused_as(error.error, error.description)
         }
     })
 }

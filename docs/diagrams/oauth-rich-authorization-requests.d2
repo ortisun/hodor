@@ -1,0 +1,42 @@
+# Rich authorization requests (RFC 9396): the administrator registers a type
+# of authorization details on a resource server; the client pushes a request
+# with authorization_details, which Hodor checks against the type; the
+# person reads the details on the consent page and allows them; the access
+# token carries them to the resource server. The numbers are the steps of
+# the numbered list under the diagram. Shown in
+# docs/architecture/contexts/oauth.md, section "Rich authorization
+# requests", and docs/guide/applications/ask-for-authorization-details.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+outside: Outside Hodor {
+  class: outside-area
+  administrator: Administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+  person: Person in a browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+  client: Client application {class: actor; icon: ../../site/diagrams/icons/web-application.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  tenant: The tenant {
+    class: tenant-area
+    types: Types of authorization details {class: hodor; icon: ../../site/diagrams/icons/document.svg}
+  }
+  pushed: Pushed request endpoint {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  consent: Consent page {class: hodor; icon: ../../site/diagrams/icons/hosted-pages.svg}
+  token: Token endpoint {class: hodor; icon: ../../site/diagrams/icons/token.svg}
+}
+
+api: Your interface {
+  class: outside-area
+  resource: Resource server {class: actor; icon: ../../site/diagrams/icons/resource-server.svg}
+}
+
+outside.administrator -> hodor.tenant.types: ① {class: step}
+outside.client -> hodor.pushed: ② {class: step}
+hodor.pushed -> hodor.tenant.types: ③ {class: step}
+outside.person -> hodor.consent: ④ ⑤ {class: step}
+outside.client -> hodor.token: ⑥ ⑦ {class: step}
+outside.client -> api.resource: ⑧ {class: step}
+api.resource -> hodor.token: ⑨ {class: step}

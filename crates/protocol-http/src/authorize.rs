@@ -199,7 +199,7 @@ async fn redirect_error(
     let issuer = here.issuer(&state.public_url);
     let mut parameters = vec![
         ("error", error.error),
-        ("error_description", error.description),
+        ("error_description", error.description.as_ref()),
     ];
     if let Some(state) = &error.state {
         parameters.push(("state", state));
@@ -328,7 +328,7 @@ async fn refuse(
 ) -> Response {
     let mut parameters = vec![
         ("error", error.error),
-        ("error_description", error.description),
+        ("error_description", error.description.as_ref()),
     ];
     if let Some(value) = &error.state {
         parameters.push(("state", value));
@@ -353,13 +353,13 @@ async fn refuse(
 fn error_for(
     request: &AuthorizationRequest,
     error: &'static str,
-    description: &'static str,
+    description: impl Into<std::borrow::Cow<'static, str>>,
 ) -> AuthorizationError {
     AuthorizationError {
         client_id: request.client_id,
         redirect_uri: request.redirect_uri.clone(),
         error,
-        description,
+        description: description.into(),
         state: request.state.clone(),
         mode: request.response_mode,
     }

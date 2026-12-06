@@ -695,7 +695,7 @@ describe("the applications", () => {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-      "GET /console/api/resource-servers": [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
       [`POST /console/api/applications/${BILLING}/clients`]: [json(201, { ...clientBody(), client_secret: SECRET })],
     });
     expect(await screen.findByText(en.noClients)).toBeTruthy();
@@ -748,7 +748,7 @@ describe("the applications", () => {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-      "GET /console/api/resource-servers": [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
     });
     await user.click(await screen.findByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
@@ -894,7 +894,7 @@ describe("the page of a client", () => {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-      "GET /console/api/resource-servers": [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
       [`POST /console/api/applications/${BILLING}/clients`]: [
         problem(409, "oauth.client_spiffe_id_taken"),
         json(
@@ -988,6 +988,7 @@ describe("the page of a client", () => {
     const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ authentication_method: "private_key_jwt", secrets: [] }))],
       [`PATCH /console/api/clients/${WEB}`]: [
         json(422, { code: "oauth.client_security_profile_unkept", detail: RULE, request_id: "request-1" }),
@@ -1057,6 +1058,7 @@ describe("the page of a client", () => {
     const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody())],
       [`PATCH /console/api/clients/${WEB}`]: [
         problem(422, "oauth.client_principal_invalid"),

@@ -5,6 +5,7 @@
 
 use crate::application::token::{IssuedTokens, Issuer, TokenService};
 use crate::application::userinfo::published_keys;
+use crate::domain::authorization_details::AuthorizationDetails;
 use crate::domain::binding::{Binding, CertificateThumbprint};
 use crate::domain::client::{Client, GrantType};
 use crate::domain::event::OauthEvent;
@@ -26,6 +27,8 @@ pub(crate) struct Exchange<'a> {
     pub(crate) audience: &'a str,
     /// The scopes asked for.
     pub(crate) scope: Option<&'a str>,
+    /// The authorization details asked for, read.
+    pub(crate) authorization_details: Option<&'a AuthorizationDetails>,
     /// The certificate the request came with, which a bound subject or
     /// actor token must name.
     pub(crate) presented: Option<&'a CertificateThumbprint>,
@@ -219,6 +222,39 @@ impl TokenService {
             Ok(scopes) => scopes,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        // The subject token's details that go on: those of the audience's
+        // types that the agent's client may ask for. The request may narrow
+        // them, never widen them.
+        let types = match &self.details_types {
+            Some(store)
+                if !subject.authorization_details.is_empty()
+                    || asked.authorization_details.is_some() =>
+            {
+                let mut uow = self.ports.units_of_work.begin(tenant).await?;
+                store.list(uow.as_mut()).await?
+            }
+            _ => Vec::new(),
+        };
+        let available = subject.authorization_details.of_types(|name| {
+            settings
+                .authorization_details_types
+                .iter()
+                .any(|allowed| allowed == name)
+                && types.iter().any(|kind| {
+                    kind.type_name() == name && kind.resource_server_id() == server.id()
+                })
+        });
+        let details = match asked.authorization_details {
+            None => available,
+            Some(narrower) if narrower.covered_by(&available) => narrower.clone(),
+            Some(_) => {
+                return Ok(Err(TokenError::refused(
+                    crate::domain::authorization_details::INVALID_AUTHORIZATION_DETAILS,
+                    "authorization_details asks for more than the subject token holds for this \
+                     audience and this client",
+                )));
+            }
+        };
 
         // The new token is the person's, held by the agent, and never
         // outlives the subject token. It names the person as the subject
@@ -240,6 +276,7 @@ impl TokenService {
             principal_kind: None,
             act: Some(act.clone()),
             amr: Some(subject.amr.clone().unwrap_or_default()),
+            authorization_details: details,
         };
         let lifetime = settings
             .token_policy
@@ -289,6 +326,7 @@ impl TokenService {
             audience: asked.audience.to_owned(),
             token_id: signed.token_id.clone(),
             expires_at: signed.expires_at,
+            authorization_details_types: token_subject.authorization_details.types(),
         };
         self.record(uow.as_mut(), tenant, caller, &event)?;
         uow.commit().await?;
@@ -300,6 +338,7 @@ impl TokenService {
             refresh_token: None,
             id_token: None,
             issued_token_type: Some(ACCESS_TOKEN_TYPE),
+            authorization_details: token_subject.authorization_details,
         }))
     }
 }

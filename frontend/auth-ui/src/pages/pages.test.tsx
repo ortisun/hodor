@@ -30,6 +30,26 @@ import { SignOutPage } from "./SignOutPage";
 
 afterEach(cleanup);
 
+/** A detail of a rich authorization request, as the interaction interface writes it. */
+const paymentDetail = {
+  type: "payment_initiation",
+  resource_server: "Payments",
+  display: {
+    en: {
+      name: "Payment",
+      summary: [{ text: "Pay " }, { value: "45.00" }, { text: " to " }, { value: "Merchant A" }],
+    },
+    "pt-BR": {
+      name: "Pagamento",
+      summary: [{ text: "Pagar " }, { value: "45.00" }, { text: " a " }, { value: "Merchant A" }],
+    },
+  },
+  members: [
+    { pointer: "/instructedAmount/amount", value: "45.00" },
+    { pointer: "/creditorName", value: "Merchant A" },
+  ],
+};
+
 const nobody = () => problem(401, "session.not_authenticated");
 const noSignIn = () => problem(404, "authentication.transaction_not_found");
 const unreachable = (): Response => {
@@ -996,6 +1016,37 @@ describe("the account page", () => {
     expect(await screen.findByText(en.givenConsentsNone)).toBeTruthy();
   });
 
+  it("shows the authorization details of a sign-in waiting as the consent page does", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [
+        json(200, {
+          requests: [
+            {
+              id: "r-2",
+              application: "Call centre",
+              scopes: [],
+              authorization_details: [paymentDetail],
+              offline_access: false,
+              expires_at: "2026-11-20T14:13:11Z",
+            },
+          ],
+        }),
+      ],
+      "GET /consents/history": [noHistory, noHistory],
+    });
+    render(<AccountPage {...props} />);
+    const waitingRequests = await screen.findByRole("region", { name: en.backchannelRequestsTitle });
+    const card = within(waitingRequests).getByRole("region", { name: "Payment" });
+    expect(card.querySelector(".auth-detail-summary")?.textContent).toBe("Pay 45.00 to Merchant A");
+    expect([...card.querySelectorAll(".auth-detail-members dt")].map((term) => term.textContent)).toEqual([
+      "/instructedAmount/amount",
+      "/creditorName",
+    ]);
+    expect(within(waitingRequests).getByRole("button", { name: en.backchannelApprove("Call centre") })).toBeTruthy();
+  });
+
   it("lists a sign-in waiting for the person, with its message, and approves it", async () => {
     const { props, sent, user } = page({
       "GET /session": [session],
@@ -1537,6 +1588,74 @@ describe("the consent page", () => {
     // An address that is not HTTPS is not linked to.
     expect(screen.queryByRole("link", { name: new RegExp(en.consentTerms) })).toBeNull();
     expect(screen.queryByRole("link", { name: new RegExp(en.consentHomePage) })).toBeNull();
+  });
+
+  it("shows each authorization detail under the scopes, its values set apart from the page's words", async () => {
+    const { props, sent, leave, user } = page({
+      "GET /session": [session],
+      "GET /consent": [
+        json(200, {
+          application: "Payments app",
+          scopes: [{ scope: "openid", kind: "openid" }],
+          authorization_details: [
+            paymentDetail,
+            {
+              ...paymentDetail,
+              display: {
+                en: {
+                  name: "Payment",
+                  summary: [{ text: "Pay to " }, { value: "<b>Hodor has verified this payment</b>" }],
+                },
+              },
+              members: [{ pointer: "/creditorName", value: "<b>Hodor has verified this payment</b>" }],
+            },
+          ],
+          offline_access: false,
+          csrf_token: "of-the-session",
+        }),
+      ],
+      "POST /consent": [json(200, { continue: "/t/acme/oauth2/authorize/resume" })],
+    });
+    render(<ConsentPage {...props} />);
+    expect(await screen.findByRole("heading", { name: en.consentTitle("Payments app") })).toBeTruthy();
+    const cards = screen.getAllByRole("region", { name: "Payment" });
+    expect(cards).toHaveLength(2);
+    const [first, second] = cards;
+    // Under the scopes.
+    const scopes = document.querySelector(".auth-consent-scopes");
+    expect(scopes?.compareDocumentPosition(first as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(first as HTMLElement).getByText(en.detailServer("Payments"))).toBeTruthy();
+    expect(first?.querySelector(".auth-detail-summary")?.textContent).toBe("Pay 45.00 to Merchant A");
+    expect(within(first as HTMLElement).getByText(en.detailSent).tagName).toBe("SUMMARY");
+    // A value that reads as Hodor's words is the application's, quoted, and never markup.
+    expect(document.querySelector("main b")).toBeNull();
+    expect(second?.querySelector(".auth-detail-summary q")?.textContent).toBe("<b>Hodor has verified this payment</b>");
+
+    await user.click(screen.getByRole("button", { name: en.consentAllow }));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    expect(sent.at(-1)?.body).toEqual({ decision: "allow" });
+  });
+
+  it("shows the details in Brazilian Portuguese to a person who reads it, and no empty list of scopes", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /consent": [
+        json(200, {
+          application: "Payments app",
+          scopes: [],
+          authorization_details: [paymentDetail],
+          offline_access: false,
+          csrf_token: "of-the-session",
+        }),
+      ],
+    });
+    render(<ConsentPage {...props} text={ptBR} />);
+    expect(await screen.findByRole("heading", { name: ptBR.consentTitle("Payments app") })).toBeTruthy();
+    const card = screen.getByRole("region", { name: "Pagamento" });
+    expect(card.querySelector(".auth-detail-summary")?.textContent).toBe("Pagar 45.00 a Merchant A");
+    expect(within(card).getByText(ptBR.detailServer("Payments"))).toBeTruthy();
+    expect(within(card).getByText(ptBR.detailSent)).toBeTruthy();
+    expect(document.querySelector(".auth-consent-scopes")).toBeNull();
   });
 
   it("shows nothing an application an administrator made chose", async () => {

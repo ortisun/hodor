@@ -140,6 +140,9 @@ export const ptBR: Messages = {
     resourceServer === "" ? description : `${description} (${resourceServer})`,
   consentAllow: "Permitir",
   consentDeny: "Negar",
+  detailServer: (resourceServer: string) => `Acesso a ${resourceServer}`,
+  detailNotGiven: "não informado",
+  detailSent: "O que o aplicativo enviou",
   consentSelfNamed:
     "Este aplicativo escolheu sozinho este nome e esta imagem. Ninguém aqui verificou quem o mantém.",
   consentHomePage: "A página do aplicativo",

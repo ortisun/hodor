@@ -548,6 +548,7 @@ describe("the client for the interaction interface", () => {
         { kind: "openid", scope: "openid" },
         { kind: "resource", scope: "films:watch", description: "Watch films", resourceServer: "Films" },
       ],
+      authorizationDetails: [],
       offlineAccess: true,
       expiresAt: "2026-12-05T14:10:00Z",
     });
@@ -636,6 +637,75 @@ describe("the client for the interaction interface", () => {
     expect((await client.consentQuestion())?.organization).toEqual({ name: "Acme Corporation", logo: null });
     expect((await client.consentQuestion())?.organization).toBeNull();
   });
+
+  it("reads the authorization details of a request as parts, keeping only what the pages can show as text", async () => {
+    const { client } = scripted({
+      "GET /consent": [
+        json(200, {
+          application: "Payments app",
+          scopes: [],
+          authorization_details: [
+            {
+              type: "payment_initiation",
+              resource_server: "Payments",
+              display: {
+                en: {
+                  name: "Payment",
+                  summary: [
+                    { text: "Pay " },
+                    { value: "45.00" },
+                    { text: " to " },
+                    { value: null, missing: true },
+                    { text: " for " },
+                    { value: ["initiate", "status"] },
+                    { value: { nested: "not shown" } },
+                  ],
+                },
+                "pt-BR": { name: "Pagamento", summary: [{ text: "Pagar" }] },
+                fr: { summary: [{ text: "Payer" }] },
+              },
+              members: [
+                { pointer: "/instructedAmount/amount", value: "45.00" },
+                { pointer: "/urgent", value: false },
+                { pointer: "/nested", value: { not: "a scalar" } },
+                { value: "no pointer" },
+              ],
+            },
+            { type: "no_display", resource_server: "Payments", display: {}, members: [] },
+            { resource_server: "Payments", display: { en: { name: "No type", summary: [] } } },
+          ],
+        }),
+        json(200, { application: "Billing", scopes: [] }),
+      ],
+    });
+    expect((await client.consentQuestion())?.authorizationDetails).toEqual([
+      {
+        type: "payment_initiation",
+        resourceServer: "Payments",
+        display: {
+          en: {
+            name: "Payment",
+            summary: [
+              { kind: "text", text: "Pay " },
+              { kind: "value", value: "45.00" },
+              { kind: "text", text: " to " },
+              { kind: "missing" },
+              { kind: "text", text: " for " },
+              { kind: "value", value: ["initiate", "status"] },
+            ],
+          },
+          "pt-BR": { name: "Pagamento", summary: [{ kind: "text", text: "Pagar" }] },
+        },
+        members: [
+          { pointer: "/instructedAmount/amount", value: "45.00" },
+          { pointer: "/urgent", value: false },
+        ],
+      },
+    ]);
+    // A request without details carries none.
+    expect((await client.consentQuestion())?.authorizationDetails).toEqual([]);
+  });
+
   describe("HOTP tokens, text messages and phone numbers", () => {
     it("sends one code of a token, or two in a row to bring it back in step", async () => {
       const { client, sent } = scripted({

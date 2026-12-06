@@ -18,6 +18,8 @@ fn request(client: ClientId) -> (DeviceAuthorization, DeviceCode, UserCode) {
             client_id: client,
             scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
             audiences: vec!["https://films.example.com".to_owned()],
+            authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(
+            ),
         },
         &code,
         now(),
@@ -156,6 +158,7 @@ fn a_person_approves_once_with_their_sign_in() {
             request_id: request.id(),
             client_id: client,
             user_id: person.user_id,
+            authorization_details_types: Vec::new(),
         }
     );
     assert_eq!(request.status(), DeviceAuthorizationStatus::Approved);

@@ -199,7 +199,8 @@ address.
   waiting for the person from `client.backchannelRequests()`, a section
   (`backchannelRequestsTitle`) shown only when one waits or one was just
   answered, each with the application, when it expires, the binding message
-  (`backchannelBindingMessage`), the scopes worded by `wordsFor` and
+  (`backchannelBindingMessage`), the scopes worded by `wordsFor`, the
+  authorization details as on the consent page (`Details`) and
   "Approve" and "Deny" `Action`s calling `client.answerBackchannelRequest`:
   `step_up` `leave`s to the sign-in page, which comes back here, where the
   request is approved again; `approved` and `denied` take it off the list
@@ -343,7 +344,9 @@ address.
   names the application (`consentTitle`), one line per scope (OpenID
   Connect scopes worded by the page, a resource server's scope by its
   description and name, as text), `consentOffline` when offline access is
-  asked, and the two `Action`s "allow" (primary, first) and "deny". For a
+  asked, the request's authorization details under the scopes
+  (`parts/Details.tsx:Details`; the list of scopes is left out when it is
+  empty), and the two `Action`s "allow" (primary, first) and "deny". For a
   request that names an organization, `ForOrganization` comes first:
   `consentForOrganization(name)` as text, beside its logo
   (`auth-brand-logo`, `alt=""`) when it has one. For a
@@ -364,7 +367,8 @@ address.
   which is then removed. "Continue" calls `client.lookUpDevice(code)` and
   shows `wantsToSignIn(application)`, the warning naming the code in a
   `Banner` of its own, the scopes worded as on the consent page,
-  `consentOffline` when asked, and the `Action`s "Allow" (primary) and
+  `consentOffline` when asked, the authorization details as on the
+  consent page (`Details`), and the `Action`s "Allow" (primary) and
   "Deny"; `client.answerDevice(userCode, decision)` then shows `approved`
   or `denied` above an empty field. `oauth.user_code_unknown` is
   `codeUnknown`, the same whatever the reason, and from the answer goes

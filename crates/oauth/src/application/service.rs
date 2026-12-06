@@ -1,7 +1,8 @@
 //! The use cases of applications, clients and resource servers.
 
 use crate::application::ports::{
-    ApplicationStore, ClientRegistrationStore, ClientStore, ResourceServerStore,
+    ApplicationStore, AuthorizationDetailsTypeStore, ClientRegistrationStore, ClientStore,
+    ResourceServerStore,
 };
 use crate::domain::application::{
     Application, ApplicationId, ApplicationSettings, MAX_APPLICATIONS, Status,
@@ -27,8 +28,13 @@ use hodor_kernel::{
 use std::sync::Arc;
 use time::Duration;
 
+mod details_types;
 mod managed;
 mod registered;
+pub use details_types::{
+    RegisterAuthorizationDetailsType, authorization_details_type_not_found,
+    authorization_details_type_taken,
+};
 pub use managed::{ChangeRegistration, ChangedRegistration, ManageRegistration};
 pub use registered::{
     MOST_REGISTRATIONS_PER_ADDRESS, REGISTRATION_WINDOW, RegisterClient, RegisteredClient,
@@ -246,6 +252,7 @@ pub struct ApplicationService {
     destinations: Option<Arc<dyn DestinationCheck>>,
     sector_documents: Option<Arc<dyn HttpClient>>,
     registration: Option<Arc<dyn ClientRegistrationStore>>,
+    authorization_details_types: Option<Arc<dyn AuthorizationDetailsTypeStore>>,
 }
 
 impl std::fmt::Debug for ApplicationService {
@@ -294,6 +301,7 @@ impl ApplicationService {
             destinations: None,
             sector_documents: None,
             registration: None,
+            authorization_details_types: None,
         }
     }
 
@@ -738,6 +746,8 @@ impl ApplicationService {
         }
         self.check_open_registration(uow.as_mut(), &client.snapshot().settings)
             .await?;
+        self.check_client_details_types(uow.as_mut(), &client.snapshot().settings)
+            .await?;
         let existing = self
             .clients
             .list_for_application(uow.as_mut(), command.application_id)
@@ -809,6 +819,8 @@ impl ApplicationService {
         {
             let mut uow = self.units_of_work.begin(tenant).await?;
             self.check_open_registration(uow.as_mut(), &settings)
+                .await?;
+            self.check_client_details_types(uow.as_mut(), &settings)
                 .await?;
         }
         let now = self.clock.now();

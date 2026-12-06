@@ -354,6 +354,7 @@ async fn a_grant(ports: RefreshStorePorts<'_>, tenant: &TenantContext) -> Grant 
         audiences: vec!["https://api.payroll.example.com".to_owned()],
         organization: None,
         claims: crate::api::GrantClaims::default(),
+        authorization_details: super::authorization_details::a_payment(),
         status: GrantStatus::Active,
         created_at: moment(),
         revoked_at: None,
@@ -645,6 +646,7 @@ async fn a_family_moves_once_from_a_generation_and_keeps_its_tokens(ports: Refre
     let asked = RefreshAsk {
         scopes: vec!["openid".to_owned()],
         resource: Some("https://api.payroll.example.com".to_owned()),
+        authorization_details: Some(super::authorization_details::a_payment()),
     };
     let at = moment() + Duration::minutes(10);
     let mut uow = ports.units_of_work.begin(&tenant).await.expect("begin");

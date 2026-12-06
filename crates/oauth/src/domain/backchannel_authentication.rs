@@ -11,6 +11,7 @@ use crate::domain::authorization::{
     AuthorizationCode, AuthorizationParameters, CodeHash, Given, Grant, GrantId, GrantStatus,
     SignedInPerson, TOKEN_LENGTH, is_base64url, random_token,
 };
+use crate::domain::authorization_details::AuthorizationDetails;
 use crate::domain::backchannel_notification::check_notification_token;
 use crate::domain::claims_parameter::GrantClaims;
 use crate::domain::client::{BackchannelDeliveryMode, Client, ClientId};
@@ -276,6 +277,9 @@ pub struct BackchannelRequestSnapshot {
     pub scopes: Vec<String>,
     /// The audiences the access token will be for.
     pub audiences: Vec<String>,
+    /// The authorization details asked for, checked: none when the
+    /// request had none.
+    pub authorization_details: AuthorizationDetails,
     /// The levels the approving sign-in must reach, as given.
     pub acr_values: Option<String>,
     /// The message shown to the person with the request.
@@ -331,6 +335,8 @@ pub struct NewBackchannelRequest {
     pub scopes: Vec<String>,
     /// The audiences.
     pub audiences: Vec<String>,
+    /// The authorization details, checked.
+    pub authorization_details: AuthorizationDetails,
     /// The levels asked for.
     pub acr_values: Option<String>,
     /// The binding message.
@@ -466,6 +472,7 @@ impl BackchannelRequest {
                 user_id: new.user_id,
                 scopes: new.scopes,
                 audiences: new.audiences,
+                authorization_details: new.authorization_details,
                 acr_values: new.acr_values,
                 binding_message: new.binding_message,
                 status: BackchannelStatus::Pending,
@@ -616,6 +623,7 @@ impl BackchannelRequest {
             client_id: self.state.client_id,
             user_id: self.state.user_id,
             through: approval.through.as_str(),
+            authorization_details_types: self.state.authorization_details.types(),
         })
     }
 
@@ -700,6 +708,7 @@ impl BackchannelRequest {
             audiences: self.state.audiences.clone(),
             organization: None,
             claims: GrantClaims::default(),
+            authorization_details: self.state.authorization_details.clone(),
             status: GrantStatus::Active,
             created_at: now,
             revoked_at: None,

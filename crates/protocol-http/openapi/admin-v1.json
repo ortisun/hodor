@@ -6964,6 +6964,592 @@
         }
       }
     },
+    "/resource-servers/{resource_server_id}/authorization-details-types": {
+      "get": {
+        "operationId": "listAuthorizationDetailsTypes",
+        "summary": "List the types of authorization details of a resource server, ordered by type",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "resource_server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The types of the resource server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AuthorizationDetailsType"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource server in this tenant (`oauth.resource_server_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "registerAuthorizationDetailsType",
+        "summary": "Register a type of authorization details on a resource server, with its schema and its words for the consent page",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "resource_server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAuthorizationDetailsType"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The type, as it is registered. Recorded as `oauth.authorization_details_type_created`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationDetailsType"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource server in this tenant (`oauth.resource_server_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant already has a type with this `type` (`oauth.authorization_details_type_taken`), or the resource server has 20 types or the tenant 200 (`oauth.too_many_authorization_details_types`). Or `request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A `type` that is not 1 to 255 printable ASCII characters without spaces (`oauth.authorization_details_type_invalid`). A schema that is not JSON Schema as Hodor's profile reads it, or that is too large or too deep (`oauth.authorization_details_schema_invalid`); a keyword outside the profile, such as `oneOf`, or a remote `$ref` (`oauth.authorization_details_schema_unsupported`); a name or a summary too long, without English, with a control character, or with a placeholder to a member the schema does not bound to 100 characters (`oauth.authorization_details_display_invalid`); the detail of each names the place by a JSON pointer. Or a body that is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}": {
+      "get": {
+        "operationId": "getAuthorizationDetailsType",
+        "summary": "Read one type of authorization details of a resource server, with its tag",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "resource_server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationDetailsType"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource server in this tenant (`oauth.resource_server_not_found`), or no such type of it (`oauth.authorization_details_type_not_found`): a type of another resource server is not found under this one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        }
+      },
+      "put": {
+        "operationId": "changeAuthorizationDetailsType",
+        "summary": "Replace the display and the schema of a type of authorization details, both required; requests are checked against them from then on, and what people already agreed to stays",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "resource_server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationDetailsTypeSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The type, as it is now. Recorded as `oauth.authorization_details_type_changed` when anything changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationDetailsType"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource server in this tenant (`oauth.resource_server_not_found`), or no such type of it (`oauth.authorization_details_type_not_found`): a type of another resource server is not found under this one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed it at the same moment (`oauth.authorization_details_type_modified_concurrently`). Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "A schema that is not JSON Schema as Hodor's profile reads it, or that is too large or too deep (`oauth.authorization_details_schema_invalid`); a keyword outside the profile, such as `oneOf`, or a remote `$ref` (`oauth.authorization_details_schema_unsupported`); a name or a summary too long, without English, with a control character, or with a placeholder to a member the schema does not bound to 100 characters (`oauth.authorization_details_display_invalid`); the detail of each names the place by a JSON pointer. Or a body that is not this document (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeAuthorizationDetailsType",
+        "summary": "Remove a type of authorization details, and remove it from the `authorization_details_types` of every client of the tenant at once",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "resource_server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The type is removed. Recorded as `oauth.authorization_details_type_removed`."
+          },
+          "404": {
+            "description": "No such resource server in this tenant (`oauth.resource_server_not_found`), or no such type of it (`oauth.authorization_details_type_not_found`): a type of another resource server is not found under this one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed it at the same moment (`oauth.authorization_details_type_modified_concurrently`). Or `request.change_in_progress`: another change of the resource did not finish within 5 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check": {
+      "post": {
+        "operationId": "checkAuthorizationDetailsType",
+        "summary": "Check a sample detail against a type of authorization details, as a request would but for whether a client may ask for the type, changing nothing",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "resource_server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationDetailsSample"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Whether the detail is valid: the summary in each language of the type, as the consent page would show it, or the first failure, by its place and never its value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationDetailsCheck"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource server in this tenant (`oauth.resource_server_not_found`), or no such type of it (`oauth.authorization_details_type_not_found`): a type of another resource server is not found under this one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`request.idempotency_key_in_progress`, `request.idempotency_answer_not_kept` or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "A body that is not this document (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/password-policy": {
       "get": {
         "operationId": "readPasswordPolicy",
@@ -24282,6 +24868,7 @@
           "redirect_uris",
           "post_logout_redirect_uris",
           "allowed_scopes",
+          "authorization_details_types",
           "require_pkce",
           "id_token_signed_response_alg",
           "userinfo_signed_response_alg",
@@ -24423,6 +25010,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "authorization_details_types": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of authorization details it may ask for, each the `type` of a type of the tenant; none for a client that registered itself (`oauth.client_authorization_details_types_invalid`)."
           },
           "require_pkce": {
             "type": "boolean"
@@ -25084,6 +25680,15 @@
               "type": "string"
             }
           },
+          "authorization_details_types": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of authorization details it may ask for, each the `type` of a type of the tenant; none for a client that registered itself (`oauth.client_authorization_details_types_invalid`). Empty unless given."
+          },
           "require_pkce": {
             "type": "boolean"
           },
@@ -25502,6 +26107,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "authorization_details_types": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of authorization details it may ask for, each the `type` of a type of the tenant; none for a client that registered itself (`oauth.client_authorization_details_types_invalid`). Replaced whole."
           },
           "require_pkce": {
             "type": "boolean"
@@ -32583,6 +33197,192 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AuthorizationDetailsLanguage": {
+        "type": "object",
+        "required": [
+          "name",
+          "summary"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "What a detail is, such as \"Payment\"."
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "What it does, with up to 10 placeholders, each a JSON pointer between braces to a member the schema bounds to 100 characters: `Pay {/instructedAmount/amount} to {/creditorName}`. `{{` and `}}` write a brace."
+          }
+        }
+      },
+      "AuthorizationDetailsDisplay": {
+        "type": "object",
+        "description": "The words of the consent page, by language tag: `en` required, `pt-BR` optional.",
+        "required": [
+          "en"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "en": {
+            "$ref": "#/components/schemas/AuthorizationDetailsLanguage"
+          },
+          "pt-BR": {
+            "$ref": "#/components/schemas/AuthorizationDetailsLanguage"
+          }
+        }
+      },
+      "AuthorizationDetailsType": {
+        "type": "object",
+        "required": [
+          "id",
+          "resource_server_id",
+          "type",
+          "display",
+          "schema",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "resource_server_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The resource server it belongs to. Never changes."
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[!-~]+$",
+            "description": "What a detail's `type` holds: printable ASCII characters without spaces, unique in the tenant, compared byte for byte. Never changed."
+          },
+          "display": {
+            "$ref": "#/components/schemas/AuthorizationDetailsDisplay"
+          },
+          "schema": {
+            "type": "object",
+            "description": "A JSON Schema of Hodor's profile of draft 2020-12, at most 16 kibibytes: every object closed, `$ref` only to `#/$defs/<name>`, nothing fetched, and any keyword outside the profile refused."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewAuthorizationDetailsType": {
+        "type": "object",
+        "required": [
+          "type",
+          "display",
+          "schema"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[!-~]+$",
+            "description": "What a detail's `type` holds: printable ASCII characters without spaces, unique in the tenant, compared byte for byte. Never changed."
+          },
+          "display": {
+            "$ref": "#/components/schemas/AuthorizationDetailsDisplay"
+          },
+          "schema": {
+            "type": "object",
+            "description": "A JSON Schema of Hodor's profile of draft 2020-12, at most 16 kibibytes: every object closed, `$ref` only to `#/$defs/<name>`, nothing fetched, and any keyword outside the profile refused."
+          }
+        }
+      },
+      "AuthorizationDetailsTypeSettings": {
+        "type": "object",
+        "required": [
+          "display",
+          "schema"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "display": {
+            "$ref": "#/components/schemas/AuthorizationDetailsDisplay"
+          },
+          "schema": {
+            "type": "object",
+            "description": "A JSON Schema of Hodor's profile of draft 2020-12, at most 16 kibibytes: every object closed, `$ref` only to `#/$defs/<name>`, nothing fetched, and any keyword outside the profile refused."
+          }
+        }
+      },
+      "AuthorizationDetailsSample": {
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "object",
+            "description": "One detail, with its `type`, as a client would send it in `authorization_details`."
+          }
+        }
+      },
+      "AuthorizationDetailsCheck": {
+        "type": "object",
+        "required": [
+          "valid"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "summaries": {
+            "type": "object",
+            "description": "When valid: the summary in each language of the type, as parts.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "description": "A part of a summary: the administrator's words in `text`, or the detail's value of a placeholder in `value`; a member the detail does not hold is `{ \"value\": null, \"missing\": true }`.",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "value": {},
+                  "missing": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "object",
+            "description": "When not valid: the first failure.",
+            "required": [
+              "pointer",
+              "reason"
+            ],
+            "properties": {
+              "pointer": {
+                "type": "string",
+                "description": "The member, as a JSON pointer from the detail; empty for the detail as a whole."
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
           }
         }
       }

@@ -81,6 +81,7 @@ function page(permissions: string[], more: Record<string, Response[]> = {}) {
     "GET /console/api/roles": [json(200, { items: [approver, otherRole] })],
     [`GET ${BASE}/binding`]: [tagged(200, bindingBody, "binding-1")],
     [`GET ${BASE}/access-entries?limit=50`]: [json(200, { items: [entryBody] })],
+    [`GET ${BASE}/authorization-details-types`]: [json(200, { items: [] })],
     ...more,
   };
 }

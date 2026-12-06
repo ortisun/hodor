@@ -189,6 +189,10 @@ struct QuestionBody {
     /// The organization the request names, when it names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     organization: Option<OrganizationBody>,
+    /// The request's authorization details, as the page shows them; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_details: Vec<hodor_oauth::api::ShownDetail>,
     csrf_token: String,
 }
 
@@ -287,6 +291,7 @@ async fn describe(
                 policy_uri: described.policy_uri,
                 tos_uri: described.tos_uri,
                 organization,
+                authorization_details: question.authorization_details,
                 csrf_token: person.csrf_token,
             })
             .into_response()

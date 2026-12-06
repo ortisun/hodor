@@ -439,6 +439,7 @@ impl World {
             .expect("a mode");
         let (mut request, auth_req_id) = BackchannelRequest::receive(
             NewBackchannelRequest {
+                authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
                 client_id: client.id(),
                 user_id: person,
                 scopes: vec!["openid".to_owned(), "offline_access".to_owned()],

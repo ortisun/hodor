@@ -289,6 +289,7 @@ async fn an_answered_request(
             user_id: user,
             scopes: vec!["openid".to_owned()],
             audiences: Vec::new(),
+            authorization_details: crate::api::AuthorizationDetails::none(),
             acr_values: None,
             binding_message: None,
             lifetime: Duration::seconds(120),

@@ -52,6 +52,40 @@ function page(script: Parameters<typeof scripted>[0], userCode: string | null = 
 const main = () => within(screen.getByRole("main"));
 
 describe("the device page", () => {
+  it("shows the authorization details of a device's request as the consent page does", async () => {
+    const { props, user } = page({
+      "GET /session": [signedIn()],
+      "POST /device": [
+        json(200, {
+          user_code: "WDJB-MJHT",
+          application: "Parking meter",
+          scopes: [],
+          authorization_details: [
+            {
+              type: "parking_payment",
+              resource_server: "Parking",
+              display: {
+                en: { name: "Parking", summary: [{ text: "Pay for space " }, { value: null, missing: true }] },
+                "pt-BR": { name: "Estacionamento", summary: [{ text: "Pagar a vaga " }, { value: "B12" }] },
+              },
+              members: [{ pointer: "/space", value: "B12" }],
+            },
+          ],
+          offline_access: false,
+          expires_at: "2026-12-05T14:10:00Z",
+        }),
+      ],
+    }, "WDJB-MJHT");
+    render(<DevicePage {...props} />);
+    await user.click(await screen.findByRole("button", { name: deviceEn.continueLabel }));
+    const card = await main().findByRole("region", { name: "Parking" });
+    expect(card.querySelector(".auth-detail-summary")?.textContent).toBe(`Pay for space ${en.detailNotGiven}`);
+    expect(within(card).getByText(en.detailServer("Parking"))).toBeTruthy();
+    expect(card.querySelector(".auth-detail-members q")?.textContent).toBe("B12");
+    expect(document.querySelector(".auth-consent-scopes")).toBeNull();
+    expect(main().getByRole("button", { name: deviceEn.allow })).toBeTruthy();
+  });
+
   it("sends a person who is not signed in to sign in, keeping the code for this tab", async () => {
     const { props, leave } = page({ "GET /session": [problem(401, "session.not_authenticated")] }, "WDJB-MJHT");
     render(<DevicePage {...props} />);

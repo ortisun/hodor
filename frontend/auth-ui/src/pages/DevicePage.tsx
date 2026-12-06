@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { deviceSignInPath } from "../address";
 import type { Failure, WaitingDevice } from "../client";
 import { describe } from "../messages";
+import { Details } from "../parts/Details";
 import { Field } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
@@ -178,12 +179,15 @@ export function DevicePage({ tenant, base, client, text, leave, userCode }: Devi
         {notice}
         <Banner status="warning" title={words.warning(waiting.userCode)} role="status" />
         <Words>{words.askedLead}</Words>
-        <ul className="auth-consent-scopes">
-          {waiting.scopes.map((scope) => (
-            <li key={scope.scope}>{wordsFor(scope, text)}</li>
-          ))}
-          {waiting.offlineAccess ? <li>{text.consentOffline}</li> : null}
-        </ul>
+        {waiting.scopes.length === 0 && !waiting.offlineAccess ? null : (
+          <ul className="auth-consent-scopes">
+            {waiting.scopes.map((scope) => (
+              <li key={scope.scope}>{wordsFor(scope, text)}</li>
+            ))}
+            {waiting.offlineAccess ? <li>{text.consentOffline}</li> : null}
+          </ul>
+        )}
+        <Details details={waiting.authorizationDetails} text={text} />
         <VStack gap={3}>
           <Action
             label={busy ? text.working : words.allow}

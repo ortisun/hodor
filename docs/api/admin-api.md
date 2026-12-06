@@ -181,6 +181,12 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /resource-servers` | `applications:write` | Register the resource server of an application |
 | `GET /resource-servers/{resource_server_id}` | `applications:read` | Read one resource server |
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` | Change its name or its scopes |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types` | `applications:read` | List the resource server's [types of authorization details](#authorization-details-types) |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types` | `applications:write` | Register a type, with its schema and its words for the consent page |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:read` | Read one type |
+| `PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` | Replace its schema and its words |
+| `DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` | Remove it, and remove it from every client's allowed types |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check` | `applications:read` | Check a sample detail against it, changing nothing |
 | `GET /scim-deprovisioning` | `users:read` | Read the tenant's SCIM deprovisioning policy |
 | `PUT /scim-deprovisioning` | `users:write` | Set it |
 | `GET /password-policy` | `users:read` | Read the tenant's password policy: lengths and history |
@@ -1424,6 +1430,8 @@ A client:
 
 `PATCH /clients/{client_id}` takes any of `name`, `authentication_method`, `grant_types`, `response_types`, `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes`, `require_pkce`, `id_token_signed_response_alg`, `userinfo_signed_response_alg`, which `null` removes, `authorization_signed_response_alg`, `introspection_signed_response_alg`, `request_object_signing_alg`, which `null` removes, `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc`, `request_object_encryption_alg`, `request_object_encryption_enc`, `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc`, `introspection_encrypted_response_alg` and `introspection_encrypted_response_enc`, which `null` removes, an `_alg` removed taking its `_enc` with it, `require_pushed_authorization_requests`, `request_uris`, which replaces the list, `backchannel_logout_uri`, which `null` removes, `backchannel_logout_session_required`, `frontchannel_logout_uri`, which `null` removes, `frontchannel_logout_session_required`, `allowed_origins`, which replaces the list, `subject_type`, `sector_identifier_uri`, which `null` removes, `jwks_uri`, which `null` removes, `default_max_age`, which `null` removes, `default_acr_values`, which replaces the list, `require_auth_time`, `token_policy` (with any of its fields), `principal`, which `null` removes, and `exchange_rules`, which replaces the list, and `spiffe_id` and `linkerd_identity`, which `null` removes, and the five subject members, which `null` removes, and `tls_client_certificate_bound_access_tokens`, and `dpop_bound_access_tokens`, and `security_profile`, which `null` removes, and `browser_access_tokens`, which `null` removes and which keeps who set it and when as long as its scopes are the same, and `backchannel_token_delivery_mode`, `backchannel_client_notification_endpoint` and `backchannel_authentication_request_signing_alg`, which `null` removes; what is left out stays as it is, except that giving one identity removes the other, and giving one subject member removes the others, and the result is checked against every rule at once. Only a request object address the client did not have is checked again. The sector identifier address is fetched again when the change gives the client a new address, new redirect addresses or the pairwise subject type while it has one. **Changing `subject_type`, `sector_identifier_uri` or the host of the redirect addresses of a pairwise client changes the identifier by which it knows every person from then on.** The type and the application never change. Moving away from a secret method drops the client's secrets, and moving to a secret or to `none` from `private_key_jwt`, `self_signed_tls_client_auth` or `tls_client_auth` drops its keys but those of `use` `enc`, and its `jwks_uri` unless the client asks for encrypted answers, and moving away from `tls_client_auth` drops its subject member, and moving away from `spiffe_jwt` needs `spiffe_id` set to a method that does not take the client's `spiffe_id` or `linkerd_identity` drops it. Unless the change names `response_types`, taking `authorization_code` away drops them, and giving it to a client that has none gives it `["code"]`; and removing `browser_access_tokens` drops the types that return an access token, leaving `["code"]` if none other remains. Unless the change names `browser_access_tokens`, taking `authorization_code` away removes it. Unless the change names them, taking the backchannel authentication grant away drops the backchannel token delivery mode, notification endpoint and signing algorithm, and giving it to a client that has no mode gives it `poll`; a change to `poll` that does not name the notification endpoint drops it. Only a notification endpoint the client did not have is checked again. The answer is `200` with the client.
 
+A client also has `authorization_details_types`, empty unless given: the [types of authorization details](#authorization-details-types) it may ask for, at most 20, each the `type` of a type of the tenant, given on `POST` and replaced whole by `PATCH`; otherwise `oauth.client_authorization_details_types_invalid`. A client that [registered itself](#client-registration) is given none, with the same code.
+
 `POST /clients/{client_id}/secrets` with `{ "lifetime_days": 365, "keep_previous_days": 7 }` makes a new secret. Both fields are optional: the new secret lives 365 days and the newest previous one keeps working 7 more days unless given; `keep_previous_days` is 0 to 30, and 0 ends it at once. Every older secret ends at once. The answer is `201` with `{ "id": "…", "client_secret": "hodor_cs_…", "created_at": "…", "expires_at": "…" }`, once. A client without a secret method is refused with `422` and `oauth.client_secret_not_allowed`.
 
 `DELETE /clients/{client_id}/secrets/{secret_id}` ends one secret at once and answers `204`.
@@ -1461,6 +1469,86 @@ A resource server:
 | Someone else changed it at the same moment | `409` | `oauth.application_modified_concurrently`, `oauth.client_modified_concurrently`, `oauth.resource_server_modified_concurrently` |
 
 What an administrator does here is in the audit log, through [the events of the OAuth context](../architecture/contexts/oauth.md#events), which never carry a secret or its hash.
+
+### Authorization details types
+
+The types a detail of `authorization_details` may have at a resource server, for [rich authorization requests](../architecture/contexts/oauth.md#rich-authorization-requests) ([Decision 0136](../decisions/0136-rich-authorization-requests.md)). Reading needs `applications:read`, which the tenant auditor holds, and changing needs `applications:write`. A type:
+
+```json
+{
+  "id": "0193f8a0-…",
+  "resource_server_id": "0193f1e0-…",
+  "type": "payment_initiation",
+  "display": {
+    "en": {
+      "name": "Payment",
+      "summary": "Pay {/instructedAmount/amount} {/instructedAmount/currency} to {/creditorName}"
+    },
+    "pt-BR": {
+      "name": "Pagamento",
+      "summary": "Pagar {/instructedAmount/amount} {/instructedAmount/currency} a {/creditorName}"
+    }
+  },
+  "schema": {
+    "type": "object",
+    "required": ["instructedAmount", "creditorName"],
+    "properties": {
+      "instructedAmount": {
+        "type": "object",
+        "required": ["currency", "amount"],
+        "properties": {
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "maxLength": 3 },
+          "amount": { "type": "string", "pattern": "^[0-9]{1,12}\\.[0-9]{2}$", "maxLength": 15 }
+        }
+      },
+      "creditorName": { "type": "string", "minLength": 1, "maxLength": 70 }
+    }
+  },
+  "created_at": "2026-12-06T10:00:00Z",
+  "updated_at": "2026-12-06T10:00:00Z"
+}
+```
+
+- `type` is what a detail's `type` holds: 1 to 255 printable ASCII characters without spaces, unique in the tenant, never changed.
+- `display` gives, for `en` and optionally `pt-BR`, the `name`, 1 to 100 characters, and the `summary`, 1 to 300 characters with up to 10 placeholders, each a JSON pointer between braces to a member the schema bounds to 100 characters ([types of authorization details](../architecture/contexts/oauth.md#types-of-authorization-details)).
+- `schema` is a JSON Schema of [Hodor's profile of draft 2020-12](../architecture/contexts/oauth.md#the-schema-of-a-type), at most 16 kibibytes: every object closed, `$ref` only within the schema, nothing fetched, and any keyword outside the profile refused.
+
+`POST /resource-servers/{resource_server_id}/authorization-details-types` takes `type`, `display` and `schema`, and answers `201` with the type, recorded as `oauth.authorization_details_type_created`. `PUT …/{type_id}` takes `display` and `schema`, both required, replaces them, and answers `200`, recorded as `oauth.authorization_details_type_changed`; requests are checked against the new schema from then on, and what people already agreed to stays. `DELETE …/{type_id}` answers `204`, removes the type from the `authorization_details_types` of every client, and is recorded as `oauth.authorization_details_type_removed`. `GET` of the list answers `{ "items": [ … ] }`, ordered by `type`.
+
+`POST …/{type_id}:check` takes `{ "detail": { "type": "payment_initiation", … } }`, checks the detail as a request would, its size, its strings and its schema, but not whether a client may ask for the type, and answers `200` with what the consent page would show, the summary as parts in each language of the type:
+
+```json
+{
+  "valid": true,
+  "summaries": {
+    "en": [
+      { "text": "Pay " },
+      { "value": "45.00" },
+      { "text": " " },
+      { "value": "EUR" },
+      { "text": " to " },
+      { "value": "Merchant A" }
+    ]
+  }
+}
+```
+
+or the first failure, with the place it is at and never the value:
+
+```json
+{ "valid": false, "error": { "pointer": "/instructedAmount/currency", "reason": "does not match the pattern" } }
+```
+
+| Situation | Status | Code |
+|---|---|---|
+| A `type` that breaks its rule | `422` | `oauth.authorization_details_type_invalid` |
+| A schema that is not JSON Schema as the profile reads it, or that is too large or too deep; the detail names the place by a JSON pointer | `422` | `oauth.authorization_details_schema_invalid` |
+| A keyword outside the profile, such as `oneOf`, or a remote `$ref`; the detail names it | `422` | `oauth.authorization_details_schema_unsupported` |
+| A name or a summary too long, without English, with a control character, or a placeholder to a member the schema does not bound to 100 characters | `422` | `oauth.authorization_details_display_invalid` |
+| A `type` the tenant already has | `409` | `oauth.authorization_details_type_taken` |
+| A twenty-first type of the resource server, or a two hundred and first of the tenant | `409` | `oauth.too_many_authorization_details_types` |
+| No such resource server or type in this tenant | `404` | `oauth.resource_server_not_found`, `oauth.authorization_details_type_not_found` |
+| Someone else changed it at the same moment | `409` | `oauth.authorization_details_type_modified_concurrently` |
 
 ### Claim mappers
 
@@ -1975,12 +2063,13 @@ What the tenant's [authentication device service](../architecture/contexts/oauth
   "scopes": ["openid", "profile"],
   "binding_message": "Call 4471",
   "acr_values": null,
+  "authorization_details": null,
   "status": "pending",
   "expires_at": "2026-12-03T14:05:00Z"
 }
 ```
 
-`application` is the client's application's name, or a registered client's own name. `binding_message` and `acr_values` are `null` when the request has none. `status` is `pending`, `approved` or `denied`. Nothing answers the hint the client named the person with or `auth_req_id`, which Hodor does not keep.
+`application` is the client's application's name, or a registered client's own name. `binding_message` and `acr_values` are `null` when the request has none; so is `authorization_details` (Issue-197), otherwise the details as the client sent them and as [the consent page reads them](interaction-api.md#what-the-request-asks-for), for the service to show the person in its own application. `status` is `pending`, `approved` or `denied`. Nothing answers the hint the client named the person with or `auth_req_id`, which Hodor does not keep.
 
 `GET /users/{user_id}/backchannel-authentication-requests` answers `{ "items": [ … ] }`: the requests waiting for the person, pending and not expired, newest first. A user who is not of the tenant has none.
 

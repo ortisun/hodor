@@ -521,6 +521,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
                 .replace("{authority_id}", &globex.ana.to_string())
                 .replace("{token_id}", &globex.ana.to_string())
                 .replace("{issuer_id}", &globex.ana.to_string())
+                .replace("{type_id}", &globex.ana.to_string())
                 .replace("{request_id}", &globex.ana.to_string())
                 .replace("{grant_id}", &globex.ana.to_string())
                 .replace("{acceptance_id}", &globex.ana.to_string())
@@ -546,7 +547,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 267, "every documented operation was tried");
+    assert_eq!(tried, 273, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -15351,4 +15352,199 @@ async fn an_assertion_is_for_the_issuer_of_the_address_the_request_reached() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{issued}");
+}
+
+/// A type of authorization details, `type_name`, of a payments interface.
+fn details_type(type_name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": type_name,
+        "display": { "en": { "name": "Payment", "summary": "Pay {/amount}" } },
+        "schema": {
+            "type": "object",
+            "required": ["amount"],
+            "properties": { "amount": { "type": "string", "maxLength": 15 } }
+        }
+    })
+}
+
+#[tokio::test]
+async fn one_tenants_types_of_authorization_details_are_out_of_reach_of_another() {
+    let world = world().await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    // Both tenants have the same resource server, the same type on it, and
+    // a client that may ask for it.
+    let mut servers = Vec::new();
+    let mut types = Vec::new();
+    let mut clients = Vec::new();
+    for tenant in [acme, globex] {
+        let application = created(
+            &world,
+            tenant,
+            "/applications",
+            serde_json::json!({ "name": "Payments", "first_party": false }),
+        )
+        .await;
+        let server = created(
+            &world,
+            tenant,
+            "/resource-servers",
+            serde_json::json!({
+                "application_id": application,
+                "audience": "https://payments.example.com",
+                "name": "Payments interface",
+            }),
+        )
+        .await;
+        let kind = created(
+            &world,
+            tenant,
+            &format!("/resource-servers/{server}/authorization-details-types"),
+            details_type("payment_initiation"),
+        )
+        .await;
+        let client = created(
+            &world,
+            tenant,
+            &format!("/applications/{application}/clients"),
+            serde_json::json!({
+                "name": "Shop",
+                "type": "confidential",
+                "grant_types": ["authorization_code"],
+                "redirect_uris": ["https://shop.example.com/callback"],
+                "authorization_details_types": ["payment_initiation"],
+            }),
+        )
+        .await;
+        servers.push(server);
+        types.push(kind);
+        clients.push(client);
+    }
+    // A type only Acme has.
+    let only_acme = created(
+        &world,
+        acme,
+        &format!(
+            "/resource-servers/{}/authorization-details-types",
+            servers[0]
+        ),
+        details_type("account_information"),
+    )
+    .await;
+
+    let sample =
+        serde_json::json!({ "detail": { "type": "payment_initiation", "amount": "1.00" } });
+    let settings = serde_json::json!({
+        "display": details_type("x")["display"],
+        "schema": details_type("x")["schema"],
+    });
+    // Globex's administrator, naming Acme's resource server, finds none.
+    let acme_types = format!(
+        "/resource-servers/{}/authorization-details-types",
+        servers[0]
+    );
+    let acme_one = format!("{acme_types}/{}", types[0]);
+    for (method, path, body) in [
+        (Method::GET, acme_types.clone(), None),
+        (
+            Method::POST,
+            acme_types.clone(),
+            Some(details_type("file_access")),
+        ),
+        (Method::GET, acme_one.clone(), None),
+        (Method::PUT, acme_one.clone(), Some(settings.clone())),
+        (Method::DELETE, acme_one.clone(), None),
+        (
+            Method::POST,
+            format!("{acme_one}:check"),
+            Some(sample.clone()),
+        ),
+    ] {
+        let (status, answer) = call(&world, globex, method.clone(), path.clone(), body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {answer}");
+        assert_eq!(
+            answer["code"], "oauth.resource_server_not_found",
+            "{method} {path}"
+        );
+    }
+    // Acme's types, named under Globex's own resource server, are none of
+    // it.
+    for kind in [&types[0], &only_acme] {
+        let one = format!(
+            "/resource-servers/{}/authorization-details-types/{kind}",
+            servers[1]
+        );
+        for (method, path, body) in [
+            (Method::GET, one.clone(), None),
+            (Method::PUT, one.clone(), Some(settings.clone())),
+            (Method::DELETE, one.clone(), None),
+            (Method::POST, format!("{one}:check"), Some(sample.clone())),
+        ] {
+            let (status, answer) = call(&world, globex, method.clone(), path.clone(), body).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}: {answer}");
+            assert_eq!(
+                answer["code"], "oauth.authorization_details_type_not_found",
+                "{method} {path}"
+            );
+        }
+    }
+    // A client of Globex cannot be given a type only Acme has.
+    let (status, answer) = call(
+        &world,
+        globex,
+        Method::PATCH,
+        format!("/clients/{}", clients[1]),
+        Some(serde_json::json!({
+            "authorization_details_types": ["payment_initiation", "account_information"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(
+        answer["code"],
+        "oauth.client_authorization_details_types_invalid"
+    );
+
+    // Acme removes its type: Acme's client loses it, Globex's keeps its own.
+    let (status, answer) = call(&world, acme, Method::DELETE, acme_one.clone(), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    for (tenant, client, kept) in [
+        (acme, &clients[0], serde_json::json!([])),
+        (
+            globex,
+            &clients[1],
+            serde_json::json!(["payment_initiation"]),
+        ),
+    ] {
+        let (status, read) = call(
+            &world,
+            tenant,
+            Method::GET,
+            format!("/clients/{client}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{read}");
+        assert_eq!(read["authorization_details_types"], kept, "{}", tenant.slug);
+    }
+    let (status, listed) = call(
+        &world,
+        globex,
+        Method::GET,
+        format!(
+            "/resource-servers/{}/authorization-details-types",
+            servers[1]
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["items"][0]["id"], types[1].as_str());
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT t.slug, count(*) FROM oauth.authorization_details_type d
+         JOIN tenant.tenant t ON t.id = d.tenant_id GROUP BY t.slug ORDER BY t.slug",
+    )
+    .fetch_all(world.database.owner())
+    .await
+    .expect("rows");
+    assert_eq!(rows, [("acme".to_owned(), 1), ("globex".to_owned(), 1)]);
 }

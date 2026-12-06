@@ -29,6 +29,7 @@ fn request(scopes: &[&str], first_party: bool) -> AuthorizationRequest {
         response_type: crate::domain::response::ResponseType::Code,
         response_mode: crate::domain::response::ResponseMode::Query,
         dpop_key: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     }
 }
 

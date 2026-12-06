@@ -88,6 +88,28 @@ clients, resource_servers, digest, random, clock })`:
   a value that cannot be an audience), `resource_server_of(application_id)`
   (the application's one, if any, through `find_by_application`),
   `resource_servers`.
+- Types of authorization details (`service/details_types.rs`, Issue-197,
+  Decision 0136): `with_authorization_details_types(store)` gives it the
+  `AuthorizationDetailsTypeStore`; `register_authorization_details_type(
+  RegisterAuthorizationDetailsType)` (the resource server must be the
+  tenant's; `oauth.authorization_details_type_taken`; at most 20 per
+  resource server and 200 per tenant,
+  `oauth.too_many_authorization_details_types`),
+  `change_authorization_details_type`, `remove_authorization_details_type`
+  (which removes it from every client's `authorization_details_types`),
+  `authorization_details_type` and `authorization_details_types`, each
+  under its resource server, a type of another one being
+  `oauth.authorization_details_type_not_found`;
+  `authorization_details_type_by_id`, whichever its resource server, for
+  the command-line tool, which names a type by its identifier alone; and
+  `check_authorization_details_sample`, which changes nothing and answers
+  the summaries or the first `DetailsFailure`. The events are
+  `oauth.authorization_details_type_created`, `_changed` and `_removed`.
+  `create_client` and `change_client` refuse a client whose
+  `authorization_details_types` names a type the tenant does not have, and
+  any type without the store, with
+  `oauth.client_authorization_details_types_invalid`; without the store
+  the use cases of types answer `oauth.authorization_details_types_unavailable`.
 - Read together, in one transaction: `client_with_application(client_id)`
   (a `ClientWithApplication`: the client, its application if the tenant
   still has it, and that application's resource server; `NotFound` only

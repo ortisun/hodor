@@ -228,11 +228,44 @@ export interface TenantDescription {
   theme: string | null;
 }
 
+/** One value the application sent: a scalar, or a list of scalars. */
+export type DetailValue = string | number | boolean | null | (string | number | boolean | null)[];
+
+/**
+ * A part of the summary of a detail: the tenant administrator's words, a
+ * value the application sent, or the place of a value it did not send.
+ */
+export type SummaryPart = { kind: "text"; text: string } | { kind: "value"; value: DetailValue } | { kind: "missing" };
+
+/** What a type of authorization details says of itself in one language. */
+export interface DetailDisplay {
+  name: string;
+  summary: SummaryPart[];
+}
+
+/**
+ * One detail of a rich authorization request, as the pages show it. The
+ * names and the words of each summary are the tenant administrator's; every
+ * value is the application's. See docs/api/interaction-api.md,
+ * "Authorization details".
+ */
+export interface AskedDetail {
+  type: string;
+  /** The name of the resource server whose type it is. */
+  resourceServer: string;
+  /** By language tag; English always. */
+  display: Record<string, DetailDisplay>;
+  /** Every value the application sent, by its JSON pointer. */
+  members: { pointer: string; value: DetailValue }[];
+}
+
 /** What an application's request asks the person to agree to. */
 export interface ConsentQuestion {
   /** The application's name; for one that registered itself, the name it gave itself. */
   application: string;
   scopes: AskedScope[];
+  /** The details of a rich authorization request; empty when it has none. */
+  authorizationDetails: AskedDetail[];
   /** Whether it asks to keep access when the person is not there. */
   offlineAccess: boolean;
   /** For an application that registered itself, what it says of itself. */
@@ -255,6 +288,8 @@ export interface BackchannelRequest {
   /** The application's name; for one that registered itself, the name it gave itself. */
   application: string;
   scopes: AskedScope[];
+  /** The details of a rich authorization request; empty when it has none. */
+  authorizationDetails: AskedDetail[];
   /** Whether it asks to keep access when the person is not there. */
   offlineAccess: boolean;
   /** The words the application asked to show with its request, to match those it shows itself. */
@@ -277,9 +312,83 @@ export interface WaitingDevice {
   /** The application's name. */
   application: string;
   scopes: AskedScope[];
+  /** The details of a rich authorization request; empty when it has none. */
+  authorizationDetails: AskedDetail[];
   /** Whether it asks to keep access when the person is not there. */
   offlineAccess: boolean;
   expiresAt: string;
+}
+
+/** A value as the application sent it, when it is one the pages show: a scalar, or a list of scalars. */
+function detailValueOf(value: unknown): DetailValue | undefined {
+  const scalar = (each: unknown): each is string | number | boolean | null =>
+    each === null || typeof each === "string" || typeof each === "number" || typeof each === "boolean";
+  if (scalar(value)) {
+    return value;
+  }
+  if (Array.isArray(value) && value.every(scalar)) {
+    return value;
+  }
+  return undefined;
+}
+
+function summaryOf(listed: unknown): SummaryPart[] {
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.flatMap((entry: unknown): SummaryPart[] => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    if (typeof fields["text"] === "string") {
+      return [{ kind: "text", text: fields["text"] }];
+    }
+    if (fields["missing"] === true) {
+      return [{ kind: "missing" }];
+    }
+    if (!("value" in fields)) {
+      return [];
+    }
+    const value = detailValueOf(fields["value"]);
+    return value === undefined ? [] : [{ kind: "value", value }];
+  });
+}
+
+/**
+ * The details of a request as the server describes them for a person: a
+ * detail without a type, a resource server or an English name is left out,
+ * as is a part of a summary the pages cannot show as text.
+ */
+function askedDetailsOf(listed: unknown): AskedDetail[] {
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.flatMap((entry: unknown): AskedDetail[] => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    const type = text(fields["type"]);
+    const resourceServer = text(fields["resource_server"]);
+    const described =
+      typeof fields["display"] === "object" && fields["display"] !== null
+        ? (fields["display"] as Record<string, unknown>)
+        : {};
+    const display: Record<string, DetailDisplay> = {};
+    for (const [language, words] of Object.entries(described)) {
+      const named = typeof words === "object" && words !== null ? (words as Record<string, unknown>) : {};
+      const name = text(named["name"]);
+      if (name !== null) {
+        display[language] = { name, summary: summaryOf(named["summary"]) };
+      }
+    }
+    const members = (Array.isArray(fields["members"]) ? (fields["members"] as unknown[]) : []).flatMap(
+      (member: unknown): AskedDetail["members"] => {
+        const pair = typeof member === "object" && member !== null ? (member as Record<string, unknown>) : {};
+        const pointer = typeof pair["pointer"] === "string" ? pair["pointer"] : null;
+        const value = detailValueOf(pair["value"]);
+        return pointer === null || value === undefined ? [] : [{ pointer, value }];
+      },
+    );
+    return type === null || resourceServer === null || display["en"] === undefined
+      ? []
+      : [{ type, resourceServer, display, members }];
+  });
 }
 
 /** The scopes of a request as the server words them for a person. */
@@ -1097,6 +1206,7 @@ export class Client {
     return {
       application,
       scopes,
+      authorizationDetails: askedDetailsOf(reply.body["authorization_details"]),
       offlineAccess: reply.body["offline_access"] === true,
       registered,
       organization,
@@ -1211,6 +1321,7 @@ export class Client {
               id,
               application,
               scopes,
+              authorizationDetails: askedDetailsOf(fields["authorization_details"]),
               offlineAccess: fields["offline_access"] === true,
               bindingMessage: text(fields["binding_message"]),
               expiresAt,
@@ -1255,6 +1366,7 @@ export class Client {
       userCode: shown,
       application,
       scopes: Array.isArray(listed) ? askedScopesOf(listed) : [],
+      authorizationDetails: askedDetailsOf(reply.body["authorization_details"]),
       offlineAccess: reply.body["offline_access"] === true,
       expiresAt,
     };

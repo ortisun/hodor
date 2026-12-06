@@ -4,7 +4,7 @@ The `oauth` context makes Hodor an OAuth 2.x authorization server and an OpenID 
 
 It does not sign anyone in. When a request needs a person, it hands the request to the `authentication` context and takes the session that comes back. The two contexts do not depend on each other: the HTTP layer joins them ([crates.md](../crates.md)).
 
-This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-150 builds: [FAPI 2.0 Message Signing](#fapi-20-message-signing); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode; and what Issue-156 builds: its [ping and push modes](#ping-and-push); and what Issue-196 builds: [the JWT bearer grant](#the-jwt-bearer-grant). The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
+This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-150 builds: [FAPI 2.0 Message Signing](#fapi-20-message-signing); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode; and what Issue-156 builds: its [ping and push modes](#ping-and-push); what Issue-196 builds: [the JWT bearer grant](#the-jwt-bearer-grant); and what Issue-197 builds: [rich authorization requests](#rich-authorization-requests). The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
 
 ## Applications
 
@@ -549,6 +549,7 @@ A resource server is an interface that accepts Hodor's access tokens. Its identi
 | Audience | An absolute address, `https://…` or `urn:…`, without a fragment, at most 255 printable characters. Unique in the tenant and never changed, since tokens already issued name it |
 | Name | For administrators and the consent page. Same rule as an application's name |
 | Scopes | What it defines, each with a name and a description of up to 200 characters. At most 100 |
+| Types of authorization details | The [types](#types-of-authorization-details) a detail of `authorization_details` may have for its interface, each with a JSON Schema and the words of the consent page. At most 20 |
 
 A scope name follows the rule of [scopes a client may ask for](#scopes-a-client-may-ask-for), is unique within the resource server and is none of the names OpenID Connect defines, `openid`, `profile`, `email`, `address`, `phone` and `offline_access`, nor `groups`, which Hodor answers itself ([the `groups` claim](#the-groups-claim)).
 
@@ -568,6 +569,7 @@ Three of Hodor's own interfaces are resource servers a tenant registers like any
 | Enable and disable a client | |
 | Is an allowed origin | Whether an enabled client of an enabled application of the tenant lists an origin among its [allowed origins](#allowed-origins): what [calls from a browser on another origin](#calls-from-a-browser-on-another-origin) are answered by |
 | Create and change a resource server | Name and scopes; the audience is fixed |
+| Register, change and remove a type of authorization details; check a detail against one | On a resource server ([rich authorization requests](#rich-authorization-requests)) |
 | Read and list | An application, the tenant's applications, a client, an application's clients, a resource server by identifier or by audience, the tenant's resource servers, an authority for client certificates, the tenant's authorities |
 | Find applications, find an application's clients | A page of [the list](../../api/admin-conventions.md#lists) `APPLICATIONS` or `CLIENTS`, read with a `ListQuery`: its filters, its search and its order |
 
@@ -584,12 +586,17 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme [--filter <field>=<value> ...] [--search <text>] [--sort <field>\|-<field>]` | One line per application [the options read](../../api/admin-conventions.md#the-fields-of-each-list): identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. `--grant urn:ietf:params:oauth:grant-type:device_code` gives it the [device authorization grant](#which-clients-may-poll), and `--grant urn:ietf:params:oauth:grant-type:jwt-bearer` the [JWT bearer grant](#which-clients-may-present-an-assertion). Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. `--grant urn:ietf:params:oauth:grant-type:device_code` gives it the [device authorization grant](#which-clients-may-poll), and `--grant urn:ietf:params:oauth:grant-type:jwt-bearer` the [JWT bearer grant](#which-clients-may-present-an-assertion). `--authorization-details-type`, once per value, gives it the [types of authorization details it may ask for](#which-types-a-client-may-ask-for). Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application … [--filter …] [--search …] [--sort …]` | One line per client the options read: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
 | `hodor-cli resource-server add --tenant acme --application … --audience https://api.example.com --name … --scope 'invoices:read=Read your invoices'` | Registers the resource server of an application; `--scope` is given once per scope, as its name, `=` and its description |
 | `hodor-cli resource-server list --tenant acme` | One line per resource server: identifier, audience, name, scopes |
+| `hodor-cli resource-server details-types --tenant acme --resource-server …` | One line per [type of authorization details](#types-of-authorization-details) of the resource server: identifier, type, its name in English |
+| `hodor-cli resource-server add-details-type --tenant acme --resource-server … --type payment_initiation --schema payment.schema.json --name 'en=Payment' --summary 'en=Pay {/instructedAmount/amount} {/instructedAmount/currency} to {/creditorName}'` | Registers a type: `--schema` names a file of JSON; `--name` and `--summary` are given once per language, as its tag, `=` and the text, English required. Prints its identifier |
+| `hodor-cli resource-server change-details-type --tenant acme --id … --schema … --name … --summary …` | Replaces its schema and display, every option required as for adding |
+| `hodor-cli resource-server remove-details-type --tenant acme --id …` | Removes it, and removes it from every client's allowed types |
+| `hodor-cli resource-server check-details-type --tenant acme --id … --detail detail.json` | Checks the detail in the file against the type, as a request would: prints the first failure, by its JSON pointer, or the summary in each language; exits with 1 on a failure. Changes nothing |
 | `hodor-cli client-certificate-authority add --tenant acme --name … --certificate authority.pem` | Adds an [authority for client certificates](#authorities-for-client-certificates) from a file in PEM. Prints its identifier and the SHA-256 of the certificate |
 | `hodor-cli client-certificate-authority list --tenant acme` | One line per authority: identifier, the SHA-256 of the certificate, the end of its validity, name, subject |
 | `hodor-cli client-certificate-authority remove --tenant acme --id …` | Removes one |
@@ -613,6 +620,7 @@ Changing a client's settings, ending one secret and managing keys are done throu
 | `oauth.client_key_added`, `oauth.client_key_removed` | Carry the client and the `kid` |
 | `oauth.client_certificate_authority_added`, `oauth.client_certificate_authority_removed` | Carry the authority's identifier, its name and the SHA-256 of its certificate |
 | `oauth.resource_server_created`, `oauth.resource_server_changed` | Carry the resource server and its audience |
+| `oauth.authorization_details_type_created`, `_changed`, `_removed` | A [type of authorization details](#types-of-authorization-details) was registered, changed or removed |
 
 ### Ports
 
@@ -622,6 +630,7 @@ Changing a client's settings, ending one secret and managing keys are done throu
 | `ClientStore` | Store, change and load clients with their secrets and keys; find the clients bound to a workload's identity, the clients marked for access tokens through the browser, and the clients that list an allowed origin; find a page of a list's query among an application's clients |
 | `ClientRegistrationStore` | Loads the tenant's registration settings, to refuse a client held to a profile while they allow `open`; given with `with_registration_settings`. Without it, nothing is refused for them |
 | `ResourceServerStore` | Store, change and load resource servers; find one by audience |
+| `AuthorizationDetailsTypeStore` | Store, change, remove and load [types of authorization details](#types-of-authorization-details) |
 | `ClientCertificateAuthorityStore` | Store, list, load and remove the tenant's authorities for client certificates |
 | `CertificateCheck` | Reads an authority given by an administrator, and a client's certificate: its subject and alternative names, its validity and its public key; checks a path to authorities. The cryptography adapter |
 | `Digest` | SHA-256, from the kernel |
@@ -803,14 +812,16 @@ A client of another tenant is unknown here: the client is looked up only in the 
 | `claims` is longer than 4096 bytes, names more than 64 claims, or is not written as [the `claims` parameter](#the-claims-parameter) says | `invalid_request` |
 | `claims` asks for `acr` with a value or values, and `acr_values` is given too | `invalid_request` |
 | `organization` is not the identifier of an organization, a UUID | `invalid_request` |
-| `scope` is missing or empty, holds a scope the client may not ask for, or a scope that neither OpenID Connect nor a resource server of the request defines | `invalid_scope` |
+| `scope` is missing or empty, holds a scope the client may not ask for, or a scope that neither OpenID Connect nor a resource server of the request defines. From Issue-197, `scope` may be left out when `authorization_details` is given and the response type returns no ID token | `invalid_scope` |
 | `scope` does not hold `openid` for a type that returns an ID token | `invalid_scope` |
 | For a type that returns an access token: `scope` holds a scope other than `openid`, `profile`, `email`, `address`, `phone`, `offline_access` and those of the client's [mark](#the-mark-for-access-tokens-through-the-browser) | `invalid_scope` |
 | More than 10 `resource` values; a `resource` that is not an absolute address without a fragment; or one that is not the audience of a resource server of this tenant ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) | `invalid_target` |
+| `authorization_details` with a response type that returns an access token | `invalid_request` |
+| `authorization_details` fails a check of [the parameter](#the-parameter): too large, malformed, a type the tenant does not have or the client may not ask for, a string with a formatting character, or a detail its type's schema refuses (Issue-197) | `invalid_authorization_details` |
 | `prompt` holds `create` and the tenant's [registration policy](tenant.md#registration-policy) is closed: the tenant does not support the value, and [Initiating User Registration via OpenID Connect](https://openid.net/specs/openid-connect-prompt-create-1_0.html#section-4.1) answers an unsupported value so | `invalid_request` |
 | `id_token_hint` is not an ID token this tenant issued to the client: it fails a check that [the end-session endpoint](#logout-initiated-by-the-relying-party) makes of its own hint, a hint [encrypted to the tenant](#an-encrypted-id_token_hint) decrypted first, so a token signed by another tenant's key or naming another issuer is refused here, or its `aud` is another client | `invalid_request` |
 
-**The resource servers of a request.** When the request names resources, they are the resource servers whose audiences it names, and every scope that is not one of OpenID Connect's must be defined by one of them. When it names none, they are the resource servers of the tenant that define the scopes asked for. The resource servers become the audiences of the tokens issued from the code (Issue-56).
+**The resource servers of a request.** When the request names resources, they are the resource servers whose audiences it names, and every scope that is not one of OpenID Connect's must be defined by one of them. When it names none, they are the resource servers of the tenant that define the scopes asked for. From Issue-197, the resource server of each type of its `authorization_details` is one of them as well. The resource servers become the audiences of the tokens issued from the code (Issue-56).
 
 A type without a code, `id_token`, `token`, `id_token token` or `none`, has nothing to redeem: `code_challenge`, `code_challenge_method` and `dpop_jkt` are not read for it, as any parameter the endpoint does not use. The response type and the response mode are kept with the request, so that a request that waits for a sign-in or a consent is answered as it asked.
 
@@ -886,7 +897,7 @@ Issue-121. A client may push its request to Hodor first, over its own connection
 | A client held to [FAPI 2.0 Message Signing](#fapi-20-message-signing) sends no request object | `invalid_request` |
 | `request_uri` is given: a pushed request cannot be a reference to another | `invalid_request` |
 | `id_token_hint`, inside the request object when there is one, is not an ID token the tenant issued to this client, checked as at the authorization endpoint | `invalid_request` |
-| Any other check of the authorization endpoint | The `error` the authorization endpoint would send to the redirect address: `invalid_request`, `unsupported_response_type`, `invalid_scope` or `invalid_target` |
+| Any other check of the authorization endpoint | The `error` the authorization endpoint would send to the redirect address: `invalid_request`, `unsupported_response_type`, `invalid_scope`, `invalid_target`, or, from Issue-197, `invalid_authorization_details` |
 | A [DPoP](#dpop) proof in the `DPoP` header is refused, or names another key than the request's `dpop_jkt` | `invalid_dpop_proof` |
 
 **A proof binds the code.** A pushed request that comes with a [DPoP](#dpop) proof, checked with `htu` the address of this endpoint, keeps its key's thumbprint as its `dpop_jkt`: the code it gives is redeemed only with a proof of that key (RFC 9449, section 10.1). The proof is checked once the client has proved who it is and before the request is.
@@ -1211,8 +1222,8 @@ When a person is deprovisioned, every active grant of theirs, for every client, 
 
 | Table | Holds |
 |---|---|
-| `oauth.authorization_request` | `tenant_id`, `id`, `secret_hash` (32 bytes, the hash of a browser's secret, null for a pushed request), `reference_hash` (32 bytes, the SHA-256 of a [pushed request](#pushed-authorization-requests)'s reference, unique in the tenant, null for a request kept for a browser), `client_id`, the checked request as `request` (`jsonb`, with its response type and mode; a request kept before they existed reads as `code` in the query), `received_at`, `expires_at`, `taken_at` (when a pushed request's reference was used, null until then and for a request kept for a browser; migration 0146) |
-| `oauth.authorization_grant` | `tenant_id`, `id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `organization` (null when the request named none), `id_token_claims` and `userinfo_claims` (the claims of the `claims` parameter it gives, at most 64 each, empty when none was asked; migration 0104), `status` (`active` or `revoked`), `created_at`, `revoked_at`, `revocation_reason` |
+| `oauth.authorization_request` | `tenant_id`, `id`, `secret_hash` (32 bytes, the hash of a browser's secret, null for a pushed request), `reference_hash` (32 bytes, the SHA-256 of a [pushed request](#pushed-authorization-requests)'s reference, unique in the tenant, null for a request kept for a browser), `client_id`, the checked request as `request` (`jsonb`, with its response type and mode; a request kept before they existed reads as `code` in the query; its checked [`authorization_details`](#the-parameter) among the other parameters), `received_at`, `expires_at`, `taken_at` (when a pushed request's reference was used, null until then and for a request kept for a browser; migration 0146) |
+| `oauth.authorization_grant` | `tenant_id`, `id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `organization` (null when the request named none), `id_token_claims` and `userinfo_claims` (the claims of the `claims` parameter it gives, at most 64 each, empty when none was asked; migration 0104), `authorization_details` (the [details](#rich-authorization-requests) the person agreed to, null when none; migration 0203), `status` (`active` or `revoked`), `created_at`, `revoked_at`, `revocation_reason` |
 | `oauth.authorization_code` | `tenant_id`, `code_hash` (32 bytes, the key), `grant_id`, `client_id`, `redirect_uri`, `scopes`, `audiences`, `code_challenge`, `nonce`, `session_id`, `user_id`, `signed_in_at`, `methods`, `acr` (null when no level was reached), `issued_at`, `expires_at`, `redeemed_at`, and `dpop_key_thumbprint` (32 bytes, or null), the key a [DPoP-bound code](#dpop) must be redeemed with (migration 0128) |
 
 All three are tenant tables under row-level security. The request and the code reference their client, and the code its grant, with the tenant in the reference. A pending request and a code hold the hash of a secret, never the secret. A check constraint keeps exactly one of the two hashes of a pending request, and the life of a pushed request at 600 seconds at most.
@@ -1494,6 +1505,7 @@ The access token is a JSON Web Token per [RFC 9068](https://www.rfc-editor.org/r
 | `groups` | With the scope `groups`, the person's [effective groups](#the-groups-claim) when the token is issued. Left out without it, for a person in more than 100 groups, and for client credentials |
 | `principal_kind` | `service_account` or `agent`, for the token of a [client that acts as a workload](#clients-that-act-as-a-workload), and of [the JWT bearer grant](#the-access-token-of-an-assertion) for a workload. Left out otherwise |
 | `act` | For a token made by [token exchange](#token-exchange): who acts for the subject, the newest actor outermost. Left out otherwise |
+| `authorization_details` | The [details](#in-the-tokens) the person agreed to whose type belongs to a resource server among `aud`, as agreed or [narrowed](#narrowing). Left out when there are none (Issue-197) |
 | `cnf` | `{"x5t#S256": "…"}`, the thumbprint of the certificate the request came with, for a client that asks for [certificate-bound access tokens](#certificate-bound-access-tokens); `{"jkt": "…"}`, the thumbprint of the key of the request's [DPoP](#dpop) proof; both members when both apply. Left out otherwise |
 
 A client's [claim mappers](#claim-mappers) that name the access token add their claims after these, never in place of one.
@@ -1533,6 +1545,7 @@ Either way the person must still be allowed to sign in: a suspended, deactivated
 7. The grant must still be active, the person allowed to sign in, a member of the grant's [organization](#the-organization-of-a-sign-in) if it has one and, without `offline_access`, the session still active; otherwise `invalid_grant`.
 8. `scope`, when given, must hold only scopes of the family; otherwise `invalid_scope`. A refresh can narrow the scopes of its access token and never widen them. The family keeps its own scopes, so a later refresh can ask for all of them again ([RFC 6749, section 6](https://www.rfc-editor.org/rfc/rfc6749#section-6)).
 9. `resource`, when given, must be one of the family's audiences; the access token is then for it alone. Otherwise `invalid_target`.
+10. `authorization_details`, when given, must be [covered](#narrowing) by the family's details; otherwise `invalid_authorization_details`. The access token carries those, or without the parameter every detail of the family for its audiences (Issue-197).
 
 Then the family moves one generation, the presented token stops being the newest, and the answer carries a new access token and the next refresh token. It carries no ID token: nobody signed in again. With `openid` among the scopes the access token asks for, the issuer is one of its audiences, as with a code. Moving is one conditional change in storage that names the generation it moves from. Of two refreshes with the same token at the same moment, exactly one moves the family; the other finds the token one generation old and is answered as a retry.
 
@@ -1598,6 +1611,7 @@ The checks, in order:
 5. **The chain**: the subject token's `act`, read as far as the bound and no further, holds at most two actors, so that the new chain holds at most three. Otherwise `invalid_request`.
 6. **The policy**: one of the client's exchange rules pairs one of the subject token's audiences with the audience asked. Otherwise `invalid_target`, and so is an audience that is no resource server of the tenant.
 7. **The scopes** asked must each be held by the subject token, allowed to the client and defined by the audience's resource server; without `scope`, the token carries every scope that meets all three. A scope that is not, or none left, is `invalid_scope`. OpenID Connect's scopes are never exchanged.
+8. **The details**, from Issue-197: the subject token's `authorization_details` whose type belongs to the audience's resource server and is allowed to the client; `authorization_details`, when given, must be [covered](#narrowing) by them, otherwise `invalid_authorization_details`. The new token carries them.
 
 The new access token:
 
@@ -1628,6 +1642,7 @@ The answer is as for any token, with `issued_token_type` `urn:ietf:params:oauth:
 - **Refresh token:** `refresh_token` is there when one was issued: with a code, for a client allowed the `refresh_token` grant, and at every refresh.
 - **ID token:** `id_token` is added when the scopes hold `openid`, as [the ID token](#the-id-token) says.
 - **Token type:** `token_type` is `DPoP` for an access token bound to a key by a [proof](#dpop), and `Bearer` otherwise.
+- **Authorization details:** `authorization_details` is added when the access token carries [details](#in-the-tokens), the same ones (Issue-197).
 
 ### Events
 
@@ -1666,7 +1681,7 @@ No event carries a token or its hash.
 
 | Table | Holds |
 |---|---|
-| `oauth.refresh_token_family` | `tenant_id`, `id`, `grant_id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `offline`, `signed_in_at`, `methods`, the sealed family secret as `sealed_secret`, `generation`, `current_hash` (32 bytes), when the last move happened as `moved_at`, the scopes and resource that move asked for, `status` (`active` or `revoked`), `created_at`, `expires_at`, `idle_seconds`, `last_used_at`, `revoked_at`, `revocation_reason`, `certificate_thumbprint` (32 bytes, or null), the certificate a [public client's family is bound to](#certificate-bound-access-tokens) (migration 0082), and `dpop_key_thumbprint` (32 bytes, or null), the key a public client's family is [bound to by DPoP](#dpop) (migration 0128) |
+| `oauth.refresh_token_family` | `tenant_id`, `id`, `grant_id`, `client_id`, `user_id`, `session_id`, `scopes`, `audiences`, `offline`, `signed_in_at`, `methods`, the sealed family secret as `sealed_secret`, `generation`, `current_hash` (32 bytes), when the last move happened as `moved_at`, the scopes and resource that move asked for, and its [details](#narrowing) as `moved_authorization_details` (null when it asked for none; migration 0203), `status` (`active` or `revoked`), `created_at`, `expires_at`, `idle_seconds`, `last_used_at`, `revoked_at`, `revocation_reason`, `certificate_thumbprint` (32 bytes, or null), the certificate a [public client's family is bound to](#certificate-bound-access-tokens) (migration 0082), and `dpop_key_thumbprint` (32 bytes, or null), the key a public client's family is [bound to by DPoP](#dpop) (migration 0128) |
 | `oauth.refresh_token` | `tenant_id`, `token_hash` (32 bytes, the key with the tenant), `family_id`, `generation`, `issued_at`: every token a family has had, so that any earlier one is known as reuse |
 
 Both are tenant tables under row-level security. A family references its grant and its client with the tenant, and a token its family. They hold hashes and a sealed secret, never a token.
@@ -1767,6 +1782,7 @@ Any other token is answered as not active.
 | `token_type` | `Bearer` | `refresh_token` |
 | `principal_kind` | Its `principal_kind`, when it has one | Never |
 | `act` | Its `act`, when it has one | Never |
+| `authorization_details` | Its [details](#in-the-tokens), when it has any: all of them to the client it was issued to, and to a resource server only those of its own types (Issue-197) | The details of its grant, when it has any |
 | `cnf` | Its `cnf`, when it is [bound to a certificate](#certificate-bound-access-tokens) or [to a key](#dpop), for the resource server to compare with the certificate its caller presented, or with the key of its caller's proof. Introspection does not compare it with its own request | Never: only a public client's refresh tokens are bound, and a public client may not introspect |
 
 No [mapped claim](#what-mappers-apply-to) is answered: a resource server that wants one reads it from the token.
@@ -2131,6 +2147,7 @@ It names only what is built:
 | `backchannel_token_delivery_modes_supported` | `poll`, `ping` and `push` |
 | `backchannel_authentication_request_signing_alg_values_supported` | `ES256`, `RS256`, `PS256`: the algorithms of a [signed request](#signed-requests) |
 | `backchannel_user_code_parameter_supported` | `false`: Hodor offers no user code |
+| `authorization_details_types_supported` | Every [type of authorization details](#types-of-authorization-details) of the tenant, ordered by type; left out when it has none (RFC 9396, section 10; Issue-197) |
 | `device_authorization_endpoint` | `{issuer}/oauth2/device-authorization`: the [device authorization endpoint](#the-device-authorization-endpoint) (RFC 8628, section 4), named in every tenant, since the grant is a client's |
 | `tls_client_certificate_bound_access_tokens` | `true` when the operator names a header that forwards certificates, `client-cert` or `x-forwarded-client-cert`: [certificate-bound access tokens](#certificate-bound-access-tokens) are offered (RFC 8705, section 3.3). Left out otherwise |
 | `mtls_endpoint_aliases` | When the operator gives [the endpoints for mutual TLS](#the-endpoints-for-mutual-tls) a second address: `token_endpoint`, `pushed_authorization_request_endpoint`, `revocation_endpoint`, `introspection_endpoint`, `userinfo_endpoint`, `device_authorization_endpoint` and, when it is named, `backchannel_authentication_endpoint` at that address (RFC 8705, section 5). Left out otherwise |
@@ -2767,6 +2784,7 @@ A checked request for a person who is signed in and whose session is enough then
 |---|---|
 | The client's application is first party, the client did not [register itself](#the-registration-endpoint), and `prompt` does not hold `consent` | No question: a code is issued |
 | `prompt` holds `consent` | The person is asked, whatever they agreed to before |
+| The request holds `authorization_details`, for any client, first-party included (Issue-197) | The person is asked, every time: [details](#what-the-person-is-asked) describe one transaction, and no consent that stands covers them |
 | The scopes hold `offline_access`, for a third-party client | The person is asked, every time ([OpenID Connect Core, section 11](https://openid.net/specs/openid-connect-core-1_0.html#OfflineAccess)): letting an application go on without the person is decided each time it is asked for |
 | The person's consent for the client stands, has not expired, and holds every scope and audience of the request | No question: a code is issued |
 | Anything else | The person is asked |
@@ -2791,7 +2809,8 @@ When the person must sign in first, they sign in, the request is resumed, and on
 
 - the name of the **application**, as its administrator registered it;
 - each **scope** asked for: for a scope of OpenID Connect, or `groups`, its name, which the page words in the person's language; for a scope of a resource server, the description the resource server gives, as written by the tenant's administrator, with the resource server's name;
-- whether the request asks for **offline access**, so that the page says the application will keep access when the person is not there.
+- whether the request asks for **offline access**, so that the page says the application will keep access when the person is not there;
+- from Issue-197, each **authorization detail**: its type's name and summary in the person's language, with the client's values set apart as values, and every member the client sent, folded ([what the person is asked](#what-the-person-is-asked)).
 
 It never shows the redirect address or anything else a client an administrator made chose, so that such a client cannot put words on Hodor's page.
 
@@ -2838,7 +2857,7 @@ Withdrawing also records `oauth.grant_revoked` for each grant it revokes. No eve
 | Table | Holds |
 |---|---|
 | `oauth.consent` | `tenant_id`, `user_id`, `client_id` (the key, with the tenant), `scopes`, `audiences`, `given_at`, `expires_at`, `withdrawn_at`, `withdrawn_by` |
-| `oauth.consent_history` | `tenant_id`, `id`, `user_id`, `client_id`, `action` (`given`, `refused` or `withdrawn`), `scopes`, `audiences`, `by_whom` (`person` or `administrator`), `at`. The application may add rows and read them, never change or remove them |
+| `oauth.consent_history` | `tenant_id`, `id`, `user_id`, `client_id`, `action` (`given`, `refused` or `withdrawn`), `scopes`, `audiences`, `by_whom` (`person` or `administrator`), `at`; from migration 0203, `authorization_details`, the details the person allowed or refused. The application may add rows and read them, never change or remove them |
 
 Both are tenant tables under row-level security, and reference their client with the tenant. `oauth.authorization_request` gains the user and the session a request waits for consent for, and the answer, `agreed` or `refused`. `oauth.client` gains `consent_seconds`, the consent lifetime.
 
@@ -2878,7 +2897,7 @@ Every value is read when the token is issued, in the tenant of the token, from t
 
 A mapper may not name a claim Hodor sets, nor one a specification Hodor follows gives a meaning to in these tokens, compared without regard to case:
 
-`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `auth_time`, `nonce`, `acr`, `amr`, `azp`, `at_hash`, `c_hash`, `s_hash`, `sid`, `scope`, `client_id`, `cnf`, `act`, `may_act`, `events`, `org_id`, `groups`, `principal_kind`, `name`, `preferred_username`, `locale`, `updated_at`, `email`, `email_verified`, `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `phone_number_verified`, `address`, `_claim_names`, `_claim_sources`.
+`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `auth_time`, `nonce`, `acr`, `amr`, `azp`, `at_hash`, `c_hash`, `s_hash`, `sid`, `scope`, `client_id`, `cnf`, `act`, `may_act`, `events`, `org_id`, `groups`, `principal_kind`, `authorization_details` (from Issue-197), `name`, `preferred_username`, `locale`, `updated_at`, `email`, `email_verified`, `given_name`, `family_name`, `middle_name`, `nickname`, `profile`, `picture`, `website`, `gender`, `birthdate`, `zoneinfo`, `phone_number`, `phone_number_verified`, `address`, `_claim_names`, `_claim_sources`.
 
 The names of the standard claims were added when UserInfo began to answer them ([Decision 0065](../../decisions/0065-where-the-standard-claims-come-from.md)). A mapper stored earlier under one of them is kept, and writes nothing: a reserved name is never written by a mapper, whatever is stored. Its administrator gives it another name.
 
@@ -3409,6 +3428,7 @@ The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a for
 |---|---|
 | `scope` | Required. Holds `openid`, and only scopes the client is allowed; each scope that is not one of OpenID Connect's must be defined by a resource server of the request, as at the authorization endpoint. Otherwise `invalid_scope` |
 | `resource` | Optional, up to 10: the resource servers the tokens are for, as at the [authorization endpoint](#checking-the-request). An unknown one is `invalid_target` |
+| `authorization_details` | Optional, from Issue-197: [the parameter](#the-parameter), a JSON array in a signed request, shown to the person with the request. Otherwise `invalid_authorization_details`, checked with `scope` and `resource` at step 6 |
 | `login_hint` | The person, by an identifier as the sign-in form reads it: an email address or a username. At most 255 characters |
 | `id_token_hint` | The person, by an ID token this tenant issued to this client, expired or not |
 | `login_hint_token` | The person, by a signed token of an issuer the tenant trusts; see [the person the hint names](#the-person-the-hint-names) |
@@ -3809,8 +3829,9 @@ The endpoint is at `/t/{slug}/oauth2/device-authorization` and answers `POST` wi
 |---|---|
 | `scope` | Required. Only scopes the client is allowed; each scope that is not one of OpenID Connect's must be defined by a resource server of the request, as at the authorization endpoint. Otherwise `invalid_scope`. `openid` is not required: with it the device is given an ID token |
 | `resource` | Optional, up to 10: the resource servers the tokens are for, as at the [authorization endpoint](#checking-the-request). An unknown one is `invalid_target` |
+| `authorization_details` | Optional, from Issue-197: [the parameter](#the-parameter), shown on the device page. With it, `scope` may be left out. Otherwise `invalid_authorization_details` |
 
-**The checks**, in order; the first that fails decides the answer: the body and its parameters; the client proves who it is; the client has the grant, otherwise `unauthorized_client`; `scope`, then `resource`. Then the request is stored, with its user code, and answered.
+**The checks**, in order; the first that fails decides the answer: the body and its parameters; the client proves who it is; the client has the grant, otherwise `unauthorized_client`; `scope`, then `resource`, then `authorization_details`. Then the request is stored, with its user code, and answered.
 
 **The answer**, status `200`, with `Cache-Control: no-store` and `Pragma: no-cache`:
 
@@ -4031,6 +4052,7 @@ With `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`:
 | `assertion` | Required, once: one JSON Web Token in compact form, signed by the issuer |
 | `scope` | Optional: the scopes asked for |
 | `resource` | Optional, once: the resource server the token is for, as for [client credentials](#client-credentials) |
+| `authorization_details` | Refused with `invalid_request`, as with client credentials: no person agrees to [details](#rich-authorization-requests) here, and an issuer cannot speak for one (Issue-197) |
 
 The client proves who it is as for any grant ([how a client proves who it is](#how-a-client-proves-who-it-is)), `invalid_client` with `401` otherwise, and must have the grant, `unauthorized_client` otherwise. A request with `client_id` alone names a public client, which never has the grant.
 
@@ -4147,6 +4169,204 @@ Migration 0196 holds the issuers; migration 0197 the register of assertions seen
 
 The OpenID conformance suite has no plan for the JWT bearer grant, and no profile of the OpenID Foundation certifies it. Hodor's own tests, the cross-tenant suite extended to assertions and the demonstration of [Issue-198](../../product/epics.md#slice-grants-epics-19-and-22) stand in.
 
+## Rich authorization requests
+
+Issue-197 builds them. A client asks for exactly what it needs, one payment of 45 euros, one file, one tool, with the parameter `authorization_details` ([RFC 9396](https://www.rfc-editor.org/rfc/rfc9396), "the specification" in this section): a JSON array of **details**, each an object whose `type` decides what else it may hold. The tenant's administrator registers each **type** on the resource server it is for, with a JSON Schema and the words the consent page uses; Hodor checks every detail against its type, asks the person, keeps what they agreed to with the grant, and gives it to the resource server in the access token and at introspection. Why it is built this way is [Decision 0136](../../decisions/0136-rich-authorization-requests.md).
+
+![How a client asks for a payment with rich authorization requests: the administrator registers the type on the resource server; the client pushes its request with authorization_details to Hodor's pushed request endpoint, which checks each detail against its type; the person's browser opens the consent page, which shows the details in the administrator's words; the client redeems the code at the token endpoint and gets an access token carrying the details; the resource server reads them from the token or at introspection](../../images/diagrams/oauth-rich-authorization-requests.svg)
+
+1. An administrator registers the type `payment_initiation` on the payments interface's resource server, with its schema, its name and its summary in each language.
+2. The client pushes its request to the pushed request endpoint, with `authorization_details` holding one payment.
+3. Hodor checks the detail against its type: a type the tenant registered, that the client may ask for, and a detail its schema accepts.
+4. The client sends the person's browser to the authorization endpoint with the reference, and Hodor sends it on to the consent page.
+5. The consent page shows the payment in the administrator's words, with the client's values set apart, and the person allows it.
+6. The client redeems the code at the token endpoint.
+7. Hodor answers an access token whose `authorization_details` hold the payment, and the same details in the token response.
+8. The client calls the payments interface with the access token.
+9. The resource server reads the details from the token, or asks the introspection endpoint.
+
+### Types of authorization details
+
+A type is registered on one [resource server](#resource-servers) and says what a detail of that type may hold.
+
+| Field | Rule |
+|---|---|
+| Identifier | An `AuthorizationDetailsTypeId` |
+| Resource server | The resource server whose interface the type is for. Never changes |
+| Type | What a detail's `type` holds: 1 to 255 printable ASCII characters without spaces, such as `payment_initiation` or `https://scheme.example.org/files`, compared byte for byte. **Unique in the tenant**, so that a detail names one resource server, and never changed, since tokens name it |
+| Display | For each language of the hosted pages, `en` required and `pt-BR` optional: a **name**, 1 to 100 characters, such as "Payment", and a **summary**, 1 to 300 characters with up to 10 placeholders, such as `Pay {/instructedAmount/amount} {/instructedAmount/currency} to {/creditorName}`. Neither may hold a control character |
+| Schema | A JSON Schema of [Hodor's profile](#the-schema-of-a-type), at most 16 kibibytes |
+
+A resource server has at most 20 types and a tenant at most 200; a twenty-first is refused with `oauth.too_many_authorization_details_types`, and a type the tenant already has with `oauth.authorization_details_type_taken`.
+
+**A placeholder** is a JSON pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) between braces, `{/creditorName}`, to a member the schema defines whose values are bounded to 100 characters: a string whose `maxLength` is 100 or less, an `enum`, a `const`, a number, an integer, a boolean, or an array of those. A summary that names another member, a member the schema does not define, or more than 10, is refused with `oauth.authorization_details_display_invalid`. `{{` and `}}` write a brace.
+
+**Changing a type** replaces its display and its schema; its type and resource server stay. A request is checked against the type as it is when it arrives; what a person already agreed to stays as agreed. **Removing a type** removes it from the allowed types of every client in the same transaction; a request that names it is refused from then on, tokens already issued keep it, and a later refresh or exchange leaves out the details of a type the tenant no longer has.
+
+### The schema of a type
+
+Hodor reads **a closed profile of JSON Schema draft 2020-12** with code of its own, in the domain, which fetches nothing and whose work is bounded ([Decision 0136](../../decisions/0136-rich-authorization-requests.md#hodors-own-reading-of-a-closed-profile-of-json-schema-2020-12)). A schema is checked when it is saved, and refused with `oauth.authorization_details_schema_invalid`, or `oauth.authorization_details_schema_unsupported` for a keyword outside the profile, each naming the place by a JSON pointer.
+
+| Keyword | Rule |
+|---|---|
+| `$schema` | Absent, or exactly `https://json-schema.org/draft/2020-12/schema` |
+| `type` | One of `object`, `array`, `string`, `number`, `integer`, `boolean` and `null`, or an array of them. The schema at the top is an `object` |
+| `enum`, `const` | Values compared as JSON values: strings byte for byte, numbers by value |
+| `properties`, `required` | As JSON Schema says. The schema at the top may not define `type`, which is Hodor's |
+| `additionalProperties` | Only `false`. **Every object is closed**, whether it says so or not: a member the schema does not name is refused (the specification, section 5) |
+| `items`, `minItems`, `maxItems`, `uniqueItems` | `items` is one schema for every element |
+| `minLength`, `maxLength` | Counted in Unicode code points, as JSON Schema counts them |
+| `pattern` | A regular expression of the `regex` crate, of at most 200 characters, whose compiled program is at most 256 kibibytes. Matching takes time linear in the text; a pattern the crate cannot compile, with a lookaround or a back-reference for example, is refused. Not anchored, as in JSON Schema: write `^` and `$` |
+| `format` | `uri`, an absolute URI; `date` and `date-time`, as RFC 3339 writes them. Checked, not only noted. Any other format is refused |
+| `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | For numbers and integers |
+| `$defs`, `$ref` | `$ref` names only `#/$defs/<name>` of the same schema, at most 32 entries, without a cycle. Nothing is fetched, ever |
+| `title`, `description`, `examples`, `$comment` | Accepted and ignored |
+
+**Any other keyword is refused**, never ignored: `$id`, `$anchor`, `$dynamicRef`, `$vocabulary`, `allOf`, `anyOf`, `oneOf`, `not`, `if`, `then`, `else`, `patternProperties`, `propertyNames`, `unevaluatedProperties`, `unevaluatedItems`, `dependentRequired`, `dependentSchemas`, `prefixItems`, `contains` and every keyword JSON Schema does not define. Nested schemas are at most 16 deep, `$ref` followed, and define at most 200 properties in all.
+
+A schema for the payment of the example:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["actions", "instructedAmount", "creditorName", "creditorAccount"],
+  "properties": {
+    "actions": { "type": "array", "minItems": 1, "items": { "enum": ["initiate", "status", "cancel"] } },
+    "instructedAmount": {
+      "type": "object",
+      "required": ["currency", "amount"],
+      "properties": {
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "maxLength": 3 },
+        "amount": { "type": "string", "pattern": "^[0-9]{1,12}\\.[0-9]{2}$", "maxLength": 15 }
+      }
+    },
+    "creditorName": { "type": "string", "minLength": 1, "maxLength": 70 },
+    "creditorAccount": {
+      "type": "object",
+      "required": ["iban"],
+      "properties": { "iban": { "type": "string", "pattern": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$", "maxLength": 34 } }
+    },
+    "remittanceInformationUnstructured": { "type": "string", "maxLength": 140 }
+  }
+}
+```
+
+### Which types a client may ask for
+
+A client has `authorization_details_types`, the types it may ask for, at most 20, each a type of the tenant, as it has the [scopes it may ask for](#scopes-a-client-may-ask-for); none unless an administrator gives them. A list that names a type the tenant does not have, or more than 20, is refused with `oauth.client_authorization_details_types_invalid`. A client that [registered itself](#the-registration-endpoint) cannot be given any: the registration endpoint refuses the metadata `authorization_details_types` with `invalid_client_metadata`, and an administrator gives a registered client none either.
+
+### The parameter
+
+`authorization_details` is read at the [authorization endpoint](#checking-the-request), from a [request object](#request-objects), a [pushed request](#pushed-authorization-requests) and a [request object at the client's address](#request-objects-at-a-clients-address) included; at the [device authorization endpoint](#the-device-authorization-endpoint); at the [backchannel authentication endpoint](#the-backchannel-authentication-endpoint); and at the token endpoint with `authorization_code`, `refresh_token` and [token exchange](#token-exchange).
+
+**How it is written.** In a form or a query it is a string that holds a JSON array; in a request object or a [signed backchannel request](#signed-requests) it is a JSON array, and a string there is refused. It is given at most once.
+
+**It is refused**, with `invalid_request`, with `client_credentials` and with [the JWT bearer grant](#the-jwt-bearer-grant), where no person agrees to anything here; at a poll of the device or backchannel grant, whose tokens carry what the person answered; and with a [response type](#response-types-of-a-client) that returns an access token through the browser.
+
+**The checks**, in order; the first that fails is answered `invalid_authorization_details` (the specification, section 5), with an `error_description` that names the index of the detail, a JSON pointer to the member and the reason, never a value:
+
+1. **Its size**: at most 8,192 bytes of JSON, as given or, in a request object, as Hodor writes it compactly.
+2. **Its shape**: a JSON array of 1 to 10 objects, nested at most 10 deep, with no member named twice in one object, each with a `type` that is a string. A member named twice is found in a form or a query only: a request object's claims are read as JSON before its details are ([not built yet](#not-built-yet)).
+3. **Its type**: a type of the tenant, and one of the client's `authorization_details_types`. An unknown type, another tenant's and a type the client may not ask for are answered alike.
+4. **Its strings**: none holds a control character or one of Unicode's formatting characters, among them the marks that reverse the direction of text and the joiners that cannot be seen.
+5. **Its schema**: the detail is valid against its type's schema, every object closed.
+
+**Scopes and details are independent** (section 3.1). `scope` may be left out when `authorization_details` is given, unless the request needs `openid`, for a response type that returns an ID token. **The resource servers of the request** are those of its scopes and its `resource`, as [before](#checking-the-request), and the resource server of each detail's type: all of them become the audiences of its tokens. `resource` does not limit the details (section 3.2).
+
+A request through the browser can be changed by the person's browser before it reaches Hodor (section 12). A client whose details must arrive as it wrote them pushes its request, or signs it in a request object, and compares the details of the token response with what it asked for.
+
+### What the person is asked
+
+**A request with details always asks the person**, a first-party application's included; a [consent](#consent) that stands never covers it, and `prompt=none` is answered `consent_required`. The person allows or denies the whole request. The same holds where the person answers a [device request](#the-device-page) or a [backchannel request on the account page](#on-the-account-page): the details are shown there as on the consent page. An [authentication device service](#through-an-authentication-device-service) reads them in the requests it lists, and shows them itself.
+
+**For each detail** the page shows:
+
+- **The type's name**, in the person's language, otherwise in English, and the resource server's name.
+- **The summary**, in the same language, with each placeholder filled with the detail's value: text, quoted, in a style of its own that sets it apart from the page's words, never markup. An array's values are joined with commas; a member the detail does not hold is shown as "not given" in the person's language.
+- **Folded under the summary**, every member the client sent, by its path, `/creditorAccount/iban`, and its value, as text.
+
+The interaction interface gives the page each summary as a list of parts, words and values, so the page never parses a string ([what the request asks for](../../api/interaction-api.md#what-the-request-asks-for)). A value is the client's: it is shown where the administrator placed it and in the list, bounded by the schema and free of formatting characters, never as one of Hodor's sentences.
+
+**What was agreed is kept** on the grant, in full, and in the consent history with the answer, in full. The consent that stands keeps scopes and audiences only, as before. **Erasing a person** removes their consent history and empties the details of their grants and refresh token families, which stay revoked until their own cleanup ([a person's data](identity.md#erasure)). The person's history on the account page names the types of each entry, not their values.
+
+### In the tokens
+
+- **The access token** carries `authorization_details`, the details whose type belongs to a resource server among its audiences ([the access token](#the-access-token)), exactly as agreed, written again by Hodor. A token without any carries no claim.
+- **The token response** carries `authorization_details`, the access token's, whenever it has any (section 7): after a code, a refresh, an exchange, and a poll of the device and backchannel grants.
+- **Introspection** answers `authorization_details` of an active access token: all of them to the client it was issued to, and to a resource server only those of its own types; for a refresh token, those of its grant ([introspection](#introspection)).
+- **Never** in the ID token, at UserInfo, or in a [mapped claim](#names-a-mapper-may-not-use).
+- **Nothing is added** to a detail at consent: Hodor enriches none (section 7.1).
+
+### Narrowing
+
+A request may ask for less than the person agreed to, never more. A requested detail is **covered** by an agreed detail when:
+
+- they have the same `type` and the same member names;
+- every string, number, boolean and null is equal: strings byte for byte, as section 12 asks, numbers by value;
+- every object is covered member by member, by the same rule;
+- every element of every array equals an element of the agreed array, and an empty array is covered only by an empty one.
+
+So removing a whole detail, or values from an array, narrows; leaving a member out never does, since for some types a missing member means "any". The rule is the same for every type (section 6.1).
+
+| Where | What `authorization_details` may ask | Refused with |
+|---|---|---|
+| A code's redemption | Details each covered by one of the grant's. The access token carries exactly those; without the parameter, every detail of the grant | `invalid_authorization_details` |
+| A refresh | Details each covered by one of the family's, which are the grant's: the family keeps them all, so a later refresh can ask for all of them again, as for [scopes](#refresh-tokens). With `resource`, only the details of that resource server's types remain. A [retry](#a-retry-of-the-same-request) must ask for the same details as the move it repeats | `invalid_authorization_details` |
+| Token exchange | Details each covered by one of the subject token's whose type belongs to the resource server of the audience asked and is allowed to the agent's client. Without the parameter, all of those | `invalid_authorization_details` |
+
+Details of a type the tenant removed are left out of every token issued after it, whatever was agreed.
+
+### Discovery
+
+`authorization_details_types_supported` names every type of the tenant, ordered by type, and is left out when it has none (section 10). Discovery may be kept by caches for five minutes, so a new type may take that long to appear to a client that keeps it.
+
+### Operations
+
+| Use case | What it does |
+|---|---|
+| Register a type | On a resource server: its type, display and schema, all checked |
+| Change a type | Replaces its display and schema, checked again |
+| Remove a type | Removes it, and removes it from every client's allowed types |
+| Read and list | A type, the types of a resource server |
+| Check a detail | Checks one detail against a type, as a request would, and answers the first failure, or the summary in each language of the type. Changes nothing |
+
+Administrators reach them through [the administration interface](../../api/admin-api.md#authorization-details-types), the console's page of a resource server and `hodor-cli resource-server` ([the command-line tool](#the-command-line-tool)), with `applications:read` and `applications:write`. Changes use optimistic locking, as for resource servers.
+
+### Events
+
+| Event type | When |
+|---|---|
+| `oauth.authorization_details_type_created`, `oauth.authorization_details_type_changed` | A type was registered or changed; carries the resource server, the type and the SHA-256 of its schema |
+| `oauth.authorization_details_type_removed` | A type was removed; carries the resource server and the type |
+
+`oauth.consent_given`, `oauth.consent_refused`, `oauth.device_authorization_approved`, `oauth.backchannel_authentication_approved`, `oauth.access_token_issued` and `oauth.token_exchanged` carry `authorization_details_types`, the types of their details, when there are any. **No event carries a detail's values**: a value may be an account number, and `oauth.consent_given` is offered to webhooks.
+
+### Ports
+
+| Port | Purpose |
+|---|---|
+| `AuthorizationDetailsTypeStore` | Store, change, remove and load the types of a resource server; find a type of the tenant by its identifier; list the tenant's types for discovery |
+
+The checker of schemas and details is the domain's own: it needs no port.
+
+### Storage
+
+`oauth.authorization_details_type` (migration 0202), a tenant table under row-level security:
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `resource_server_id` | `uuid` | References `oauth.resource_server` with the tenant, so a type goes with its resource server |
+| `type` | `text` | Unique in the tenant, compared byte for byte |
+| `display` | `jsonb` | The name and summary of each language |
+| `schema` | `jsonb` | The schema as saved |
+| `created_at`, `updated_at`, `version` | | As for resource servers |
+
+`oauth.client` gains `authorization_details_types` (`text[]`, empty unless given), in migration 0202.
+
+Migration 0203 adds `authorization_details` (`jsonb`, null when there are none, an array otherwise) to `oauth.authorization_grant`, `oauth.consent_history`, `oauth.device_authorization` and `oauth.backchannel_authentication_request`, and `moved_authorization_details` to `oauth.refresh_token_family`, what its last move asked for, for a retry. A pending or pushed request in `oauth.authorization_request` needs no column: it keeps its checked `authorization_details` in its `request`, with every other parameter. A detail is kept as Hodor wrote it after checking it.
+
 ## Not built yet
 
 | Item | Planned in |
@@ -4236,3 +4456,10 @@ The OpenID conformance suite has no plan for the JWT bearer grant, and no profil
 | The device page at a shorter address than `/t/{slug}/account/device`, for a person who types it | When a tenant needs it |
 | The backchannel authentication policy and a client's backchannel settings in the admin console: they are set through the administration interface and the command-line tool; the console offers the grant | With the console pages of clients and of the tenant's settings |
 | DPoP, security profiles for FAPI, and encryption | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |
+| A member named twice in one object of `authorization_details` inside a request object or a signed backchannel request: the object's claims are read as JSON before the details are, so the details never see the member twice. The parameter in a form or a query is refused | When a client needs it |
+| A person allowing some details of a request and denying others: the whole request is allowed or denied | Not planned ([Decision 0136](../../decisions/0136-rich-authorization-requests.md#alternatives-considered)) |
+| Enriching a detail at consent, such as with the accounts a person chooses, and comparing details by a rule of their type rather than Hodor's one rule | Not scheduled: it needs code of the type's own, which plugins ([Milestone 33](../../product/epics.md#milestone-33-plugins)) may bring |
+| Authorization details with `client_credentials`, granted by a client to itself | When a type can say that it may be granted without a person |
+| The client metadata `authorization_details_types` at the registration endpoint: it is refused | When a client that registers itself needs a type |
+| JSON Schema keywords outside [Hodor's profile](#the-schema-of-a-type), such as `oneOf` or `patternProperties` | When a type needs one that its schema cannot be written without |
+| Remembering details in the consent that stands, so that a request with the same details is not asked again | Not planned: a type that should be remembered is a scope |

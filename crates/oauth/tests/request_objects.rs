@@ -186,7 +186,7 @@ fn refused_object(client_id: ClientId, description: &'static str) -> Authorizati
         client_id,
         redirect_uri: REDIRECT.to_owned(),
         error: "invalid_request_object",
-        description,
+        description: description.into(),
         state: None,
         mode: ResponseMode::Query,
     })

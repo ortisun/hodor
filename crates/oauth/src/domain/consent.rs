@@ -4,6 +4,7 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "Consent".
 
 use crate::domain::authorization::AuthorizationRequest;
+use crate::domain::authorization_details::AuthorizationDetails;
 use crate::domain::client::ClientId;
 use crate::domain::event::OauthEvent;
 use crate::domain::refresh::OFFLINE_ACCESS;
@@ -141,13 +142,15 @@ impl Consent {
         }
     }
 
-    /// The event that says the person agreed.
+    /// The event that says the person agreed, to a request whose
+    /// authorization details were of `types`.
     #[must_use]
-    pub fn given_event(&self) -> OauthEvent {
+    pub fn given_event(&self, types: Vec<String>) -> OauthEvent {
         OauthEvent::ConsentGiven {
             client_id: self.client_id,
             user_id: self.user_id,
             scopes: self.scopes.clone(),
+            authorization_details_types: types,
         }
     }
 
@@ -175,6 +178,10 @@ pub fn must_ask(
     standing: Option<&Consent>,
     now: Timestamp,
 ) -> bool {
+    // Details are agreed to each time, by every person, whatever stands.
+    if !request.authorization_details.is_empty() {
+        return true;
+    }
     let asked_again = request.prompt.iter().any(|value| value == "consent");
     if request.first_party && !asked_again {
         return false;
@@ -311,6 +318,9 @@ pub struct ConsentHistoryEntry {
     pub scopes: Vec<String>,
     /// The audiences concerned.
     pub audiences: Vec<String>,
+    /// The authorization details of the request answered, in full: none
+    /// for a request without any, and for a withdrawal.
+    pub authorization_details: AuthorizationDetails,
     /// Who did it.
     pub by: ConsentActor,
     /// When.

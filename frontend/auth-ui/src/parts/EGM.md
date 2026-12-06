@@ -74,6 +74,19 @@ width, accessible roles). None of them talk to the server.
   byte mode), with a margin of four modules. No markup is made from text.
 - `Words.tsx:Ways({ children })` - a `VStack as="ul"` with class `auth-ways`,
   for the other places a person may go.
+- `Details.tsx:Details({ details, text })` - the authorization details of a
+  request (Issue-197), nothing when there are none: a `div.auth-details` of
+  one `section.auth-detail` per detail, labelled by the type's name, in the
+  order the application sent them. Each has the name as an `h2`,
+  `text.detailServer(resourceServer)`, the summary in a
+  `p.auth-detail-summary` (a word part as text in a `span`, a value part in
+  a `q.auth-detail-value`, a missing one as `text.detailNotGiven` in an
+  `em.auth-detail-missing`), and a `details.auth-detail-sent` folded under
+  `text.detailSent` with a `dl` of every member, its JSON pointer and its
+  value. `displayFor(detail, text)` picks the words of `text.locale`, else
+  English; `valueText(value)` writes a list joined with commas and a scalar
+  as `String` does. The consent page, the device page and the account
+  page's sign-ins waiting use it.
 
 ## Invariants
 
@@ -92,6 +105,11 @@ width, accessible roles). None of them talk to the server.
 - `PreferenceFields` sends nothing to the server; the design system has no
   select control, so the fields are the browser's own (comment on
   `PreferenceFields`).
+- `Details` shows every value of the application as text in a `q` of its
+  own, quoted, monospaced, isolated from the direction of the text around
+  it and wrapped, so that a value never reads as the page's own words
+  (Threat-OAuth-25); the names and the words of a summary are the tenant
+  administrator's, also as text.
 - No part sets an inline `style` attribute; `frontend/auth-ui/eslint.config.js`
   makes `style` and `dangerouslySetInnerHTML` lint errors.
 
@@ -104,4 +122,4 @@ width, accessible roles). None of them talk to the server.
 ## Verification
 
 - Run from `frontend/auth-ui`: `npm test` (the parts are exercised by
-  `../pages/pages.test.tsx`), `npm run typecheck`, `npm run lint`.
+  `../pages/pages.test.tsx`, and `Details` by `Details.test.tsx`), `npm run typecheck`, `npm run lint`.

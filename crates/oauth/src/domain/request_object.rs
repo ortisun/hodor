@@ -6,6 +6,7 @@
 //! and Decision 0045.
 
 use crate::domain::authorization::{AuthorizationParameters, Given};
+use crate::domain::authorization_details::{AUTHORIZATION_DETAILS, NOT_AN_ARRAY};
 use crate::domain::client::{Client, EncryptionChoice, RequestObjectAlgorithm};
 use crate::domain::key::ClientKey;
 use crate::domain::profile::{LONGEST_REQUEST_OBJECT_SPAN, SecurityProfile};
@@ -306,6 +307,18 @@ pub(crate) fn parameters_of(
             return Err(RequestObjectRefusal::Invalid(
                 "a request object cannot hold another request",
             ));
+        }
+        // Details are a JSON array inside an object (RFC 9396, section 3),
+        // kept as Hodor writes it compactly; anything else is refused when
+        // they are checked.
+        if name == AUTHORIZATION_DETAILS {
+            let given = match value {
+                Value::Null => continue,
+                Value::Array(_) => value.to_string(),
+                _ => NOT_AN_ARRAY.to_owned(),
+            };
+            pairs.push((name.clone(), given));
+            continue;
         }
         match value {
             Value::Null => {}

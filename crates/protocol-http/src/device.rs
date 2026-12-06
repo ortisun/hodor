@@ -127,6 +127,10 @@ struct WaitingBody {
     scopes: Vec<ScopeBody>,
     offline_access: bool,
     expires_at: String,
+    /// The request's authorization details, as the page shows them; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_details: Vec<hodor_oauth::api::ShownDetail>,
 }
 
 impl From<WaitingDevice> for WaitingBody {
@@ -137,6 +141,7 @@ impl From<WaitingDevice> for WaitingBody {
             scopes: waiting.scopes.into_iter().map(scope_body).collect(),
             offline_access: waiting.offline_access,
             expires_at: waiting.expires_at.format(&Rfc3339).unwrap_or_default(),
+            authorization_details: waiting.authorization_details,
         }
     }
 }

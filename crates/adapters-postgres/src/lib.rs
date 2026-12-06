@@ -33,6 +33,7 @@ mod notification;
 mod oauth;
 mod oauth_access_token;
 mod oauth_authorization;
+mod oauth_authorization_details;
 mod oauth_backchannel_authentication;
 mod oauth_backchannel_notification;
 mod oauth_claim_mapper;
@@ -115,6 +116,7 @@ pub use oauth_access_token::PgAccessTokenRecordStore;
 pub use oauth_authorization::{
     PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgGrantStore,
 };
+pub use oauth_authorization_details::PgAuthorizationDetailsTypeStore;
 pub use oauth_backchannel_authentication::PgBackchannelRequestStore;
 pub use oauth_backchannel_notification::{
     PgBackchannelNotificationStore, PgDueBackchannelNotifications,
