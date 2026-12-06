@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ConsentOrganization, ConsentQuestion, Failure, SelfDescription } from "../client";
 import type { Messages } from "../messages";
 import { describe } from "../messages";
+import { Details } from "../parts/Details";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
 import { Action } from "../parts/Submit";
@@ -164,12 +165,15 @@ export function ConsentPage({ tenant, client, text, go, leave, path }: PageProps
       )}
       {question.registered === null ? null : <SelfDescribed described={question.registered} text={text} />}
       <Words>{text.consentLead}</Words>
-      <ul className="auth-consent-scopes">
-        {question.scopes.map((scope) => (
-          <li key={scope.scope}>{wordsFor(scope, text)}</li>
-        ))}
-        {question.offlineAccess ? <li>{text.consentOffline}</li> : null}
-      </ul>
+      {question.scopes.length === 0 && !question.offlineAccess ? null : (
+        <ul className="auth-consent-scopes">
+          {question.scopes.map((scope) => (
+            <li key={scope.scope}>{wordsFor(scope, text)}</li>
+          ))}
+          {question.offlineAccess ? <li>{text.consentOffline}</li> : null}
+        </ul>
+      )}
+      <Details details={question.authorizationDetails} text={text} />
       <VStack gap={3}>
         <Action
           label={busy ? text.working : text.consentAllow}
