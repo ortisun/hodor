@@ -267,6 +267,8 @@ async fn the_same_code_presented_many_times_at_once_signs_in_once() {
             Err(error) => assert!(
                 [
                     "authentication.transaction_modified_concurrently",
+                    // Arriving after another attempt completed the sign-in.
+                    "authentication.transaction_not_active",
                     "authentication.unexpected_step",
                     "authentication.too_many_attempts",
                 ]

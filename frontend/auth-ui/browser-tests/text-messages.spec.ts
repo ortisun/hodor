@@ -73,14 +73,14 @@ test("a person adds a phone number, then signs in with a code texted to it", asy
   const number = newNumber();
 
   await page.getByRole("button", { name: en.addPhoneNumber }).click();
-  await expect(page.getByText(en.phoneWarning)).toBeVisible();
+  await expect(page.locator("#root").getByText(en.phoneWarning)).toBeVisible();
   const field = page.getByLabel(en.phoneNumberLabel, { exact: true });
   await expect(field).toHaveAttribute("type", "tel");
   await expect(field).toHaveAttribute("autocomplete", "tel");
   await expectAccessible(page);
   await field.fill(number);
   await page.getByRole("button", { name: en.textCodeToNumber }).click();
-  await expect(page.getByText(en.phoneCodeSent)).toBeVisible();
+  await expect(page.locator("#root").getByText(en.phoneCodeSent)).toBeVisible();
   await page.getByLabel(en.textMessageCodeLabel, { exact: true }).fill(await codeTextedTo(number, 1));
   await page.getByRole("button", { name: en.confirmPhoneNumber }).click();
 
@@ -94,7 +94,7 @@ test("a person adds a phone number, then signs in with a code texted to it", asy
   await signOut(page, tenant);
   await page.getByLabel(en.identifierLabel, { exact: true }).fill(number);
   await page.getByRole("button", { name: en.textMeACode }).click();
-  await expect(page.getByText(en.textMessageCodeSent)).toBeVisible();
+  await expect(page.locator("#root").getByText(en.textMessageCodeSent)).toBeVisible();
   const code = page.getByLabel(en.textMessageCodeLabel, { exact: true });
   await expect(code).toHaveAttribute("autocomplete", "one-time-code");
   await expect(code).toHaveAttribute("inputmode", "numeric");
@@ -125,7 +125,7 @@ test("a person whose number is their second factor asks for the text after the p
 
   // Nothing is texted until the person asks.
   await page.getByRole("button", { name: en.textMessageAsk }).click();
-  await expect(page.getByText(en.textMessageSentTo(number.slice(-2)))).toBeVisible();
+  await expect(page.locator("#root").getByText(en.textMessageSentTo(number.slice(-2)))).toBeVisible();
   await expectAccessible(page);
   await page.getByLabel(en.textMessageCodeLabel, { exact: true }).fill(await codeTextedTo(number, 2));
   await page.getByRole("button", { name: en.signIn, exact: true }).click();
@@ -138,7 +138,8 @@ test("a number of a country the tenant does not list is refused next to the fiel
   await page.getByRole("button", { name: en.addPhoneNumber }).click();
   await page.getByLabel(en.phoneNumberLabel, { exact: true }).fill("+351912345678");
   await page.getByRole("button", { name: en.textCodeToNumber }).click();
-  await expect(page.getByText(en.phoneNumberCountryNotAllowed)).toBeVisible();
+  // Next to the field; the announcement for screen readers says it too.
+  await expect(page.locator("#root").getByText(en.phoneNumberCountryNotAllowed)).toBeVisible();
   await expectAccessible(page);
 });
 
