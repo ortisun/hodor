@@ -10,6 +10,7 @@ mod branding;
 mod client_certificate_authorities;
 mod decisions;
 mod domains;
+mod flows;
 mod held_keys;
 mod hosts;
 mod lists;
@@ -472,6 +473,29 @@ enum Command {
         development_hosts: Vec<String>,
         #[command(subcommand)]
         command: webhooks::WebhookCommand,
+    },
+
+    /// Manage a tenant's sign-in flow: its versions, simulations,
+    /// report-only, publishing and rolling back.
+    Flow {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        /// The keys the server seals secrets with: with them, authenticator
+        /// applications and identity providers are in the flow, as the
+        /// server has them.
+        #[arg(long, env = "HODOR_SECRET_KEYS", hide_env_values = true, global = true)]
+        secret_keys: Option<String>,
+        /// The address the server answers at, as the server has it.
+        #[arg(long, env = "HODOR_PUBLIC_URL", global = true)]
+        public_url: Option<String>,
+        #[command(subcommand)]
+        command: flows::FlowCommand,
     },
 
     /// Manage a tenant's routing rules, which send each person to the
@@ -4281,6 +4305,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 )
                 .await,
             )?;
+        }
+        Command::Flow {
+            database_url,
+            secret_keys,
+            public_url,
+            command,
+        } => {
+            let public_url = public_url.ok_or("HODOR_PUBLIC_URL or --public-url is required")?;
+            let database = connect(database_url).await?;
+            let installation = flows::Installation {
+                secret_keys,
+                public_url: &public_url,
+            };
+            print(flows::run(&database, &installation, command).await)?;
         }
         Command::Routing {
             database_url,
