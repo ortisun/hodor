@@ -114,7 +114,7 @@ In English, `sign_in_code_text` reads:
 @id.example.com #123456
 ```
 
-The last line is the form of an origin-bound one-time code: a browser that reads the text offers the code only on a page of `host`, the host the person's sign-in pages are served from, never on a page that copies them. The tenant's name is cut to 30 characters, so that the text fits one message. `phone_verification_text` says the code adds the number to the person's account at the tenant. Both are written in English and in Brazilian Portuguese, in the person's language or the one their page asked for.
+The last line is the form of an origin-bound one-time code: a browser that reads the text offers the code only on a page of `host`, never on a page that copies them. `host` is the host the request that asked for the code reached: the [tenant's own host](tenant.md#a-tenants-host) when the person is on it, otherwise the host of the installation's address, without a port in either case. The tenant's name is cut to 30 characters, so that the text fits one message. `phone_verification_text` says the code adds the number to the person's account at the tenant. Both are written in English and in Brazilian Portuguese, in the person's language or the one their page asked for.
 
 ### The gateway
 
