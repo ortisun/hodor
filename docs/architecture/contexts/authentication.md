@@ -411,7 +411,7 @@ Each execution of a flow is a **transaction**: the server-side record of how far
 | Needs a new password | Whether the password step proved a [temporary password](#choosing-a-new-password-at-a-sign-in), so that the sign-in waits for `new_password` once its steps are satisfied |
 | Rejections | How many times a step was rejected in this transaction |
 | Expires at | Ten minutes after the start |
-| Client | The address and browser description, passed on to the session. From Issue-193 also the digest of the device identifier of Issue-192's device cookie and the place Issue-192's geolocation database gives for the address, taken when the sign-in starts |
+| Client | The address and browser description, passed on to the session. From Issue-193 the session also takes the device and the place that Issue-192 (Decision 0137) records for the sign-in: the device's identifier, and the country and region of its lookup |
 | Application | The application of the client whose pending authorization request the browser held when the sign-in started, or none. Read by the [routing rules](federation.md#which-rule-decides) |
 
 ![The states of a sign-in in progress: start makes it In progress; a satisfied step with more steps remaining, or a rejected step with attempts remaining, keeps it In progress; the last step satisfied makes it Completed; too many rejections make it Failed; ten minutes passed make it Expired; Completed, Failed and Expired end it](../../images/diagrams/authentication-sign-in-states.svg)

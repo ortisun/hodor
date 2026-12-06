@@ -80,7 +80,7 @@ curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/session-limit \
 | Their oldest session ended, in the browser that signed in | On the account page, "You were signed in on too many devices: your oldest session was ended." |
 | Their oldest session ended, in its own browser | At the next visit, "You were signed out here because your account signed in on another device, and Acme limits how many devices you can be signed in on at once." |
 
-On **Your sessions and their applications** each session shows its device, such as "Firefox on Linux", its address, its approximate place, "near São Paulo, Brazil", and "Trusted device" when the person trusts it; **Recent sign-ins** lists their latest 100 sign-ins with the same facts and what happened. The place appears only when the operator gives Hodor a geolocation database (Issue-192), and is never finer than a city.
+On **Your sessions and their applications** each session shows its device, such as "Firefox on Linux", its address, its approximate place by region and country, "near São Paulo, Brazil", and "Trusted device" when the person trusts its device (Issue-192); **Recent sign-ins** lists their latest 100 sign-ins with the same facts and what happened. The place appears only when the operator gives Hodor a geolocation database (Issue-192), and is never finer than a region, such as a state or a province: Hodor never keeps a city.
 
 ## What changes
 

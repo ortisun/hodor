@@ -25,7 +25,7 @@ When your organization signs you in with its provider, your password, your passk
 
 A session you do not recognize is one to end, and then change your password from the security page.
 
-From Issue-193, not built yet, each session also shows its approximate place, such as "near São Paulo, Brazil", guessed from its address when your organization's operator gives Hodor a geolocation database, and "Trusted device" when you trust the device it was started on. Places can be wrong: a virtual private network or a mobile network puts you elsewhere.
+From Issue-193, not built yet, each session also shows its approximate place, the region and the country, such as "near São Paulo, Brazil", guessed from its address when your organization's operator gives Hodor a geolocation database, and "Trusted device" when you trust the device it was started on. Places can be wrong: a virtual private network or a mobile network puts you elsewhere.
 
 ## To read your recent sign-ins
 

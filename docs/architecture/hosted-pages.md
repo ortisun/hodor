@@ -276,8 +276,8 @@ Issue-193 adds to the page, by the rules of [a session's device and place](conte
 
 | Part | What the person sees and does |
 |---|---|
-| The place of a session | "near São Paulo, Brazil", or "near Brazil" when only the country is known, the country named in the page's language from its code. Nothing when no place is known. A sentence under the list says that places are guessed from addresses and may be wrong |
-| A trusted device | "Trusted device" beside a session whose device the person trusts (Issue-192) |
+| The place of a session | The region then the country, "near São Paulo, Brazil", where São Paulo is the region the database names, never a city, or "near Brazil" when only the country is known, the country named in the page's language from its code. Nothing when no place is known. A sentence under the list says that places are guessed from addresses and may be wrong |
+| A trusted device | "Trusted device" beside a session whose device the person trusts, as Decision 0137 (Issue-192) defines trust; the devices themselves are on the devices page of Issue-192 |
 | The same browser | "This browser" on the current session, as before, and "this browser, an earlier sign-in" on another session of the same device, which a sign-in before Issue-193 may have left |
 | A notice after the limit | When the person arrives from a sign-in that ended sessions to make room under the tenant's limit, the account page says "You were signed in on too many devices: your oldest session was ended." and links here |
 | Recent sign-ins | A disclosure element, folded, "Recent sign-ins": the person's latest 100 lines, newest first, each with when, the device in words, the address, the place, how they signed in, in words such as "password and a code", and what happened: signed in, proved themselves again, or refused because they were signed in on too many devices; a line whose session is still active says so, and one that ended sessions says how many. A sentence says that a sign-in they do not recognize is a reason to end that session and change their password |

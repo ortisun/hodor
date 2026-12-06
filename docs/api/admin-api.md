@@ -613,7 +613,7 @@ The audit log records `credential.password_set`, with `must_change`, and `authen
 
 `host` is the tenant's [own host](#the-host) the session was made at, or `null` for the installation's address.
 
-From Issue-193 each session also has `location`, its approximate place, `{ "country": "BR", "city": "São Paulo" }` or `null`, and `trusted_device`, whether its device is one the person trusts, as [a person sees their own](interaction-api.md#listing-sessions). The device identifier is never answered. Not built yet.
+From Issue-193 each session also has `device_id`, the device it started on as Decision 0137 (Issue-192) defines it; `location`, its approximate place, the country and the region, `{ "country": "BR", "region": "São Paulo" }`, or `null`, never a city; and `trusted_device`, whether the person trusts its device, as [a person sees their own](interaction-api.md#listing-sessions). Not built yet.
 
 `DELETE /sessions/{session_id}` ends a session: `204`. A session that does not exist is `404` with `session.not_found`; ending one that has already ended changes nothing and answers `204`.
 
@@ -622,7 +622,7 @@ From Issue-193 each session also has `location`, its approximate place, `{ "coun
 `GET /users/{user_id}/sign-ins` answers a person's [history of sign-ins](../architecture/contexts/session.md#the-history-of-sign-ins), newest first: each sign-in that completed, step-up, and sign-in the tenant's [session limit](#the-session-limit) refused, as the person [reads their own](interaction-api.md#the-history-of-sign-ins). It reads with the interface's [list grammar](admin-conventions.md#lists), sorted by `at`, newest first, and filtered by `outcome`. Issue-193, not built yet.
 
 ```json
-{ "items": [ { "at": "…", "outcome": "signed_in", "methods": ["password"], "assurance": "single_factor", "address": "…", "description": "…", "location": null, "host": null, "session_id": "…", "active": false, "sessions_ended": 1 } ], "next_cursor": null }
+{ "items": [ { "at": "…", "outcome": "signed_in", "methods": ["password"], "assurance": "single_factor", "address": "…", "description": "…", "device_id": "…", "location": null, "host": null, "session_id": "…", "active": false, "sessions_ended": 1 } ], "next_cursor": null }
 ```
 
 It needs `sessions:read`, which the tenant administrator and the auditor hold. A user that does not exist is `404` with `identity.user_not_found`; a person with no lines kept answers an empty list. Lines older than the tenant's [retention](#retention) of the history are gone.

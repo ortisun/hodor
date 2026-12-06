@@ -20,8 +20,7 @@ This page specifies the part built in Milestone 1, what the account pages ask of
 | Idle timeout | How long the session survives without activity |
 | Absolute expiry | The moment after which the session ends whatever happens |
 | Where from | The address and the browser description seen when it started, for the user's own review |
-| Device | The digest of the device identifier the browser's device cookie carried when the sign-in started, or none. Never shown. Issue-193 |
-| Place | The country and the city the operator's geolocation database gives for the address, or none. Issue-193 |
+| Place | The country and the region Issue-192's lookup gave for the address, or none. Issue-193 |
 | Host | The tenant's [own host](tenant.md#a-tenants-host) the session was made at, or none for the installation's address. A session is good only at the address it was made at |
 | Revocation | When and why it was ended early, if it was |
 
@@ -77,7 +76,7 @@ A person sees and ends their own sessions on [the sessions page](../hosted-pages
 | What the person sees | Where it comes from |
 |---|---|
 | Their active sessions, newest first | List a user's sessions |
-| The device of each | The browser's description kept when the session started, read into words by the page. Until Issue-193 nothing else is kept of a device; then the [device digest](#a-sessions-device-and-place) too, never shown |
+| The device of each | The browser's description kept when the session started, read into words by the page. From Issue-192 the session also records the device it started on, which Decision 0137 defines |
 | The address, the start and the last activity | The session, as stored |
 | The applications signed in with each | The [OAuth context](oauth.md#signing-an-application-out-of-a-session): the clients with an active grant made in the session whose scopes hold `openid`. This context does not know which applications a session served |
 
@@ -93,8 +92,8 @@ Issue-193 adds to what the person sees, not built yet:
 | What the person sees | Where it comes from |
 |---|---|
 | The place of each session, "near São Paulo, Brazil" | The session's [place](#a-sessions-device-and-place), as stored |
-| Whether the session's device is one they trust | Issue-192's trusted devices, asked by the session's device digest and the person. This context keeps no trust |
-| Which other sessions are of this same browser | The sessions whose device digest is the current session's |
+| Whether the session's device is one they trust | Decision 0137's record of the session's device for the person |
+| Which other sessions are of this same browser | The sessions whose device, `device_id`, is the device of the browser that asks |
 | Their recent sign-ins | [The history of sign-ins](#the-history-of-sign-ins) |
 
 ## Concurrent sessions
@@ -146,19 +145,19 @@ A sign-in that completes in a browser that holds a session ends that session, wh
 
 ## A session's device and place
 
-What the session keeps about where it was started, for the person's own review (Requirement-Session-06). Issue-193 adds the device digest and the place, not built yet.
+What the session keeps about where it was started, for the person's own review (Requirement-Session-06). The device is Issue-192's (Decision 0137); Issue-193 adds the place, not built yet.
 
 | Fact | What is kept | From what |
 |---|---|---|
 | Description | What the browser said about itself, cut to 256 characters. The pages and the console read it into words, such as "Firefox on Linux" | The `User-Agent` of the request that started the sign-in |
 | Address | The address of [the client](../../api/api-spec.md#the-client-address) | The request that started the sign-in |
-| Device | The SHA-256 digest of the device identifier, never the identifier, and never shown or answered | The device cookie of Issue-192 (Decision 0137), a long-lived cookie with a random identifier, as the browser carried it when the sign-in started. None when it carried none |
-| Place | The country, as its ISO 3166-1 two-letter code, and the city's name, when the database gives one. Never coordinates, a postal code or a radius of accuracy | The lookup of the sign-in's address that Issue-192 makes in the geolocation database the operator gives. None without a database, for a private or reserved address, or for an address it does not know |
+| Device | `device_id`, the device the session started on, as Decision 0137 defines devices, their cookie and their trust. This page adds nothing to a device | Decision 0137, which records it when the sign-in completes |
+| Place | The country, as its ISO 3166-1 two-letter code, and the region, the name of the first subdivision as the database gives it in English, such as "São Paulo". Never the city, coordinates, a postal code or a radius of accuracy | The place Decision 0137's lookup kept on the sign-in's transaction, from the geolocation database the operator gives. None without a database, for a private or reserved address, or for an address it does not know |
 
 | Rule | Why |
 |---|---|
-| Every fact is taken once, when the sign-in starts, and handed to this context with the facts of the sign-in; this context looks nothing up | A session says where it started; Issue-192 reads where each request comes from |
-| The place is shown as approximate, "near São Paulo, Brazil" | A virtual private network, a mobile carrier or a database out of date places a person wrongly |
+| Every fact is handed to this context with the facts of the sign-in when the session starts, and never taken again; this context looks nothing up | A session says where it started; Issue-192 reads where each request comes from |
+| The place is shown as approximate, the region then the country, "near São Paulo, Brazil", or "near Brazil" when only the country is known. São Paulo there is the state, never a city | A virtual private network, a mobile carrier or a database out of date places a person wrongly; Decision 0137 never keeps a city |
 | None of these facts reaches an application, a token, a logout token or an event | They are for the person and the tenant's administrators |
 
 ## The history of sign-ins
@@ -170,7 +169,7 @@ Each completed sign-in, step-up and refusal by the limit is a **line of history*
 | When | The moment the sign-in completed |
 | Outcome | `signed_in`, `stepped_up` or `refused_by_limit` |
 | Methods and assurance | What the sign-in proved, and the assurance it reached |
-| Description, address, device and place | As [the session keeps them](#a-sessions-device-and-place), of the request that started this sign-in |
+| Description, address, device and place | As [the session keeps them](#a-sessions-device-and-place), of this sign-in. For a refusal, the device is the one the browser presented, when Decision 0137 recognized it, or none: a refused sign-in makes no device and adds nothing to Decision 0137's history, as a sign-in that did not complete |
 | Host | The tenant's own host it completed at, or none |
 | Session | The session started or raised. None for a refusal |
 | Sessions ended | How many sessions the limit ended for it |
@@ -181,7 +180,7 @@ Each completed sign-in, step-up and refusal by the limit is a **line of history*
 | The person reads their latest 100 lines, newest first; an administrator reads a person's with `sessions:read` | The same history, for the person and for whoever helps them |
 | Failed attempts are not lines | They are counted against what was typed, not against a person ([protection against guessing](authentication.md#protection-against-guessing)) |
 | Lines are kept 90 days, or the tenant's [retention](tenant.md#retention-policy) of the history, 1 to 3650 days, then [the cleanup](../../operations/deployment.md#cleanup) of `sign_in_history` removes them | Where a person was is kept for weeks, not years |
-| Erasing a person removes their lines; the export of their data holds them, without the device digest | The history is the person's data |
+| Erasing a person removes their lines; the export of their data holds them | The history is the person's data |
 
 ## Administrator sessions
 
@@ -250,15 +249,14 @@ Expiry produces no event, since nothing happens at that moment. Events carry ide
 | `absolute_expires_at` | `timestamptz` | Never changes |
 | `client_address`, `client_description` | `text` | As seen at the start; the description is cut to 256 characters |
 | `host` | `text` | The tenant's own host the session was made at, null for the installation's address (migration 0193) |
-| `device_digest` | `bytea` | SHA-256 of the device identifier of Issue-192's device cookie, or null. Migration 0206, Issue-193 |
 | `location_country` | `text` | ISO 3166-1 two-letter code, or null. Migration 0206, Issue-193 |
-| `location_city` | `text` | As the geolocation database names it, at most 100 characters, or null; never set without a country. Migration 0206, Issue-193 |
+| `location_region` | `text` | The first subdivision as the geolocation database names it in English, at most 100 characters, or null; never set without a country. Migration 0206, Issue-193 |
 | `revoked_at` | `timestamptz` | Null unless revoked |
 | `revocation_reason` | `text` | |
 
 A tenant table under row-level security. A token is looked up by tenant and hash together, so a token presented to another tenant finds nothing.
 
-Rows of expired and revoked sessions stay for seven days, or the tenant's retention of ended sessions, then [the cleanup job](../../operations/deployment.md#cleanup) of the worker removes them. Migration 0206 adds an index of a person's sessions that are not revoked, `(tenant_id, user_id) WHERE revoked_at IS NULL`, which the count under the limit reads.
+Rows of expired and revoked sessions stay for seven days, or the tenant's retention of ended sessions, then [the cleanup job](../../operations/deployment.md#cleanup) of the worker removes them. The count under the limit reads the index of a person's sessions, `(tenant_id, user_id, started_at)`, of migration 0006: no index is added.
 
 ### `session.sign_in`
 
@@ -274,8 +272,8 @@ The history of sign-ins. Migration 0207, Issue-193, not built yet.
 | `assurance` | `text` | |
 | `methods` | `text[]` | |
 | `client_address`, `client_description` | `text` | As for a session |
-| `device_digest` | `bytea` | As for a session |
-| `location_country`, `location_city` | `text` | As for a session |
+| `device_id` | `uuid` | The device of Decision 0137, or null. Not a database foreign key, so that forgetting a device keeps the line |
+| `location_country`, `location_region` | `text` | As for a session |
 | `host` | `text` | As for a session |
 | `sessions_ended` | `integer` | How many sessions the limit ended; 0 otherwise |
 

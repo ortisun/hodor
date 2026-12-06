@@ -646,17 +646,18 @@ They are the ones the server kept when the session ended, read by the handle in 
 }
 ```
 
-From Issue-193 each session also has `location` and `trusted_device`, not built yet:
+From Issue-193 each session also has `device_id`, `location`, `trusted_device` and `this_device`, not built yet:
 
 ```json
 {
-  "location": { "country": "BR", "city": "São Paulo" },
+  "device_id": "0193f1e4-…",
+  "location": { "country": "BR", "region": "São Paulo" },
   "trusted_device": false,
   "this_device": false
 }
 ```
 
-`location` is the session's [place](../architecture/contexts/session.md#a-sessions-device-and-place): `country`, an ISO 3166-1 two-letter code, and `city`, as the operator's geolocation database names it, or `null` when it gives none; `location` is `null` when nothing is known. It is approximate, and the pages say "near". `trusted_device` says whether the session's device is one the person trusts, from Issue-192's trusted devices. `this_device` marks the other sessions of the browser that asks, by their device. The device identifier is never answered.
+`device_id` is the device the session started on, as Decision 0137 (Issue-192) defines devices and lists them for the person, or `null` for a session started before devices were recorded. `location` is the session's [place](../architecture/contexts/session.md#a-sessions-device-and-place): `country`, an ISO 3166-1 two-letter code, and `region`, the first subdivision as the operator's geolocation database names it in English, or `null` when it gives none; `location` is `null` when nothing is known. Never a city. It is approximate, and the pages say "near". `trusted_device` says whether the person trusts the session's device, read from Decision 0137's record of it. `this_device` marks the other sessions of the device of the browser that asks.
 
 `current` marks the session of the browser that asks. `host` is the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) the session was made at, such as `"login.example.com"`, or `null` for the installation's address: a session is good only at the address it was made at, and the list shows the sessions of both. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
 
@@ -674,7 +675,8 @@ From Issue-193 each session also has `location` and `trusted_device`, not built 
       "assurance": "multi_factor",
       "address": "203.0.113.9",
       "description": "Mozilla/5.0 …",
-      "location": { "country": "BR", "city": "São Paulo" },
+      "device_id": "0193f1e4-…",
+      "location": { "country": "BR", "region": "São Paulo" },
       "host": null,
       "session_id": "0193f1c9-…",
       "active": true,
