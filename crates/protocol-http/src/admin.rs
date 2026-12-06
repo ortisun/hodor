@@ -83,6 +83,7 @@ mod conventions;
 mod decisions;
 mod domains;
 mod factors;
+mod flow;
 mod groups;
 mod host;
 mod organizations;
@@ -932,6 +933,34 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/domains/{domain_id}:verify",
         Permission::DomainsWrite,
     ),
+    ("GET", "/flow", Permission::FlowsRead),
+    ("GET", "/flow/built-in", Permission::FlowsRead),
+    ("GET", "/flow/authenticators", Permission::FlowsRead),
+    ("GET", "/flow/publications", Permission::FlowsRead),
+    ("GET", "/flow/versions", Permission::FlowsRead),
+    ("POST", "/flow/versions", Permission::FlowsWrite),
+    ("GET", "/flow/versions/{number}", Permission::FlowsRead),
+    ("PUT", "/flow/versions/{number}", Permission::FlowsWrite),
+    ("DELETE", "/flow/versions/{number}", Permission::FlowsWrite),
+    (
+        "GET",
+        "/flow/versions/{number}/report",
+        Permission::FlowsRead,
+    ),
+    (
+        "POST",
+        "/flow/versions/{number}/simulations",
+        Permission::FlowsWrite,
+    ),
+    (
+        "POST",
+        "/flow/versions/{number}:publish",
+        Permission::FlowsWrite,
+    ),
+    ("POST", "/flow:rollback", Permission::FlowsWrite),
+    ("PUT", "/flow/report-only", Permission::FlowsWrite),
+    ("DELETE", "/flow/report-only", Permission::FlowsWrite),
+    ("GET", "/flow/report-only/results", Permission::FlowsRead),
     ("GET", "/support-grants", Permission::SupportGrantsRead),
     (
         "GET",
@@ -1501,6 +1530,27 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         "/domains/{domain_id}",
         IfMatch::Taken,
     ),
+    (
+        "PUT",
+        "/flow/versions/{number}",
+        "/flow/versions/{number}",
+        IfMatch::Required,
+    ),
+    (
+        "DELETE",
+        "/flow/versions/{number}",
+        "/flow/versions/{number}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/flow/versions/{number}:publish",
+        "/flow",
+        IfMatch::Required,
+    ),
+    ("POST", "/flow:rollback", "/flow", IfMatch::Required),
+    ("PUT", "/flow/report-only", "/flow", IfMatch::Required),
+    ("DELETE", "/flow/report-only", "/flow", IfMatch::Required),
     ("PUT", "/host", "/host", IfMatch::Taken),
     ("DELETE", "/host", "/host", IfMatch::Taken),
     (
@@ -1722,6 +1772,12 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "an entry of a list",
     ),
     ("POST", "/domains", "a creation"),
+    ("POST", "/flow/versions", "a creation"),
+    (
+        "POST",
+        "/flow/versions/{number}/simulations",
+        "an answer that keeps nothing",
+    ),
     ("POST", "/tenants/{slug}/support-grants", "a creation"),
     ("POST", "/posture/acceptances", "a creation"),
     (
@@ -1756,6 +1812,8 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("DELETE", "/users/{user_id}/break-glass"),
     ("POST", "/support-grants/{grant_id}:approve"),
     ("DELETE", "/domains/{domain_id}"),
+    ("POST", "/flow/versions/{number}:publish"),
+    ("POST", "/flow:rollback"),
     ("PUT", "/host"),
     ("DELETE", "/host"),
     ("POST", "/identity-providers/{provider_id}:disable"),
@@ -1944,6 +2002,10 @@ pub struct AdminState {
     pub posture: hodor_tenant::api::PostureService,
     /// The export of a person's data, which every installation makes.
     pub personal_data: crate::personal_data::PersonalData,
+    /// The tenant's sign-in flow: its versions, publishing, rolling back
+    /// and report-only (Decision 0135). `None` answers its routes with
+    /// `404`.
+    pub flows: Option<hodor_authentication::api::FlowService>,
 }
 
 /// What the console interface needs on top of the administration
@@ -2116,6 +2178,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(domains::routes())
         .merge(host::routes())
         .merge(branding::routes())
+        .merge(flow::routes())
         .merge(routing::routes())
 }
 

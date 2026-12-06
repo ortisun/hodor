@@ -125,6 +125,8 @@ struct World {
     /// The domains of every tenant, and the records DNS answers.
     domains: hodor_tenant::testing::InMemoryDomains,
     dns: hodor_tenant::testing::FakeResolver,
+    /// The administrators the check against locking out the flow reads.
+    flow_administrators: hodor_authentication::testing::NamedAdministrators,
 }
 
 /// Ends a person's sessions when they are suspended or removed, as the
@@ -339,6 +341,58 @@ fn factors(
 
 async fn world() -> World {
     world_with_keys(true).await
+}
+
+/// The tenants' flows on in-memory stores, signing in with an identifier
+/// and a password as the built-in flow of these tests does.
+fn flow_service(
+    units_of_work: &InMemoryUnitOfWorkFactory,
+    clock: Arc<FixedClock>,
+    identity: &IdentityService,
+    credentials: &hodor_credential::api::CredentialService,
+    tenants: &hodor_tenant::api::TenantService,
+    administrators: &hodor_authentication::testing::NamedAdministrators,
+) -> hodor_authentication::api::FlowService {
+    use hodor_authentication::api::{
+        AuthFlow, FlowEngine, FlowPorts, FlowService, IdentifierAuthenticator,
+        PasswordAuthenticator,
+    };
+    let units = || Arc::new(units_of_work.clone());
+    let digest = Arc::new(FakeDigest);
+    let guard = hodor_authentication::api::AttemptGuard::new(
+        units(),
+        Arc::new(hodor_authentication::testing::InMemoryAttempts::default()),
+        digest.clone(),
+        clock.clone(),
+    );
+    let engine = FlowEngine::new()
+        .with(Arc::new(IdentifierAuthenticator::new(
+            identity.clone(),
+            digest.clone(),
+        )))
+        .with(Arc::new(PasswordAuthenticator::new(
+            credentials.clone(),
+            identity.clone(),
+            tenants.clone(),
+            guard,
+        )));
+    let stores = hodor_authentication::testing::InMemoryFlows::default();
+    FlowService::new(
+        FlowPorts {
+            units_of_work: units(),
+            flows: Arc::new(stores.clone()),
+            reports: Arc::new(stores),
+            administrators: Arc::new(administrators.clone()),
+            applications: None,
+            identity: identity.clone(),
+            groups: None,
+            tenants: tenants.clone(),
+            digest,
+            clock,
+        },
+        engine,
+        AuthFlow::built_in(),
+    )
 }
 
 async fn world_with_keys(with_keys: bool) -> World {
@@ -577,7 +631,17 @@ async fn world_with_keys(with_keys: bool) -> World {
         hodor_tenant::testing::InMemoryLogos::default(),
         clock.clone(),
     );
+    let flow_administrators = hodor_authentication::testing::NamedAdministrators::default();
+    let flows = flow_service(
+        &units_of_work,
+        clock.clone(),
+        &identity,
+        &credentials,
+        &tenants,
+        &flow_administrators,
+    );
     let state = AdminState {
+        flows: Some(flows),
         accounts: accounts.clone(),
         tokens: tokens.clone(),
         authorization: authorization.clone(),
@@ -757,6 +821,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         support_grants,
         domains,
         dns,
+        flow_administrators,
     };
     let acme = world.acme.clone();
     let (administrator, token) = world
@@ -1083,7 +1148,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 267);
+    assert_eq!(served.len(), 283);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -12765,7 +12830,7 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
         serde_json::json!({ "high": 2, "medium": 0, "low": 0, "accepted": 0 })
     );
     let checks = posture["checks"].as_array().expect("checks");
-    assert_eq!(checks.len(), 16, "every check, failing or not");
+    assert_eq!(checks.len(), 17, "every check, failing or not");
     assert_eq!(
         checks[0],
         serde_json::json!({
@@ -12779,8 +12844,10 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
     assert_eq!(checks[4]["check"], "audit_stream_failing");
     assert_eq!(checks[12]["check"], "domain_verification_failing");
     assert_eq!(checks[12]["severity"], "medium");
-    assert_eq!(checks[15]["check"], "session_lifetime_above_baseline");
-    assert_eq!(checks[15]["severity"], "low");
+    assert_eq!(checks[13]["check"], "flow_method_turned_off");
+    assert_eq!(checks[13]["severity"], "medium");
+    assert_eq!(checks[16]["check"], "session_lifetime_above_baseline");
+    assert_eq!(checks[16]["severity"], "low");
     assert_eq!(
         posture["trend"],
         serde_json::json!([{ "day": "1970-01-01", "score": 60 }])
@@ -16451,4 +16518,525 @@ async fn an_administrator_sees_and_removes_a_persons_hotp_token_and_phone_number
         .expect("recorded");
     assert_eq!(removed.payload["reason"], "removed");
     assert_eq!(removed.payload["identifier_kind"], "phone");
+}
+
+// The tenant's sign-in flow. See `docs/api/admin-api.md`, "The sign-in
+// flow", and Decision 0135.
+
+impl World {
+    /// Gives a person a password, so that the built-in flow of these tests
+    /// signs them in.
+    async fn give_password(&self, tenant: &TenantContext, user: UserId) {
+        let password = hodor_kernel::Secret::from("correct horse battery staple".to_owned());
+        self.credentials
+            .set_password(
+                tenant,
+                user,
+                hodor_credential::api::NewPassword {
+                    password: &password,
+                    rules: hodor_credential::api::PasswordRules {
+                        min_length: 12,
+                        max_length: 128,
+                        history_depth: 5,
+                        reject_breached: false,
+                        refuse_when_unreachable: false,
+                    },
+                    own_names: &[],
+                },
+                false,
+                Caller::system(),
+            )
+            .await
+            .expect("password");
+    }
+}
+
+#[tokio::test]
+async fn a_version_of_the_flow_is_drafted_checked_simulated_published_and_rolled_back() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    world.give_password(&acme, world.administrator).await;
+    world.flow_administrators.name(world.administrator);
+
+    // Nothing published: the built-in flow is in force.
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    assert_eq!(flow.status, StatusCode::OK, "{}", flow.body);
+    assert_eq!(flow.body["in_force"], "built-in");
+    assert!(flow.body["report_only"].is_null());
+    assert!(flow.body["latest_publication"].is_null());
+    let built_in = world
+        .as_administrator(Method::GET, "/flow/built-in", None)
+        .await;
+    assert_eq!(built_in.status, StatusCode::OK);
+    assert_eq!(built_in.body["steps"][0]["authenticator"], "identifier");
+    let catalog = world
+        .as_administrator(Method::GET, "/flow/authenticators", None)
+        .await;
+    assert_eq!(catalog.status, StatusCode::OK);
+    let password = catalog.body["authenticators"]
+        .as_array()
+        .expect("authenticators")
+        .iter()
+        .find(|known| known["kind"] == "password")
+        .expect("password")
+        .clone();
+    assert_eq!(password["proves"], "knowledge");
+    assert_eq!(password["offered"], true);
+    assert!(
+        catalog.body["facts"]
+            .as_array()
+            .expect("facts")
+            .contains(&serde_json::json!("step_up"))
+    );
+
+    // A draft from the built-in flow, kept as number 1.
+    let drafted = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "from": "built-in" })),
+        )
+        .await;
+    assert_eq!(drafted.status, StatusCode::CREATED, "{}", drafted.body);
+    assert_eq!(drafted.body["number"], 1);
+    assert_eq!(drafted.body["state"], "draft");
+    assert_eq!(drafted.body["drafted_from"], "built-in");
+    assert_eq!(drafted.body["drafted_by"], world.administrator.to_string());
+
+    // A draft is replaced whole, only with its tag.
+    let mut document = drafted.body["document"].clone();
+    document["description"] = serde_json::json!("The password for everyone");
+    let untagged = world
+        .as_administrator(
+            Method::PUT,
+            "/flow/versions/1",
+            Some(serde_json::json!({ "document": document })),
+        )
+        .await;
+    assert_eq!(untagged.status, StatusCode::PRECONDITION_REQUIRED);
+    let read = world
+        .as_administrator(Method::GET, "/flow/versions/1", None)
+        .await;
+    let changed = world
+        .as_administrator_with(
+            Method::PUT,
+            "/flow/versions/1",
+            &[("if-match", &tag(&read))],
+            Some(serde_json::json!({ "document": document })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(
+        changed.body["document"]["description"],
+        "The password for everyone"
+    );
+    let digest = changed.body["digest"].as_str().expect("digest").to_owned();
+
+    let report = world
+        .as_administrator(Method::GET, "/flow/versions/1/report", None)
+        .await;
+    assert_eq!(report.status, StatusCode::OK, "{}", report.body);
+    assert_eq!(report.body["valid"], true, "{}", report.body);
+    assert_eq!(report.body["digest"], digest.as_str());
+
+    // A person described by their means, and the administrator by name.
+    let simulated = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions/1/simulations",
+            Some(serde_json::json!({ "cases": [
+                { "person": { "means": ["password"], "groups": [] },
+                  "context": { "address": "203.0.113.20" } },
+                { "person": { "user_id": world.administrator } },
+            ] })),
+        )
+        .await;
+    assert_eq!(simulated.status, StatusCode::OK, "{}", simulated.body);
+    for case in 0..2 {
+        let result = &simulated.body["results"][case];
+        assert_eq!(result["case"], case);
+        assert_eq!(result["version"]["outcome"], "completes", "{result}");
+        assert_eq!(
+            result["version"]["methods"],
+            serde_json::json!(["password"])
+        );
+        assert_eq!(result["differs"], false);
+    }
+    let none = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions/1/simulations",
+            Some(serde_json::json!({ "cases": [] })),
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(none.code(), "authentication.flow_simulation_invalid");
+
+    // Publishing requires the flow's tag and the digest read.
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    let untagged = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions/1:publish",
+            Some(serde_json::json!({ "digest": digest })),
+        )
+        .await;
+    assert_eq!(untagged.status, StatusCode::PRECONDITION_REQUIRED);
+    let other_digest = world
+        .as_administrator_with(
+            Method::POST,
+            "/flow/versions/1:publish",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "digest": "00" })),
+        )
+        .await;
+    assert_eq!(other_digest.status, StatusCode::CONFLICT);
+    assert_eq!(other_digest.code(), "authentication.flow_version_changed");
+    let published = world
+        .as_administrator_with(
+            Method::POST,
+            "/flow/versions/1:publish",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "digest": digest })),
+        )
+        .await;
+    assert_eq!(published.status, StatusCode::OK, "{}", published.body);
+    assert_eq!(published.body["in_force"], 1);
+    assert_eq!(published.body["latest_publication"]["version"], 1);
+    assert_eq!(
+        published.body["latest_publication"]["previous_version"],
+        "built-in"
+    );
+    assert_eq!(
+        published.body["latest_publication"]["published_by"],
+        world.administrator.to_string()
+    );
+    // The tag read before publishing no longer holds.
+    let stale = world
+        .as_administrator_with(
+            Method::POST,
+            "/flow:rollback",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({})),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+
+    // A final version never changes.
+    let read = world
+        .as_administrator(Method::GET, "/flow/versions/1", None)
+        .await;
+    assert_eq!(read.body["state"], "final");
+    assert_eq!(read.body["in_force"], true);
+    let refused = world
+        .as_administrator_with(
+            Method::PUT,
+            "/flow/versions/1",
+            &[("if-match", &tag(&read))],
+            Some(serde_json::json!({ "document": document })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(refused.code(), "authentication.flow_version_final");
+
+    let versions = world
+        .as_administrator(Method::GET, "/flow/versions", None)
+        .await;
+    assert_eq!(versions.status, StatusCode::OK);
+    assert_eq!(versions.body["items"][0]["number"], 1);
+    assert!(versions.body["items"][0].get("document").is_none());
+
+    // Rolling back puts the built-in flow back in force.
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    let rolled_back = world
+        .as_administrator_with(
+            Method::POST,
+            "/flow:rollback",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({})),
+        )
+        .await;
+    assert_eq!(rolled_back.status, StatusCode::OK, "{}", rolled_back.body);
+    assert_eq!(rolled_back.body["in_force"], "built-in");
+    assert_eq!(rolled_back.body["latest_publication"]["rollback"], true);
+    let publications = world
+        .as_administrator(Method::GET, "/flow/publications", None)
+        .await;
+    assert_eq!(publications.status, StatusCode::OK);
+    let items = publications.body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["sequence"], 2, "newest first");
+}
+
+#[tokio::test]
+async fn a_version_under_which_no_administrator_could_sign_in_is_not_published() {
+    let world = world().await;
+    // The administrator has no password: under a flow of a password alone
+    // they could not sign in.
+    world.flow_administrators.name(world.administrator);
+    let drafted = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "from": "built-in" })),
+        )
+        .await;
+    assert_eq!(drafted.status, StatusCode::CREATED, "{}", drafted.body);
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    let refused = world
+        .as_administrator_with(
+            Method::POST,
+            "/flow/versions/1:publish",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "digest": drafted.body["digest"] })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "authentication.flow_would_lock_out");
+    assert_eq!(
+        refused.body["people"],
+        serde_json::json!([world.administrator])
+    );
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    assert_eq!(flow.body["in_force"], "built-in");
+}
+
+#[tokio::test]
+async fn a_document_that_breaks_its_shape_or_is_too_large_is_refused() {
+    let world = world().await;
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "document": {
+                "minimum_assurance": "single_factor",
+                "steps": [ { "authenticator": "identifier", "requirement": "required" } ],
+                "colour": "blue",
+            } })),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(unknown.code(), "request.body_invalid");
+    let neither = world
+        .as_administrator(Method::POST, "/flow/versions", Some(serde_json::json!({})))
+        .await;
+    assert_eq!(neither.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(neither.code(), "request.body_invalid");
+
+    let large = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "document": {
+                "description": "x".repeat(33 * 1024),
+                "minimum_assurance": "single_factor",
+                "steps": [ { "authenticator": "identifier", "requirement": "required" } ],
+            } })),
+        )
+        .await;
+    assert_eq!(
+        large.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        large.body
+    );
+    assert_eq!(large.code(), "request.body_too_large");
+
+    // A draft with errors is kept; it is neither published nor put in
+    // report-only.
+    let drafted = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "document": {
+                "minimum_assurance": "single_factor",
+                "steps": [ { "authenticator": "password", "requirement": "required" } ],
+            } })),
+        )
+        .await;
+    assert_eq!(drafted.status, StatusCode::CREATED, "{}", drafted.body);
+    let report = world
+        .as_administrator(Method::GET, "/flow/versions/1/report", None)
+        .await;
+    assert_eq!(report.body["valid"], false, "{}", report.body);
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    let refused = world
+        .as_administrator_with(
+            Method::PUT,
+            "/flow/report-only",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "version": 1 })),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.code(), "authentication.flow_invalid");
+    assert!(
+        !refused.body["errors"]
+            .as_array()
+            .expect("errors")
+            .is_empty()
+    );
+
+    let missing = world
+        .as_administrator(Method::GET, "/flow/versions/9", None)
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.code(), "authentication.flow_version_not_found");
+}
+
+#[tokio::test]
+async fn a_version_runs_in_report_only_and_its_records_are_read() {
+    let world = world().await;
+    let drafted = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "from": "built-in" })),
+        )
+        .await;
+    assert_eq!(drafted.status, StatusCode::CREATED);
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    let too_long = world
+        .as_administrator_with(
+            Method::PUT,
+            "/flow/report-only",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "version": 1, "days": 31 })),
+        )
+        .await;
+    assert_eq!(too_long.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let started = world
+        .as_administrator_with(
+            Method::PUT,
+            "/flow/report-only",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "version": 1 })),
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    assert_eq!(started.body["report_only"]["version"], 1);
+    assert_eq!(
+        started.body["report_only"]["until"], "1970-01-08T00:00:00Z",
+        "seven days when none are given"
+    );
+
+    let results = world
+        .as_administrator(
+            Method::GET,
+            "/flow/report-only/results?filter[comparison]=asks_more",
+            None,
+        )
+        .await;
+    assert_eq!(results.status, StatusCode::OK, "{}", results.body);
+    assert_eq!(results.body["version"], 1);
+    assert_eq!(results.body["in_force"], "built-in");
+    assert_eq!(results.body["summary"]["same"], 0);
+    assert!(results.body["items"].as_array().expect("items").is_empty());
+    let unknown = world
+        .as_administrator(
+            Method::GET,
+            "/flow/report-only/results?filter[comparison]=louder",
+            None,
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    let again = world
+        .as_administrator_with(
+            Method::PUT,
+            "/flow/report-only",
+            &[("if-match", &tag(&flow))],
+            Some(serde_json::json!({ "version": 1 })),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.code(), "authentication.flow_report_only_running");
+    let stopped = world
+        .as_administrator_with(
+            Method::DELETE,
+            "/flow/report-only",
+            &[("if-match", &tag(&flow))],
+            None,
+        )
+        .await;
+    assert_eq!(stopped.status, StatusCode::NO_CONTENT);
+    let flow = world.as_administrator(Method::GET, "/flow", None).await;
+    assert!(flow.body["report_only"].is_null());
+    // The version became final when it was put in report-only.
+    let read = world
+        .as_administrator(Method::GET, "/flow/versions/1", None)
+        .await;
+    assert_eq!(read.body["state"], "final");
+}
+
+#[tokio::test]
+async fn the_auditor_reads_the_flow_and_another_tenant_sees_none_of_it() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let globex = world.globex.clone();
+    let drafted = world
+        .as_administrator(
+            Method::POST,
+            "/flow/versions",
+            Some(serde_json::json!({ "from": "built-in" })),
+        )
+        .await;
+    assert_eq!(drafted.status, StatusCode::CREATED);
+
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let bearer = format!("Bearer {auditor}");
+    let read = world
+        .send(
+            Method::GET,
+            "/t/acme/api/v1/admin/flow/versions/1",
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let drafting = world
+        .send(
+            Method::POST,
+            "/t/acme/api/v1/admin/flow/versions",
+            Some(&bearer),
+            Some(serde_json::json!({ "from": "built-in" })),
+        )
+        .await;
+    assert_eq!(drafting.status, StatusCode::FORBIDDEN);
+
+    // Globex's administrator: Acme's version does not exist there.
+    let (_, other) = world
+        .person(&globex, "root@globex.example", &[Role::TenantAdministrator])
+        .await;
+    let bearer = format!("Bearer {other}");
+    let elsewhere = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/flow/versions/1",
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::NOT_FOUND);
+    let flow = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/flow",
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert_eq!(flow.body["in_force"], "built-in");
+    let versions = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/flow/versions",
+            Some(&bearer),
+            None,
+        )
+        .await;
+    assert!(versions.body["items"].as_array().expect("items").is_empty());
 }

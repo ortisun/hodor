@@ -141,7 +141,7 @@ tenant it reaches.
 
 - `SupportGrantId` (`define_id!`). Bounds: a reason of 1 to
   `LONGEST_SUPPORT_REASON` = 1000 characters, 1 to
-  `MAX_SUPPORT_PERMISSIONS` = 20 permissions, `SHORTEST_SUPPORT_MINUTES` =
+  `MAX_SUPPORT_PERMISSIONS` = 21 permissions, `SHORTEST_SUPPORT_MINUTES` =
   15 to `LONGEST_SUPPORT_MINUTES` = 480, `SUPPORT_ANSWER_WINDOW` = 24 hours,
   and a requester's name of at most `LONGEST_REQUESTER` = 320.
 - `SupportGrantStatus` (stored: `requested`, `active`, `denied`, `ended`)

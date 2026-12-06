@@ -19,7 +19,7 @@ hodor_kernel::define_id!(
 pub const LONGEST_SUPPORT_REASON: usize = 1000;
 
 /// Most permissions a grant holds.
-pub const MOST_SUPPORT_PERMISSIONS: usize = 20;
+pub const MOST_SUPPORT_PERMISSIONS: usize = 21;
 
 /// Fewest minutes a grant lasts once approved.
 pub const FEWEST_SUPPORT_MINUTES: u32 = 15;

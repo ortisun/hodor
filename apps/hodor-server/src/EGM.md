@@ -237,6 +237,18 @@ Adapters implemented here:
   `PgAttributeSchemaRepository`, given to the interaction and
   administration states, to `ExternalSignIn::with_attributes` and to
   `ProvisioningService::with_attributes`.
+- `ServerRecordBudget` (`flow_records.rs`) implements
+  `hodor_authentication::api::RecordBudget`: each record of report-only
+  runs within its budget under `tokio::time::timeout`, and one not made is
+  counted in `hodor.authentication.flow_report.skipped` by `reason` and
+  logged with the reason alone, nothing about the person.
+- `interaction` builds a `FlowService` over `PgFlowStore`,
+  `PgFlowAdministrators` and `PgFlowApplications`, with the same engine and
+  built-in flow as the sign-in, `with_routing` the same `RoutingService`
+  and `with_budget(ServerRecordBudget)`, and gives it to the
+  `AuthenticationService` with `with_flows`, so a sign-in runs the version
+  of the tenant's flow in force; `run` takes it from there and gives it to
+  `administration` as `AdminState.flows` (Decision 0135).
 - `ServerSubjects` (`subjects.rs`) implements
   `hodor_authorization::api::SubjectAttributeSource`: a user's `status`,
   `kind`, `groups` and `organizations` in one transaction of its

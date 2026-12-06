@@ -118,11 +118,14 @@ parameters of each list to its shape.
 `/posture/changes` and `/posture/acceptances` with `audit:read`, `POST
 /posture/acceptances` and `DELETE /posture/acceptances/{acceptance_id}`
 with `posture:write`, the `POST` needing a recent sign-in through the
-console. The sixteen checks are computed when asked from the services of
+console. The seventeen checks are computed when asked from the services of
 this state: the people who hold a role and their factors, the break-glass
 accounts, the bindings and resource servers, every client of every
 application, the signing key set and `key_rotation`, the identity
-providers, the tenant's domains, the registration settings and the tenant's settings, compared
+providers, the tenant's domains, the methods the version of the flow in
+force uses that the tenant turned off (`FlowService::turned_off_in_force`,
+`flow_method_turned_off`, an object of type `flow_version`), the
+registration settings and the tenant's settings, compared
 with `TenantSettings::default()`; a person's last use of a role is the
 newest of their `session.administrator_session_started` and their
 administrative changes, two searches of the audit log. The findings come by
@@ -161,6 +164,13 @@ every member, its theme read into `Theme` so that a color written otherwise is
 is the PNG file itself, and its answer `{ "sha256", "width", "height",
 "address", "changed_at" }`; `GET /organizations/{organization_id}` carries
 `logo` in the same shape, or `null`),
+`flows: Option<FlowService>` (`hodor_authentication`; `admin/flow.rs`,
+Decision 0135: the sixteen operations of `/flow`, reading with `flows:read`
+and changing with `flows:write`; `404 route.not_found` without it; a
+document over 32 KiB is `413 request.body_too_large`, a version that breaks
+its checks `422` with `errors`, one under which no administrator, or not
+the publisher, could sign in `422` with `people`; publishing and rolling back
+need a recent sign-in through the console),
 `routing: RoutingService` (`hodor_federation`; `admin/routing.rs`, Decision
 0125: the five operations of `/routing-rules` and
 `/routing-rules/{rule_id}`, under `identity_providers:read` and
@@ -417,6 +427,14 @@ Administration and console handlers, shared by both routers
 | GET, PUT | `/branding` | `branding::read`, `branding::replace` (`admin/branding.rs`, Decision 0129) |
 | PUT, DELETE | `/branding/logo` | `branding::set_logo`, `branding::remove_logo` |
 | PUT, DELETE | `/organizations/{organization}/logo` | `branding::set_organization_logo`, `branding::remove_organization_logo` |
+| GET | `/flow`, `/flow/built-in`, `/flow/authenticators`, `/flow/publications` | `flow::read`, `flow::built_in`, `flow::authenticators`, `flow::publications` (`admin/flow.rs`, Decision 0135) |
+| POST | `/flow:rollback` | `flow::rollback` (to the version given, or the one in force before) |
+| GET, POST | `/flow/versions` | `flow::versions`, `flow::draft` (from a document, `built-in` or a version) |
+| GET, PUT, DELETE, POST | `/flow/versions/{number}` | `flow::version`, `flow::change`, `flow::remove`, `flow::publish` (`:publish` arrives here) |
+| GET | `/flow/versions/{number}/report` | `flow::report`: the version's errors and warnings |
+| POST | `/flow/versions/{number}/simulations` | `flow::simulate`: at most 20 cases, each beside the version in force; keeps nothing |
+| PUT, DELETE | `/flow/report-only` | `flow::start_report_only`, `flow::stop_report_only` |
+| GET | `/flow/report-only/results` | `flow::results` (`filter[comparison]`, `filter[application_id]`; any other filter is `422 request.query_invalid`) |
 | GET, POST | `/identity-providers` | `list_providers`, `create_provider` |
 | GET, PATCH, POST | `/identity-providers/{provider}` | `get_provider`, `change_provider`, `provider_action` (`:disable` and `:enable` arrive here) |
 | PUT | `/identity-providers/{provider}/client-secret` | `change_provider_secret` |
@@ -739,6 +757,9 @@ root, outside any tenant.
 
 - Handlers translate between HTTP and the authentication context and
   "decide nothing about a sign-in themselves" (module documentation).
+- A sign-in's answer carries `options`, the kinds a person may pick from
+  when the next step is a choice of the tenant's flow, and leaves it out
+  otherwise.
 - Cookies: `__Secure-hodor_signin` holds `{transaction_id}.{secret}`, with
   `Path=/t/{slug}/interaction; Max-Age=600; HttpOnly; Secure; SameSite=Strict`,
   and is cleared when a sign-in fails, completes or is cancelled.

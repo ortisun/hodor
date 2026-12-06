@@ -41,14 +41,15 @@ use hodor_adapters_postgres::{
     PgVerificationTokenStore, PgVerifiedDomains, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgHostDirectory, PgHostStore};
+use hodor_adapters_postgres::{PgFlowAdministrators, PgFlowApplications, PgFlowStore};
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, Condition, EmailAuthenticator,
-    EmailSignInPorts, EnrollmentAuthenticator, FactorService, FlowEngine, HotpAuthenticator,
-    IdentifierAuthenticator, InvitationContexts, InvitationService, LockoutRules,
-    PasskeyAuthenticator, PasswordAuthenticator, PhoneNumberService, RecoveryCodeAuthenticator,
-    Requirement, SignInRouting, TextMessageAuthenticator, TextMessagePorts, TotpAuthenticator,
-    WebAuthnAuthenticator,
+    EmailSignInPorts, EnrollmentAuthenticator, FactorService, FlowEngine, FlowPorts, FlowService,
+    HotpAuthenticator, IdentifierAuthenticator, InvitationContexts, InvitationService,
+    LockoutRules, PasskeyAuthenticator, PasswordAuthenticator, PhoneNumberService,
+    RecoveryCodeAuthenticator, Requirement, SignInRouting, TextMessageAuthenticator,
+    TextMessagePorts, TotpAuthenticator, WebAuthnAuthenticator,
 };
 use hodor_authorization::api::{
     AccessListService, AuthorizationService, DecisionLog, EngineRegistry, EvaluationService,
@@ -126,6 +127,7 @@ use tokio::sync::watch;
 mod assertion_subjects;
 mod backchannel_notices;
 mod deprovisioning;
+mod flow_records;
 mod held_keys;
 mod standing;
 mod subjects;
@@ -496,6 +498,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let authority = authority(&config, &database)?;
     let (mut interaction, invitations) = interaction(&config, &database)?;
     let accounts = interaction.accounts.clone();
+    let flows = interaction.authentication.flows().cloned();
     let mut authorization = authorization(&config, &database, interaction.authentication.clone())?;
     // A sign-in started while the browser holds an application's request
     // is made for that application, and its route read for it.
@@ -587,6 +590,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         &engines,
         invitations.clone(),
         accounts.clone(),
+        flows.clone(),
     )?));
     let mut tenant_routes = axum::Router::new()
         .nest(
@@ -635,6 +639,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 &engines,
                 invitations.clone(),
                 accounts.clone(),
+                flows.clone(),
             )?),
         )
         .nest(
@@ -646,6 +651,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                     &engines,
                     invitations.clone(),
                     accounts.clone(),
+                    flows.clone(),
                 )?,
                 digest: Arc::new(Sha256Digest),
                 clock: Arc::new(SystemClock),
@@ -1077,6 +1083,32 @@ fn interaction(
         config.tenant_host_port,
     );
     let attributes = custom_attributes(database, &identity);
+    // The tenant's own flow, when it published one, in place of the
+    // built-in one; and report-only beside it (Decision 0135).
+    let flows = FlowService::new(
+        FlowPorts {
+            units_of_work: units(),
+            flows: Arc::new(PgFlowStore),
+            reports: Arc::new(PgFlowStore),
+            administrators: Arc::new(PgFlowAdministrators::new(database.clone())),
+            applications: Some(Arc::new(PgFlowApplications::new(database.clone()))),
+            identity: identity.clone(),
+            groups: Some(GroupService::new(
+                units(),
+                Arc::new(PgGroupRepository),
+                Arc::new(PgUserRepository),
+                Arc::new(PgGroupPolicy),
+                clock.clone(),
+            )),
+            tenants: tenants.clone(),
+            digest: digest.clone(),
+            clock: clock.clone(),
+        },
+        engine.clone(),
+        flow.clone(),
+    )
+    .with_routing(held.clone())
+    .with_budget(Arc::new(flow_records::ServerRecordBudget));
     let authentication = AuthenticationService::new(
         units(),
         Arc::new(PgTransactionStore),
@@ -1092,7 +1124,8 @@ fn interaction(
     // Every sign-in and step-up of a break-glass account is recorded, or
     // fails.
     .with_break_glass(break_glass(database))
-    .with_routing(held);
+    .with_routing(held)
+    .with_flows(flows);
     // A link that waited for a sign-in is made when it completes.
     let authentication = match &external {
         Some(external) => authentication.with_completion(Arc::new(external.clone())),
@@ -2608,6 +2641,7 @@ fn administration(
     engines: &EngineRegistry,
     invitations: InvitationService,
     accounts: AccountService,
+    flows: Option<FlowService>,
 ) -> Result<AdminState, DomainError> {
     let units = || Arc::new(database.clone());
     let clock = Arc::new(SystemClock);
@@ -2751,6 +2785,7 @@ fn administration(
         routing: routing_service(database),
         posture: posture(database),
         personal_data: personal_data(config, database)?,
+        flows,
         sessions: SessionService::new(
             units(),
             Arc::new(PgSessionStore),
