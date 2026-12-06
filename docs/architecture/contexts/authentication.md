@@ -130,7 +130,7 @@ What a person submits to an alternative is a set of named values that only its a
 > [!NOTE]
 > Built in Issue-191 ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). The built-in flow has no choice: a person with a security key is asked for it.
 
-A step of a flow a tenant writes may be a **choice**: instead of one authenticator, it lists two to five, its **options**, and the person answers the one they prefer. This is how a person with both a security key and an authenticator application uses the code when the key is not at hand.
+A step of a flow a tenant writes may be a **choice**: instead of one authenticator, it lists two to five, its **options**, and the person answers the one they prefer. This is how a person with both a security key and an authenticator application uses the code when the key is not at hand. The options are the second factors: `webauthn`, `totp`, `hotp` and `text_message`.
 
 ```json
 { "key": "second_factor", "choice": ["webauthn", "totp"], "requirement": "conditional",
@@ -499,7 +499,7 @@ A version is checked whenever its **report** is asked for, and again when it is 
 |---|---|
 | `no_step`, `duplicate_key`, `unknown_authenticator`, `proof_before_identification`, `identification_not_required`, `not_identified`, `required_after_optional`, `proves_nothing`, `minimum_not_reached`, `alternative_invalid`, `substitute_invalid` | A rule of [what makes a flow valid](#what-makes-a-flow-valid), one code each |
 | `duplicate_authenticator` | An authenticator appears twice, as steps, alternatives or options |
-| `not_offered` | A step, an option, a substitute or an alternative names an authenticator this installation does not offer, such as `totp` without `HODOR_SECRET_KEYS` or `external` without identity providers, or one the tenant has not turned on: `email_code` or `email_link` while the [email sign-in policy](tenant.md#email-sign-in-policy) has it off, `external` while the tenant has no enabled provider |
+| `not_offered` | A step, an option, a substitute or an alternative names an authenticator this installation does not offer, such as `totp` without `HODOR_SECRET_KEYS` or `external` without identity providers, or one the tenant has not turned on: `email_code` or `email_link` while the [email sign-in policy](tenant.md#email-sign-in-policy) has it off, `text_message` or `text_message_code` while the [text message policy](tenant.md#text-message-policy) has it off, `external` while the tenant has no enabled provider |
 | `choice_invalid` | A choice that is required, that has fewer than two or more than five options, or whose option establishes who is signing in or proves nothing |
 | `condition_invalid` | A conditional step without a condition, a condition on a step that is not conditional, a fact or a member that is not in [the table](#steps-and-authenticators), an application or a group the tenant does not have, a range that is not CIDR |
 | `never_performed` | No sign-in can reach the step: its condition is false whatever the facts are. The facts are taken as free, each true or false, except that `multi_factor_not_reached` is false when the required steps and every alternative are multi-factor by themselves, and the three facts about assurance are false when they are all phishing-resistant. Two ranges or two groups are taken as independent, so the check finds what the logic alone makes impossible |
