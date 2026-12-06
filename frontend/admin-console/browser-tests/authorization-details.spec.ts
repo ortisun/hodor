@@ -186,7 +186,13 @@ test("registers a type on a resource server, allows it to a client, and the cons
   const sent = card.locator("details");
   await expect(sent.locator("dt").first()).toBeHidden();
   await card.getByText(pages.detailSent).click();
-  await expect(sent.locator("dt")).toHaveText(["/instructedAmount/currency", "/instructedAmount/amount", "/creditorName"]);
+  // The order of an object's members is not promised, only that each is there.
+  await expect(sent.locator("dt")).toHaveCount(3);
+  expect((await sent.locator("dt").allTextContents()).sort()).toEqual([
+    "/creditorName",
+    "/instructedAmount/amount",
+    "/instructedAmount/currency",
+  ]);
   await expectAccessible(page);
 
   const answer = await sentBack(page, () => page.getByRole("button", { name: pages.consentAllow }).click());
