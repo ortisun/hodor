@@ -632,7 +632,7 @@ mod tests {
             of(PostureSeverity::Low),
             ["client_secret_expiring", "session_lifetime_above_baseline"]
         );
-        assert_eq!(of(PostureSeverity::Medium).len(), 9);
+        assert_eq!(of(PostureSeverity::Medium).len(), 10);
     }
 
     #[test]
