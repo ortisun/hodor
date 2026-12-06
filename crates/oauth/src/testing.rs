@@ -37,7 +37,10 @@ pub use authorization::{
     AuthorizationStorePorts, InMemoryAuthorizationCodes, InMemoryAuthorizationRequests,
     InMemoryGrants, run_authorization_contract,
 };
-pub use authorization_details::InMemoryAuthorizationDetailsTypes;
+pub use authorization_details::{
+    AuthorizationDetailsTypeStorePorts, InMemoryAuthorizationDetailsTypes,
+    run_authorization_details_type_contract,
+};
 pub use backchannel::{
     ClientAnswer, FakeDestinations, FixedIssuer, InMemoryLogoutDeliveries, InMemorySessionClients,
     LogoutDeliveryStorePorts, RecordingClients, run_logout_delivery_contract,

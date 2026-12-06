@@ -92,7 +92,9 @@ pub mod api {
     pub use crate::application::service::{
         ApplicationPorts, ApplicationService, ChangeRegistration, ChangedRegistration,
         ClientWithApplication, CreateClient, CreateResourceServer, MOST_REGISTRATIONS_PER_ADDRESS,
-        ManageRegistration, REGISTRATION_WINDOW, RegisterClient, RegisteredClient, RotateSecret,
+        ManageRegistration, REGISTRATION_WINDOW, RegisterAuthorizationDetailsType, RegisterClient,
+        RegisteredClient, RotateSecret, authorization_details_type_not_found,
+        authorization_details_type_taken,
     };
     pub use crate::application::token::{
         BrowserAccessToken, EndpointAliases, IssuedTokens, Issuer, TokenPorts, TokenService,
