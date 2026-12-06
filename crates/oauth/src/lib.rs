@@ -75,11 +75,11 @@ pub mod api {
     pub use crate::application::pairwise::{PairwisePorts, PairwiseSubjects};
     pub use crate::application::ports::{
         AccessTokenRecordStore, ApplicationStore, AuthorizationCodeStore,
-        AuthorizationRequestStore, CertificateCheck, ClaimMapperStore, ClientAssertionStore,
-        ClientCertificateAuthorityStore, ClientRegistrationStore, ClientStore, ConsentStore,
-        DpopNoncePolicy, DpopProofStore, GrantStore, InitialAccessTokenStore, PairwiseSecretStore,
-        PersonClaimSources, PersonMemberships, PersonStanding, RefreshTokenStore,
-        ResourceServerStore,
+        AuthorizationDetailsTypeStore, AuthorizationRequestStore, CertificateCheck,
+        ClaimMapperStore, ClientAssertionStore, ClientCertificateAuthorityStore,
+        ClientRegistrationStore, ClientStore, ConsentStore, DpopNoncePolicy, DpopProofStore,
+        GrantStore, InitialAccessTokenStore, PairwiseSecretStore, PersonClaimSources,
+        PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
@@ -109,6 +109,16 @@ pub mod api {
         CodeRefusal, CodeValue, Grant, GrantId, GrantStatus, MAX_RESOURCES, PENDING_LIFETIME,
         PendingAuthorization, PendingAuthorizationId, Proof, SessionDecision, SignedInPerson,
         check_request, s256_challenge, still_answerable,
+    };
+    pub use crate::domain::authorization_details::{
+        AUTHORIZATION_DETAILS, AuthorizationDetails, AuthorizationDetailsType,
+        AuthorizationDetailsTypeId, AuthorizationDetailsTypeSettings,
+        AuthorizationDetailsTypeSnapshot, DISPLAY_LANGUAGES, DRAFT_2020_12, DetailMember,
+        DetailsFailure, DetailsSchema, INVALID_AUTHORIZATION_DETAILS, LanguageDisplay,
+        MAX_CLIENT_DETAILS_TYPES, MAX_DETAILS, MAX_DETAILS_BYTES, MAX_DETAILS_DEPTH,
+        MAX_TYPES_PER_RESOURCE_SERVER, MAX_TYPES_PER_TENANT, SchemaFailure, Summaries, SummaryPart,
+        TypeDisplay, check_client_types, check_sample, covers, is_formatting, is_type_name,
+        json_equal, members_of, read_details, read_details_claim, type_of,
     };
     pub use crate::domain::backchannel::{
         APPLICATION_SIGNED_OUT, BACKCHANNEL_LOGOUT_EVENT, LOGOUT_TOKEN_LIFETIME, LOGOUT_TOKEN_TYPE,

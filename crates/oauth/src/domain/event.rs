@@ -3,6 +3,7 @@
 
 use crate::domain::application::ApplicationId;
 use crate::domain::authorization::GrantId;
+use crate::domain::authorization_details::AuthorizationDetailsTypeId;
 use crate::domain::backchannel::LogoutDeliveryId;
 use crate::domain::backchannel_authentication::BackchannelRequestId;
 use crate::domain::backchannel_notification::BackchannelNotificationId;
@@ -159,6 +160,43 @@ pub enum OauthEvent {
         resource_server_id: ResourceServerId,
         /// Its audience.
         audience: String,
+    },
+    /// A type of authorization details was registered on a resource
+    /// server.
+    AuthorizationDetailsTypeCreated {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` holds.
+        #[serde(rename = "type")]
+        type_name: String,
+        /// The SHA-256 of its schema, in hexadecimal.
+        schema_sha256: String,
+    },
+    /// A type of authorization details was given new words or a new
+    /// schema.
+    AuthorizationDetailsTypeChanged {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` holds.
+        #[serde(rename = "type")]
+        type_name: String,
+        /// The SHA-256 of its schema, in hexadecimal.
+        schema_sha256: String,
+    },
+    /// A type of authorization details was removed, and with it from the
+    /// types every client may ask for.
+    AuthorizationDetailsTypeRemoved {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` held.
+        #[serde(rename = "type")]
+        type_name: String,
     },
     /// An authorization code was issued. Never carries the code or its
     /// hash.
@@ -668,6 +706,15 @@ impl DomainEvent for OauthEvent {
             }
             Self::ResourceServerCreated { .. } => "oauth.resource_server_created",
             Self::ResourceServerChanged { .. } => "oauth.resource_server_changed",
+            Self::AuthorizationDetailsTypeCreated { .. } => {
+                "oauth.authorization_details_type_created"
+            }
+            Self::AuthorizationDetailsTypeChanged { .. } => {
+                "oauth.authorization_details_type_changed"
+            }
+            Self::AuthorizationDetailsTypeRemoved { .. } => {
+                "oauth.authorization_details_type_removed"
+            }
             Self::AuthorizationCodeIssued { .. } => "oauth.authorization_code_issued",
             Self::IdTokenIssued { .. } => "oauth.id_token_issued",
             Self::GrantRevoked { .. } => "oauth.grant_revoked",

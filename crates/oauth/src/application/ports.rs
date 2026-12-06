@@ -5,6 +5,7 @@ use crate::domain::application::{Application, ApplicationId};
 use crate::domain::authorization::{
     AuthorizationCode, CodeHash, Grant, GrantId, PendingAuthorization, PendingAuthorizationId,
 };
+use crate::domain::authorization_details::{AuthorizationDetailsType, AuthorizationDetailsTypeId};
 use crate::domain::claim_mapper::{ClaimMapper, ClaimMapperId, PersonAttributes};
 use crate::domain::client::{Client, ClientId};
 use crate::domain::consent::{Consent, ConsentAnswer, ConsentHistoryEntry};
@@ -304,6 +305,84 @@ pub trait ResourceServerStore: Send + Sync {
     ///
     /// Returns an error if storage fails.
     async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<ResourceServer>, DomainError>;
+}
+
+/// Stores the types of authorization details of the tenant's resource
+/// servers.
+#[async_trait::async_trait]
+pub trait AuthorizationDetailsTypeStore: Send + Sync {
+    /// Stores a new type of a resource server of the tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.authorization_details_type_taken` if the tenant has
+    /// a type with this `type`, and `oauth.resource_server_not_found` if
+    /// it has no such resource server.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: &AuthorizationDetailsType,
+    ) -> Result<(), DomainError>;
+
+    /// Stores a changed type, if its stored version is the one it was
+    /// read with. The stored version becomes one more.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.authorization_details_type_modified_concurrently`
+    /// otherwise.
+    async fn update(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: &AuthorizationDetailsType,
+    ) -> Result<(), DomainError>;
+
+    /// Removes the type, if its stored version is `version`, and removes
+    /// its `type` from the types every client of the tenant may ask for,
+    /// in the same unit of work. Answers whether the tenant had it at that
+    /// version.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn delete(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        kind: &AuthorizationDetailsType,
+    ) -> Result<bool, DomainError>;
+
+    /// The type with this identifier, if the tenant has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn get(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: AuthorizationDetailsTypeId,
+    ) -> Result<Option<AuthorizationDetailsType>, DomainError>;
+
+    /// The types of a resource server of the tenant, ordered by `type`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn list_for(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        resource_server: ResourceServerId,
+    ) -> Result<Vec<AuthorizationDetailsType>, DomainError>;
+
+    /// Every type of the tenant, ordered by `type`: for discovery, for the
+    /// checks of a client's types and of a request's details.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn list(
+        &self,
+        uow: &mut dyn UnitOfWork,
+    ) -> Result<Vec<AuthorizationDetailsType>, DomainError>;
 }
 
 /// Stores the requests that wait for their person to sign in.

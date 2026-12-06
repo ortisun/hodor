@@ -414,6 +414,7 @@ struct ClientBody {
     redirect_uris: Vec<String>,
     post_logout_redirect_uris: Vec<String>,
     allowed_scopes: Vec<String>,
+    authorization_details_types: Vec<String>,
     require_pkce: bool,
     id_token_signed_response_alg: &'static str,
     /// How its UserInfo answers are signed, or `null` for answers in JSON.
@@ -543,6 +544,7 @@ impl From<&Client> for ClientBody {
             redirect_uris: settings.redirect_uris.clone(),
             post_logout_redirect_uris: settings.post_logout_redirect_uris.clone(),
             allowed_scopes: settings.allowed_scopes.clone(),
+            authorization_details_types: settings.authorization_details_types.clone(),
             require_pkce: settings.require_pkce,
             id_token_signed_response_alg: settings.id_token_algorithm.as_str(),
             userinfo_signed_response_alg: settings.userinfo_algorithm.map(IdTokenAlgorithm::as_str),
@@ -674,6 +676,7 @@ struct NewClientBody {
     redirect_uris: Option<Vec<String>>,
     post_logout_redirect_uris: Option<Vec<String>>,
     allowed_scopes: Option<Vec<String>>,
+    authorization_details_types: Option<Vec<String>>,
     require_pkce: Option<bool>,
     id_token_signed_response_alg: Option<String>,
     userinfo_signed_response_alg: Option<String>,
@@ -766,6 +769,7 @@ struct ClientChangesBody {
     redirect_uris: Option<Vec<String>>,
     post_logout_redirect_uris: Option<Vec<String>>,
     allowed_scopes: Option<Vec<String>>,
+    authorization_details_types: Option<Vec<String>>,
     require_pkce: Option<bool>,
     id_token_signed_response_alg: Option<String>,
     /// Left out: unchanged; `null`: answers in JSON; a name: replaced.
@@ -1136,6 +1140,8 @@ async fn create_client(
             }
             settings.post_logout_redirect_uris = new.post_logout_redirect_uris.unwrap_or_default();
             settings.allowed_scopes = new.allowed_scopes.unwrap_or_default();
+            settings.authorization_details_types =
+                new.authorization_details_types.unwrap_or_default();
             if let Some(require_pkce) = new.require_pkce {
                 settings.require_pkce = require_pkce;
             }
@@ -1450,6 +1456,9 @@ async fn change_client(
                     .post_logout_redirect_uris
                     .unwrap_or(now.post_logout_redirect_uris),
                 allowed_scopes: changes.allowed_scopes.unwrap_or(now.allowed_scopes),
+                authorization_details_types: changes
+                    .authorization_details_types
+                    .unwrap_or(now.authorization_details_types),
                 require_pkce: changes.require_pkce.unwrap_or(now.require_pkce),
                 id_token_algorithm: match changes.id_token_signed_response_alg {
                     Some(algorithm) => IdTokenAlgorithm::parse(&algorithm).map_err(failed)?,
