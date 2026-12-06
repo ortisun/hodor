@@ -310,12 +310,13 @@ impl PresentedClient {
 
 /// The grants the token endpoint answers, as the discovery document names
 /// them. A grant added to [`GrantRequest`] is added here too.
-pub const SUPPORTED_GRANT_TYPES: [&str; 5] = [
+pub const SUPPORTED_GRANT_TYPES: [&str; 6] = [
     "authorization_code",
     "refresh_token",
     "client_credentials",
     crate::domain::client::TOKEN_EXCHANGE_GRANT,
     crate::domain::client::DEVICE_CODE_GRANT,
+    crate::domain::client::JWT_BEARER_GRANT,
 ];
 
 /// The one kind of token Hodor exchanges and issues by exchange.
@@ -374,6 +375,16 @@ pub enum GrantRequest {
     Device {
         /// The device code.
         device_code: Secret<String>,
+    },
+    /// An access token for the person or the workload an assertion of an
+    /// issuer the tenant trusts names (RFC 7523, section 2.1).
+    JwtBearer {
+        /// The assertion, unchecked.
+        assertion: Secret<String>,
+        /// The scopes asked for.
+        scope: Option<String>,
+        /// The one resource asked for.
+        resource: Option<String>,
     },
 }
 
@@ -450,6 +461,22 @@ impl PartialEq for GrantRequest {
                     device_code: other_code,
                 },
             ) => device_code.expose() == other_code.expose(),
+            (
+                Self::JwtBearer {
+                    assertion,
+                    scope,
+                    resource,
+                },
+                Self::JwtBearer {
+                    assertion: other_assertion,
+                    scope: other_scope,
+                    resource: other_resource,
+                },
+            ) => {
+                assertion.expose() == other_assertion.expose()
+                    && scope == other_scope
+                    && resource == other_resource
+            }
             _ => false,
         }
     }
@@ -547,6 +574,13 @@ impl TokenRequest {
                     text("device_code")
                         .ok_or(TokenError::invalid_request("device_code is missing"))?,
                 ),
+            },
+            Some(crate::domain::client::JWT_BEARER_GRANT) => GrantRequest::JwtBearer {
+                assertion: Secret::from(
+                    text("assertion").ok_or(TokenError::invalid_request("assertion is missing"))?,
+                ),
+                scope: text("scope"),
+                resource: text("resource"),
             },
             Some(_) => {
                 return Err(TokenError::unsupported_grant_type("the grant is unknown"));

@@ -462,7 +462,11 @@ change sends the tag of what the person saw (Decision 0118).
   `private_key_jwt`, `self_signed_tls_client_auth` and those of a workload's
   identity, each with its sentence from `text.methodHints`; not for a public
   client), grants (`client_credentials`, the backchannel authentication grant
-  and the token exchange grant not offered to a public client), redirect
+  and the token exchange grant not offered to a public client; the JWT bearer
+  grant, `JWT_BEARER_GRANT`, offered only to a confidential client without
+  "Acts as" or a security profile, and, once chosen, `text.jwtBearerGrantHint`
+  beside it: the client presents only the assertions of the issuers that list
+  it), redirect
   addresses one per line (`linesOf`), addresses after signing out, the
   front-channel logout address with, once one is written, a `Switch` for
   `frontchannelLogoutSessionRequired`, scopes separated by spaces, the

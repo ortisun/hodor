@@ -143,14 +143,21 @@ impl AccessTokenRegister {
             }
         }
         drop(uow);
-        if let Some(principal) = record.principal_id
-            && self
+        if let Some(principal) = record.principal_id {
+            let workload = self
                 .standing
                 .workload_that_may_act(tenant, principal)
                 .await?
-                .is_none()
-        {
-            return Ok(None);
+                .is_some();
+            // The principal of a token of the JWT bearer grant may be a
+            // person too, who must still be able to sign in. Removing its
+            // issuer removes its record.
+            let person = !workload
+                && record.assertion_issuer_id.is_some()
+                && self.standing.may_sign_in(tenant, principal).await?;
+            if !workload && !person {
+                return Ok(None);
+            }
         }
         Ok(Some(record))
     }

@@ -47,7 +47,7 @@ pub const ERASED_TABLES: [&str; 28] = [
 
 /// The tables that can name a person and keep what they hold of them, and
 /// why. See `docs/architecture/contexts/identity.md`, "Erasure".
-pub const KEPT_TABLES: [(&str, &str); 35] = [
+pub const KEPT_TABLES: [(&str, &str); 36] = [
     (
         "identity.user",
         "the person's row: identifier, kind, status Deleted and times",
@@ -87,6 +87,11 @@ pub const KEPT_TABLES: [(&str, &str); 35] = [
     (
         "oauth.access_token",
         "revoked, by hash; its own cleanup removes it",
+    ),
+    (
+        "oauth.assertion_issuer_binding",
+        "the subject of an issuer's assertions bound to a service account or an agent, never to \
+         a person",
     ),
     (
         "oauth.authorization_code",

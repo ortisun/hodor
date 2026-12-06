@@ -4,7 +4,7 @@ The `oauth` context makes Hodor an OAuth 2.x authorization server and an OpenID 
 
 It does not sign anyone in. When a request needs a person, it hands the request to the `authentication` context and takes the session that comes back. The two contexts do not depend on each other: the HTTP layer joins them ([crates.md](../crates.md)).
 
-This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-150 builds: [FAPI 2.0 Message Signing](#fapi-20-message-signing); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode; and what Issue-156 builds: its [ping and push modes](#ping-and-push). The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
+This page specifies what Issue-53 builds: applications, clients and resource servers, and the rules they keep; what Issue-55 builds: the authorization endpoint, grants and authorization codes; what Issue-56 builds: the token endpoint, client authentication and access tokens; what Issue-59 builds: the OpenID Provider; what Issue-60 builds: logout initiated by the relying party; what Issue-62 builds: [consent](#consent); what Issue-93 builds: [clients that act as a workload](#clients-that-act-as-a-workload); what Issue-106 builds: [a JWT-SVID as a client's proof](#checking-a-jwt-svid); what Issue-107 builds: [an identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) as a client's proof; what Issue-95 builds: [token exchange](#token-exchange); what Issue-100 builds: [back-channel logout](#back-channel-logout); what Issue-98 builds: [pairwise subject identifiers](#pairwise-subject-identifiers); and what Issue-99 builds: [claim mappers](#claim-mappers); what Issue-120 builds: [request objects](#request-objects); what Issue-121 builds: [pushed authorization requests](#pushed-authorization-requests); what Issue-122 builds: [request objects at a client's address](#request-objects-at-a-clients-address); and what Issue-125 builds: the parameters of a request that were still ignored, `id_token_hint`, `display` and `prompt=create`, a client's [defaults for a sign-in](#defaults-for-a-sign-in), the access token in a form body at [UserInfo](#userinfo); and what Issue-132 builds: [the settings of client registration](#client-registration) and initial access tokens; what Issue-139 builds: [front-channel logout](#front-channel-logout); what Issue-127 builds: [response types and modes](#response-types-and-modes) and [the ID token through the browser](#the-id-token-through-the-browser); and what Issue-133 builds: [the registration endpoint](#the-registration-endpoint), where a client registers itself; and what Issue-148 builds: [signed answers](#signed-answers) of the authorization endpoint; and what Issue-149 builds: [signed introspection answers](#signed-introspection-answers); and what Issue-150 builds: [FAPI 2.0 Message Signing](#fapi-20-message-signing); and what Issue-154 builds: [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) in poll mode; and what Issue-156 builds: its [ping and push modes](#ping-and-push); and what Issue-196 builds: [the JWT bearer grant](#the-jwt-bearer-grant). The other endpoints and tokens are added by Issue-57 and Issue-58, under the headings at the end of this page.
 
 ## Applications
 
@@ -30,7 +30,7 @@ A client is what talks to Hodor's endpoints. Its identifier is the `client_id` o
 | Name | For administrators. Same rule as an application's name |
 | Type | `confidential`: it runs where it can keep a secret, such as a server. `public`: it runs where it cannot, such as a browser or a mobile application. Chosen when the client is created and never changed |
 | Authentication method | How it proves who it is at the token endpoint: `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `tls_client_auth`, `spiffe_x509`, `linkerd_identity` or `none` |
-| Grants | What it may ask for: `authorization_code`, `refresh_token`, `client_credentials`, `urn:ietf:params:oauth:grant-type:token-exchange` for [token exchange](#token-exchange), and `urn:openid:params:grant-type:ciba` for [client-initiated backchannel authentication](#client-initiated-backchannel-authentication) |
+| Grants | What it may ask for: `authorization_code`, `refresh_token`, `client_credentials`, `urn:ietf:params:oauth:grant-type:token-exchange` for [token exchange](#token-exchange), `urn:openid:params:grant-type:ciba` for [client-initiated backchannel authentication](#client-initiated-backchannel-authentication), `urn:ietf:params:oauth:grant-type:device_code` for [the device authorization grant](#the-device-authorization-grant), and `urn:ietf:params:oauth:grant-type:jwt-bearer` for [the JWT bearer grant](#the-jwt-bearer-grant) |
 | Response types | What the authorization endpoint may answer it with, its `response_types` of OpenID Connect Registration: `code`, `id_token`, `code id_token` and `none`, and for a marked client `token`, `id_token token`, `code token` and `code id_token token`. `code` unless chosen. See [response types of a client](#response-types-of-a-client) |
 | Access tokens through the browser | Optional: the mark an administrator sets for the client to register the types that return an access token, with the scopes that token may carry beyond those of OpenID Connect, who set it and when. Unmarked unless chosen. See [the mark for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser) |
 | Exchange rules | For a client with the token exchange grant: which tokens it may exchange for which audience. At most 20 |
@@ -91,6 +91,7 @@ Every change to a client is checked against all of these at once; a change that 
 - **`client_credentials` is for confidential clients only**, since that grant is the client acting as itself.
 - **`refresh_token` comes with `authorization_code`, the backchannel authentication grant or the device authorization grant.** A refresh token is only ever issued with tokens from a code, from an approved [backchannel authentication request](#client-initiated-backchannel-authentication) or from an approved [device request](#the-device-authorization-grant), each of which names a person.
 - **The device authorization grant, `urn:ietf:params:oauth:grant-type:device_code`, is for public and confidential clients without a principal** ([which clients may poll](#which-clients-may-poll)). A client that registers itself never has it ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)).
+- **The JWT bearer grant, `urn:ietf:params:oauth:grant-type:jwt-bearer`, is for confidential clients without a principal only**, and never comes with `refresh_token` ([which clients may present an assertion](#which-clients-may-present-an-assertion)). Refused with `oauth.client_grants_invalid`. A client that registers itself never has it ([Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md)).
 - **The backchannel authentication grant, `urn:openid:params:grant-type:ciba`, is for confidential clients without a principal only.** Such a client has a backchannel token delivery mode, `poll`, `ping` or `push`, a notification endpoint with `ping` or `push` and only then, and may have a backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`; a client without the grant has none of them. A client whose access tokens are bound to its certificate or to DPoP may not have `push`. Refused with `oauth.client_backchannel_authentication_invalid` ([which clients](#which-clients)), and a notification endpoint that may not be called as [the notification endpoint](#the-notification-endpoint) says.
 - **A client with `authorization_code` has at least one redirect address, and one without it has none.**
 - **A client with `authorization_code` has at least one response type, and one without it has none.** The grant is what lets a client send people to the authorization endpoint, whatever it is answered with there ([response types of a client](#response-types-of-a-client)).
@@ -102,7 +103,7 @@ Every change to a client is checked against all of these at once; a change that 
 - **Only a client with `authorization_code` may be pairwise**, since only it signs people in; a client of client credentials alone, and so one with a principal, is public. **A pairwise client has a sector**: a sector identifier address, or redirect addresses that all name one host. **Only a pairwise client has a sector identifier address.**
 - **Only a client with `authorization_code` has a default max age, default assurance levels, or requires the time of the sign-in**, since only it signs people in.
 - **A client has at least one grant.**
-- **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other, so never the backchannel authentication grant or the device authorization grant. It is the workload's credential.
+- **A client with a principal has the `client_credentials` grant**, and may have the token exchange grant besides; no other, so never the backchannel authentication grant, the device authorization grant or the JWT bearer grant. It is the workload's credential.
 - **The token exchange grant needs a principal, which must be an agent, and at least one exchange rule; exchange rules need the grant.** Only an agent acts on a person's behalf ([Decision 0031](../../decisions/0031-workloads-are-users.md)). Each rule is a pair of audiences, the one a subject token must hold and the one the new token is for, each at most 255 printable characters, each pair once.
 - **A client using `spiffe_jwt` has a principal and a SPIFFE identifier** ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)), **and so does one using `spiffe_x509`; one using `linkerd_identity` has a principal and a Linkerd identity; one using `tls_client_auth` either a principal and exactly one of the two, or a [subject value](#the-certificate-of-a-client-of-mutual-tls) and neither** ([Decision 0056](../../decisions/0056-forwarded-client-identity.md), [Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)). A client of any other method has none of them; a subject value on one is refused with `oauth.client_certificate_subject_invalid`. Its principal must be a service account. Refused with `oauth.client_spiffe_id_invalid`, or `oauth.client_linkerd_identity_invalid` for a Linkerd identity that does not read or does not fit the method.
 - **A client using `linkerd_identity` does not ask for certificate-bound access tokens**: Linkerd forwards no certificate to bind them to ([Decision 0057](../../decisions/0057-certificate-bound-access-tokens.md)). Any other client may, a public one included. Refused with `oauth.client_certificate_bound_access_tokens_invalid`.
@@ -583,7 +584,7 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli application add --tenant acme --name Billing [--first-party]` | Registers an application, enabled; third party unless `--first-party` is given. Prints its identifier |
 | `hodor-cli application list --tenant acme [--filter <field>=<value> ...] [--search <text>] [--sort <field>\|-<field>]` | One line per application [the options read](../../api/admin-conventions.md#the-fields-of-each-list): identifier, status, first or third party, name |
 | `hodor-cli application disable --tenant acme --id …`, `enable` | |
-| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. `--grant urn:ietf:params:oauth:grant-type:device_code` gives it the [device authorization grant](#which-clients-may-poll). Prints the `client_id` and, for a client with a secret method, the secret, once |
+| `hodor-cli client add --tenant acme --application … --name … --type confidential --grant authorization_code --redirect-uri https://… --scope openid` | Creates a client. `--grant`, `--redirect-uri`, `--post-logout-redirect-uri`, `--scope` and `--response-type` are given once per value, a [response type](#response-types-of-a-client) of two words in quotes, `code` alone unless given; `--method` chooses the authentication method, `--secret-days` the lifetime of the first secret, `--without-pkce` lets a confidential client redeem a code without PKCE, `--id-token-algorithm` signs its ID tokens with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--userinfo-signed-response-alg` signs its [UserInfo answers](#signed-userinfo-answers) with one of the four, `--authorization-signed-response-alg` signs its [signed answers](#signed-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--introspection-signed-response-alg` signs its [introspection answers](#signed-introspection-answers) with `RS256`, `PS256` or `EdDSA` instead of `ES256`, `--request-object-signing-alg` chooses its [request object algorithm](#request-objects), `ES256`, `RS256`, `PS256` or `none`, `--require-pushed-authorization-requests` has every request of it [pushed](#pushed-authorization-requests) first, `--request-uri`, once per value, gives it a [request object address](#request-object-addresses), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-uri` gives it a [back-channel logout address](#the-back-channel-logout-address), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, `--backchannel-logout-session-required` records that it needs `sid`, `--frontchannel-logout-uri` gives it a [front-channel logout address](#the-front-channel-logout-address), `--frontchannel-logout-session-required` records that it needs `iss` and `sid` in it, `--allowed-origin`, given once per origin, gives it its [allowed origins](#allowed-origins), `--subject-type pairwise` makes it [pairwise](#pairwise-subject-identifiers), `--sector-identifier-uri` gives it a [sector identifier address](#the-sector-identifier-address), fetched through a guarded client with the same development exception, `--jwks-uri` gives a confidential client its [key set address](#keys-at-the-clients-address), checked with the same development exception, `--id-token-encrypted-response-alg` and `--id-token-encrypted-response-enc`, `--userinfo-encrypted-response-alg` and `--userinfo-encrypted-response-enc` have its ID tokens and UserInfo answers [encrypted](#encrypted-answers) to a key at that address, and `--request-object-encryption-alg` and `--request-object-encryption-enc` name how it [encrypts its request objects](#encrypted-request-objects), `--principal` binds it to a service account or an agent, `--exchange-rule '<subject audience>=><audience>'`, once per rule, gives an agent's client its exchange rules, `--spiffe-id` and `--linkerd-identity` bind a service account's client using `spiffe_jwt`, `spiffe_x509`, `tls_client_auth` or `linkerd_identity` to [its workload's identity](#an-identity-forwarded-by-a-proxy), `--tls-client-auth-subject-dn`, `--tls-client-auth-san-dns`, `--tls-client-auth-san-uri`, `--tls-client-auth-san-ip` and `--tls-client-auth-san-email`, one of them, give a client using `tls_client_auth` its [subject value](#the-certificate-of-a-client-of-mutual-tls), and `--bound-tokens` asks for [certificate-bound access tokens](#certificate-bound-access-tokens), and `--dpop-bound-tokens` has every token request of it come with a [DPoP](#dpop) proof, and `--security-profile fapi2_security` holds it to the [FAPI 2.0 Security Profile](#security-profiles), `--security-profile fapi2_message_signing` to [FAPI 2.0 Message Signing](#fapi-20-message-signing), `--security-profile fapi1_advanced` to [FAPI 1.0 Advanced](#fapi-10-advanced), and `--browser-access-tokens` [marks it for access tokens through the browser](#the-mark-for-access-tokens-through-the-browser), with `--browser-access-token-scope`, once per scope and only beside it, for the scopes of the mark; the mark is recorded as set by Hodor. `--grant urn:openid:params:grant-type:ciba` gives it [backchannel authentication](#which-clients), in poll mode unless `--backchannel-delivery-mode ping` or `push` chooses another, with `--backchannel-notification-endpoint` its [notification endpoint](#the-notification-endpoint), checked with the development exception of `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` as the server has it, and `--backchannel-signing-alg` its backchannel authentication request signing algorithm, `ES256`, `RS256` or `PS256`. `--grant urn:ietf:params:oauth:grant-type:device_code` gives it the [device authorization grant](#which-clients-may-poll), and `--grant urn:ietf:params:oauth:grant-type:jwt-bearer` the [JWT bearer grant](#which-clients-may-present-an-assertion). Prints the `client_id` and, for a client with a secret method, the secret, once |
 | `hodor-cli client list --tenant acme --application … [--filter …] [--search …] [--sort …]` | One line per client the options read: `client_id`, status, type, authentication method, name |
 | `hodor-cli client rotate-secret --tenant acme --id … [--lifetime-days 365] [--keep-previous-days 7]` | Gives a client a new secret and prints it, once |
 | `hodor-cli client disable --tenant acme --id …`, `enable` | |
@@ -592,8 +593,11 @@ For an operator who can reach the database, as for tenants and identity provider
 | `hodor-cli client-certificate-authority add --tenant acme --name … --certificate authority.pem` | Adds an [authority for client certificates](#authorities-for-client-certificates) from a file in PEM. Prints its identifier and the SHA-256 of the certificate |
 | `hodor-cli client-certificate-authority list --tenant acme` | One line per authority: identifier, the SHA-256 of the certificate, the end of its validity, name, subject |
 | `hodor-cli client-certificate-authority remove --tenant acme --id …` | Removes one |
+| `hodor-cli assertion-issuer add --tenant acme --issuer … --name … (--key '<JSON Web Key>' … \| --jwks-uri …) --client … [--algorithm ES256 …] --scope … [--most-lifetime-seconds 300] --subject-rule user_id` | Names an [issuer of assertions](#the-issuers-of-assertions-a-tenant-trusts), with its keys, `--key` once per key, or its key set address; `--client`, `--algorithm` and `--scope` once per value. `--subject-rule linked_identity --identity-provider …` maps `sub` through the links of one identity provider, and `--subject-rule workload_bindings --binding '<subject>=<workload identifier>'`, once per binding, to workloads. Prints `issuer <id>` |
+| `hodor-cli assertion-issuer list --tenant acme` | One line per issuer of assertions: identifier, issuer, how many keys or its key set address, subject rule, name |
+| `hodor-cli assertion-issuer remove --tenant acme --id …` | Removes an issuer of assertions, which stops its tokens at once, and prints `removed <id>` |
 
-Changing a client's settings, ending one secret and managing keys are done through the administration interface or the console.
+Changing a client's settings, ending one secret and managing keys are done through the administration interface or the console; changing an issuer of assertions through the administration interface.
 
 ### Events
 
@@ -1227,6 +1231,7 @@ Issue-56 builds the token endpoint, the four ways a client proves who it is ther
   - `authorization_code`, `refresh_token`, `client_credentials` and `urn:ietf:params:oauth:grant-type:token-exchange`: answered as the sections below say;
   - `urn:openid:params:grant-type:ciba`: [polling for a backchannel authentication request](#polling-the-token-endpoint);
   - `urn:ietf:params:oauth:grant-type:device_code`: [polling for a device request](#polling-for-a-device-request);
+  - `urn:ietf:params:oauth:grant-type:jwt-bearer`: [the JWT bearer grant](#the-jwt-bearer-grant);
   - anything else: `unsupported_grant_type`.
 - A client that is not allowed the grant it asks for is answered `unauthorized_client`.
 
@@ -1476,7 +1481,7 @@ The access token is a JSON Web Token per [RFC 9068](https://www.rfc-editor.org/r
 |---|---|
 | Header | `alg` `ES256`, `typ` `at+jwt`, `kid` the identifier of the key version that signed, as the [published key set](keys.md) names it |
 | `iss` | The tenant's issuer |
-| `sub` | The person, as the client knows them: their user identifier, or for a [pairwise client](#pairwise-subject-identifiers) the pairwise identifier of its sector, as in its ID token; for [client credentials](#client-credentials), the client's identifier, or its principal's for a [client that acts as a workload](#clients-that-act-as-a-workload) |
+| `sub` | The person, as the client knows them: their user identifier, or for a [pairwise client](#pairwise-subject-identifiers) the pairwise identifier of its sector, as in its ID token; for [client credentials](#client-credentials), the client's identifier, or its principal's for a [client that acts as a workload](#clients-that-act-as-a-workload); for [the JWT bearer grant](#the-access-token-of-an-assertion), the person or the workload the assertion names |
 | `aud` | The audiences of the code: the resource servers of the request. When the scopes hold `openid`, the issuer is one of the audiences too, so that the same token reads [UserInfo](#userinfo); a request that named no resource server gets the issuer alone |
 | `client_id` | The client |
 | `scope` | The scopes of the code, separated by spaces |
@@ -1487,7 +1492,7 @@ The access token is a JSON Web Token per [RFC 9068](https://www.rfc-editor.org/r
 | `amr` | The methods of the sign-in, named as [methods and assurance](#methods-and-assurance) says. Left out when none of them has a name in RFC 8176, and for client credentials |
 | `org_id` | The [organization of the sign-in](#the-organization-of-a-sign-in), by its identifier. Left out when the request named none, and for client credentials |
 | `groups` | With the scope `groups`, the person's [effective groups](#the-groups-claim) when the token is issued. Left out without it, for a person in more than 100 groups, and for client credentials |
-| `principal_kind` | `service_account` or `agent`, for the token of a [client that acts as a workload](#clients-that-act-as-a-workload). Left out otherwise |
+| `principal_kind` | `service_account` or `agent`, for the token of a [client that acts as a workload](#clients-that-act-as-a-workload), and of [the JWT bearer grant](#the-access-token-of-an-assertion) for a workload. Left out otherwise |
 | `act` | For a token made by [token exchange](#token-exchange): who acts for the subject, the newest actor outermost. Left out otherwise |
 | `cnf` | `{"x5t#S256": "…"}`, the thumbprint of the certificate the request came with, for a client that asks for [certificate-bound access tokens](#certificate-bound-access-tokens); `{"jkt": "…"}`, the thumbprint of the key of the request's [DPoP](#dpop) proof; both members when both apply. Left out otherwise |
 
@@ -1674,14 +1679,15 @@ Issue-58 lets a client end a token before it expires, at the revocation endpoint
 
 An access token is a signed JSON Web Token that a resource server can check by itself, so Hodor cannot take one back from a resource server that never asks. What Hodor can do is keep, for every access token it issues, whether it is still **in force**. This is the deny-list of `jti` that [Decision 0004](../../decisions/0004-token-formats.md) names, kept the other way round: an access token is recorded when it is issued, and is in force only while its record says so.
 
-**The record** holds the token's `jti`, the client it was issued to, the grant it was issued under (none for [client credentials](#client-credentials)), the refresh token family it came from (none for a code or client credentials), the principal it was issued for (only for a [client that acts as a workload](#clients-that-act-as-a-workload) and for [token exchange](#token-exchange)), the token it was exchanged from (its parent, only for token exchange), when it expires, and whether and why it was revoked. The token itself is never stored.
+**The record** holds the token's `jti`, the client it was issued to, the grant it was issued under (none for [client credentials](#client-credentials)), the refresh token family it came from (none for a code or client credentials), the principal it was issued for (only for a [client that acts as a workload](#clients-that-act-as-a-workload), for [token exchange](#token-exchange), and for [the JWT bearer grant](#the-access-token-of-an-assertion), where it is a person or a workload), the token it was exchanged from (its parent, only for token exchange), the issuer of the assertion it was issued for (only for the JWT bearer grant), when it expires, and whether and why it was revoked. The token itself is never stored.
 
 **An access token is in force** when:
 
 - its record exists and is not revoked;
 - the grant it was issued under, if any, is active;
 - the refresh token family it came from, if any, is active;
-- the principal it was issued for, if any, is a service account or an agent that may act, asked of `PersonStanding` each time;
+- the principal it was issued for, if any, is a service account or an agent that may act, or, for the JWT bearer grant, a person who may sign in, asked of `PersonStanding` each time;
+- the issuer of the assertion it was issued for, if any, is still named by the tenant: removing the issuer removes the record;
 - the token it was exchanged from, if any, is in force itself.
 
 A token without a record is not in force. That holds for a record removed with its client or grant, and for one removed after the token expired.
@@ -2084,7 +2090,7 @@ It names only what is built:
 | `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `jwks_uri`, `revocation_endpoint`, `introspection_endpoint`, `end_session_endpoint`, `pushed_authorization_request_endpoint` | The eight addresses under `{issuer}/oauth2`; the seventh is [logout](#logout-initiated-by-the-relying-party), the last the [pushed request endpoint](#pushed-authorization-requests) |
 | `response_types_supported` | `code`, `id_token`, `code id_token`, `none`, `token`, `id_token token`, `code token`, `code id_token token`: the [response types](#response-types-and-modes) a client may register, the last four only a [marked client](#the-mark-for-access-tokens-through-the-browser) |
 | `response_modes_supported` | `query`, `fragment`, `form_post`, `query.jwt`, `fragment.jwt`, `form_post.jwt`, `jwt`: the [response modes](#response-modes) the authorization endpoint answers in |
-| `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials`, `urn:ietf:params:oauth:grant-type:token-exchange` and `urn:ietf:params:oauth:grant-type:device_code`, and `urn:openid:params:grant-type:ciba` while the tenant offers [backchannel authentication](#whether-a-tenant-offers-it); and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
+| `grant_types_supported` | The grants the token endpoint answers: `authorization_code`, `refresh_token`, `client_credentials`, `urn:ietf:params:oauth:grant-type:token-exchange` and `urn:ietf:params:oauth:grant-type:device_code`, and `urn:ietf:params:oauth:grant-type:jwt-bearer` for [the JWT bearer grant](#the-jwt-bearer-grant), in every tenant; `urn:openid:params:grant-type:ciba` while the tenant offers [backchannel authentication](#whether-a-tenant-offers-it); and `implicit`, which OpenID Connect Discovery names for an ID token through the browser, answered by the authorization endpoint alone |
 | `code_challenge_methods_supported` | `S256` |
 | `dpop_signing_alg_values_supported` | `ES256`, `PS256` and `RS256`: the algorithms of a [DPoP](#dpop) proof Hodor checks (RFC 9449, section 5.1) |
 | `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post`, `private_key_jwt`, `spiffe_jwt`, `none`; and, when the operator names [the header of a forwarded identity](../../api/api-spec.md#the-callers-identity-from-a-proxy), `tls_client_auth`, `self_signed_tls_client_auth` and `spiffe_x509` for `client-cert` and `x-forwarded-client-cert`, or `linkerd_identity` for `l5d-client-id` |
@@ -2889,6 +2895,7 @@ Since no value is written larger than its worst case, the bound holds for every 
 | The access token of a code, and of a refresh | Those that name `access_token`, read again at every refresh |
 | The answer of UserInfo | Those of the client the access token was issued to that name `userinfo` |
 | An access token of client credentials | None: nobody signed in |
+| An access token of [the JWT bearer grant](#the-access-token-of-an-assertion) | None: nobody signed in at Hodor |
 | An access token made by [token exchange](#token-exchange) | None, of the person's client or of the agent's: it is issued to another client, for another audience |
 | The answer of [introspection](#introspection) | None: it answers its own members only |
 
@@ -3931,6 +3938,212 @@ Indexes: the two hashes, unique in the tenant; `expires_at`, for the cleanup. **
 
 The OpenID conformance suite has no plan for the device authorization grant: none of the plans of `release-v5.3.5`, which [the conformance stack](../../operations/conformance.md) runs, names RFC 8628, and no profile of the OpenID Foundation certifies it. Hodor runs none for it. Its own tests and [the demonstration of the grant](../../operations/quick-start.md#the-demonstration-of-the-device-authorization-grant) stand in.
 
+## The JWT bearer grant
+
+> [!NOTE]
+> Why it is built this way is [Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md).
+
+Issue-196. A client trades an **assertion**, a JSON Web Token that an issuer the tenant trusts signed about a person or a workload, for an access token for that person or workload ([RFC 7523, section 2.1](https://www.rfc-editor.org/rfc/rfc7523#section-2.1), on [RFC 7521, section 4.1](https://www.rfc-editor.org/rfc/rfc7521#section-4.1)). Nobody signs in at Hodor: the issuer vouches that its subject authorized the access elsewhere, and the tenant decides, issuer by issuer, which clients may present its assertions, which scopes they may get and who its `sub` may name. The assertion is used once, lives minutes, and is for this tenant alone.
+
+![How a client trades an assertion for an access token, in four lanes, the trusted issuer, the client, Hodor's token endpoint and the issuer's key set address: the client gets a signed assertion from the trusted issuer and posts it to the token endpoint while proving who it is; the token endpoint checks the client and the issuer, fetches the key set from the issuer's key set address when it keeps none, checks the algorithm, the signature, the audience and the times, remembers the assertion's identifier, maps the subject by the issuer's rule and checks the scopes, and answers an access token without a refresh token](../../images/diagrams/oauth-jwt-bearer-grant.svg)
+
+1. The client asks the issuer for an assertion, by whatever means the two agree: Hodor plays no part.
+2. The issuer answers an assertion it signed: `iss` its own identifier, `sub` the subject, `aud` the tenant's issuer, `iat`, `exp` and `jti`.
+3. The client posts it to the token endpoint, with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, and proves who it is by its own method.
+4. Hodor checks that the client has the grant, that the tenant names the assertion's issuer, and that the issuer lists the client.
+5. When it keeps none of the issuer's keys younger than an hour, or none with the assertion's `kid`, Hodor fetches the issuer's key set address, at most once a minute. An issuer given its keys is never fetched.
+6. The address answers the issuer's key set.
+7. Hodor checks the algorithm, the signature, the audience and the times.
+8. Hodor remembers the assertion's `jti` for the issuer until the assertion expires; one it saw before is refused.
+9. Hodor maps `sub` by the issuer's subject rule to a person or a workload of the tenant that may act, and checks the scopes.
+10. Hodor answers an access token for that person or workload, and no refresh token.
+
+### Which clients may present an assertion
+
+A client asks for the grant **`urn:ietf:params:oauth:grant-type:jwt-bearer`** among its `grant_types`:
+
+- **Only a confidential client may have it, and it proves who it is** at the token endpoint by its own method, whatever it is; RFC 7523 lets a client stay anonymous (section 3.1), Hodor does not. A public client is refused when it is saved, with `oauth.client_grants_invalid`.
+- **Not a client with a principal**, which is a workload's own credential, nor **a client held to a [security profile](#security-profiles)**, whose grants the profiles list without this one. Refused with `oauth.client_grants_invalid` and `oauth.client_security_profile_unkept`.
+- **Never with `refresh_token`**: the grant gives no refresh token, so `refresh_token` still needs a grant that does.
+- **Not at the [registration endpoint](#the-registration-endpoint)**: the registration policy cannot allow it.
+- **An issuer lists the clients that may present its assertions.** A client with the grant presents the assertions only of the issuers that list it.
+
+No setting of the tenant turns the grant on or off: discovery names it in every tenant, and a tenant that names no issuer of assertions refuses every assertion.
+
+### The issuers of assertions a tenant trusts
+
+A tenant names the **issuers of assertions** it trusts. They are not the [issuers of software statements](#the-issuers-a-tenant-trusts): those say what a client may register as, these speak for the tenant's people and workloads. An issuer of one tenant is unknown to every other, even one that names the same `iss`.
+
+| Property | Rule |
+|---|---|
+| Issuer | The text an assertion's `iss` must hold, compared exactly, character by character: 1 to 2000 characters without control characters, an address or a name as the issuer writes it. Once per tenant. **Never the tenant's own issuer**, at the installation's address or at its own host, so that none of Hodor's own tokens can be presented as an assertion. Never changed |
+| Name | 1 to 100 characters without control characters, for administrators |
+| Keys | 1 to 5 public keys, each checked as [a client's key](#keys) is: a `kid` once among them, no private part, an accepted kind, `use` `sig` or none. Each fits at least one of the issuer's algorithms |
+| Key set address | In place of keys, never with them: an HTTPS address, checked as a client's [key set address](#keys-at-the-clients-address) is, and its destination through the `DestinationCheck` port when it is new |
+| Algorithms | 1 to 3 of `ES256`, `RS256` and `PS256`, each once; all three unless given |
+| Clients | 1 to 20 clients of the tenant, each once, each confidential and without a principal: those that may present its assertions |
+| Scopes | 1 to 50 scopes, each once, each written as [a scope](#scopes-a-client-may-ask-for) is, none of OpenID Connect's (`openid`, `profile`, `email`, `address`, `phone`, `offline_access`, `groups`): the most a token of its assertions may carry |
+| Most lifetime | How long one of its assertions may live, from `iat` to `exp`: 60 to 3600 seconds; 300 unless given |
+| Subject rule | How its `sub` is mapped to a person or a workload: `user_id`, `linked_identity` with an identity provider of the tenant, or `workload_bindings` with 1 to 100 bindings; see [who an assertion names](#who-an-assertion-names) |
+| How many | A tenant names at most 20 issuers of assertions |
+
+**Changing an issuer** replaces everything but its issuer, as a whole, with optimistic locking. A change applies from the next request; a token already issued stays in force. **Removing an issuer** refuses its assertions from the next request, and **stops every token issued for its assertions at once**: each token's [record](#the-register-of-access-tokens) names its issuer, and goes with it.
+
+**The keys at an issuer's key set address** are fetched and kept as [a client's are](#keys-at-the-clients-address), by the same `ClientKeySets` of the server, for the tenant, the issuer and the address together: through the guarded outbound client, with no redirect followed, in 5 seconds and 64 kibibytes at most, the first 20 usable keys read; kept for one hour at most; fetched again before the hour only for a `kid` the kept set lacks, or when none fits the algorithm, and never more than once a minute per issuer; a failed fetch changes nothing kept, and an issuer without a kept set has no keys until a fetch succeeds. The keys are never stored.
+
+| Refusal | Code |
+|---|---|
+| An issuer, a name, algorithms, scopes or a most lifetime that break their rule, the tenant's own issuer, keys that fit none of the algorithms, or keys and a key set address both or neither | `oauth.assertion_issuer_invalid`, whose detail says the rule |
+| A key, or a key set address, that breaks its rule | `oauth.client_key_invalid`; `oauth.client_jwks_uri_invalid`, `oauth.client_jwks_uri_forbidden` or `oauth.client_jwks_uri_unresolvable` |
+| A client that is not one of the tenant's, is public, or has a principal | `oauth.assertion_issuer_client_invalid` |
+| A subject rule that is not one of the three, an identity provider that is not one of the tenant's, a binding's subject empty, longer than 255 characters or given twice, or a workload that is not a service account or an agent of the tenant, or is deleted | `oauth.assertion_issuer_subject_invalid`, whose detail says the rule |
+| An issuer the tenant already names | `oauth.assertion_issuer_taken` |
+| A twenty-first issuer | `oauth.too_many_assertion_issuers` |
+| No such issuer in this tenant | `oauth.assertion_issuer_not_found` |
+| Someone else changed the issuer since it was read | `request.precondition_failed`, as [the conventions](../../api/admin-conventions.md#changing-what-someone-else-changed) say |
+
+### Who an assertion names
+
+Each issuer has one **subject rule**. It decides who `sub` may name, and nothing in the assertion chooses another:
+
+| Rule | `sub` holds | It names |
+|---|---|---|
+| `user_id` | A user identifier of the tenant, as Hodor writes it | That person. A service account or an agent is never found by this rule |
+| `linked_identity`, with one identity provider of the tenant | The person's subject at that provider, compared exactly | The person the [link](federation.md#links) of that provider and that subject belongs to, while the provider is enabled |
+| `workload_bindings`, with 1 to 100 bindings | The subject of one of the issuer's bindings, compared exactly | The service account or the agent that binding names |
+
+A **binding** is a pair of a subject, 1 to 255 characters, once per issuer, and a workload of the tenant: the issuer acts as that workload when its `sub` is that subject, such as `repo:acme/billing:ref:refs/heads/main` for a job of a continuous integration service. The identifier of a workload is a subject like any other.
+
+- **A person is never found by an email address, a username or a name**, which can pass to someone else; only by their identifier, or by a link's subject, which cannot ([Threat-Federation-11](../../security/threat-model.md#social-login-and-federation)).
+- **The subject must exist and may act**: a person who [may sign in](identity.md#lifecycle), a workload that is active. A subject the rule maps to nobody, an unknown identifier, a person of another tenant, a workload through `user_id`, a subject no link or binding holds, a link of a disabled provider, a deleted workload, is refused as `subject_unknown`; a person who may not sign in, or a disabled workload, as `subject_inactive`. Both are answered `invalid_grant`.
+
+The person or workload is found through the `AssertionSubjects` port, which the server answers over the identity and federation contexts.
+
+### The request
+
+With `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`:
+
+| Parameter | |
+|---|---|
+| `assertion` | Required, once: one JSON Web Token in compact form, signed by the issuer |
+| `scope` | Optional: the scopes asked for |
+| `resource` | Optional, once: the resource server the token is for, as for [client credentials](#client-credentials) |
+
+The client proves who it is as for any grant ([how a client proves who it is](#how-a-client-proves-who-it-is)), `invalid_client` with `401` otherwise, and must have the grant, `unauthorized_client` otherwise. A request with `client_id` alone names a public client, which never has the grant.
+
+### Checking an assertion
+
+The assertion is checked in this order. The first rule it breaks is answered `invalid_grant`, status `400`, with the same `error_description` whatever the rule, as [RFC 7521, section 4.1.1](https://www.rfc-editor.org/rfc/rfc7521#section-4.1.1) asks; the reason is in Hodor's logs, and for steps 9 and 10 in the audit log too. Nothing the assertion says is used before its signature has been checked, but `iss`, read only to know whose keys to check it with.
+
+| Step | Refused when |
+|---|---|
+| 1. The parameter | `assertion` is missing or given twice: `invalid_request`, the only step answered otherwise |
+| 2. Shape | It is larger than 16 kibibytes, is not three base64url parts, its header or its claims are not JSON objects, or its `iss` is not text |
+| 3. Issuer | Its `iss` is not an issuer of assertions of this tenant, or the issuer does not list the client |
+| 4. Header | `alg` is not one of the issuer's algorithms; it holds `crit`; or `typ` is `at+jwt` or `application/at+jwt`, an access token. `jku`, `jwk`, `x5u` and `x5c` are never read: no key comes from the assertion |
+| 5. Key and signature | As for [a client's assertion](#checking-a-client-assertion): the header names a `kid` the issuer does not have, or none while more than one of its keys fits the algorithm; the key does not fit the algorithm; or the signature does not verify over the first two parts, exactly as they arrived |
+| 6. `aud` | It is not one value, a text or an array of one, or that value is neither the tenant's issuer nor its token endpoint, `{issuer}/oauth2/token`, nor the token endpoint at [the address for mutual TLS](#the-endpoints-for-mutual-tls) when the operator gives one. The issuer is that of the address the request reached: `https://{host}` at [the tenant's host](tenant.md#a-tenants-host), the installation's `/t/{slug}` issuer otherwise, so that an assertion made for one address is refused at the other. Compared exactly |
+| 7. Times | `exp` is missing or in the past; `iat` is missing or in the future; `exp` minus `iat` is more than the issuer's most lifetime; `nbf` is in the future. Each is a whole number of seconds since 1970, and 60 seconds are allowed for clocks |
+| 8. Claims | `jti` or `sub` is missing, is not text or is longer than 255 characters; `client_id`, when present, is not the client's identifier; `scope`, when present, is not text |
+| 9. Used once | Its `jti` was seen before for this issuer in this tenant |
+| 10. Subject | The issuer's [subject rule](#who-an-assertion-names) maps `sub` to nobody, or to someone who may not act |
+
+**An assertion is used once.** As soon as steps 2 to 8 have passed, and before the subject is mapped, its `jti` is remembered for the tenant and the issuer's text until the assertion can no longer be accepted, its `exp` plus the 60 seconds allowed for clocks. A second request with the same `jti` is refused, even when the first one was refused afterwards, for its subject or its scopes: an assertion that was sent once may have been seen by someone else. Of two requests with the same assertion at the same moment, exactly one goes on. The register is kept per issuer, not per client, so that two clients an issuer lists cannot each use one assertion; and by the issuer's text, so that removing an issuer and naming it again forgets nothing.
+
+**Then the scopes and the resource**, and the binding of the token:
+
+- **What the token may carry** is what all of these allow: the scopes the client is allowed, the issuer's scopes, the scopes the tenant's resource servers define, and the assertion's own `scope`, its scopes separated by spaces, when it has one. Without `scope` in the request, the token carries every scope that meets all four; with it, each scope asked must meet all four. A scope that does not, or none left, is `invalid_scope`.
+- **`resource`**, when given, names one resource server of the tenant, and every scope must be one it defines; otherwise `invalid_target`. Without it, the token is for every resource server that defines one of its scopes.
+- **A [DPoP](#dpop) proof or a [certificate](#certificate-bound-access-tokens)** binds the token as for any grant.
+
+### The access token of an assertion
+
+The token is an [access token](#the-access-token) like any other, issued to the client for the subject:
+
+- **`sub` is the person**, as the client knows them: their user identifier, or for a [pairwise client](#pairwise-subject-identifiers) the pairwise identifier of its sector. **Or the workload**, by its identifier, with `principal_kind` `service_account` or `agent`. `client_id` is the client.
+- `aud` and `scope` are those of the checks above; `iat`, `exp` and `jti` as for every token. **It lives the client's access token lifetime**, from its [token policy](#token-policy), an hour at most.
+- **It carries nothing a sign-in would say**: no `auth_time`, `acr`, `amr`, `org_id` or `groups`, and no claim of a [claim mapper](#what-mappers-apply-to): nobody signed in at Hodor. **Nothing of the assertion is copied into it.** It carries no `act`: `act` is what [token exchange](#token-exchange) writes, an agent acting for a person, and the client is named by `client_id`.
+- **No refresh token, no ID token**: a client that needs a new token sends a new assertion ([RFC 7521, section 4.1](https://www.rfc-editor.org/rfc/rfc7521#section-4.1)). **No grant and no consent** are recorded: the issuer's authorization stands in for the person's.
+- **Its record in [the register](#the-register-of-access-tokens)** names the client, the person or the workload as its principal, and the issuer. It is in force while the person may sign in or the workload is active, asked of `PersonStanding` each time, and while the tenant still names the issuer. A person suspended or removed, a workload disabled or deleted, or the issuer removed, stops the token at once wherever Hodor is asked.
+
+The answer is the token endpoint's [answer](#the-answer), with `token_type` `Bearer`, or `DPoP` for a token bound to a key, and without `refresh_token` or `id_token`.
+
+### Limits
+
+| What | Bound |
+|---|---|
+| Requests to the token endpoint, `token` | Its [limits](tenant.md#limits-on-requests), per address, client and tenant, counted before the assertion is read. The grant adds no limited endpoint |
+| An assertion | 16 kibibytes; `jti` and `sub` 255 characters each |
+| An assertion's life, from `iat` to `exp` | The issuer's most lifetime, 60 to 3600 seconds, 300 unless given; 60 seconds allowed for clocks |
+| How long a `jti` is remembered | Until the assertion's `exp` plus 60 seconds: at most an hour and a minute after it was issued |
+| Fetches of an issuer's key set address | One a minute per issuer for a `kid` it lacks, and at least one an hour while it is used; 5 seconds and 64 kibibytes each |
+| Issuers of assertions | 20 a tenant; 5 keys, 20 clients, 50 scopes and 100 bindings an issuer |
+
+### Events
+
+| Event type | When |
+|---|---|
+| `oauth.jwt_bearer_token_issued` | An access token was issued for an assertion. The client is the actor. It carries the client, the issuer by its identifier and its text, the assertion's `jti`, the person or the workload with its kind, the scopes, the audiences, the token's `jti` and when it expires; never the assertion or its `sub`. The person or workload is a target, so the record is in the export of their data |
+| `oauth.jwt_bearer_assertion_refused` | An assertion whose signature verified was refused at step 9 or 10 of [checking an assertion](#checking-an-assertion). The client is the actor. It carries the client, the issuer, the assertion's `jti`, the reason, `replayed`, `subject_unknown` or `subject_inactive`, and the person or workload when one was found; never `sub`. Refusals before the signature verified are logged only |
+| `oauth.assertion_issuer_added` | An issuer of assertions was named. Carries its identifier, the issuer, its name, how many keys it was given or its key set address, its algorithms, its clients, its scopes, its most lifetime, its subject rule with the identity provider or how many bindings |
+| `oauth.assertion_issuer_changed` | An issuer of assertions was changed. Carries the same, as it is now |
+| `oauth.assertion_issuer_removed` | An issuer of assertions was removed. Carries its identifier and the issuer |
+
+The events are recorded in the audit log, and offered to no webhook.
+
+### Operations
+
+| Use case | What it does |
+|---|---|
+| Name an issuer of assertions | Checks every property, the clients through the client store, the identity provider and the workloads through `AssertionSubjects`, the key set address for a public destination, that the tenant does not name the issuer already, and names fewer than 20; records it |
+| Change an issuer of assertions | Checks the new properties as when it is named, only a new key set address for its destination, under a lock of its row and the version read; records it |
+| Remove an issuer of assertions | Removes it, its clients and bindings, and the records of the tokens issued for its assertions, at once |
+| Read and list issuers of assertions | One issuer, or every issuer of the tenant, newest first, with its keys or its address |
+| Trade an assertion | The token endpoint: [checking an assertion](#checking-an-assertion), then the token |
+
+Administrators reach them through [the administration interface](../../api/admin-api.md#issuers-of-assertions), under `/assertion-issuers`, with `applications:read` and `applications:write`, naming and changing one needing a recent sign-in through the console; and through `hodor-cli assertion-issuer` ([the command-line tool](#the-command-line-tool)).
+
+### Ports
+
+| Port | Purpose |
+|---|---|
+| `AssertionIssuerStore` | Name an issuer with its clients and bindings, refused with `oauth.assertion_issuer_taken` when the tenant names its issuer already; change one under a lock of its row, only from the version read; remove one; find one by its identifier, and by its issuer's text within the tenant |
+| `JwtBearerAssertionStore` | Remember an assertion's `jti` for the tenant and the issuer until it expires. It answers whether this was the first time, so that of two requests with the same assertion at the same moment exactly one goes on |
+| `AssertionSubjects` | Find the person or the workload a subject rule names: a person by user identifier, a person by the link of an enabled provider and a subject, a workload by identifier, each with whether it may act; and say whether an identity provider and a workload are the tenant's, for the operations. The server answers it over the identity and federation contexts |
+| `ClientKeySets` | The keys at an issuer's key set address, kept for the tenant, the issuer and the address, as for clients and issuers of software statements |
+| `PersonStanding` | Whether the person or the workload of a token may still act, as for every token with a principal |
+
+The token service is given the first three with `with_jwt_bearer`; without them, the grant is answered `unsupported_grant_type`.
+
+### Storage
+
+Migration 0196 holds the issuers; migration 0197 the register of assertions seen. Every table is a tenant table under row-level security.
+
+`oauth.assertion_issuer`:
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `issuer` | `text` | Unique in the tenant, compared byte for byte; 1 to 2000 characters |
+| `name` | `text` | 1 to 100 characters |
+| `keys`, `jwks_uri` | `jsonb`, `text` | Its public keys, empty when it has an address; its key set address, or null. One or the other, by a check constraint |
+| `algorithms` | `text[]` | 1 to 3 of `ES256`, `RS256` and `PS256` |
+| `scopes` | `text[]` | 1 to 50 |
+| `max_lifetime_seconds` | `integer` | 60 to 3600 |
+| `subject_rule` | `text` | `user_id`, `linked_identity` or `workload_bindings`, by a check constraint |
+| `identity_provider_id` | `uuid` | The provider of `linked_identity`, and only then; not a reference, since contexts do not reference each other's tables |
+| `created_at`, `updated_at` | `timestamptz` | |
+
+`oauth.assertion_issuer_client` holds `tenant_id`, `issuer_id` and `client_id`, the three its primary key, referencing the issuer and the client within the tenant, so that a row goes when either goes. `oauth.assertion_issuer_binding` holds `tenant_id`, `issuer_id`, `subject`, 1 to 255 characters, and `workload_id`, with the tenant, the issuer and the subject as primary key, referencing the issuer; the workload is not a reference. Both are indexed by their issuer. A binding names a workload, never a person, so [erasing a person](identity.md#erasure) leaves it.
+
+`oauth.access_token` gains `assertion_issuer_id`, `uuid` or null, referencing `oauth.assertion_issuer` within the tenant and removed with it, so that removing an issuer leaves its tokens without a record, which is [not in force](#the-register-of-access-tokens).
+
+`oauth.jwt_bearer_assertion` holds `tenant_id`, `issuer`, `text` compared byte for byte, `jti`, `text` of 1 to 255 characters compared byte for byte, and `expires_at`, with the tenant, the issuer and the `jti` as primary key, indexed on `expires_at`. It references nothing, so that an issuer removed and named again finds what was remembered. **The cleanup** removes a row once it expired, as `jwt_bearer_assertions` ([the cleanup](../../operations/deployment.md#cleanup)).
+
+### Conformance
+
+The OpenID conformance suite has no plan for the JWT bearer grant, and no profile of the OpenID Foundation certifies it. Hodor's own tests, the cross-tenant suite extended to assertions and the demonstration of [Issue-198](../../product/epics.md#slice-grants-epics-19-and-22) stand in.
+
 ## Not built yet
 
 | Item | Planned in |
@@ -4010,6 +4223,13 @@ The OpenID conformance suite has no plan for the device authorization grant: non
 | `user_code` in backchannel authentication | Not planned |
 | The device authorization grant at the registration endpoint: a client that registers itself cannot ask for it, and the registration policy cannot allow it | When a client that registers itself needs it ([Decision 0128](../../decisions/0128-the-device-authorization-grant.md)) |
 | A tenant's own life of a device request and interval between polls: they are 600 and 5 seconds everywhere | When a tenant needs them |
+| The JWT bearer grant at the registration endpoint: a client that registers itself cannot ask for it, and the registration policy cannot allow it | Not planned ([Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md)) |
+| Issuers of assertions in the admin console: they are managed through the administration interface and the command-line tool; the console offers the grant on a client's form | With the console pages of clients |
+| An assertion whose `sub` is an email address or a username | Not planned: a person is found by their identifier or a link's subject only ([Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md)) |
+| An assertion with several audiences, or without `iat` or `jti` | Not planned ([Decision 0133](../../decisions/0133-the-jwt-bearer-grant.md)) |
+| Assertions signed with `ES384` or `EdDSA`, encrypted assertions, and SAML 2.0 assertions as a grant ([RFC 7522](https://www.rfc-editor.org/rfc/rfc7522)) | When a tenant needs them |
+| The Identity Assertion JWT Authorization Grant, assertions typed `oauth-id-jag+jwt` from a person's enterprise identity provider, an Internet-Draft | When it is a standard and a tenant needs it |
+| A limit of requests per issuer of assertions | When a tenant needs it |
 | The device page at a shorter address than `/t/{slug}/account/device`, for a person who types it | When a tenant needs it |
 | The backchannel authentication policy and a client's backchannel settings in the admin console: they are set through the administration interface and the command-line tool; the console offers the grant | With the console pages of clients and of the tenant's settings |
 | DPoP, security profiles for FAPI, and encryption | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |

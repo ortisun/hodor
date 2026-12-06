@@ -81,6 +81,33 @@ test("registers an application and a confidential client, whose secret is shown 
   expect(await answer.json()).toEqual({ active: false });
 });
 
+test("registers a confidential client of the JWT bearer grant, which the server offers", async ({ page }) => {
+  const administrator = await newAdministrator();
+  await signIntoConsole(page, administrator);
+  await registerApplication(page, "Pipelines", true);
+
+  await page.getByRole("button", { name: en.addClient }).click();
+  const form = page.getByRole("dialog", { name: en.addClient });
+  await form.getByLabel(en.clientNameLabel).fill("Partner pipeline");
+  const grants = form.getByRole("group", { name: en.grantsLabel });
+  const jwtBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+  await grants.getByRole("checkbox", { name: en.grants["authorization_code"] }).uncheck();
+  await grants.getByRole("checkbox", { name: en.grants[jwtBearer] }).check();
+  // Beside it: the client presents only the assertions of the issuers that list it.
+  await expect(form.getByText(en.jwtBearerGrantHint)).toBeVisible();
+  await form.getByLabel(en.allowedScopesLabel).fill("");
+  await expectAccessible(page);
+  await form.getByRole("button", { name: en.addClient }).click();
+  const shown = page.getByRole("dialog", { name: en.shownOnceTitle });
+  await shown.getByRole("button", { name: en.secretKept }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Partner pipeline" })).toBeVisible();
+  await expect(page.getByText(en.grants[jwtBearer] ?? "")).toBeVisible();
+
+  // Discovery names the grant in every tenant.
+  const discovery = await fetch(`${SERVER}/t/${administrator.tenant}/.well-known/openid-configuration`);
+  expect(((await discovery.json()) as { grant_types_supported: string[] }).grant_types_supported).toContain(jwtBearer);
+});
+
 test("registers a public client, which has no secret, and a resource server of the application", async ({ page }) => {
   const administrator = await newAdministrator();
   await signIntoConsole(page, administrator);

@@ -262,6 +262,19 @@ follows is `docs/architecture/contexts/oauth.md`.
   - [application](./application/EGM.md): the ports and the use cases.
   - [domain](./domain/EGM.md): the aggregates and their rules.
 
+- The JWT bearer grant (Issue-196, Decision 0133): the ports
+  `AssertionIssuerStore`, `JwtBearerAssertionStore` and
+  `AssertionSubjects`, with `JwtBearerPorts` given to `TokenService` by
+  `with_jwt_bearer`; `AssertionIssuerService` with `AssertionIssuerPorts`,
+  which names, changes and removes the issuers of assertions; the domain:
+  `AssertionIssuer`, `AssertionIssuerId`, `AssertionIssuerSettings`,
+  `AssertionAlgorithm`, `SubjectRule`, `SubjectRuleForm`, `BindingForm`,
+  `check_bearer_assertion` and `AssertionRefusal`; the client's
+  `GrantType::JwtBearer` (`JWT_BEARER_GRANT`) and `GrantRequest::JwtBearer`.
+  `testing` has `InMemoryAssertionIssuers`, `InMemoryJwtBearerAssertions`,
+  `AssertionSubjectsOf`, `assertion_issuer_service`,
+  `AssertionIssuerStorePorts`, `run_assertion_issuer_contract(ports)` and
+  `run_jwt_bearer_assertion_contract(units, assertions)`.
 - The device authorization grant (Issue-195, Decision 0128): the port
   `DeviceAuthorizationStore`, given to `TokenService` by
   `with_device_authorization`; `TokenService::device_authorize` with

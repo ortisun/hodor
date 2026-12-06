@@ -152,8 +152,10 @@ component. `App.tsx` decides what a person sees from who they are
   resource with a read of its own, that read, as the server's
   `ADMIN_CONDITIONAL_CHANGES` writes it. `operations.ts:NOT_IN_THE_CONSOLE` -
   every other operation of the document with its reason: why it is not a
-  tenant console's, the answers of an authentication device service or a
-  platform administrator's operations on another tenant.
+  tenant console's, the answers of an authentication device service, a
+  platform administrator's operations on another tenant, or the issuers of
+  assertions of the JWT bearer grant, which the administration interface and
+  `hodor-cli assertion-issuer` manage (Decision 0133).
   `operations.ts:operationOf(method, path)` - the operation of the catalog a
   request is, the most specific template first, with the values of its
   parameters, or `null`; `fill(template, values)` writes a template with

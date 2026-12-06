@@ -463,7 +463,10 @@ export const ptBR: Messages = {
     "urn:ietf:params:oauth:grant-type:token-exchange": "Troca de tokens: age por outra pessoa",
     "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
     "urn:ietf:params:oauth:grant-type:device_code": "Autorização de dispositivo: a pessoa digita um código mostrado no aparelho",
+    "urn:ietf:params:oauth:grant-type:jwt-bearer": "Portador de JWT: troca a asserção de um emissor confiável",
   },
+  jwtBearerGrantHint:
+    "Apresenta apenas as asserções dos emissores de asserções que o listam. A interface de administração e o hodor-cli assertion-issuer os cadastram.",
 
   // Resource servers
   resourceServer: "Servidor de recursos",

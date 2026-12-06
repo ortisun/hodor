@@ -41,6 +41,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | A claim mapper | `GET /clients/{client_id}/claim-mappers/{claim_mapper_id}` |
 | Client registration, an initial access token, an issuer of software statements | `GET /client-registration`, `GET /client-registration/initial-access-tokens/{token_id}`, `GET /client-registration/software-statement-issuers/{issuer_id}` |
 | An authority for client certificates | `GET /client-certificate-authorities/{authority_id}` |
+| An issuer of assertions | `GET /assertion-issuers/{issuer_id}` |
 | A resource server, one of its roles, its binding | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding` |
 | An entry of an access control list | `GET /access-entries/{entry_id}` |
 | A policy version | `GET /policy-versions/{number}` |
@@ -101,6 +102,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `DELETE /client-registration/initial-access-tokens/{token_id}` | The initial access token |
 | `DELETE /client-registration/software-statement-issuers/{issuer_id}` | The issuer |
 | `DELETE /client-certificate-authorities/{authority_id}` | The authority |
+| `PUT` and `DELETE /assertion-issuers/{issuer_id}` | The issuer of assertions |
 | `PATCH /resource-servers/{resource_server_id}` | The resource server |
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/roles/{role}` | The role |
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/binding` | The binding |

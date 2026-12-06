@@ -7,7 +7,8 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    AccessTokenRecord, AccessTokenRecordStore, ClientId, GrantId, RefreshFamilyId,
+    AccessTokenRecord, AccessTokenRecordStore, AssertionIssuerId, ClientId, GrantId,
+    RefreshFamilyId, assertion_issuer_not_found,
 };
 use sqlx::Row as _;
 use sqlx::types::Uuid;
@@ -16,6 +17,7 @@ const CLIENT_CONSTRAINT: &str = "access_token_client_fk";
 const GRANT_CONSTRAINT: &str = "access_token_grant_fk";
 const FAMILY_CONSTRAINT: &str = "access_token_family_fk";
 const PARENT_CONSTRAINT: &str = "access_token_parent_fk";
+const ISSUER_CONSTRAINT: &str = "access_token_assertion_issuer_fk";
 
 fn get(error: sqlx::Error) -> DomainError {
     database_error(&error)
@@ -36,8 +38,9 @@ impl AccessTokenRecordStore for PgAccessTokenRecordStore {
         sqlx::query(
             "INSERT INTO oauth.access_token
                  (tenant_id, token_id, client_id, grant_id, family_id, expires_at,
-                  revoked_at, revocation_reason, principal_id, parent_token_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                  revoked_at, revocation_reason, principal_id, parent_token_id,
+                  assertion_issuer_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(tenant.as_uuid())
         .bind(&record.token_id)
@@ -49,6 +52,7 @@ impl AccessTokenRecordStore for PgAccessTokenRecordStore {
         .bind(record.revocation_reason.as_deref())
         .bind(record.principal_id.map(|principal| principal.as_uuid()))
         .bind(record.parent_token_id.as_deref())
+        .bind(record.assertion_issuer_id.map(|issuer| issuer.as_uuid()))
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {
@@ -67,6 +71,7 @@ impl AccessTokenRecordStore for PgAccessTokenRecordStore {
                     "oauth.refresh_token_family_not_found",
                     "there is no such refresh token family",
                 ),
+                Some(ISSUER_CONSTRAINT) => assertion_issuer_not_found(),
                 _ => database_error(&error),
             },
             _ => database_error(&error),
@@ -82,7 +87,7 @@ impl AccessTokenRecordStore for PgAccessTokenRecordStore {
         let tenant = uow.tenant().tenant_id();
         let row = sqlx::query(
             "SELECT client_id, grant_id, family_id, principal_id, parent_token_id, expires_at,
-                    revoked_at, revocation_reason
+                    revoked_at, revocation_reason, assertion_issuer_id
              FROM oauth.access_token
              WHERE tenant_id = $1 AND token_id = $2",
         )
@@ -97,6 +102,7 @@ impl AccessTokenRecordStore for PgAccessTokenRecordStore {
         let grant: Option<Uuid> = row.try_get("grant_id").map_err(get)?;
         let family: Option<Uuid> = row.try_get("family_id").map_err(get)?;
         let principal: Option<Uuid> = row.try_get("principal_id").map_err(get)?;
+        let issuer: Option<Uuid> = row.try_get("assertion_issuer_id").map_err(get)?;
         Ok(Some(AccessTokenRecord {
             token_id: token_id.to_owned(),
             client_id: ClientId::from_uuid(row.try_get("client_id").map_err(get)?),
@@ -107,6 +113,7 @@ impl AccessTokenRecordStore for PgAccessTokenRecordStore {
             expires_at: row.try_get("expires_at").map_err(get)?,
             revoked_at: row.try_get("revoked_at").map_err(get)?,
             revocation_reason: row.try_get("revocation_reason").map_err(get)?,
+            assertion_issuer_id: issuer.map(AssertionIssuerId::from_uuid),
         }))
     }
 

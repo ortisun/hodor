@@ -18,6 +18,7 @@ An application is a web site, a single-page application, a mobile application or
 - [Configure a client](configure-a-client.md)
 - [Add claims to a client's tokens](add-claims-to-tokens.md)
 - [Sign a person in on a device without a keyboard](sign-in-on-a-device.md)
+- [Trade an assertion for an access token](trade-an-assertion-for-a-token.md)
 - [Let clients register themselves](let-clients-register-themselves.md)
 - [Set the tenant's OAuth settings](set-the-oauth-settings.md)
 - [Trust authorities for client certificates](trust-authorities-for-client-certificates.md)
@@ -52,6 +53,9 @@ This guide has no monitoring page yet: the audit events of applications are list
 
 **Devices without a keyboard**
 :   A television or a command-line tool shows a short code, and the person types it on their phone after signing in. [Sign a person in on a device](sign-in-on-a-device.md)
+
+**Assertions of issuers the tenant trusts**
+:   A client trades a JSON Web Token signed by a partner's token service, a system of the tenant or a platform of continuous integration for an access token for the person or the workload it names. [Trade an assertion for an access token](trade-an-assertion-for-a-token.md)
 
 **Revocation and introspection**
 :   An application ends a token before it expires, and a resource server asks whether a token is still good. [Checking a token](how-it-works.md#a-service-calling-another-service)

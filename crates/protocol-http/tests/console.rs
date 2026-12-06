@@ -99,8 +99,17 @@ fn applications(
     hodor_oauth::api::ConsentService,
     hodor_oauth::api::ClaimMapperService,
     hodor_oauth::api::ClientRegistrationService,
+    hodor_oauth::api::AssertionIssuerService,
 ) {
     let stores = hodor_oauth::testing::InMemoryStores::default();
+    let assertion_issuers = hodor_oauth::testing::assertion_issuer_service(
+        Arc::new(units_of_work.clone()),
+        &stores,
+        &hodor_oauth::testing::AssertionSubjectsOf::new(
+            &hodor_oauth::testing::StandingOf::default(),
+        ),
+        clock.clone(),
+    );
     let client_registration = hodor_oauth::testing::client_registration_service(
         Arc::new(units_of_work.clone()),
         &stores,
@@ -130,7 +139,13 @@ fn applications(
             random: Arc::new(hodor_oauth::testing::DistinctRandom),
             clock,
         });
-    (applications, consents, claim_mappers, client_registration)
+    (
+        applications,
+        consents,
+        claim_mappers,
+        client_registration,
+        assertion_issuers,
+    )
 }
 
 /// The use cases of people's factors on in-memory stores, with
@@ -374,6 +389,7 @@ async fn world() -> World {
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
+        assertion_issuers: oauth.4.clone(),
         client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService::new(
             hodor_oauth::api::ClientCertificateAuthorityPorts {
                 units_of_work: units(),

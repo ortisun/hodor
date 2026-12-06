@@ -21,6 +21,7 @@ pub(crate) mod forwarded;
 pub(crate) mod frontchannel;
 pub(crate) mod initial_access_token;
 pub(crate) mod introspection;
+pub(crate) mod jwt_bearer;
 pub(crate) mod key;
 pub(crate) mod key_set;
 pub(crate) mod lists;

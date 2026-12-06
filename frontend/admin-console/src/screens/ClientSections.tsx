@@ -24,6 +24,7 @@ import { linesIn, SettingsForm, wholeIn } from "../parts/SettingsForm";
 export const BACKCHANNEL_GRANT = "urn:openid:params:grant-type:ciba";
 export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export const EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
+export const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /** The response types any client may be given. */
 const RESPONSE_TYPES = ["code", "id_token", "code id_token", "none"] as const;

@@ -4,6 +4,7 @@
 //! configuration, builds the adapters, hands them to the HTTP layer as
 //! trait objects and runs the listeners until asked to stop.
 
+use assertion_subjects::ServerAssertionSubjects;
 use clap::{Parser, ValueEnum};
 use hodor_adapters_crypto::{
     Argon2Parameters, Argon2idHasher, AwsLcEncryption, AwsLcHmacSha1, AwsLcHmacSha256,
@@ -18,21 +19,22 @@ use hodor_adapters_ldap::LdapDirectoryClient;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
     PgAdministratorSessionStore, PgAlertSettingsStore, PgApiKeyStore, PgApplicationStore,
-    PgAttemptStore, PgAttributeSchemaRepository, PgAuditLog, PgAuditStreamStore, PgAuthorityStore,
-    PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgBackchannelRequestStore,
-    PgBreakGlassAccountStore, PgBundleStore, PgClaimMapperStore, PgClientAssertionStore,
-    PgClientCertificateAuthorityStore, PgClientRegistrationStore, PgClientStore, PgConsentStore,
-    PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy, PgDeviceAuthorizationStore,
-    PgDpopProofStore, PgEmailSignInStore, PgEndpointStore, PgEngineBindingStore,
-    PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy, PgGroupRepository, PgIdempotencyStore,
-    PgInitialAccessTokenStore, PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore,
-    PgInvitationRepository, PgKeyStore, PgLinkStore, PgLogoStore, PgMappedMembershipStore,
-    PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
-    PgPasswordStore, PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser,
-    PgPolicyVersionStore, PgPostureStore, PgProviderStore, PgProvisionedGroupRepository,
-    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
-    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
-    PgRoutingRuleStore, PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgAssertionIssuerStore, PgAttemptStore, PgAttributeSchemaRepository, PgAuditLog,
+    PgAuditStreamStore, PgAuthorityStore, PgAuthorizationCodeStore, PgAuthorizationRequestStore,
+    PgBackchannelRequestStore, PgBreakGlassAccountStore, PgBundleStore, PgClaimMapperStore,
+    PgClientAssertionStore, PgClientCertificateAuthorityStore, PgClientRegistrationStore,
+    PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
+    PgDeviceAuthorizationStore, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
+    PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
+    PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
+    PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgJwtBearerAssertionStore,
+    PgKeyStore, PgLinkStore, PgLogoStore, PgMappedMembershipStore, PgMessageQueue,
+    PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore,
+    PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser, PgPolicyVersionStore,
+    PgPostureStore, PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository,
+    PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter,
+    PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore,
+    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
     PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
     PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
     PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
@@ -75,15 +77,17 @@ use hodor_keys::api::{
 };
 use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
-    AccessTokenRegister, ApplicationPorts, ApplicationService, AuthorizationCodePorts,
-    AuthorizationCodeService, BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts,
-    ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
+    AccessTokenRegister, ApplicationPorts, ApplicationService, AssertionIssuerPorts,
+    AssertionIssuerService, AuthorizationCodePorts, AuthorizationCodeService,
+    BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts, ClaimMapperPorts,
+    ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
     ClientCertificateAuthorityService, ClientKeySets, ClientRegistrationPorts,
     ClientRegistrationService, ConsentPorts, ConsentService, DeviceAnswerPorts, DeviceAnswers,
     DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
-    FrontChannelLogoutPorts, FrontChannelLogoutService, LogoutPorts, LogoutService, PairwisePorts,
-    PairwiseSubjects, ResourceAccessPorts, ResourceAccessService, SoftwareStatementPorts,
-    TokenPorts, TokenService, UserInfoPorts, UserInfoService, WorkloadIdentity, WorkloadTokens,
+    FrontChannelLogoutPorts, FrontChannelLogoutService, JwtBearerPorts, LogoutPorts, LogoutService,
+    PairwisePorts, PairwiseSubjects, ResourceAccessPorts, ResourceAccessService,
+    SoftwareStatementPorts, TokenPorts, TokenService, UserInfoPorts, UserInfoService,
+    WorkloadIdentity, WorkloadTokens,
 };
 use hodor_observability::{LogFormat, Telemetry};
 use hodor_protocol_http::{
@@ -118,6 +122,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+mod assertion_subjects;
 mod backchannel_notices;
 mod deprovisioning;
 mod held_keys;
@@ -1529,7 +1534,15 @@ fn token(
     })
     // A device without a keyboard may ask for a person's sign-in, which
     // the person gives on the device page.
-    .with_device_authorization(Arc::new(PgDeviceAuthorizationStore));
+    .with_device_authorization(Arc::new(PgDeviceAuthorizationStore))
+    // A client may trade an assertion of an issuer the tenant trusts for
+    // an access token; the keys at the issuer's address are kept with the
+    // clients' keys.
+    .with_jwt_bearer(JwtBearerPorts {
+        issuers: Arc::new(PgAssertionIssuerStore),
+        assertions: Arc::new(PgJwtBearerAssertionStore),
+        subjects: Arc::new(assertion_subjects(database)),
+    });
     let tokens = match mtls_public_url(config)? {
         Some(address) => {
             tokens.with_endpoint_aliases(EndpointAliases::new(&config.public_url, &address))
@@ -2474,6 +2487,18 @@ fn api_keys(database: &Database) -> ApiKeyService {
     )
 }
 
+/// Who an assertion of the JWT bearer grant names, over the identity and
+/// federation contexts.
+fn assertion_subjects(database: &Database) -> ServerAssertionSubjects {
+    let units = || Arc::new(database.clone());
+    ServerAssertionSubjects {
+        units_of_work: units(),
+        identity: IdentityService::new(units(), Arc::new(PgUserRepository), Arc::new(SystemClock)),
+        providers: Arc::new(PgProviderStore),
+        links: Arc::new(PgLinkStore),
+    }
+}
+
 /// Builds everything the administration interface needs.
 fn administration(
     config: &Config,
@@ -2562,6 +2587,19 @@ fn administration(
                 clock: clock.clone(),
             },
         ),
+        // The key set address of an issuer of assertions is checked as a
+        // client's is, with this installation's development exception.
+        assertion_issuers: AssertionIssuerService::new(AssertionIssuerPorts {
+            units_of_work: units(),
+            issuers: Arc::new(PgAssertionIssuerStore),
+            clients: Arc::new(PgClientStore),
+            subjects: Arc::new(assertion_subjects(database)),
+            destinations: Some(Arc::new(GuardedHttpClient::new(OutboundPolicy {
+                development_hosts: development_hosts(config),
+                ..OutboundPolicy::default()
+            })?)),
+            clock: clock.clone(),
+        }),
         tokens: AccessTokenService::new(
             units(),
             Arc::new(PgAccessTokenStore),

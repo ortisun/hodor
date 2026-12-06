@@ -225,8 +225,16 @@ const PLATFORM =
 const DEVICE =
   "Not a tenant console's: the answer to a backchannel request, given for the person by the authentication device service the tenant trusts";
 
+const ASSERTION_ISSUERS =
+  "Not a tenant console's: the issuers of assertions of the JWT bearer grant are named, changed and removed through the administration interface and hodor-cli assertion-issuer (Decision 0133)";
+
 /** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the later issue that brings it. */
 export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
+  "GET /assertion-issuers": ASSERTION_ISSUERS,
+  "POST /assertion-issuers": ASSERTION_ISSUERS,
+  "GET /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,
+  "PUT /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,
+  "DELETE /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,
   "GET /users/{user_id}/backchannel-authentication-requests": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:approve": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:deny": DEVICE,

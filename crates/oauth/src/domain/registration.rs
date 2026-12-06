@@ -210,8 +210,8 @@ impl RegistrationPolicy {
             )
         }) {
             return Err(policy_invalid(
-                "a registered client never has `client_credentials`, the token exchange grant or \
-                 the device authorization grant",
+                "a registered client never has `client_credentials`, the token exchange grant, \
+                 the device authorization grant or the JWT bearer grant",
             ));
         }
         if grant_types.contains(&GrantType::RefreshToken)

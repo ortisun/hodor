@@ -811,3 +811,13 @@ fn the_device_authorization_grant_is_refused() {
     let rule = refused(ClientType::Confidential, settings);
     assert!(rule.contains("`client_credentials`"), "{rule}");
 }
+
+#[test]
+fn the_jwt_bearer_grant_is_refused() {
+    // The FAPI 1.0 Advanced list their grants, and the JWT bearer grant is not
+    // one of them (Decision 0133).
+    let mut settings = kept();
+    settings.grant_types.push(GrantType::JwtBearer);
+    let rule = refused(ClientType::Confidential, settings);
+    assert!(rule.contains("`client_credentials`"), "{rule}");
+}

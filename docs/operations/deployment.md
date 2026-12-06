@@ -195,6 +195,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `revoked_grants` | The grant was revoked | 30 days | Its codes, refresh token families and records of access tokens |
 | `refresh_token_families` | The family expired or was revoked | 30 days | Its refresh tokens and records of access tokens |
 | `client_assertions` | The remembered `jti` of a client assertion expired | 0 | — |
+| `jwt_bearer_assertions` | The remembered `jti` of an assertion of [the JWT bearer grant](../architecture/contexts/oauth.md#the-jwt-bearer-grant) expired, 60 seconds after the assertion's `exp` | 0 | — |
 | `consents` | It was withdrawn or expired. The history of consents is kept | 30 days | — |
 | `administration_access_tokens` | The access token of the administration interface expired or was revoked | 30 days | — |
 | `webhook_deliveries` | The webhook delivery was delivered or set aside | 30 days | — |

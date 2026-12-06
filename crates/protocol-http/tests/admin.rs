@@ -154,8 +154,17 @@ fn applications(
     hodor_oauth::api::ConsentService,
     hodor_oauth::api::ClaimMapperService,
     hodor_oauth::api::ClientRegistrationService,
+    hodor_oauth::api::AssertionIssuerService,
 ) {
     let stores = hodor_oauth::testing::InMemoryStores::default();
+    let assertion_issuers = hodor_oauth::testing::assertion_issuer_service(
+        Arc::new(units_of_work.clone()),
+        &stores,
+        &hodor_oauth::testing::AssertionSubjectsOf::new(
+            &hodor_oauth::testing::StandingOf::default(),
+        ),
+        clock.clone(),
+    );
     let client_registration = hodor_oauth::testing::client_registration_service(
         Arc::new(units_of_work.clone()),
         &stores,
@@ -187,7 +196,13 @@ fn applications(
         })
         .with_destinations(Arc::new(hodor_oauth::testing::FakeDestinations))
         .with_sector_documents(Arc::new(sector_documents()));
-    (applications, consents, claim_mappers, client_registration)
+    (
+        applications,
+        consents,
+        claim_mappers,
+        client_registration,
+        assertion_issuers,
+    )
 }
 
 /// The use cases of roles, bindings and policy versions on in-memory
@@ -573,6 +588,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
+        assertion_issuers: oauth.4.clone(),
         client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService::new(
             hodor_oauth::api::ClientCertificateAuthorityPorts {
                 units_of_work: units(),
@@ -1054,7 +1070,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 258);
+    assert_eq!(served.len(), 263);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -8288,6 +8304,226 @@ async fn an_administrator_manages_the_claim_mappers_of_a_client() {
     }
     let still = world.as_administrator(Method::GET, &mappers, None).await;
     assert_eq!(still.body["items"].as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn an_administrator_names_changes_and_removes_issuers_of_assertions() {
+    let world = world().await;
+    let application = new_application(&world, "Partner", false).await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(serde_json::json!({
+                "name": "Partner token service",
+                "type": "confidential",
+                "grant_types": ["urn:ietf:params:oauth:grant-type:jwt-bearer"],
+                "allowed_scopes": ["invoices:read"],
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(
+        created.body["grant_types"],
+        serde_json::json!(["urn:ietf:params:oauth:grant-type:jwt-bearer"])
+    );
+    let client = created.body["id"].as_str().expect("client").to_owned();
+    let key = serde_json::json!({
+        "kty": "EC", "crv": "P-256", "kid": "partner-1",
+        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+    });
+    let issuer = |iss: &str| {
+        serde_json::json!({
+            "issuer": iss,
+            "name": "Partner token service",
+            "keys": [key.clone()],
+            "client_ids": [client.clone()],
+            "scopes": ["invoices:read"],
+            "subject_rule": { "kind": "user_id" },
+        })
+    };
+
+    let named = world
+        .as_administrator(
+            Method::POST,
+            "/assertion-issuers",
+            Some(issuer("https://tokens.partner.example")),
+        )
+        .await;
+    assert_eq!(named.status, StatusCode::CREATED, "{}", named.body);
+    assert_eq!(named.body["issuer"], "https://tokens.partner.example");
+    assert_eq!(
+        named.body["algorithms"],
+        serde_json::json!(["ES256", "RS256", "PS256"])
+    );
+    assert_eq!(named.body["max_lifetime_seconds"], 300);
+    assert_eq!(named.body["jwks_uri"], serde_json::Value::Null);
+    assert_eq!(named.body["keys"][0]["kid"], "partner-1");
+    assert_eq!(named.body["client_ids"], serde_json::json!([client]));
+    assert_eq!(
+        named.body["subject_rule"],
+        serde_json::json!({ "kind": "user_id" })
+    );
+    let id = named.body["id"].as_str().expect("id").to_owned();
+    let one = format!("/assertion-issuers/{id}");
+
+    for (case, body, status, code) in [
+        (
+            "the tenant's own issuer",
+            issuer("https://auth.example/t/acme"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.assertion_issuer_invalid",
+        ),
+        (
+            "named already",
+            issuer("https://tokens.partner.example"),
+            StatusCode::CONFLICT,
+            "oauth.assertion_issuer_taken",
+        ),
+        (
+            "a client of no tenant",
+            {
+                let mut body = issuer("https://a.example");
+                body["client_ids"] = serde_json::json!([UserId::generate().to_string()]);
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.assertion_issuer_client_invalid",
+        ),
+        (
+            "a rule of another kind",
+            {
+                let mut body = issuer("https://b.example");
+                body["subject_rule"] = serde_json::json!({ "kind": "email" });
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.assertion_issuer_subject_invalid",
+        ),
+        (
+            "a scope of OpenID Connect",
+            {
+                let mut body = issuer("https://c.example");
+                body["scopes"] = serde_json::json!(["openid"]);
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.assertion_issuer_invalid",
+        ),
+        (
+            "an address Hodor may not call",
+            {
+                let mut body = issuer("https://d.example");
+                body["keys"] = serde_json::json!([]);
+                body["jwks_uri"] = serde_json::json!("https://internal.example/jwks");
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.client_jwks_uri_forbidden",
+        ),
+        (
+            "a member it does not know",
+            {
+                let mut body = issuer("https://e.example");
+                body["act"] = serde_json::json!(true);
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, "/assertion-issuers", Some(body))
+            .await;
+        assert_eq!(refused.status, status, "{case}: {}", refused.body);
+        assert_eq!(refused.code(), code, "{case}");
+    }
+
+    // Changed whole, its issuer kept, under the tag read.
+    let mut changed = issuer("https://tokens.partner.example");
+    changed.as_object_mut().expect("body").remove("issuer");
+    changed["name"] = serde_json::json!("Partner, renamed");
+    changed["algorithms"] = serde_json::json!(["ES256"]);
+    let replaced = world.replace(&one, Some(changed.clone())).await;
+    assert_eq!(replaced.status, StatusCode::OK, "{}", replaced.body);
+    assert_eq!(replaced.body["name"], "Partner, renamed");
+    assert_eq!(replaced.body["issuer"], "https://tokens.partner.example");
+    assert_eq!(replaced.body["algorithms"], serde_json::json!(["ES256"]));
+    let stale = world
+        .as_administrator_with(
+            Method::PUT,
+            &one,
+            &[("if-match", "\"stale\"")],
+            Some(changed.clone()),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let mut with_issuer = changed.clone();
+    with_issuer["issuer"] = serde_json::json!("https://other.example");
+    let refused = world
+        .as_administrator(Method::PUT, &one, Some(with_issuer))
+        .await;
+    assert_eq!(
+        refused.code(),
+        "request.body_invalid",
+        "the issuer is never changed"
+    );
+
+    let listed = world
+        .as_administrator(Method::GET, "/assertion-issuers", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["items"].as_array().map(Vec::len), Some(1));
+
+    // Another tenant's administrator sees none of it.
+    let (_, globex_token) = world
+        .person(
+            &world.globex,
+            "root@globex.example",
+            &[Role::TenantAdministrator],
+        )
+        .await;
+    for (method, path) in [(Method::GET, one.clone()), (Method::DELETE, one.clone())] {
+        let reply = world
+            .send(
+                method.clone(),
+                &format!("/t/globex/api/v1/admin{path}"),
+                Some(&format!("Bearer {globex_token}")),
+                None,
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(reply.code(), "oauth.assertion_issuer_not_found");
+    }
+    let theirs = world
+        .send(
+            Method::GET,
+            "/t/globex/api/v1/admin/assertion-issuers",
+            Some(&format!("Bearer {globex_token}")),
+            None,
+        )
+        .await;
+    assert_eq!(theirs.body["items"], serde_json::json!([]));
+
+    let removed = world.as_administrator(Method::DELETE, &one, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let gone = world.as_administrator(Method::GET, &one, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "oauth.assertion_issuer_not_found");
+
+    world.record_audit().await;
+    let records = world
+        .as_administrator(Method::GET, "/audit-records?limit=200", None)
+        .await;
+    let said = records.body.to_string();
+    for action in [
+        "oauth.assertion_issuer_added",
+        "oauth.assertion_issuer_changed",
+        "oauth.assertion_issuer_removed",
+    ] {
+        assert_eq!(said.matches(action).count(), 1, "{action}");
+    }
 }
 
 #[tokio::test]

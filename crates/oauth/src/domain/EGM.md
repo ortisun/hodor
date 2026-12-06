@@ -826,6 +826,28 @@ randomness and hashing are passed in. Every module is `pub(crate)` in
   audience from `audience` or `resource`), and `TokenSubject` carries `act`
   and an `amr` written as given.
 
+### The JWT bearer grant (`jwt_bearer.rs`)
+
+Issue-196, Decision 0133. `AssertionIssuer::create(issuer, settings,
+tenant_issuer, now)` checks the exact `iss`, never the tenant's own, and
+`AssertionIssuerSettings::checked`: a name, 1 to 5 keys or a key set
+address (`IssuerKeys`), algorithms among `ES256`, `RS256` and `PS256`
+(`AssertionAlgorithm`), 1 to 20 clients, 1 to 50 scopes, a most lifetime
+of 60 to 3600 seconds, 300 unless given, and one `SubjectRule` from a
+`SubjectRuleForm`: `UserId`, `LinkedIdentity` of a provider, or
+`WorkloadBindings`, 1 to 100 exact subjects. It gives
+`oauth.assertion_issuer_added`; `replaced` keeps the issuer and gives
+`_changed`; `removed` gives `_removed`. Clients and bindings are kept
+sorted. `read_bearer_assertion` splits an assertion of at most 16 KiB and
+refuses `crit` and `typ` `at+jwt`; `check_bearer_assertion` checks the
+algorithm, the key among the issuer's own, `aud` as one value (the
+tenant's issuer or its token endpoint), `exp`, `iat` and `jti`
+required, the issuer's most lifetime, 60 seconds for clocks, and
+`client_id` when present, into a `CheckedBearerAssertion` remembered until
+`exp` and 60 seconds. `AssertionRefusal` names what is recorded:
+`replayed`, `subject_unknown` and `subject_inactive`. Tested in
+`jwt_bearer/tests.rs`.
+
 ### The device authorization grant (`device_authorization.rs`)
 
 Issue-195, Decision 0128. `DeviceAuthorization::receive(NewDeviceAuthorization

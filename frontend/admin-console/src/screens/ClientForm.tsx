@@ -31,7 +31,7 @@ import { asFailure } from "../parts/Loaded";
 import { scopesOf } from "./ProviderForm";
 
 import { wholeIn } from "../parts/SettingsForm";
-import { BACKCHANNEL_GRANT, DEVICE_GRANT, EXCHANGE_GRANT } from "./ClientSections";
+import { BACKCHANNEL_GRANT, DEVICE_GRANT, EXCHANGE_GRANT, JWT_BEARER_GRANT } from "./ClientSections";
 
 const GRANTS = [
   "authorization_code",
@@ -40,9 +40,10 @@ const GRANTS = [
   EXCHANGE_GRANT,
   BACKCHANNEL_GRANT,
   DEVICE_GRANT,
+  JWT_BEARER_GRANT,
 ] as const;
 /** The grants a public client is never offered: it proves nothing of itself. */
-const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", EXCHANGE_GRANT, BACKCHANNEL_GRANT];
+const CONFIDENTIAL_GRANTS: readonly string[] = ["client_credentials", EXCHANGE_GRANT, BACKCHANNEL_GRANT, JWT_BEARER_GRANT];
 /** The grants of a client of a workload's identity: it acts as itself, or, for an agent, for someone else. */
 const WORKLOAD_GRANTS: readonly string[] = ["client_credentials", EXCHANGE_GRANT];
 /** The methods of a secret, which give a new client its first secret. */
@@ -184,8 +185,13 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
   const daysRight = !firstSecret || (days !== null && days >= 1 && days <= 730);
   // A client of a Linkerd identity has no certificate to bind its tokens to.
   const mayBind = chosenMethod !== "linkerd_identity";
+  // An assertion speaks for whom it names: never for a client that acts as
+  // a service account or an agent, nor under a security profile.
+  const mayTradeAssertions = !isPublic && !ofWorkload && principal.trim() === "" && profile === "none";
   const offered = GRANTS.filter((grant) =>
-    ofWorkload ? WORKLOAD_GRANTS.includes(grant) : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)),
+    ofWorkload
+      ? WORKLOAD_GRANTS.includes(grant)
+      : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)) && (grant !== JWT_BEARER_GRANT || mayTradeAssertions),
   );
   const chosenGrants = offered.filter((grant) => grants.includes(grant));
   // Only a request for a code may be pushed.
@@ -431,6 +437,11 @@ export function ClientForm({ current, submit, onClose, text }: Props) {
               <CheckboxListItem key={grant} value={grant} label={named(text.grants, grant)} />
             ))}
           </CheckboxList>
+          {chosenGrants.includes(JWT_BEARER_GRANT) ? (
+            <Text type="supporting" color="secondary">
+              {text.jwtBearerGrantHint}
+            </Text>
+          ) : null}
           {ofWorkload ? null : (
             <>
               <TextArea
