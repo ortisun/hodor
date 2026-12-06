@@ -77,6 +77,8 @@ struct World {
     units_of_work: InMemoryUnitOfWorkFactory,
     acme: TenantContext,
     globex: TenantContext,
+    /// The tenants' versions of the templates and the previews kept.
+    tenant_messages: hodor_notification::testing::tenant_messages::InMemoryTenantMessages,
 }
 
 /// The password every person of this world is given.
@@ -357,6 +359,8 @@ async fn world() -> World {
     );
     let idempotency_keys = hodor_tenant::testing::InMemoryIdempotencyKeys::default();
     let resource_locks = hodor_tenant::testing::InMemoryResourceLocks::default();
+    let tenant_messages =
+        hodor_notification::testing::tenant_messages::InMemoryTenantMessages::default();
     let administration = AdminState {
         tokens: tokens.clone(),
         authorization: authorization.clone(),
@@ -521,6 +525,21 @@ async fn world() -> World {
             hodor_tenant::testing::InMemoryLogos::default(),
             clock.clone(),
         ),
+        messages: hodor_notification::api::MessageService::new(
+            hodor_notification::api::MessagePorts {
+                units_of_work: units(),
+                templates: Arc::new(tenant_messages.clone()),
+                senders: Arc::new(tenant_messages.clone()),
+                brand: Arc::new(
+                    hodor_notification::testing::tenant_messages::FixedBrand::default(),
+                ),
+                domains: Arc::new(
+                    hodor_notification::testing::tenant_messages::HeldDomains::default(),
+                ),
+                clock: clock.clone(),
+            },
+            false,
+        ),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
@@ -596,6 +615,7 @@ async fn world() -> World {
         units_of_work,
         acme,
         globex,
+        tenant_messages,
     }
 }
 
@@ -2103,5 +2123,132 @@ async fn the_posture_is_the_same_through_the_console_and_accepting_needs_a_recen
         StatusCode::NO_CONTENT,
         "{}",
         withdrawn.body
+    );
+}
+
+/// A read of the console answered as it is, its headers and its bytes.
+async fn raw_get(
+    world: &World,
+    path: &str,
+    cookie: &str,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(path)
+        .header(header::HOST, "auth.example")
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .expect("request");
+    let response = world
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("response");
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.expect("body").to_bytes();
+    (
+        parts.status,
+        parts.headers,
+        String::from_utf8(bytes.to_vec()).expect("text"),
+    )
+}
+
+#[tokio::test]
+async fn the_console_shows_a_preview_from_an_answer_of_its_own_to_the_person_who_asked() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let version = serde_json::json!({
+        "subject": "Confirm your address at {{tenant_name}}",
+        "body": "Hello,\n\n[Confirm your address]({{link}})\n"
+    });
+    let preview = world
+        .send(
+            Method::POST,
+            &console("/message-templates/email_verification/en:preview"),
+            World::changing(&root, version.clone()),
+        )
+        .await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.body);
+    let address = preview.body["html_address"]
+        .as_str()
+        .expect("the console's preview has an address")
+        .to_owned();
+    assert!(
+        address.starts_with("/t/acme/console/api/message-previews/"),
+        "{address}"
+    );
+    assert_eq!(world.tenant_messages.previews_kept(), 1);
+
+    // The HTML, inert, framed only by the console.
+    let (status, headers, html) = raw_get(&world, &address, &root.cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html, preview.body["html"].as_str().expect("html"));
+    let header_of = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(header_of("content-type"), "text/html; charset=utf-8");
+    assert_eq!(
+        header_of("content-security-policy"),
+        hodor_protocol_http::PREVIEW_CONTENT_SECURITY_POLICY
+    );
+    assert_eq!(
+        header_of("content-security-policy"),
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox"
+    );
+    assert_eq!(header_of("x-content-type-options"), "nosniff");
+    assert_eq!(header_of("cache-control"), "no-store");
+    assert_eq!(header_of("cross-origin-resource-policy"), "same-origin");
+    assert_eq!(header_of("x-frame-options"), "SAMEORIGIN");
+
+    // Another administrator of the tenant does not read it.
+    let other = world
+        .signed_in("other@example.com", &[Role::TenantAdministrator])
+        .await;
+    let (status, _, _) = raw_get(&world, &address, &other.cookie).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // An auditor may not preview, and so reads no preview.
+    let auditor = world
+        .signed_in("auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let (status, _, _) = raw_get(&world, &address, &auditor.cookie).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Nobody reads it in another tenant.
+    let elsewhere = address.replace("/t/acme/", "/t/globex/");
+    let (status, _, _) = raw_get(&world, &elsewhere, &root.cookie).await;
+    assert_ne!(status, StatusCode::OK);
+    // Without a session, nothing.
+    let (status, _, _) = raw_get(&world, &address, "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Five minutes later it is gone.
+    world
+        .clock
+        .advance(Duration::minutes(5) + Duration::seconds(1));
+    let (status, _, _) = raw_get(&world, &address, &root.cookie).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A tenant's sender is refused while the installation does not allow
+    // it.
+    let refused = world
+        .send(
+            Method::PUT,
+            &console("/message-sender"),
+            World::changing(
+                &root,
+                serde_json::json!({ "display_name": "Acme", "address": "no-reply@acme.example" }),
+            ),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused.body["code"],
+        "notification.tenant_senders_not_allowed"
     );
 }

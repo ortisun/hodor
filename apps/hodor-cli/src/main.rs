@@ -16,6 +16,7 @@ mod hosts;
 mod lists;
 mod memberships;
 mod mesh;
+mod messages;
 mod policies;
 mod registration;
 mod roles;
@@ -1520,6 +1521,70 @@ enum TenantCommand {
         #[arg(long)]
         remove: bool,
     },
+    /// Print a tenant's version of a message template, Hodor's own when it
+    /// has none; save one from a file of the template language, or write
+    /// its preview in a folder; or remove it (Decision 0132).
+    MessageTemplate {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The template's name, such as `email_verification`.
+        #[arg(long)]
+        template: String,
+        /// The language's tag, such as `en` or `pt-BR`.
+        #[arg(long)]
+        language: String,
+        /// The subject, 1 to 200 characters, with placeholders such as
+        /// `{{tenant_name}}`.
+        #[arg(long, requires = "body", conflicts_with = "remove")]
+        subject: Option<String>,
+        /// The file holding the body, 1 to 10,000 characters of the
+        /// template language.
+        #[arg(long, requires = "subject", conflicts_with = "remove")]
+        body: Option<std::path::PathBuf>,
+        /// Save nothing: write `subject.txt`, `message.html` and
+        /// `message.txt` of what would be sent in this folder.
+        #[arg(long, requires = "body")]
+        preview: Option<std::path::PathBuf>,
+        /// Remove the tenant's version: the template is sent as Hodor
+        /// writes it.
+        #[arg(long)]
+        remove: bool,
+        /// The address people reach this installation at, for the links
+        /// of a preview.
+        #[arg(
+            long,
+            env = "HODOR_PUBLIC_URL",
+            default_value = "http://localhost:8080"
+        )]
+        public_url: String,
+    },
+    /// Print a tenant's sender, set it on a domain the tenant holds
+    /// verified, or remove it (Decision 0132).
+    MessageSender {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The name shown before the address, 1 to 100 characters.
+        #[arg(long, requires = "address", conflicts_with = "remove")]
+        display_name: Option<String>,
+        /// The address, such as `no-reply@acme.example`.
+        #[arg(long, requires = "display_name", conflicts_with = "remove")]
+        address: Option<String>,
+        /// Remove the sender: messages come from the installation's
+        /// address.
+        #[arg(long)]
+        remove: bool,
+        /// `on` lets a tenant name a sender; `off`, the default, refuses
+        /// it.
+        #[arg(
+            long,
+            env = "HODOR_MAIL_TENANT_SENDERS",
+            default_value = "off",
+            value_parser = ["on", "off"]
+        )]
+        mail_tenant_senders: String,
+    },
     /// Print the report of a deleted tenant's purge and check its
     /// signature.
     PurgeReport {
@@ -1832,15 +1897,26 @@ fn support_grant_line(grant: &SupportGrant, now: hodor_kernel::Timestamp) -> Str
     )
 }
 
+/// What a tenant makes its own: its brand, its host and its messages.
+struct OwnServices<'a> {
+    brand: &'a hodor_tenant::api::BrandingService,
+    hosts: &'a hodor_tenant::api::HostService,
+    messages: &'a hodor_notification::api::MessageService,
+}
+
 async fn run_tenant(
     service: &TenantService,
     purge: &TenantPurgeService,
     grants: &SupportGrantService,
     domains: &DomainService,
-    brand: &hodor_tenant::api::BrandingService,
-    hosts: &hodor_tenant::api::HostService,
+    own: OwnServices<'_>,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
+    let OwnServices {
+        brand,
+        hosts,
+        messages,
+    } = own;
     match command {
         TenantCommand::Host {
             slug,
@@ -1860,6 +1936,63 @@ async fn run_tenant(
                 &TenantContext::assume(entry.tenant_id),
                 entry.slug.as_str(),
                 asked,
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::MessageTemplate {
+            slug,
+            template,
+            language,
+            subject,
+            body,
+            preview,
+            remove,
+            public_url,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let change = match (subject, body) {
+                _ if remove => messages::TemplateChange::Remove,
+                (Some(subject), Some(body)) => messages::TemplateChange::Write {
+                    subject,
+                    body,
+                    preview,
+                    public_url,
+                },
+                _ => messages::TemplateChange::Read,
+            };
+            messages::template(
+                messages,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                &template,
+                &language,
+                change,
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::MessageSender {
+            slug,
+            display_name,
+            address,
+            remove,
+            mail_tenant_senders: _,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let change = match (display_name, address) {
+                _ if remove => messages::SenderChange::Remove,
+                (Some(display_name), Some(address)) => messages::SenderChange::Set {
+                    display_name,
+                    address,
+                },
+                _ => messages::SenderChange::Read,
+            };
+            messages::sender(
+                messages,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                change,
                 caller(),
             )
             .await
@@ -4059,7 +4192,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 _ => hodor_tenant::api::HostOffer::none(),
             };
             let hosts = hosts::service(&database, offer);
-            match run_tenant(&service, &purge, &grants, &domains, &brand, &hosts, command).await {
+            let senders_allowed = matches!(
+                &command,
+                TenantCommand::MessageSender { mail_tenant_senders, .. } if mail_tenant_senders == "on"
+            );
+            let messages = messages::service(&database, senders_allowed);
+            let own = OwnServices {
+                brand: &brand,
+                hosts: &hosts,
+                messages: &messages,
+            };
+            match run_tenant(&service, &purge, &grants, &domains, own, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) if error.code() == domains::NOT_VERIFIED => {

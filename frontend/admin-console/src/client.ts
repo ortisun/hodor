@@ -89,7 +89,9 @@ export type Permission =
   | "domains:read"
   | "domains:write"
   | "branding:read"
-  | "branding:write";
+  | "branding:write"
+  | "messages:read"
+  | "messages:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -1757,6 +1759,60 @@ export interface Branding {
   signInMessage: Record<string, string>;
   theme: Theme | null;
   logo: Logo | null;
+}
+
+/**
+ * A message template, as `GET /message-templates` lists it: the variables
+ * a version may name, the one it must use, and the languages written by
+ * the tenant and by Hodor. See docs/api/admin-api.md, "Messages".
+ */
+export interface MessageTemplate {
+  /** Its name, such as `email_verification`. */
+  template: string;
+  variables: string[];
+  /** The variable a version must use: none, or one. */
+  required: string[];
+  /** The languages of the tenant's versions. */
+  languages: string[];
+  /** The languages of Hodor's own: `en` and `pt-BR`. */
+  builtInLanguages: string[];
+}
+
+/** A version of a template in a language: the tenant's, or Hodor's own when the tenant has none. */
+export interface MessageTemplateVersion {
+  template: string;
+  /** The tag, written as the server keeps it, such as `pt-BR`. */
+  language: string;
+  source: "tenant" | "built_in";
+  subject: string;
+  /** The template language: a small part of Markdown with placeholders. */
+  body: string;
+  /** When the tenant saved it; `null` for Hodor's own. */
+  changedAt: string | null;
+}
+
+/** What a version that is not saved would send, written with sample values. */
+export interface MessagePreview {
+  subject: string;
+  text: string;
+  html: string;
+  /**
+   * Where the console interface serves the HTML for five minutes, to the
+   * person who asked, for a sandboxed frame: a path of this origin, or
+   * `null` when the answer gave none the console may frame.
+   */
+  htmlAddress: string | null;
+}
+
+/** The tenant's sender, and whether messages go from it now. */
+export interface MessageSender {
+  displayName: string;
+  address: string;
+  domain: string;
+  inUse: boolean;
+  /** `domain_not_verified` or `not_allowed` while it is not in use; `null` while it is. */
+  notInUseBecause: string | null;
+  changedAt: string;
 }
 
 /** One alert: what raises it, how severe it is, and whether the tenant keeps it on. */
@@ -4770,6 +4826,68 @@ export class Client {
   async removeHost(): Promise<void> {
     await this.#send("DELETE", "/host");
   }
+
+  /** Every message template, with its variables and the languages written. */
+  async listMessageTemplates(): Promise<MessageTemplate[]> {
+    return list((await this.#send("GET", "/message-templates"))["items"]).map(messageTemplate);
+  }
+
+  /** The tenant's version of a template in a language, or Hodor's own when the tenant has none. */
+  async getMessageTemplate(template: string, language: string): Promise<MessageTemplateVersion> {
+    return messageTemplateVersion(await this.#send("GET", messageTemplatePath(template, language)));
+  }
+
+  /** Saves the tenant's version, replacing the one before. */
+  async saveMessageTemplate(template: string, language: string, written: { subject: string; body: string }): Promise<MessageTemplateVersion> {
+    return messageTemplateVersion(
+      await this.#send("PUT", messageTemplatePath(template, language), { subject: written.subject, body: written.body }),
+    );
+  }
+
+  /** Removes the tenant's version: the template is sent in that language as Hodor writes it. */
+  async removeMessageTemplate(template: string, language: string): Promise<void> {
+    await this.#send("DELETE", messageTemplatePath(template, language));
+  }
+
+  /** Writes a version that is not saved with sample values; nothing is saved. */
+  async previewMessageTemplate(template: string, language: string, written: { subject: string; body: string }): Promise<MessagePreview> {
+    const body = await this.#send("POST", `${messageTemplatePath(template, language)}:preview`, {
+      subject: written.subject,
+      body: written.body,
+    });
+    const address = text(body["html_address"]);
+    return {
+      subject: required(body["subject"]),
+      text: required(body["text"]),
+      html: required(body["html"]),
+      // Only a path of this tenant's console interface is framed: never another origin.
+      htmlAddress: address !== null && address.startsWith(`${this.#base}/console/api/message-previews/`) ? address : null,
+    };
+  }
+
+  /** The tenant's sender; `null` when it names none. */
+  async getMessageSender(): Promise<MessageSender | null> {
+    try {
+      return messageSender(await this.#send("GET", "/message-sender"));
+    } catch (failure) {
+      if (failure instanceof Failure && failure.code === "notification.sender_not_found") {
+        return null;
+      }
+      throw failure;
+    }
+  }
+
+  /** Sets the tenant's sender, on a domain the tenant holds verified. */
+  async setMessageSender(displayName: string, address: string): Promise<MessageSender> {
+    return messageSender(
+      await this.#send("PUT", "/message-sender", { display_name: displayName.trim(), address: address.trim() }),
+    );
+  }
+
+  /** Removes the tenant's sender: messages come from the installation's address. */
+  async removeMessageSender(): Promise<void> {
+    await this.#send("DELETE", "/message-sender");
+  }
 }
 
 /** The tenant's host as the server answers it. */
@@ -5382,4 +5500,40 @@ function signedAuditStream(body: Fields): SignedAuditStream {
 
 function auditStreamPath(id: string): string {
   return `/audit-streams/${encodeURIComponent(id)}`;
+}
+
+function messageTemplatePath(template: string, language: string): string {
+  return `/message-templates/${encodeURIComponent(template)}/${encodeURIComponent(language)}`;
+}
+
+function messageTemplate(body: Fields): MessageTemplate {
+  return {
+    template: required(body["template"]),
+    variables: strings(body["variables"]),
+    required: strings(body["required"]),
+    languages: strings(body["languages"]),
+    builtInLanguages: strings(body["built_in_languages"]),
+  };
+}
+
+function messageTemplateVersion(body: Fields): MessageTemplateVersion {
+  return {
+    template: required(body["template"]),
+    language: required(body["language"]),
+    source: body["source"] === "tenant" ? "tenant" : "built_in",
+    subject: required(body["subject"]),
+    body: required(body["body"]),
+    changedAt: text(body["changed_at"]),
+  };
+}
+
+function messageSender(body: Fields): MessageSender {
+  return {
+    displayName: required(body["display_name"]),
+    address: required(body["address"]),
+    domain: required(body["domain"]),
+    inUse: body["in_use"] === true,
+    notInUseBecause: text(body["not_in_use_because"]),
+    changedAt: required(body["changed_at"]),
+  };
 }

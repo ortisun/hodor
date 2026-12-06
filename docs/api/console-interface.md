@@ -260,6 +260,15 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `PUT /branding` | `branding:write` |
 | `PUT /branding/logo` | `branding:write` |
 | `DELETE /branding/logo` | `branding:write` |
+| `GET /message-templates` | `messages:read` |
+| `GET /message-templates/{template}/{language}` | `messages:read` |
+| `PUT /message-templates/{template}/{language}` | `messages:write` |
+| `DELETE /message-templates/{template}/{language}` | `messages:write` |
+| `POST /message-templates/{template}/{language}:preview` | `messages:write`. Also answers `html_address`, the preview below |
+| `GET /message-previews/{preview_id}` | `messages:write`, and only the person who asked for the preview. Answers its HTML as `text/html`, for five minutes, with a policy of its own ([the preview](../architecture/contexts/notification.md#the-preview)) |
+| `GET /message-sender` | `messages:read` |
+| `PUT /message-sender` | `messages:write` |
+| `DELETE /message-sender` | `messages:write` |
 | `GET /routing-rules` | `identity-providers:read` |
 | `POST /routing-rules` | `identity-providers:write` |
 | `GET /routing-rules/{rule_id}` | `identity-providers:read` |

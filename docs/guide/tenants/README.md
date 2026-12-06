@@ -1,6 +1,6 @@
 # Tenants
 
-A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators, for the platform's administrators, the administrators of the system tenant, and for the administrators of a tenant who prove its domains, route its people, brand its pages and serve it on its own host.
+A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators, for the platform's administrators, the administrators of the system tenant, and for the administrators of a tenant who prove its domains, route its people, brand its pages, serve it on its own host and write its messages.
 
 **Topics**
 
@@ -8,6 +8,7 @@ A tenant is one customer, product or environment of a Hodor installation: its ow
 - [Route people to their organization's provider](route-people-to-their-provider.md)
 - [Brand a tenant](brand-a-tenant.md)
 - [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
+- [Write a tenant's messages](write-a-tenants-messages.md)
 - [Delete a tenant](delete-a-tenant.md)
 
 The other pages of this guide, how tenants work, their concepts, getting started, creating and suspending a tenant, their settings, security, limits and troubleshooting, are not written yet. Until they are, [the tenant context](../../architecture/contexts/tenant.md) specifies all of it, and [your first tenant and administrator](../../examples/first-tenant-and-administrator.md) creates one.
@@ -35,6 +36,9 @@ The other pages of this guide, how tenants work, their concepts, getting started
 **A host of its own**
 :   A tenant makes one of its verified domains its host, where every address is answered under the issuer `https://{host}`, with cookies and passkeys of that host alone; the installation's address keeps working. [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
 
+**Messages of its own**
+:   Each tenant writes its messages in the languages its people read, sent as HTML with a text alternative in its colors, from an address on its own verified domain. Specified, not built yet. [Write a tenant's messages](write-a-tenants-messages.md)
+
 **Policies of its own**
 :   Each tenant sets its password, session, second factor, registration and other policies. [Settings](../../architecture/contexts/tenant.md#settings)
 
@@ -45,6 +49,7 @@ The other pages of this guide, how tenants work, their concepts, getting started
 - Stop a customer who did not pay by suspending their tenant, and bring them back by reactivating it.
 - Show each customer's sign-in page with its own name, logo and colors.
 - Answer each customer on `login.<their domain>`, with an issuer of their own.
+- Send each customer's people their verification and recovery messages in the customer's words, from the customer's own address.
 - Prove that a customer's tenant controls `example.com`, so that its people can be sent to its own identity provider.
 - Remove a customer who left, with a signed report that their data is gone.
 

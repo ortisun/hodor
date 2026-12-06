@@ -128,11 +128,18 @@ pub enum Permission {
     /// Changing the tenant's brand and setting or removing its logo
     /// (Decision 0129).
     BrandingWrite,
+    /// Seeing the tenant's versions of the message templates and its
+    /// sender.
+    MessagesRead,
+    /// Saving, previewing and removing the tenant's versions of the
+    /// message templates, and setting and removing its sender (Decision
+    /// 0132).
+    MessagesWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -181,6 +188,8 @@ impl Permission {
         Self::UsersExport,
         Self::BrandingRead,
         Self::BrandingWrite,
+        Self::MessagesRead,
+        Self::MessagesWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -235,6 +244,8 @@ impl Permission {
             Self::UsersExport => "users:export",
             Self::BrandingRead => "branding:read",
             Self::BrandingWrite => "branding:write",
+            Self::MessagesRead => "messages:read",
+            Self::MessagesWrite => "messages:write",
         }
     }
 
@@ -380,6 +391,7 @@ impl Role {
                 Permission::SupportGrantsRead,
                 Permission::DomainsRead,
                 Permission::BrandingRead,
+                Permission::MessagesRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
@@ -470,7 +482,7 @@ mod tests {
             .filter(|permission| permission.is_grantable_to_support())
             .map(Permission::as_str)
             .collect();
-        assert_eq!(grantable.len(), 20);
+        assert_eq!(grantable.len(), 21);
         assert!(grantable.iter().all(|name| name.ends_with(":read")));
         assert!(!grantable.contains(&"tenants:read"));
         assert!(!grantable.contains(&"support-grants:read"));
@@ -478,6 +490,7 @@ mod tests {
         assert!(grantable.contains(&"audit:read"));
         assert!(grantable.contains(&"domains:read"));
         assert!(grantable.contains(&"branding:read"));
+        assert!(grantable.contains(&"messages:read"));
     }
 
     #[test]

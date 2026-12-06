@@ -1,12 +1,19 @@
 //! The use cases of the notification context.
 
-use crate::application::ports::{EmailSender, MessageQueue, PendingMessages, TextMessageSender};
+use crate::application::ports::{
+    EmailSender, MessageBrand, MessageBrandRead, MessageQueue, MessageSenders, MessageTemplates,
+    PendingMessages, SenderDomains, TextMessageSender,
+};
+use crate::domain::email::{Email, FromAddress};
 use crate::domain::event::NotificationEvent;
-use crate::domain::message::{Locale, Message, MessageId};
+use crate::domain::language::{LanguageTag, TemplateSource, choose};
+use crate::domain::message::{Locale, Message, MessageId, SenderUsed, SentWith};
 use crate::domain::template::{Channel, Template};
+use crate::domain::tenant_messages::{MessageSender, TemplateVersion};
+use crate::domain::writing::{Layout, Palette, Written};
 use hodor_kernel::{
-    Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, TenantContext, Timestamp,
-    UnitOfWork, UnitOfWorkFactory,
+    Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, TenantContext, TenantId,
+    Timestamp, UnitOfWork, UnitOfWorkFactory,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -128,6 +135,30 @@ enum Outcome {
     Skipped,
 }
 
+/// What the worker reads of a tenant to write its messages: its versions
+/// of the templates, its brand and its sender.
+#[derive(Clone)]
+pub struct TenantMessagePorts {
+    /// The tenant's versions.
+    pub templates: Arc<dyn MessageTemplates>,
+    /// The tenant's sender.
+    pub senders: Arc<dyn MessageSenders>,
+    /// The tenant's name, default language and theme.
+    pub brand: Arc<dyn MessageBrand>,
+    /// Whether the tenant holds its sender's domain.
+    pub domains: Arc<dyn SenderDomains>,
+    /// `HODOR_MAIL_TENANT_SENDERS`: whether a tenant's sender may be used.
+    pub senders_allowed: bool,
+}
+
+impl std::fmt::Debug for TenantMessagePorts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TenantMessagePorts")
+            .field("senders_allowed", &self.senders_allowed)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Delivers queued messages. This is what the worker runs.
 #[derive(Clone)]
 pub struct DeliveryService {
@@ -137,6 +168,7 @@ pub struct DeliveryService {
     sender: Option<Arc<dyn EmailSender>>,
     texts: Option<Arc<dyn TextMessageSender>>,
     clock: Arc<dyn Clock>,
+    tenant_messages: Option<TenantMessagePorts>,
 }
 
 impl std::fmt::Debug for DeliveryService {
@@ -162,6 +194,7 @@ impl DeliveryService {
             sender: Some(sender),
             texts: None,
             clock,
+            tenant_messages: None,
         }
     }
 
@@ -183,6 +216,7 @@ impl DeliveryService {
             sender: None,
             texts: Some(texts),
             clock,
+            tenant_messages: None,
         }
     }
 
@@ -206,6 +240,15 @@ impl DeliveryService {
     #[must_use]
     pub fn text_message_provider(&self) -> Option<&'static str> {
         self.texts.as_ref().map(|texts| texts.provider())
+    }
+
+    /// Writes each message with the tenant's versions, brand and sender.
+    /// Without them, every message is written with Hodor's own templates
+    /// and colors, from the installation's address.
+    #[must_use]
+    pub fn with_tenant_messages(mut self, ports: TenantMessagePorts) -> Self {
+        self.tenant_messages = Some(ports);
+        self
     }
 
     /// Tries to deliver up to `limit` messages that are due.
@@ -262,8 +305,10 @@ impl DeliveryService {
         } else {
             let sent = match channel {
                 Channel::Email => match &self.sender {
-                    Some(sender) => match message.render() {
-                        Ok(email) => Some(Ok(sender.send(&email).await)),
+                    Some(sender) => match self.compose(uow.as_mut(), &message).await? {
+                        Ok((email, sent_with)) => {
+                            Some(Ok((sender.send(&email).await, Some(sent_with))))
+                        }
                         Err(error) => Some(Err(error)),
                     },
                     None => {
@@ -275,7 +320,7 @@ impl DeliveryService {
                 },
                 Channel::TextMessage => match &self.texts {
                     Some(texts) => match message.render_text() {
-                        Ok(text) => Some(Ok(texts.send(&text).await)),
+                        Ok(text) => Some(Ok((texts.send(&text).await, None))),
                         Err(error) => Some(Err(error)),
                     },
                     None => None,
@@ -293,12 +338,15 @@ impl DeliveryService {
                     Outcome::Failed,
                     Some(message.fail_for_good(&describe(&error))?),
                 ),
-                Some(Ok(Ok(()))) => (Outcome::Sent, Some(message.mark_sent(self.clock.now())?)),
-                Some(Ok(Err(error))) if error.kind() == ErrorKind::Invalid => (
+                Some(Ok((Ok(()), sent_with))) => (
+                    Outcome::Sent,
+                    Some(message.mark_sent(self.clock.now(), sent_with.as_ref())?),
+                ),
+                Some(Ok((Err(error), _))) if error.kind() == ErrorKind::Invalid => (
                     Outcome::Failed,
                     Some(message.fail_for_good(&describe(&error))?),
                 ),
-                Some(Ok(Err(error))) => {
+                Some(Ok((Err(error), _))) => {
                     match message.record_failure(self.clock.now(), &describe(&error))? {
                         Some(event) => (Outcome::Failed, Some(event)),
                         None => (Outcome::Retrying, None),
@@ -313,6 +361,76 @@ impl DeliveryService {
         }
         uow.commit().await?;
         Ok((outcome, Some(channel)))
+    }
+
+    /// Writes a message with the version chosen for its language, in the
+    /// tenant's colors, from the tenant's sender while it may be used. The
+    /// outer error is storage's; the inner one says the message cannot be
+    /// written at all.
+    async fn compose(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        message: &Message,
+    ) -> Result<Result<(Email, SentWith), DomainError>, DomainError> {
+        let template = message.snapshot().template;
+        let (mut brand, versions, sender) = match &self.tenant_messages {
+            Some(ports) => {
+                let brand = ports.brand.brand(uow).await?;
+                let versions = ports.templates.versions_of(uow, template).await?;
+                let sender = usable_sender(ports, uow).await?;
+                (brand, versions, sender)
+            }
+            None => (
+                MessageBrandRead {
+                    name: message
+                        .snapshot()
+                        .variables
+                        .get("tenant_name")
+                        .cloned()
+                        .unwrap_or_default(),
+                    default_language: None,
+                    palette: None,
+                },
+                Vec::new(),
+                None,
+            ),
+        };
+        // A tenant whose row is gone, or that never had one, is named as
+        // the context that asked for the message named it.
+        if brand.name.is_empty() {
+            brand.name = message
+                .snapshot()
+                .variables
+                .get("tenant_name")
+                .cloned()
+                .unwrap_or_default();
+        }
+        let tenant = uow.tenant().tenant_id();
+        let written = match write_message(tenant, message, &brand, &versions) {
+            Ok(written) => written,
+            Err(error) => return Ok(Err(error)),
+        };
+        let (written, language, source) = written;
+        let email = Email {
+            recipient: message.snapshot().recipient.clone(),
+            from: sender.as_ref().map(|sender| FromAddress {
+                display_name: sender.display_name.clone(),
+                address: sender.address.clone(),
+            }),
+            subject: written.subject,
+            body: written.text,
+            html: written.html,
+        };
+        let sent_with = SentWith {
+            language,
+            source,
+            sender: if sender.is_some() {
+                SenderUsed::Tenant
+            } else {
+                SenderUsed::Installation
+            },
+        };
+        Ok(Ok((email, sent_with)))
     }
 
     fn record(
@@ -330,6 +448,92 @@ impl DeliveryService {
         uow.record_event(EventEnvelope::new(metadata, event)?);
         Ok(())
     }
+}
+
+/// The tenant's sender, while the installation allows tenant senders and
+/// the tenant still holds its domain.
+async fn usable_sender(
+    ports: &TenantMessagePorts,
+    uow: &mut dyn UnitOfWork,
+) -> Result<Option<MessageSender>, DomainError> {
+    if !ports.senders_allowed {
+        return Ok(None);
+    }
+    let Some(sender) = ports.senders.find(uow).await? else {
+        return Ok(None);
+    };
+    Ok(ports
+        .domains
+        .holds(uow, sender.domain())
+        .await?
+        .then_some(sender))
+}
+
+/// Chooses the version of a message and writes it. A tenant's version
+/// that cannot be written is replaced by Hodor's own in the same language,
+/// and logged: a tenant's version never stops a message.
+fn write_message(
+    tenant: TenantId,
+    message: &Message,
+    brand: &MessageBrandRead,
+    versions: &[TemplateVersion],
+) -> Result<(Written, LanguageTag, TemplateSource), DomainError> {
+    let template = message.snapshot().template;
+    let built_in = Template::built_in_languages();
+    let written_in: Vec<LanguageTag> = versions.iter().map(|v| v.language.clone()).collect();
+    let asked = message.language();
+    let (language, source) = choose(
+        asked.as_ref(),
+        brand.default_language.as_ref(),
+        &written_in,
+        &built_in,
+    )
+    .ok_or_else(no_version)?;
+    let palette = brand.palette.unwrap_or(Palette::HODOR);
+    if source == TemplateSource::Tenant
+        && let Some(version) = versions.iter().find(|v| v.language == language)
+    {
+        let layout = Layout {
+            language: &language,
+            tenant_name: &brand.name,
+            palette,
+        };
+        match message.write(&version.subject, &version.body, layout) {
+            Ok(written) => return Ok((written, language, TemplateSource::Tenant)),
+            Err(error) => tracing::warn!(
+                tenant = %tenant,
+                message = %message.id(),
+                template = template.key(),
+                language = %language,
+                code = error.code(),
+                reason = error.message(),
+                "a tenant's version of a template could not be written; Hodor's own is sent"
+            ),
+        }
+    }
+    // Hodor's own, in the version's language or the nearest Hodor writes.
+    let (own, _) = choose(
+        Some(&language),
+        brand.default_language.as_ref(),
+        &[],
+        &built_in,
+    )
+    .ok_or_else(no_version)?;
+    let (subject, body) = template.built_in(&own).ok_or_else(no_version)?;
+    let layout = Layout {
+        language: &own,
+        tenant_name: &brand.name,
+        palette,
+    };
+    let written = message.write(subject, body, layout)?;
+    Ok((written, own, TemplateSource::BuiltIn))
+}
+
+fn no_version() -> DomainError {
+    DomainError::internal(
+        "notification.no_version",
+        "no version of the template could be found",
+    )
 }
 
 fn describe(error: &DomainError) -> String {

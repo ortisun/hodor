@@ -47,7 +47,8 @@ the set of re-exports in `lib.rs`.
 | `ClaimsBody`, `AddressBody` (crate-visible) | `claims.rs` | A person's standard claims as the administration and interaction interfaces write them, every member optional and unknown members refused (`deny_unknown_fields`). `ClaimsBody::of(claims, person)` writes those with a value and `phone_number_verified`, and nothing for a workload; `into_claims` gives the identity context the claims unchecked, `phone_number_verified` false unless given. `Debug` prints no value. |
 | `bearer`, `presented`, `dpop_proof`, `credentials`, `Credentials`, `reached`, `with_dpop_nonce`, `refused`, `refused_dpop`, `challenge`, `challenge_for`, `dpop_challenge`, `not_cached` (crate-visible) | `bearer.rs` | The token of `Authorization: Bearer` (`bearer`, which refuses the `DPoP` scheme), or of `Bearer` or `DPoP` with its `Scheme` (`presented`, for UserInfo); the token, its scheme and its proof (`credentials`, for the Authorization API, the SCIM server and the signing of an intermediate, whose `presentation(method, address)` is the `DpopPresentation` of a `DPoP` token, `address` built by `reached` from the public address and the request's path); the `DPoP-Nonce` header of a `use_dpop_nonce` refusal (`with_dpop_nonce`), also added by the token, pushed request and UserInfo endpoints; `challenge_for` picks the `DPoP` challenge for a `DPoP` token, which also says `use_dpop_nonce`; the one `DPoP` header of at most 4 kibibytes (`dpop_proof`, also read by the token and pushed request endpoints, `invalid_dpop_proof` when repeated); a refusal to a `DPoP` request with a `DPoP` challenge naming `algs="ES256 PS256 RS256"` and `invalid_token` or `invalid_dpop_proof`; a refusal as `401` with `WWW-Authenticate: Bearer` (`error="invalid_token"` when a token was sent) or `403` with `error="insufficient_scope", scope="…"`, logged with the surface it came from; `Cache-Control: no-store`. Shared by UserInfo and the Authorization API. |
 | `admin_routes(state)`, `AdminState`, `CERTIFICATE_AUTHORITY_AUDIENCE` | `admin.rs` | The administration interface, authenticated by bearer access token or by the API key of a workload (`by_token`: a value that `looks_like_api_key` goes to `AdminState.api_keys`, its holder must be `is_workload_that_may_act`, and the route's permission must be among the key's scopes as well as in the holder's roles); the signing of intermediates alone also by an access token of the token endpoint for `urn:hodor:certificate-authority` (`admin/certificate_authority.rs`). |
-| `console_routes(state)`, `ConsoleState` | `admin.rs` | The same handlers for the admin console, authenticated by session cookie and admitted through the person's administrator session (`ConsoleState.administrators: AdministratorSessionService`), plus `/me`, which answers `console_session`, and `POST /step-up`, which starts a step-up of the browser's session through `ConsoleState.authentication`, carrying none of its methods (`409 console.step_up_unreachable` when no step can be asked). |
+| `console_routes(state)`, `ConsoleState` | `admin.rs` | The same handlers for the admin console, authenticated by session cookie and admitted through the person's administrator session (`ConsoleState.administrators: AdministratorSessionService`), plus `/me`, which answers `console_session`, and `POST /step-up`, which starts a step-up of the browser's session through `ConsoleState.authentication`, carrying none of its methods (`409 console.step_up_unreachable` when no step can be asked), and `GET /message-previews/{preview_id}`, the HTML of a message's preview (`admin/messages.rs:read_preview`). |
+| `PREVIEW_CONTENT_SECURITY_POLICY` | `admin/messages.rs`, re-exported by `admin.rs` | `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox`: the policy of the console's preview of a message (Decision 0132). No script, nothing loaded, the inline style of Hodor's layout, framed only by the console, and sandboxed even when opened alone. |
 | `ADMIN_OPENAPI` | `admin.rs` | `include_str!("../openapi/admin-v1.json")`, served at `/openapi.json`. |
 | `ADMIN_OPERATIONS` | `admin.rs` | Table of `(method, path as written in the OpenAPI document, Permission)`. Every shared handler looks its permission up here; the documentation says a test holds the table and the OpenAPI document together. |
 | `ADMIN_RECENT_AUTHENTICATION` | `admin.rs` | Table of `(method, path as written in the OpenAPI document)`: the operations of level 2 and above, which the console interface refuses with `401 console.step_up_required` and `max_age` 300 after the permission check unless `signed_in_recently`. The administration interface does not read it. Tests hold it to the console's catalog of actions: every operation of an action of level 2 and above is in it, and none of an action below level 2 (Decision 0118); another holds the console's `READ_OF` (`frontend/admin-console/src/operations.ts`) to `ADMIN_CONDITIONAL_CHANGES`. |
@@ -56,7 +57,7 @@ the set of re-exports in `lib.rs`.
 | `key_set_routes(keys: KeyService)` | `key_set.rs` | `GET /oauth2/jwks`, mounted under a tenant: first `KeyService::ensure_active` for each `IdTokenAlgorithm` (ES256, RS256, PS256, EdDSA), so that the set names the key of the next token, and for each encryption algorithm (`KeyAlgorithm::ENCRYPTION`: RSA-OAEP-256, ECDH-ES), so that a client finds a key to encrypt to before it sends anything; an Ed25519 key is written `kty` `OKP`, `crv` `Ed25519`, `x`; a signing key is written with `use` `sig` and an encryption key with `use` `enc`; then the published key set (the pending, active and retiring signing versions and the active encryption versions) as a JSON Web Key Set, with `Cache-Control: public, max-age=300` (`RotationPolicy::PUBLISHED_FOR`) and `Access-Control-Allow-Origin: *`. |
 | `policy_agent_routes(bundles: BundleService)` | `policy_agent.rs` | Mounted at the root, for Open Policy Agent instances, each by its bearer credential: `GET /opa/bundles/{name}` (`application/gzip`, `ETag`, `304` for a matching `If-None-Match`, `Cache-Control: no-store`; `404 authorization.bundle_not_found` for anything the instance may not pull), `POST /opa/status` and `POST /opa/logs` (`204`; a body with `Content-Encoding: gzip` is expanded). A missing, unknown or disabled credential is `401` with `WWW-Authenticate: Bearer`. |
 | `Pages` | `pages.rs` | A static application read from a directory: `load` (hosted pages, with the signed-out page), `load_console` (admin console, without it), `with_front_channel(FrontChannel)` (the signed-out page's frames are read through it; without it the page allows no frame), `page_routes`, `asset_routes`. |
-| `PAGE_PATHS`, `PROVIDER_CALLBACK_PAGE`, `PAGE_ASSETS_PATH`, `CONSOLE_PATHS`, `CONSOLE_ASSETS_PATH`, `PAGES_CONTENT_SECURITY_POLICY`, `CONSOLE_CONTENT_SECURITY_POLICY` | `pages.rs` | Paths and the content security policies of the static applications: the hosted pages' allows images from any HTTPS address, for a registered client's logo; the console's loads nothing from elsewhere. |
+| `PAGE_PATHS`, `PROVIDER_CALLBACK_PAGE`, `PAGE_ASSETS_PATH`, `CONSOLE_PATHS`, `CONSOLE_ASSETS_PATH`, `PAGES_CONTENT_SECURITY_POLICY`, `CONSOLE_CONTENT_SECURITY_POLICY` | `pages.rs` | Paths and the content security policies of the static applications: the hosted pages' allows images from any HTTPS address, for a registered client's logo; the console's loads nothing from elsewhere, and allows frames of this server alone (`frame-src 'self'`), for the preview of a message. |
 | `FrontChannel { service: FrontChannelLogoutService, public_url }`, `SIGNED_OUT_PAGE` | `signed_out.rs` | Front-channel logout at the HTTP layer: its use cases and the address the tenants' issuers start with, given to `InteractionState`, `LogoutState` and `Pages::with_front_channel`; and the signed-out page's path under `/t/{slug}`, `/account/signed-out`. |
 
 `InteractionState` holds `authentication: AuthenticationService`,
@@ -161,6 +162,23 @@ every member, its theme read into `Theme` so that a color written otherwise is
 is the PNG file itself, and its answer `{ "sha256", "width", "height",
 "address", "changed_at" }`; `GET /organizations/{organization_id}` carries
 `logo` in the same shape, or `null`),
+`messages: MessageService` (`hodor_notification`; `admin/messages.rs`,
+Decision 0132: `GET /message-templates`, each template with its `variables`,
+`required`, the tenant's `languages` and Hodor's `built_in_languages`, and
+`GET /message-sender` with `messages:read`; `GET`, `PUT` and `DELETE
+/message-templates/{template}/{language}`, `POST
+/message-templates/{template}/{language}:preview`, `PUT` and `DELETE
+/message-sender` with `messages:write`; the `PUT` and `DELETE` of a version
+and of the sender take `If-Match`, and the preview, which changes nothing, is
+in `ADMIN_CHANGES_WITHOUT_A_READ`; a version is answered `{ "template",
+"language", "source", "subject", "body", "changed_at" }`, a sender `{
+"display_name", "address", "domain", "in_use", "not_in_use_because",
+"changed_at" }` and a preview `{ "subject", "text", "html" }`, with
+`html_address`, `{base}/console/api/message-previews/{preview_id}` with the
+`RequestAddress`'s base, `/t/{slug}` or nothing on the tenant's host, only
+through the console, which keeps the preview for the person who asked; the
+links of a preview start at `LinkBase::at(RequestAddress::issuer(public_url))`,
+where the administrator is, Decision 0131),
 `routing: RoutingService` (`hodor_federation`; `admin/routing.rs`, Decision
 0125: the five operations of `/routing-rules` and
 `/routing-rules/{rule_id}`, under `identity_providers:read` and
@@ -417,6 +435,9 @@ Administration and console handlers, shared by both routers
 | GET, PUT | `/branding` | `branding::read`, `branding::replace` (`admin/branding.rs`, Decision 0129) |
 | PUT, DELETE | `/branding/logo` | `branding::set_logo`, `branding::remove_logo` |
 | PUT, DELETE | `/organizations/{organization}/logo` | `branding::set_organization_logo`, `branding::remove_organization_logo` |
+| GET | `/message-templates` | `messages::list` (`admin/messages.rs`, Decision 0132) |
+| GET, PUT, DELETE, POST | `/message-templates/{template}/{language}` | `messages::read`, `messages::save`, `messages::remove`, `messages::preview` (`POST …/{language}:preview` arrives here, the action part of the last segment; any other action is `404 route.not_found` once the caller may preview) |
+| GET, PUT, DELETE | `/message-sender` | `messages::read_sender`, `messages::set_sender`, `messages::remove_sender` |
 | GET, POST | `/identity-providers` | `list_providers`, `create_provider` |
 | GET, PATCH, POST | `/identity-providers/{provider}` | `get_provider`, `change_provider`, `provider_action` (`:disable` and `:enable` arrive here) |
 | PUT | `/identity-providers/{provider}/client-secret` | `change_provider_secret` |
@@ -647,7 +668,17 @@ A client's secret is written only by `create_client` (`client_secret` in
 
 `admin_routes` (documented mount point `/t/{slug}/api/v1/admin`) adds
 `GET /openapi.json` (`openapi`, no authentication). `console_routes`
-(documented mount point `/t/{slug}/console/api`) adds `GET /me` (`me`).
+(documented mount point `/t/{slug}/console/api`) adds `GET /me` (`me`),
+`POST /step-up` (`step_up`) and `GET /message-previews/{preview}`
+(`messages::read_preview`). That read is authorized by `authorize_as` with
+the permission of `POST /message-templates/{template}/{language}:preview`,
+`messages:write`, yet as a read, without the token against cross-site
+requests, since a browser sends a frame's request without it. It answers the
+preview's HTML to the person who asked for it, before it expires, as
+`text/html; charset=utf-8` with `PREVIEW_CONTENT_SECURITY_POLICY`,
+`X-Content-Type-Options: nosniff`, `Cache-Control: no-store`,
+`Cross-Origin-Resource-Policy: same-origin` and `X-Frame-Options:
+SAMEORIGIN`; any other preview is `404 notification.preview_not_found`.
 
 `Pages::page_routes` answers `GET` with the in-memory `index.html` on every
 path of `PAGE_PATHS` plus `PROVIDER_CALLBACK_PAGE` (hosted pages) or of

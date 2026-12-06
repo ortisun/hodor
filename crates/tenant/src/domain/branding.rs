@@ -64,6 +64,12 @@ impl Color {
         Self([red, green, blue])
     }
 
+    /// Its three bytes: red, green and blue.
+    #[must_use]
+    pub const fn bytes(self) -> [u8; 3] {
+        self.0
+    }
+
     /// The relative luminance of the Web Content Accessibility Guidelines.
     #[must_use]
     pub fn luminance(self) -> f64 {

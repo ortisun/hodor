@@ -348,7 +348,7 @@ A tenant's **brand** is how its [hosted pages](../hosted-pages.md#the-tenants-br
 
 The name, the default language, the message and the theme are replaced together, by `PUT /branding` of [the administration interface](../../api/admin-api.md#the-brand) or `hodor-cli tenant branding`, and recorded as `tenant.branding_changed`. A brand that breaks a rule is refused as a whole: the tenant keeps the one it had. The name is the tenant's display name, the one `tenant.created` carried; the default language, the message and the theme are kept in the tenant's settings, and settings stored before the brand existed read as the default. The logo is set and removed on its own.
 
-**The default language** is the last the pages fall back to: they show the language the person chose, then the first an application asked for with `ui_locales` that they have, then the first of the browser's that they have, then the tenant's default ([language](../hosted-pages.md#language)). It does not change the language of a person's messages.
+**The default language** is the last the pages fall back to: they show the language the person chose, then the first an application asked for with `ui_locales` that they have, then the first of the browser's that they have, then the tenant's default ([language](../hosted-pages.md#language)). A person's message falls back to it before English too ([choosing the version](notification.md#choosing-the-version)).
 
 ### The theme
 
@@ -521,7 +521,7 @@ An ended, denied or expired grant is never good again. Admitting a read records 
 
 ## Verified domains
 
-A **verified domain** is a domain name a tenant has proved it controls, by publishing a DNS `TXT` record Hodor gave it ([Decision 0123](../../decisions/0123-verified-domains.md)). [Routing](federation.md#routing-and-home-realm-discovery) a person to their organization's identity provider by the domain of their address and [a tenant's own host](#a-tenants-host) act only on a domain that is verified. How an administrator proves one is in [verify a domain](../../guide/tenants/verify-a-domain.md); the operations are in [the administration interface](../../api/admin-api.md#domains), and the console shows them on its [routing screen](../admin-console.md#screens).
+A **verified domain** is a domain name a tenant has proved it controls, by publishing a DNS `TXT` record Hodor gave it ([Decision 0123](../../decisions/0123-verified-domains.md)). [Routing](federation.md#routing-and-home-realm-discovery) a person to their organization's identity provider by the domain of their address, [a tenant's own host](#a-tenants-host) and the [sender of its messages](notification.md#the-sender) act only on a domain that is verified. How an administrator proves one is in [verify a domain](../../guide/tenants/verify-a-domain.md); the operations are in [the administration interface](../../api/admin-api.md#domains), and the console shows them on its [routing screen](../admin-console.md#screens).
 
 ![How a tenant proves a domain: the administrator claims it at the administration interface, publishes the TXT record at the DNS provider, asks Hodor to verify it, Hodor looks the record up through the operator's resolver, and the worker looks it up again every day](../../images/diagrams/domain-verification.svg)
 
@@ -1107,7 +1107,7 @@ For every request under `/t/{slug}` on the installation's address, `hodor-server
 | Checking unverified claims without being asked | Not scheduled: an administrator asks once the record is published ([Decision 0123](../../decisions/0123-verified-domains.md)) |
 | Validating DNSSEC in Hodor | Not planned: the operator names a validating resolver |
 | Quotas | Phase 7 |
-| A style sheet, a font or a template of a tenant's own on the pages | Not planned ([Decision 0129](../../decisions/0129-a-tenants-brand.md)); a tenant's messages are Issue-188 |
+| A style sheet, a font or a template of a tenant's own on the pages | Not planned ([Decision 0129](../../decisions/0129-a-tenants-brand.md)); [a tenant's messages](notification.md#a-tenants-messages) are written in a small part of Markdown from which Hodor writes the HTML ([Decision 0132](../../decisions/0132-a-tenants-messages.md)) |
 | More tokens of the theme than the accent | Not scheduled: each is one more pair to check ([Decision 0129](../../decisions/0129-a-tenants-brand.md)) |
 | Cancelling a deletion and listing tenants through the administration interface, and the console's screens for them | Not scheduled: `hodor-cli` does both |
 | Deleting a tenant's keys in OpenBao | Not planned: Hodor's policy refuses it on purpose; the report names them |

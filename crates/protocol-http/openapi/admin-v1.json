@@ -10496,6 +10496,692 @@
         ]
       }
     },
+    "/message-templates": {
+      "get": {
+        "operationId": "listMessageTemplates",
+        "summary": "List the message templates, each with the variables it may use, the one it must use, and the languages of the tenant's versions and of Hodor's own",
+        "x-hodor-permission": "messages:read",
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Every template, each with its variables and the languages written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MessageTemplate"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/message-templates/{template}/{language}": {
+      "get": {
+        "operationId": "readMessageTemplate",
+        "summary": "Read the tenant's version of a template in a language, or Hodor's own",
+        "x-hodor-permission": "messages:read",
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "description": "The template's name, such as `email_verification`.",
+            "schema": {
+              "$ref": "#/components/schemas/MessageTemplateName"
+            }
+          },
+          {
+            "name": "language",
+            "in": "path",
+            "required": true,
+            "description": "A language tag: two or three lowercase letters, optionally a hyphen and a region of two uppercase letters, such as `en` or `pt-BR`. Read in either case.",
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 6
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The tenant's version, or Hodor's own in that language when the tenant has none, `source` saying which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTemplateVersion"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "description": "No template of that name (`notification.unknown_template`); no version of the tenant, nor of Hodor, in that language (`notification.template_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A language that is not a tag of the form `en` or `pt-BR` (`notification.language_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveMessageTemplate",
+        "summary": "Save the tenant's version of a template in a language, replacing the one before",
+        "x-hodor-permission": "messages:write",
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "description": "The template's name, such as `email_verification`.",
+            "schema": {
+              "$ref": "#/components/schemas/MessageTemplateName"
+            }
+          },
+          {
+            "name": "language",
+            "in": "path",
+            "required": true,
+            "description": "A language tag: two or three lowercase letters, optionally a hyphen and a region of two uppercase letters, such as `en` or `pt-BR`. Read in either case.",
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 6
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageTemplateChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The version saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageTemplateVersion"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "404": {
+            "description": "No template of that name (`notification.unknown_template`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant writes in 10 languages and this is another (`notification.too_many_languages`). Or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "A language that is not a tag of the form `en` or `pt-BR` (`notification.language_invalid`); A subject or a body that is empty, too long, or breaks the template language, the detail naming the line and what was found (`notification.template_invalid`); a placeholder of a variable the template does not have (`notification.template_variable_unknown`); a version without the variable its template must use, `link` outside a link's destination, or `link` or `code` in the subject (`notification.template_variable_required`); or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeMessageTemplate",
+        "summary": "Remove the tenant's version, going back to Hodor's own",
+        "x-hodor-permission": "messages:write",
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "description": "The template's name, such as `email_verification`.",
+            "schema": {
+              "$ref": "#/components/schemas/MessageTemplateName"
+            }
+          },
+          {
+            "name": "language",
+            "in": "path",
+            "required": true,
+            "description": "A language tag: two or three lowercase letters, optionally a hyphen and a region of two uppercase letters, such as `en` or `pt-BR`. Read in either case.",
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 6
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed: the template is sent in that language as Hodor writes it."
+          },
+          "404": {
+            "description": "No template of that name (`notification.unknown_template`), or no version of the tenant in that language (`notification.template_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "A language that is not a tag of the form `en` or `pt-BR` (`notification.language_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/message-templates/{template}/{language}:preview": {
+      "post": {
+        "operationId": "previewMessageTemplate",
+        "summary": "Write a version that is not saved with sample values, and answer its subject, HTML and text",
+        "description": "Refused for every reason saving is. Through the console, also answers `html_address`, where the HTML is served for five minutes to the person who asked, for a sandboxed frame.",
+        "x-hodor-permission": "messages:write",
+        "parameters": [
+          {
+            "name": "template",
+            "in": "path",
+            "required": true,
+            "description": "The template's name, such as `email_verification`.",
+            "schema": {
+              "$ref": "#/components/schemas/MessageTemplateName"
+            }
+          },
+          {
+            "name": "language",
+            "in": "path",
+            "required": true,
+            "description": "A language tag: two or three lowercase letters, optionally a hyphen and a region of two uppercase letters, such as `en` or `pt-BR`. Read in either case.",
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 6
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageTemplateChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "What would be sent, written with sample values. Nothing is saved or recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessagePreview"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "No template of that name (`notification.unknown_template`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "A language that is not a tag of the form `en` or `pt-BR` (`notification.language_invalid`); A subject or a body that is empty, too long, or breaks the template language, the detail naming the line and what was found (`notification.template_invalid`); a placeholder of a variable the template does not have (`notification.template_variable_unknown`); a version without the variable its template must use, `link` outside a link's destination, or `link` or `code` in the subject (`notification.template_variable_required`); or another body (`request.body_invalid`). Or `request.idempotency_key_invalid` or `request.idempotency_key_reused`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/message-sender": {
+      "get": {
+        "operationId": "readMessageSender",
+        "summary": "Read the tenant's sender, and whether it is in use",
+        "x-hodor-permission": "messages:read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The tenant's sender, and whether messages go from it now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageSender"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "404": {
+            "description": "The tenant names no sender (`notification.sender_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setMessageSender",
+        "summary": "Set the tenant's sender, on a domain the tenant holds verified",
+        "x-hodor-permission": "messages:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageSenderChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The sender as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageSender"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            }
+          },
+          "409": {
+            "description": "The installation does not let tenants send from their own address (`notification.tenant_senders_not_allowed`). Or `request.change_in_progress`: see the conventions of the interface.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "description": "A display name or an address that breaks its rule (`notification.sender_invalid`); an address on a domain the tenant does not hold verified, the same whether another tenant holds it or nobody does (`notification.sender_domain_not_verified`); or another body (`request.body_invalid`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeMessageSender",
+        "summary": "Remove the tenant's sender",
+        "x-hodor-permission": "messages:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Removed: messages come from the installation's address."
+          },
+          "404": {
+            "description": "The tenant names no sender (`notification.sender_not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          }
+        }
+      }
+    },
     "/decisions": {
       "get": {
         "operationId": "listDecisions",
@@ -32825,6 +33511,276 @@
               }
             ],
             "description": "The tenant's logo, or `null`."
+          }
+        }
+      },
+      "MessageTemplateName": {
+        "type": "string",
+        "enum": [
+          "email_verification",
+          "already_registered",
+          "password_recovery",
+          "password_changed",
+          "organization_invitation",
+          "sign_in_code",
+          "sign_in_link",
+          "backchannel_authentication_request",
+          "email_change_verification",
+          "email_in_use",
+          "email_changed",
+          "second_factor_added",
+          "account_deletion_requested",
+          "security_alert",
+          "phone_number_added",
+          "phone_number_removed"
+        ],
+        "description": "One of the sixteen templates of email. The templates of text messages keep Hodor's own words and are not named here."
+      },
+      "MessageTemplate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "template",
+          "variables",
+          "required",
+          "languages",
+          "built_in_languages"
+        ],
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/MessageTemplateName"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "link",
+                "tenant_name",
+                "expires_at",
+                "code",
+                "organization_name",
+                "application_name",
+                "due_at",
+                "alert",
+                "severity",
+                "occurred_at",
+                "alert_id"
+              ]
+            },
+            "description": "The variables the template may name as `{{name}}`."
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "link",
+                "tenant_name",
+                "expires_at",
+                "code",
+                "organization_name",
+                "application_name",
+                "due_at",
+                "alert",
+                "severity",
+                "occurred_at",
+                "alert_id"
+              ]
+            },
+            "description": "The variable a version must use, or none."
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+              "examples": [
+                "en",
+                "pt-BR"
+              ]
+            },
+            "description": "The languages of the tenant's versions, in order of tag."
+          },
+          "built_in_languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+              "examples": [
+                "en",
+                "pt-BR"
+              ]
+            },
+            "description": "The languages of Hodor's own: `en` and `pt-BR`."
+          }
+        }
+      },
+      "MessageTemplateVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "template",
+          "language",
+          "source",
+          "subject",
+          "body",
+          "changed_at"
+        ],
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/MessageTemplateName"
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+            "examples": [
+              "en",
+              "pt-BR"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "built_in"
+            ],
+            "description": "The tenant's version, or Hodor's own."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One line of text with placeholders."
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "The template language: a small part of CommonMark with placeholders."
+          },
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the tenant saved it; `null` for Hodor's own."
+          }
+        }
+      },
+      "MessageTemplateChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "body"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000
+          }
+        }
+      },
+      "MessagePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "text",
+          "html"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "The subject, written with the sample values."
+          },
+          "text": {
+            "type": "string",
+            "description": "The text alternative."
+          },
+          "html": {
+            "type": "string",
+            "description": "The HTML Hodor writes, a whole document."
+          },
+          "html_address": {
+            "type": "string",
+            "description": "Only through the console: where the HTML is served for five minutes, to the person who asked, for a sandboxed frame."
+          }
+        }
+      },
+      "MessageSender": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "display_name",
+          "address",
+          "domain",
+          "in_use",
+          "not_in_use_because",
+          "changed_at"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "address": {
+            "type": "string",
+            "format": "email"
+          },
+          "domain": {
+            "type": "string",
+            "description": "The domain of the address, one of the tenant's verified domains when it was set."
+          },
+          "in_use": {
+            "type": "boolean",
+            "description": "Whether messages go from it now."
+          },
+          "not_in_use_because": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "domain_not_verified",
+              "not_allowed",
+              null
+            ],
+            "description": "`domain_not_verified` when the tenant no longer holds the domain verified; `not_allowed` when `HODOR_MAIL_TENANT_SENDERS` is not `on`; `null` while it is in use."
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MessageSenderChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "display_name",
+          "address"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Without control characters and without a space at either end."
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 254,
+            "description": "A local part of 1 to 64 characters of the dot-atom form, in ASCII, then `@` and one of the tenant's verified domains, exactly."
           }
         }
       },

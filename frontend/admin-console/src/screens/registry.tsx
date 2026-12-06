@@ -26,6 +26,7 @@ import { DomainsScreen } from "./DomainsScreen";
 import { GroupScreen } from "./GroupScreen";
 import { GroupsScreen } from "./GroupsScreen";
 import { KeysScreen } from "./KeysScreen";
+import { MessagesScreen } from "./MessagesScreen";
 import { OAuthSettingsScreen } from "./OAuthSettingsScreen";
 import { OrganizationScreen } from "./OrganizationScreen";
 import { OrganizationsScreen } from "./OrganizationsScreen";
@@ -234,6 +235,7 @@ export const SCREENS: { [Name in Screen["name"]]: Registered<Name> } = {
     under: "domains",
     show: (screen, props) => <DomainScreen key={screen.id} id={screen.id} {...props} />,
   },
+  messages: { needs: "messages:read", under: "messages", show: (_, props) => <MessagesScreen {...props} /> },
 };
 
 /** What a screen needs; `null` for the start. */

@@ -193,6 +193,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
 | `text_message_codes` | The [code by text message](../architecture/contexts/authentication.md#codes-by-text-message), to sign in or to verify a phone number, expired, five minutes after it was made. Issue-190 | 1 day | — |
 | `messages` | It was sent, failed or expired. Its contents were already erased | 30 days | — |
+| `message_previews` | The [preview of a message](../architecture/contexts/notification.md#the-preview) the console showed expired, five minutes after it was made | 0 | — |
 | `webauthn_registrations` | A security key or passkey registration was never finished and expired | 0 | — |
 | `authorization_requests` | The request kept while the person signs in expired, or a pushed request was never used within its life | 0 | — |
 | `authorization_codes` | The code expired | 1 day | — |

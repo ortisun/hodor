@@ -260,7 +260,8 @@ sign-in page and its theme, checked for contrast.
 
 - `Color`, `#rrggbb` only: `parse` (`Invalid` `tenant.theme_invalid` for
   three digits, an alpha, a name, a function or anything after the six
-  digits), `from_bytes`, `luminance()` (the relative luminance of the Web
+  digits), `from_bytes`, `bytes()` (its red, green and blue, read by
+  `PgMessageBrand` for the colors of a tenant's messages), `luminance()` (the relative luminance of the Web
   Content Accessibility Guidelines); written lowercase by `Display` and
   `Serialize`. `contrast(first, second)`, from 1 to 21.
 - `TEXT_CONTRAST` = 4.5, `CONTROL_CONTRAST` = 3; `LIGHT_BACKGROUNDS`

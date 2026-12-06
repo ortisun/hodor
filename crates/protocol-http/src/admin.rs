@@ -86,6 +86,7 @@ mod domains;
 mod factors;
 mod groups;
 mod host;
+mod messages;
 mod organizations;
 mod people;
 mod posture;
@@ -99,6 +100,7 @@ mod webhooks;
 mod workloads;
 
 pub use certificate_authority::CERTIFICATE_AUTHORITY_AUDIENCE;
+pub use messages::PREVIEW_CONTENT_SECURITY_POLICY;
 pub use posture::record_posture;
 
 /// The OpenAPI document of the interface, as served at `/openapi.json`.
@@ -941,6 +943,30 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("PUT", "/branding", Permission::BrandingWrite),
     ("PUT", "/branding/logo", Permission::BrandingWrite),
     ("DELETE", "/branding/logo", Permission::BrandingWrite),
+    ("GET", "/message-templates", Permission::MessagesRead),
+    (
+        "GET",
+        "/message-templates/{template}/{language}",
+        Permission::MessagesRead,
+    ),
+    (
+        "PUT",
+        "/message-templates/{template}/{language}",
+        Permission::MessagesWrite,
+    ),
+    (
+        "DELETE",
+        "/message-templates/{template}/{language}",
+        Permission::MessagesWrite,
+    ),
+    (
+        "POST",
+        "/message-templates/{template}/{language}:preview",
+        Permission::MessagesWrite,
+    ),
+    ("GET", "/message-sender", Permission::MessagesRead),
+    ("PUT", "/message-sender", Permission::MessagesWrite),
+    ("DELETE", "/message-sender", Permission::MessagesWrite),
     (
         "PUT",
         "/organizations/{organization_id}/logo",
@@ -1032,6 +1058,25 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
     ("PUT", "/branding", "/branding", IfMatch::Taken),
     ("PUT", "/branding/logo", "/branding", IfMatch::Taken),
     ("DELETE", "/branding/logo", "/branding", IfMatch::Taken),
+    (
+        "PUT",
+        "/message-templates/{template}/{language}",
+        "/message-templates/{template}/{language}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/message-templates/{template}/{language}",
+        "/message-templates/{template}/{language}",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/message-sender", "/message-sender", IfMatch::Taken),
+    (
+        "DELETE",
+        "/message-sender",
+        "/message-sender",
+        IfMatch::Taken,
+    ),
     (
         "PUT",
         "/organizations/{organization_id}/logo",
@@ -1776,6 +1821,11 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "an entry of a list",
     ),
     ("POST", "/domains", "a creation"),
+    (
+        "POST",
+        "/message-templates/{template}/{language}:preview",
+        "a preview, which changes nothing",
+    ),
     ("POST", "/tenants/{slug}/support-grants", "a creation"),
     ("POST", "/posture/acceptances", "a creation"),
     (
@@ -1990,6 +2040,9 @@ pub struct AdminState {
     /// The tenant's brand and the logos of the tenant and of its
     /// organizations (Decision 0129).
     pub branding: hodor_tenant::api::BrandingService,
+    /// The tenant's versions of the message templates, their previews,
+    /// and its sender (Decision 0132).
+    pub messages: hodor_notification::api::MessageService,
     /// The routing rules, which choose the providers a sign-in is offered
     /// and whether Hodor's own ways are allowed.
     pub routing: hodor_federation::api::RoutingService,
@@ -2171,6 +2224,7 @@ fn shared_routes() -> Router<Shared> {
         .merge(domains::routes())
         .merge(host::routes())
         .merge(branding::routes())
+        .merge(messages::routes())
         .merge(routing::routes())
 }
 
@@ -2848,6 +2902,7 @@ pub fn console_routes(state: ConsoleState) -> Router {
     with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/me", get(me))
         .route("/step-up", post(step_up))
+        .route("/message-previews/{preview}", get(messages::read_preview))
         // Cookies are sent by the browser whoever asks, so a request that
         // changes something must come from this origin.
         .layer(middleware::from_fn(refuse_other_origins))
@@ -2977,7 +3032,31 @@ async fn authorize(
     if let Some(caller) = conventions::authorized(method, path) {
         return Ok(caller);
     }
-    authorize_for(state, tenant, headers, method, path, None).await
+    authorize_for(state, tenant, headers, method != "GET", method, path, None).await
+}
+
+/// Checks a request as [`authorize`] does, with the permission of the
+/// operation `method` and `path` name, whether or not it is the request
+/// made: a read that `changes_something` is `false` for, such as the
+/// console's read of a preview, can need the permission of a change.
+async fn authorize_as(
+    state: &Shared,
+    tenant: &TenantContext,
+    headers: &HeaderMap,
+    changes_something: bool,
+    method: &str,
+    path: &str,
+) -> Result<Caller, Box<Response>> {
+    authorize_for(
+        state,
+        tenant,
+        headers,
+        changes_something,
+        method,
+        path,
+        None,
+    )
+    .await
 }
 
 /// Checks that the caller of an operation also holds `permission`, which
@@ -2991,7 +3070,16 @@ async fn authorize_also(
     path: &str,
     permission: Permission,
 ) -> Result<Caller, Box<Response>> {
-    authorize_for(state, tenant, headers, method, path, Some(permission)).await
+    authorize_for(
+        state,
+        tenant,
+        headers,
+        method != "GET",
+        method,
+        path,
+        Some(permission),
+    )
+    .await
 }
 
 /// [`authorize`], for the operation's own permission or for `permission`.
@@ -2999,6 +3087,7 @@ async fn authorize_for(
     state: &Shared,
     tenant: &TenantContext,
     headers: &HeaderMap,
+    changes_something: bool,
     method: &str,
     path: &str,
     permission: Option<Permission>,
@@ -3010,7 +3099,7 @@ async fn authorize_for(
         }
         Some(by_session) => {
             let person = by_session
-                .recognize(state, tenant, headers, method != "GET")
+                .recognize(state, tenant, headers, changes_something)
                 .await?;
             match by_session.admit(state, tenant, &person).await? {
                 ConsoleSession::Active { .. } => {}

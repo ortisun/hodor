@@ -1421,12 +1421,22 @@ async fn verified_by_hand(database: &TestDatabase, name: &str) {
 }
 
 fn cli_offering_hosts(database: &TestDatabase, arguments: &[&str]) -> Output {
+    cli_with(
+        database,
+        &[
+            ("HODOR_TENANT_HOST_TARGET", "tenants.hodor.test"),
+            ("HODOR_PUBLIC_URL", "https://hodor.test"),
+        ],
+        arguments,
+    )
+}
+
+fn cli_with(database: &TestDatabase, settings: &[(&str, &str)], arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hodor-cli"))
         .arg("tenant")
         .args(arguments)
         .env("HODOR_DATABASE_URL", database.app_url())
-        .env("HODOR_TENANT_HOST_TARGET", "tenants.hodor.test")
-        .env("HODOR_PUBLIC_URL", "https://hodor.test")
+        .envs(settings.iter().copied())
         .output()
         .expect("the command-line tool should run")
 }
@@ -1621,4 +1631,184 @@ async fn the_text_message_policy_is_set_one_choice_at_a_time() {
             r#"{"sign_in": false, "countries": [], "phone_numbers": false, "second_factor": false}"#
         )
     );
+}
+
+#[tokio::test]
+async fn a_version_of_a_template_is_printed_previewed_saved_and_removed() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let version = [
+        "message-template",
+        "--slug",
+        "acme",
+        "--template",
+        "email_verification",
+        "--language",
+        "pt-br",
+    ];
+
+    let own = cli(&database, &version);
+    assert!(own.status.success(), "{}", stderr(&own));
+    let printed = stdout(&own);
+    assert!(
+        printed.starts_with("email_verification pt-BR built_in\n"),
+        "{printed}"
+    );
+    assert!(printed.contains("({{link}})"), "{printed}");
+
+    let folder = files("messages");
+    let body = folder.join("verification.pt-BR.md");
+    std::fs::write(&body, "Olá,\n\n[Confirmar o endereço]({{link}})\n").expect("a body");
+    let body = body.to_str().expect("a path");
+    let preview = folder.join("preview");
+    let preview_path = preview.to_str().expect("a path");
+    let subject = "Confirme seu endereço em {{tenant_name}}";
+    let previewed = cli_with(
+        &database,
+        &[("HODOR_PUBLIC_URL", "https://login.example.com")],
+        &[
+            &version[..],
+            &[
+                "--subject",
+                subject,
+                "--body",
+                body,
+                "--preview",
+                preview_path,
+            ],
+        ]
+        .concat(),
+    );
+    assert!(previewed.status.success(), "{}", stderr(&previewed));
+    assert_eq!(
+        stdout(&previewed),
+        format!("email_verification pt-BR previewed in {preview_path}")
+    );
+    assert_eq!(
+        std::fs::read_to_string(preview.join("subject.txt")).expect("subject"),
+        "Confirme seu endereço em Acme"
+    );
+    let html = std::fs::read_to_string(preview.join("message.html")).expect("html");
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    let text = std::fs::read_to_string(preview.join("message.txt")).expect("text");
+    assert!(
+        text.contains(
+            "https://login.example.com/t/acme/account/complete-registration#token=preview"
+        ),
+        "{text}"
+    );
+    // A preview saves nothing.
+    assert!(stdout(&cli(&database, &version)).contains(" built_in\n"));
+
+    let saved = cli(
+        &database,
+        &[&version[..], &["--subject", subject, "--body", body]].concat(),
+    );
+    assert_eq!(stdout(&saved), "email_verification pt-BR saved");
+    let printed = stdout(&cli(&database, &version));
+    assert_eq!(
+        printed,
+        format!(
+            "email_verification pt-BR tenant\n{subject}\n\nOlá,\n\n[Confirmar o endereço]({{{{link}}}})"
+        )
+    );
+
+    // A body that breaks the template language exits non-zero with its
+    // code.
+    std::fs::write(folder.join("broken.md"), "<b>{{link}}</b>").expect("a body");
+    let broken = cli(
+        &database,
+        &[
+            &version[..],
+            &[
+                "--subject",
+                subject,
+                "--body",
+                folder.join("broken.md").to_str().expect("a path"),
+            ],
+        ]
+        .concat(),
+    );
+    assert!(!broken.status.success());
+    assert!(
+        stderr(&broken).contains("notification.template_invalid"),
+        "{}",
+        stderr(&broken)
+    );
+
+    let removed = cli(&database, &[&version[..], &["--remove"]].concat());
+    assert_eq!(stdout(&removed), "email_verification pt-BR removed");
+    let again = cli(&database, &[&version[..], &["--remove"]].concat());
+    assert!(stderr(&again).contains("notification.template_not_found"));
+}
+
+#[tokio::test]
+async fn a_sender_is_set_only_when_allowed_and_on_a_domain_the_tenant_holds() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let allowed = [("HODOR_MAIL_TENANT_SENDERS", "on")];
+    let set = [
+        "message-sender",
+        "--slug",
+        "acme",
+        "--display-name",
+        "Acme",
+        "--address",
+        "no-reply@acme.example",
+    ];
+
+    assert_eq!(
+        stdout(&cli(&database, &["message-sender", "--slug", "acme"])),
+        "acme message-sender none"
+    );
+    let refused = cli(&database, &set);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("notification.tenant_senders_not_allowed"),
+        "{}",
+        stderr(&refused)
+    );
+    let not_held = cli_with(&database, &allowed, &set);
+    assert!(
+        stderr(&not_held).contains("notification.sender_domain_not_verified"),
+        "{}",
+        stderr(&not_held)
+    );
+
+    // The tenant holds the domain, as the tenant context's trigger writes
+    // it once the domain is proved.
+    sqlx::query(
+        "INSERT INTO platform.verified_domain (name, tenant_id, domain_id)
+         SELECT 'acme.example', id, gen_random_uuid() FROM tenant.tenant WHERE slug = 'acme'",
+    )
+    .execute(database.owner())
+    .await
+    .expect("a verified domain");
+    let held = cli_with(&database, &allowed, &set);
+    assert!(held.status.success(), "{}", stderr(&held));
+    assert_eq!(
+        stdout(&held),
+        "acme message-sender Acme no-reply@acme.example in use"
+    );
+    assert_eq!(
+        stdout(&cli(&database, &["message-sender", "--slug", "acme"])),
+        "acme message-sender Acme no-reply@acme.example not in use: not allowed"
+    );
+
+    sqlx::query("DELETE FROM platform.verified_domain WHERE name = 'acme.example'")
+        .execute(database.owner())
+        .await
+        .expect("released");
+    assert_eq!(
+        stdout(&cli_with(
+            &database,
+            &allowed,
+            &["message-sender", "--slug", "acme"]
+        )),
+        "acme message-sender Acme no-reply@acme.example not in use: domain not verified"
+    );
+    let removed = cli(&database, &["message-sender", "--slug", "acme", "--remove"]);
+    assert_eq!(stdout(&removed), "acme message-sender none");
 }
