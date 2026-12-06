@@ -85,7 +85,7 @@ const BIA_PHONE: &str = "+5511922220002";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 45] = [
+const ROWS: [(&str, &str); 46] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -243,6 +243,14 @@ const ROWS: [(&str, &str); 45] = [
              identifier_key, created_at, expires_at)
          VALUES ($1, gen_random_uuid(), 'email_link', sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
              sha256(convert_to('email_sign_in:' || $4, 'UTF8')), now(), now() + interval '10 minutes')",
+    ),
+    (
+        "authentication.flow_report",
+        "INSERT INTO authentication.flow_report (tenant_id, id, report_only_version,
+             report_only_started_at, transaction_id, user_id, step_up, ended, asked, would_ask,
+             would_complete, comparison, recorded_at)
+         VALUES ($1, gen_random_uuid(), 1, now(), gen_random_uuid(), $2, false, 'completed',
+             '{password}', '{password,webauthn}', true, 'asks_more', now())",
     ),
     (
         "authentication.attempt_counter",

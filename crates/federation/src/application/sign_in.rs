@@ -262,6 +262,33 @@ impl ExternalSignIn {
             .collect())
     }
 
+    /// Whether `user` has an external identity at a provider the tenant
+    /// has enabled: what signing in through a provider takes, as a
+    /// simulation of the tenant's flow reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn has_enabled_link(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+    ) -> Result<bool, DomainError> {
+        let links = self.federation.links_of(tenant, user).await?;
+        if links.is_empty() {
+            return Ok(false);
+        }
+        let enabled: Vec<_> = self
+            .federation
+            .providers(tenant)
+            .await?
+            .into_iter()
+            .filter(IdentityProvider::is_enabled)
+            .map(|provider| provider.id())
+            .collect();
+        Ok(links.iter().any(|link| enabled.contains(&link.provider_id)))
+    }
+
     /// The page a provider sends people back to: the address to register
     /// at the provider.
     #[must_use]
@@ -1277,6 +1304,30 @@ impl Authenticator for ExternalIdentityAuthenticator {
             factor: Some(Factor::Knowledge),
             second_factor: None,
             method: Some(EXTERNAL_STEP),
+        }
+    }
+
+    /// Offered while the tenant has a provider enabled.
+    async fn offered(&self, tenant: &TenantContext) -> Result<bool, DomainError> {
+        Ok(!self.sign_in.offered(tenant).await?.is_empty())
+    }
+
+    /// An answer of a provider is checked here even when the tenant has no
+    /// provider enabled any more, and rejected with the reason recorded.
+    fn rejects_when_not_offered(&self) -> bool {
+        true
+    }
+
+    /// Anyone not yet known may try a provider; a person of the tenant has
+    /// the means once linked to a provider the tenant has enabled.
+    async fn has_means(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+    ) -> Result<bool, DomainError> {
+        match transaction.candidate() {
+            Some(user) => self.sign_in.has_enabled_link(tenant, user).await,
+            None => Ok(true),
         }
     }
 

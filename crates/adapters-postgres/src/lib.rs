@@ -11,6 +11,7 @@ mod attribute;
 mod audit;
 mod audit_streams;
 mod authentication;
+mod authentication_flow;
 mod authorization;
 mod break_glass;
 mod certificate_authority;
@@ -81,6 +82,7 @@ pub use authentication::{
     PgAttemptStore, PgEmailSignInStore, PgTextMessageCodeStore, PgTransactionStore,
     PgVerificationTokenStore,
 };
+pub use authentication_flow::{PgFlowAdministrators, PgFlowApplications, PgFlowStore};
 pub use authorization::{PgEngineBindingStore, PgNativeRoleStore, PgRoleAssignmentStore};
 pub use break_glass::PgBreakGlassAccountStore;
 pub use certificate_authority::PgAuthorityStore;

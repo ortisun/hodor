@@ -86,6 +86,7 @@ async fn world() -> World {
                 authenticator: hodor_authentication::testing::TestSecondFactor::KIND.to_owned(),
                 requirement: hodor_authentication::api::Requirement::Required,
                 substitutes: Vec::new(),
+                options: Vec::new(),
             },
         ],
         ..AuthFlow::built_in()

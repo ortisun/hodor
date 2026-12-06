@@ -197,6 +197,7 @@ fn step(key: &str, authenticator: &str) -> FlowStep {
         authenticator: authenticator.to_owned(),
         requirement: Requirement::Required,
         substitutes: Vec::new(),
+        options: Vec::new(),
     }
 }
 
@@ -1569,6 +1570,7 @@ async fn an_enrollment_keeps_what_it_began_through_a_rejection_and_hands_back_wh
             &world.flow,
             &mut transaction,
             &asked("bind"),
+            Assurance::SingleFactor,
             START,
         )
         .await
@@ -1635,6 +1637,7 @@ async fn an_enrollment_step_is_never_begun_before_the_first_factor() {
                 &world.flow,
                 &mut transaction,
                 &asked("bind"),
+                Assurance::SingleFactor,
                 START,
             )
             .await
