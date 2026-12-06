@@ -57,6 +57,18 @@ async fn of_two_requests_with_the_same_assertion_at_once_exactly_one_is_first() 
     }
 }
 
+/// A row the database refuses: what is wrong, its keys, its address, its
+/// algorithms, its most lifetime, its rule and its identity provider.
+type Refused<'a> = (
+    &'a str,
+    &'a str,
+    Option<&'a str>,
+    Vec<String>,
+    i32,
+    &'a str,
+    Option<Uuid>,
+);
+
 #[tokio::test]
 async fn the_database_keeps_an_issuer_to_its_shape() {
     let database = TestDatabase::start().await;
@@ -71,15 +83,7 @@ async fn the_database_keeps_an_issuer_to_its_shape() {
                           $8, $9, now(), now())";
     let es256 = vec!["ES256".to_owned()];
     let provider = Some(Uuid::now_v7());
-    let cases: [(
-        &str,
-        &str,
-        Option<&str>,
-        Vec<String>,
-        i32,
-        &str,
-        Option<Uuid>,
-    ); 8] = [
+    let cases: [Refused<'_>; 8] = [
         (
             "an empty issuer",
             "[]",

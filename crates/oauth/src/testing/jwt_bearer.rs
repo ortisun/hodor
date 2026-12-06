@@ -179,6 +179,9 @@ impl JwtBearerAssertionStore for InMemoryJwtBearerAssertions {
     }
 }
 
+/// The people each identity provider links, by the subject it gives them.
+type Links = BTreeMap<(TenantId, LinkedProviderId, String), UserId>;
+
 /// [`AssertionSubjects`] answered from what a test sets: no person, link,
 /// workload or identity provider until a test adds one. Whether they may
 /// act is asked of the [`StandingOf`] it is given, so that barring one
@@ -189,7 +192,7 @@ pub struct AssertionSubjectsOf {
     people: Arc<Mutex<BTreeMap<(TenantId, UserId), ()>>>,
     workloads: Arc<Mutex<BTreeMap<(TenantId, UserId), &'static str>>>,
     providers: Arc<Mutex<BTreeMap<(TenantId, LinkedProviderId), bool>>>,
-    links: Arc<Mutex<BTreeMap<(TenantId, LinkedProviderId, String), UserId>>>,
+    links: Arc<Mutex<Links>>,
 }
 
 impl AssertionSubjectsOf {

@@ -24,6 +24,10 @@ use hodor_tenant::api::TenantService;
 use std::sync::Arc;
 
 #[derive(Subcommand)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a command is read once from the command line; its size does not matter"
+)]
 pub(crate) enum AssertionIssuerCommand {
     /// Name an issuer of assertions: its keys or its key set address, the
     /// clients that may present its assertions, its scopes and how its
