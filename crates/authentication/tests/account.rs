@@ -32,8 +32,14 @@ use time::Duration;
 const PASSWORD: &str = "correct horse battery staple";
 const NEW_PASSWORD: &str = "a different long passphrase";
 
+/// The port tenants' hosts are answered at.
+const HOST_PORT: u16 = 8443;
+
 struct World {
     accounts: AccountService,
+    domains: hodor_tenant::api::DomainService,
+    hosts: hodor_tenant::api::HostService,
+    resolver: hodor_tenant::testing::FakeResolver,
     identity: IdentityService,
     credentials: CredentialService,
     sessions: SessionService,
@@ -58,8 +64,27 @@ async fn world() -> World {
     let tenants = TenantService::new(
         factory(),
         Arc::new(tenant_rows.clone()),
-        Arc::new(tenant_rows),
+        Arc::new(tenant_rows.clone()),
         clock.clone(),
+    );
+    let domain_rows = hodor_tenant::testing::InMemoryDomains::default();
+    let resolver = hodor_tenant::testing::FakeResolver::default();
+    let domains = hodor_tenant::testing::in_memory_domains(
+        factory(),
+        domain_rows.clone(),
+        resolver.clone(),
+        clock.clone(),
+    );
+    let hosts = hodor_tenant::testing::in_memory_hosts(
+        factory(),
+        domain_rows,
+        tenant_rows,
+        clock.clone(),
+        hodor_tenant::api::HostOffer::new(
+            Some(hodor_tenant::api::DomainName::parse("tenants.example.net").expect("a name")),
+            HOST_PORT,
+            Vec::new(),
+        ),
     );
     let identity =
         IdentityService::new(factory(), Arc::new(InMemoryUsers::default()), clock.clone());
@@ -96,7 +121,8 @@ async fn world() -> World {
         Arc::new(SequentialRandom::default()),
         clock.clone(),
         "https://login.example.com/",
-    );
+    )
+    .with_tenant_hosts(hosts.clone(), HOST_PORT);
 
     let mut created = Vec::new();
     for (slug, name, open_registration) in [("acme", "Acme", true), ("closed", "Closed", false)] {
@@ -117,6 +143,9 @@ async fn world() -> World {
 
     World {
         accounts,
+        domains,
+        hosts,
+        resolver,
         identity,
         credentials,
         sessions,
@@ -1253,5 +1282,85 @@ async fn the_grace_is_the_tenants_in_force_when_asked() {
             .await
             .expect("grace"),
         0
+    );
+}
+
+impl World {
+    /// Makes `name` a verified domain of the open tenant, and its host.
+    async fn make_host(&self, name: &str) {
+        let domain = self
+            .domains
+            .claim(&self.open, name, Caller::system())
+            .await
+            .expect("claimed");
+        self.resolver.publish(&domain);
+        let domain = self
+            .domains
+            .verify(&self.open, domain.id(), Caller::system())
+            .await
+            .expect("verified");
+        self.hosts
+            .set(&self.open, domain.id(), Caller::system())
+            .await
+            .expect("made the host");
+    }
+}
+
+#[tokio::test]
+async fn a_link_asked_for_on_the_tenants_host_points_to_the_host() {
+    let world = world().await;
+    world.register("ana@example.com").await;
+    let on_host = world
+        .open
+        .clone()
+        .at_host(Some("login.acme.test".to_owned()));
+    world
+        .accounts
+        .request_recovery(&on_host, request("ana@example.com"), Caller::system())
+        .await
+        .expect("asked");
+    assert!(
+        world.last_message().snapshot().variables["link"]
+            .starts_with("https://login.acme.test:8443/account/reset-password#token="),
+        "{:?}",
+        world.last_message().snapshot().variables
+    );
+    // Asked at the installation's address, it points there, host or not.
+    world.make_host("login.acme.test").await;
+    world
+        .ask_to_recover("ana@example.com")
+        .await
+        .expect("asked");
+    assert!(
+        world.last_message().snapshot().variables["link"]
+            .starts_with("https://login.example.com/t/acme/account/reset-password#token=")
+    );
+}
+
+#[tokio::test]
+async fn a_link_an_administrator_asked_for_points_to_the_tenants_host() {
+    let world = world().await;
+    let ana = world.register("ana@example.com").await;
+    world
+        .accounts
+        .request_email_change(&world.open, ana, "ana.souza@example.com", Caller::system())
+        .await
+        .expect("asked");
+    assert!(
+        world.last_message().snapshot().variables["link"]
+            .starts_with("https://login.example.com/t/acme/account/confirm-email#token="),
+        "no host yet: the installation's address"
+    );
+    world.make_host("login.acme.test").await;
+    world
+        .accounts
+        .request_email_change(&world.open, ana, "ana.souza@example.com", Caller::system())
+        .await
+        .expect("asked");
+    assert!(
+        world.last_message().snapshot().variables["link"]
+            .starts_with("https://login.acme.test:8443/account/confirm-email#token="),
+        "{:?}",
+        world.last_message().snapshot().variables
     );
 }

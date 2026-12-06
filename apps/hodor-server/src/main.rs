@@ -843,7 +843,8 @@ fn interaction(
         Arc::new(AwsLcVerifier),
         random.clone(),
         clock.clone(),
-    );
+    )
+    .with_tenant_host_port(config.tenant_host_port);
     // Every way in that reads an address is held to the tenant's routing
     // rules: the identifier step, the password, a passkey, a code or a
     // link by email, registration and recovery.
@@ -904,7 +905,9 @@ fn interaction(
             EmailAuthenticator::code(by_email.clone()).with_routing(held.clone()),
         ))
         .with(Arc::new(
-            EmailAuthenticator::link(by_email).with_routing(held.clone()),
+            EmailAuthenticator::link(by_email)
+                .with_routing(held.clone())
+                .with_tenant_host_port(config.tenant_host_port),
         ));
     // A person who registered a security key is asked for it after the
     // first factor, unless the sign-in is multi-factor already. A passkey
@@ -981,7 +984,9 @@ fn interaction(
         digest.clone(),
         random.clone(),
         &config.public_url,
-    );
+    )
+    // An invitation links to the tenant's host when it has one.
+    .with_tenant_hosts(host_service(database, host_offer(config)?));
     let accounts = AccountService::new(
         units(),
         Arc::new(PgVerificationTokenStore),
@@ -996,7 +1001,13 @@ fn interaction(
         clock.clone(),
         &config.public_url,
     )
-    .with_routing(held.clone());
+    .with_routing(held.clone())
+    // A link names the address the person asked at, or, when an
+    // administrator asked, the tenant's host when it has one.
+    .with_tenant_hosts(
+        host_service(database, host_offer(config)?),
+        config.tenant_host_port,
+    );
     let attributes = custom_attributes(database, &identity);
     let authentication = AuthenticationService::new(
         units(),
@@ -1069,7 +1080,8 @@ fn personal_data(config: &Config, database: &Database) -> Result<PersonalData, D
         Arc::new(AwsLcVerifier),
         Arc::new(OsRandom),
         clock.clone(),
-    );
+    )
+    .with_tenant_host_port(config.tenant_host_port);
     let federation = match &config.secret_keys {
         Some(setting) => Some(with_mapped_groups(
             FederationService::new(
@@ -1466,6 +1478,7 @@ fn token(
         tenants: tenant_service(database),
         notifier: Notifier::new(Arc::new(PgMessageQueue), clock.clone()),
         public_url: config.public_url.clone(),
+        hosts: host_service(database, host_offer(config)?),
     };
     let pairwise = pairwise_subjects(database, secrets.clone());
     let tokens = TokenService::new(TokenPorts {

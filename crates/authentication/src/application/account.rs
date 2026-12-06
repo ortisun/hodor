@@ -6,6 +6,7 @@
 //! "Registration and password recovery" and "A person's address and
 //! password".
 
+use super::links::address_of;
 use crate::application::guard::AttemptGuard;
 use crate::application::ports::VerificationTokenStore;
 use crate::application::ports::{RoutingQuestion, SignInRouting};
@@ -27,7 +28,9 @@ use hodor_kernel::{
 };
 use hodor_notification::api::{EnqueueMessage, Locale, Notifier, Template};
 use hodor_session::api::{SessionId, SessionService};
-use hodor_tenant::api::{BreachedUnreachable, RegistrationPolicy, TenantService, TenantSnapshot};
+use hodor_tenant::api::{
+    BreachedUnreachable, HostService, RegistrationPolicy, TenantService, TenantSnapshot,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::Duration;
@@ -83,6 +86,10 @@ pub struct AccountService {
     random: Arc<dyn RandomSource>,
     clock: Arc<dyn Clock>,
     public_url: String,
+    /// The port tenants' hosts are answered at, for links to a host.
+    host_port: u16,
+    /// The tenants' hosts, for the links of messages no browser asked for.
+    hosts: Option<HostService>,
     routing: Routing,
 }
 
@@ -121,6 +128,22 @@ pub(crate) fn password_rules(tenant: &TenantSnapshot) -> PasswordRules {
         reject_breached: policy.reject_breached,
         refuse_when_unreachable: policy.breached_unreachable == BreachedUnreachable::Refuse,
     }
+}
+
+/// Where a link in a message is made: the tenant, whose name the message
+/// shows, and the base of the link's address, the address the person asked
+/// at or the tenant's host.
+#[derive(Clone, Copy)]
+struct LinkFrom<'a> {
+    settings: &'a TenantSnapshot,
+    base: &'a str,
+}
+
+/// The link to `page` under `base`. The token goes in the fragment, which a
+/// browser never sends to a server: it does not reach access logs or
+/// `Referer` headers.
+fn link(base: &str, page: &str, secret: &VerificationSecret) -> String {
+    format!("{base}/account/{page}#token={}", secret.expose())
 }
 
 /// A moment written the same in every language, such as
@@ -181,8 +204,20 @@ impl AccountService {
             random,
             clock,
             public_url: public_url.trim_end_matches('/').to_owned(),
+            host_port: 443,
+            hosts: None,
             routing: None,
         }
+    }
+
+    /// The same use cases, writing links to tenants' own hosts: answered at
+    /// `port`, and read from `hosts` for a message an administrator asked
+    /// for.
+    #[must_use]
+    pub fn with_tenant_hosts(mut self, hosts: HostService, port: u16) -> Self {
+        self.hosts = Some(hosts);
+        self.host_port = port;
+        self
     }
 
     /// Refuses registration and recovery asked for an address whose route,
@@ -267,7 +302,10 @@ impl AccountService {
         } else {
             self.send_link(
                 uow.as_mut(),
-                settings,
+                LinkFrom {
+                    settings,
+                    base: &self.request_base(tenant, settings),
+                },
                 TokenPurpose::Registration,
                 &email,
                 None,
@@ -469,7 +507,10 @@ impl AccountService {
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.send_link(
             uow.as_mut(),
-            settings,
+            LinkFrom {
+                settings,
+                base: &self.request_base(tenant, settings),
+            },
             TokenPurpose::PasswordRecovery,
             &email,
             Some(user.id()),
@@ -644,7 +685,10 @@ impl AccountService {
         } else {
             self.send_link(
                 uow.as_mut(),
-                settings,
+                LinkFrom {
+                    settings,
+                    base: &self.request_base(tenant, settings),
+                },
                 TokenPurpose::EmailChange,
                 &email,
                 Some(user),
@@ -693,11 +737,17 @@ impl AccountService {
         let settings = self.tenants.get(tenant).await?;
         let settings = settings.snapshot();
         let locale = locale_of(&[person.snapshot().profile.locale.as_deref()]);
+        // An administrator asked, not the person's browser: the link names
+        // the tenant's host when it has one.
+        let base = self.tenant_base(tenant, settings).await?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         let expires_at = self
             .send_link(
                 uow.as_mut(),
-                settings,
+                LinkFrom {
+                    settings,
+                    base: &base,
+                },
                 TokenPurpose::EmailChange,
                 &email,
                 Some(user),
@@ -1169,7 +1219,7 @@ impl AccountService {
     async fn send_link(
         &self,
         uow: &mut dyn UnitOfWork,
-        settings: &TenantSnapshot,
+        from: LinkFrom<'_>,
         purpose: TokenPurpose,
         email: &NormalizedIdentifier,
         user_id: Option<UserId>,
@@ -1208,8 +1258,8 @@ impl AccountService {
         };
         let expires_at = token.snapshot().expires_at;
         let variables = [
-            ("link", self.link(settings, page, &secret)),
-            ("tenant_name", settings.display_name.clone()),
+            ("link", link(from.base, page, &secret)),
+            ("tenant_name", from.settings.display_name.clone()),
             ("expires_at", written(expires_at)),
         ];
         self.enqueue(
@@ -1224,15 +1274,35 @@ impl AccountService {
         Ok(expires_at)
     }
 
-    /// The token goes in the fragment, which a browser never sends to a
-    /// server: it does not reach access logs or `Referer` headers.
-    fn link(&self, settings: &TenantSnapshot, page: &str, secret: &VerificationSecret) -> String {
-        format!(
-            "{}/t/{}/account/{page}#token={}",
-            self.public_url,
-            settings.slug,
-            secret.expose()
+    /// Where a link starts for a person whose browser asked for it: the
+    /// address the request reached.
+    fn request_base(&self, tenant: &TenantContext, settings: &TenantSnapshot) -> String {
+        address_of(
+            &self.public_url,
+            self.host_port,
+            tenant,
+            settings.slug.as_str(),
         )
+    }
+
+    /// Where a link starts in a message no browser asked for: the tenant's
+    /// host when it has one, the installation's address otherwise.
+    async fn tenant_base(
+        &self,
+        tenant: &TenantContext,
+        settings: &TenantSnapshot,
+    ) -> Result<String, DomainError> {
+        if let Some(hosts) = &self.hosts
+            && let Some(issuer) = hosts.get(tenant).await?.issuer
+        {
+            return Ok(issuer);
+        }
+        Ok(address_of(
+            &self.public_url,
+            self.host_port,
+            &tenant.clone().at_host(None),
+            settings.slug.as_str(),
+        ))
     }
 
     async fn enqueue(

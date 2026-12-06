@@ -152,6 +152,13 @@ the tenant the unit of work is bound to.
 - `AccountService` (`account.rs:AccountService`), `Clone`; its `Debug` shows
   only `public_url`.
   - `new(...)`: wires the use cases; a trailing `/` on `public_url` is trimmed.
+  - `with_tenant_hosts(hosts: HostService, port)`: the tenant's own host
+    for the links of messages. A link asked for by a person points to the
+    address they asked at, the tenant's host when the tenant context carries
+    one, `https://{host}` with `port` when it is not 443
+    (`links.rs:address_of`), else `{public_url}/t/{slug}`; a link an
+    administrator asks for points to the tenant's host when it has one
+    (`HostService::get`), else the installation's address (Decision 0131).
   - `request_registration`: sends a link to finish registering if the address
     has no account, otherwise a notice that it is already registered.
   - `complete_registration -> UserId`: creates the user, active with the
@@ -319,7 +326,9 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   `EmailAuthenticator::code(ports)` or `::link(ports)`, and `with_routing`,
   over `EmailSignInPorts
   { units_of_work, sent: EmailSignInStore, identity, tenants, notifier,
-  guard, digest, random, clock, public_url }`: kinds `CODE_KIND`
+  guard, digest, random, clock, public_url }`, and
+  `with_tenant_host_port(port)`, for a link asked for on a tenant's host,
+  which points to that host (`links.rs:address_of`): kinds `CODE_KIND`
   (`"email_code"`) and `LINK_KIND` (`"email_link"`), traits `identifies:
   true`, `factor: Some(Factor::Knowledge)`, the method its kind. `offered`
   reads `authentication.email_sign_in` of the tenant. `challenge` admits the

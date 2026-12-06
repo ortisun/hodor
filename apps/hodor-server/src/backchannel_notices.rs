@@ -9,7 +9,7 @@ use hodor_identity::api::{IdentifierKind, IdentityService};
 use hodor_kernel::{DomainError, ErrorKind, Timestamp, UnitOfWork};
 use hodor_notification::api::{EnqueueMessage, Locale, Notifier, Template};
 use hodor_oauth::api::{BackchannelNotice, BackchannelNotices};
-use hodor_tenant::api::TenantService;
+use hodor_tenant::api::{HostService, TenantService};
 use std::collections::BTreeMap;
 
 /// [`BackchannelNotices`] over the identity, tenant and notification
@@ -24,6 +24,9 @@ pub(crate) struct ServerBackchannelNotices {
     pub(crate) notifier: Notifier,
     /// The address people reach this installation at, without a path.
     pub(crate) public_url: String,
+    /// The tenants' hosts: no browser asked for the message, so it links
+    /// to the tenant's host when it has one.
+    pub(crate) hosts: HostService,
 }
 
 impl std::fmt::Debug for ServerBackchannelNotices {
@@ -70,11 +73,12 @@ impl BackchannelNotices for ServerBackchannelNotices {
         };
         let found = self.tenants.get(&tenant).await?;
         let settings = found.snapshot();
+        let base = match self.hosts.get(&tenant).await?.issuer {
+            Some(host) => host,
+            None => format!("{}/t/{}", self.public_url, settings.slug),
+        };
         let variables: BTreeMap<String, String> = [
-            (
-                "link".to_owned(),
-                format!("{}/t/{}/account", self.public_url, settings.slug),
-            ),
+            ("link".to_owned(), format!("{base}/account")),
             ("tenant_name".to_owned(), settings.display_name.clone()),
             ("application_name".to_owned(), notice.application.clone()),
             ("expires_at".to_owned(), written(notice.expires_at)),

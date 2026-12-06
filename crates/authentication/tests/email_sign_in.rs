@@ -170,7 +170,9 @@ async fn world() -> World {
             guard,
         )))
         .with(Arc::new(EmailAuthenticator::code(ports.clone())))
-        .with(Arc::new(EmailAuthenticator::link(ports)))
+        .with(Arc::new(
+            EmailAuthenticator::link(ports).with_tenant_host_port(8443),
+        ))
         .with(Arc::new(second_factor.clone()));
     let flow = AuthFlow::built_in()
         .with_step(
@@ -867,4 +869,38 @@ async fn the_in_memory_store_passes_the_contract() {
         },
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_link_asked_for_on_the_tenants_host_points_to_the_host() {
+    let world = world().await;
+    world.offer(false, true).await;
+    let on_host = world
+        .tenant
+        .clone()
+        .at_host(Some("login.acme.test".to_owned()));
+    let started = world
+        .service
+        .start(
+            &on_host,
+            ClientInfo {
+                address: Some("203.0.113.1".to_owned()),
+                description: Some("Example Browser".to_owned()),
+            },
+        )
+        .await
+        .expect("start");
+    world
+        .service
+        .challenge(
+            &on_host,
+            started.transaction_id,
+            started.secret.expose(),
+            asked("email_link", ANA),
+        )
+        .await
+        .expect("asked");
+    let (_, link) = world.newest("link");
+    let (page, _) = link.split_once("#token=").expect("token in the fragment");
+    assert_eq!(page, "https://login.acme.test:8443/account/sign-in-link");
 }

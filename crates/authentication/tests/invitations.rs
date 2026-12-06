@@ -27,6 +27,9 @@ const BREACHED: &str = "a password everyone has used";
 
 struct World {
     invitations: InvitationService,
+    domains: hodor_tenant::api::DomainService,
+    hosts: hodor_tenant::api::HostService,
+    resolver: hodor_tenant::testing::FakeResolver,
     organizations: OrganizationService,
     identity: IdentityService,
     credentials: CredentialService,
@@ -46,8 +49,27 @@ async fn world() -> World {
     let tenants = TenantService::new(
         factory(),
         Arc::new(tenant_rows.clone()),
-        Arc::new(tenant_rows),
+        Arc::new(tenant_rows.clone()),
         clock.clone(),
+    );
+    let domain_rows = hodor_tenant::testing::InMemoryDomains::default();
+    let resolver = hodor_tenant::testing::FakeResolver::default();
+    let domains = hodor_tenant::testing::in_memory_domains(
+        factory(),
+        domain_rows.clone(),
+        resolver.clone(),
+        clock.clone(),
+    );
+    let hosts = hodor_tenant::testing::in_memory_hosts(
+        factory(),
+        domain_rows,
+        tenant_rows,
+        clock.clone(),
+        hodor_tenant::api::HostOffer::new(
+            Some(hodor_tenant::api::DomainName::parse("tenants.example.net").expect("a name")),
+            443,
+            Vec::new(),
+        ),
     );
     let users = Arc::new(InMemoryUsers::default());
     let identity = IdentityService::new(factory(), users.clone(), clock.clone());
@@ -78,7 +100,8 @@ async fn world() -> World {
         Arc::new(FakeDigest),
         Arc::new(SequentialRandom::default()),
         "https://login.example.com/",
-    );
+    )
+    .with_tenant_hosts(hosts.clone());
     let created = tenants
         .create(
             CreateTenant {
@@ -99,6 +122,9 @@ async fn world() -> World {
         .id();
     World {
         invitations,
+        domains,
+        hosts,
+        resolver,
         organizations,
         identity,
         credentials,
@@ -355,4 +381,47 @@ async fn only_the_newest_link_works_and_only_for_seven_days() {
             .expect_err("nothing");
         assert_eq!(refused.code(), "identity.invitation_invalid");
     }
+}
+
+#[tokio::test]
+async fn an_invitation_points_to_the_tenants_host_when_it_has_one() {
+    let world = world().await;
+    let domain = world
+        .domains
+        .claim(&world.tenant, "login.initech.test", Caller::system())
+        .await
+        .expect("claimed");
+    world.resolver.publish(&domain);
+    world
+        .domains
+        .verify(&world.tenant, domain.id(), Caller::system())
+        .await
+        .expect("verified");
+    world
+        .hosts
+        .set(&world.tenant, domain.id(), Caller::system())
+        .await
+        .expect("made the host");
+    world
+        .invitations
+        .invite(
+            &world.tenant,
+            world.acme,
+            "bia@example.com",
+            BTreeSet::new(),
+            None,
+            Caller::system(),
+        )
+        .await
+        .expect("invited");
+    let message = world
+        .messages
+        .of_tenant(world.tenant.tenant_id())
+        .pop()
+        .expect("a message");
+    let link = &message.snapshot().variables["link"];
+    assert!(
+        link.starts_with("https://login.initech.test/account/accept-invitation#token="),
+        "{link}"
+    );
 }
