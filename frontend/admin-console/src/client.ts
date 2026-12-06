@@ -1955,7 +1955,16 @@ export interface FlowReport {
 }
 
 /** The means a person described in a simulation may have. */
-export const SIMULATED_MEANS = ["password", "totp", "webauthn", "passkey", "recovery_code", "external"] as const;
+export const SIMULATED_MEANS = [
+  "password",
+  "totp",
+  "hotp",
+  "text_message",
+  "webauthn",
+  "passkey",
+  "recovery_code",
+  "external",
+] as const;
 
 /** One case of a simulation: a person, by identifier or described, and the context of their sign-in. */
 export interface FlowCase {

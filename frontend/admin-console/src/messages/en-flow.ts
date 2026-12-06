@@ -146,6 +146,9 @@ export const enFlow = {
     identifier: "Identifier",
     password: "Password",
     totp: "Authenticator application",
+    hotp: "HOTP token",
+    text_message: "Code by text message",
+    text_message_code: "Code by text message, in place of the identifier",
     webauthn: "Security key",
     recovery_code: "Recovery code",
     passkey: "Passkey",
@@ -254,6 +257,8 @@ export const enFlow = {
   flowMeans: {
     password: "A password",
     totp: "An authenticator application",
+    hotp: "An HOTP token",
+    text_message: "A phone number",
     webauthn: "A security key",
     passkey: "A passkey",
     recovery_code: "Recovery codes",

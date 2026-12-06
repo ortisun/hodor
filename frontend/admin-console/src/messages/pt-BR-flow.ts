@@ -148,6 +148,9 @@ export const ptBRFlow: typeof enFlow = {
     identifier: "Identificador",
     password: "Senha",
     totp: "Aplicativo autenticador",
+    hotp: "Token HOTP",
+    text_message: "Código por SMS",
+    text_message_code: "Código por SMS, no lugar do identificador",
     webauthn: "Chave de segurança",
     recovery_code: "Código de recuperação",
     passkey: "Chave de acesso",
@@ -256,6 +259,8 @@ export const ptBRFlow: typeof enFlow = {
   flowMeans: {
     password: "Uma senha",
     totp: "Um aplicativo autenticador",
+    hotp: "Um token HOTP",
+    text_message: "Um número de telefone",
     webauthn: "Uma chave de segurança",
     passkey: "Uma chave de acesso",
     recovery_code: "Códigos de recuperação",
