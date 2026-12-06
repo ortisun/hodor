@@ -58,6 +58,9 @@ spec:
             # The server's address: the issuer of the logout tokens the worker sends starts with it.
             - name: HODOR_PUBLIC_URL
               value: {{ include "hodor.publicUrl" . | quote }}
+            # The port of tenants' hosts: the issuer of what the worker sends for a host has it when it is not 443.
+            - name: HODOR_TENANT_HOST_PORT
+              value: {{ .Values.tenantHosts.port | quote }}
             - name: HODOR_DATABASE_MAX_CONNECTIONS
               value: {{ .Values.worker.databaseMaxConnections | quote }}
             {{- if .Values.mail.enabled }}

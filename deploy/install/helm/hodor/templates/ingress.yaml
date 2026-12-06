@@ -1,6 +1,13 @@
 {{- if include "hodor.installsHodor" . }}
 {{- if .Values.ingress.enabled }}
 {{- $host := include "hodor.publicUrl" . | trimPrefix "https://" | trimPrefix "http://" | splitList ":" | first }}
+{{- $fullname := include "hodor.fullname" . }}
+{{- $hosts := .Values.tenantHosts.names | default list }}
+{{- range $hosts }}
+{{- if or (ne . (lower .)) (contains "/" .) (contains ":" .) (eq . $host) }}
+{{- fail (printf "tenantHosts.names holds host names alone, in lower case, other than publicUrl's: %q is not one" .) }}
+{{- end }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -19,7 +26,13 @@ spec:
   tls:
     - hosts:
         - {{ $host | quote }}
-      secretName: {{ .Values.ingress.tls.secretName | default (printf "%s-tls" (include "hodor.fullname" .)) }}
+      secretName: {{ .Values.ingress.tls.secretName | default (printf "%s-tls" $fullname) }}
+    {{- /* A Secret for each host, so that a certificate that cannot be obtained holds up no other. */}}
+    {{- range $hosts }}
+    - hosts:
+        - {{ . | quote }}
+      secretName: {{ printf "%s-host-%s" $fullname (replace "." "-" .) | trunc 253 }}
+    {{- end }}
   {{- end }}
   rules:
     - host: {{ $host | quote }}
@@ -29,9 +42,22 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ include "hodor.fullname" . }}
+                name: {{ $fullname }}
                 port:
                   name: http
+    {{- /* Each tenant's host, to the same servers: Hodor finds the tenant from the Host header. */}}
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}
+                port:
+                  name: http
+    {{- end }}
 {{- end }}
 
 {{- end }}

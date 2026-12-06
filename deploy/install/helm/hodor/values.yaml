@@ -111,6 +111,19 @@ clientIdentityHeader: ""
 # https://<host>, no path; discovery names the token endpoint and its kin there as mtls_endpoint_aliases. Empty:
 # none.
 mtlsPublicUrl: ""
+# Tenants' own hosts, such as login.example.com, each one of its tenant's verified domains (Decision 0131).
+# See "Tenants' own hosts" in docs/operations/install-on-kubernetes.md.
+tenantHosts:
+  # The name tenants point their host at with a CNAME record, which resolves to the ingress controller:
+  # HODOR_TENANT_HOST_TARGET. Empty: no tenant can make a host, and no request is answered by its host.
+  target: ""
+  # The port the Ingress answers hosts at, written into a host's issuer when it is not 443:
+  # HODOR_TENANT_HOST_PORT.
+  port: 443
+  # The hosts the Ingress serves, as `hodor-cli tenant hosts` prints them. Each becomes a rule of the
+  # Ingress and an entry of its TLS, with a Secret of its own, "<release>-host-<the name, its dots written as
+  # hyphens>", for a certificate manager to fill.
+  names: []
 # The identities of the ingress gateways of a service mesh, whose forwarded address is believed: SPIFFE
 # identifiers, such as spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account, or
 # Linkerd identities, such as gateway.edge.serviceaccount.identity.linkerd.cluster.local. Set: the forwarded

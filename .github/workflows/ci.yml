@@ -544,6 +544,21 @@ jobs:
           --set certManagerIssuer.clientId=0193f3c0-2d4e-7b1a-9c55-6b1f2c9d4e01
           --set certManagerIssuer.approveWithCertManager.enabled=true
           > /dev/null
+      - name: Render the chart with tenants' own hosts, and refuse a name that is not a host
+        run: |
+          helm template hodor "$CHART" --namespace hodor $REQUIRED --set ingress.enabled=true \
+            --set tenantHosts.target=tenants.hodor.example.net --set tenantHosts.port=8443 \
+            --set "tenantHosts.names={sso.example.org,id.acme.example}" > rendered.yaml
+          grep -q 'host: "sso.example.org"' rendered.yaml
+          grep -q 'secretName: hodor-host-sso-example-org' rendered.yaml
+          grep -q 'secretName: hodor-host-id-acme-example' rendered.yaml
+          grep -A1 'name: HODOR_TENANT_HOST_TARGET' rendered.yaml | grep -q '"tenants.hodor.example.net"'
+          test "$(grep -A1 'name: HODOR_TENANT_HOST_PORT' rendered.yaml | grep -c '"8443"')" = 2
+          if helm template hodor "$CHART" --namespace hodor $REQUIRED --set ingress.enabled=true \
+            --set "tenantHosts.names={Login.Example.com}" > /dev/null 2>&1; then
+            echo "a name in capitals was rendered"; exit 1
+          fi
+          rm rendered.yaml
       - name: Render the chart with cert-manager's issuer alone, signing in with its key
         run: >
           helm lint "$CHART" --strict

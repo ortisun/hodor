@@ -99,6 +99,12 @@ spec:
             - name: HODOR_MTLS_PUBLIC_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.tenantHosts.target }}
+            - name: HODOR_TENANT_HOST_TARGET
+              value: {{ . | quote }}
+            {{- end }}
+            - name: HODOR_TENANT_HOST_PORT
+              value: {{ .Values.tenantHosts.port | quote }}
             {{- include "hodor.authoritiesEnvironment" . | nindent 12 }}
             {{- with include "hodor.gatewayIdentities" . }}
             - name: HODOR_GATEWAY_IDENTITIES

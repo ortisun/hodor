@@ -11,7 +11,8 @@
 #   database   PostgreSQL in a container, with its data in the volume `postgres-data`. Leave it out to use
 #              a database of your own, and say where it is with HODOR_DATABASE_ADDRESS.
 #   https      A web server in front of Hodor that gets and renews a certificate for the address in
-#              HODOR_PUBLIC_URL. Leave it out to put a web server of your own in front of port 8080.
+#              HODOR_PUBLIC_URL, and for each tenant's own host, with the file Caddyfile beside this one.
+#              Leave it out to put a web server of your own in front of port 8080.
 #
 # Needs Docker Compose 2.20 or newer, for `depends_on` entries that are not required.
 
@@ -112,6 +113,9 @@ services:
       HODOR_FORWARDED_HEADER:
       HODOR_CLIENT_IDENTITY_HEADER:
       HODOR_MTLS_PUBLIC_URL:
+      # The name tenants point their own host at, and the port hosts are answered at. Unset: no host.
+      HODOR_TENANT_HOST_TARGET:
+      HODOR_TENANT_HOST_PORT:
       HODOR_DIRECTORY_HOSTS:
       HODOR_KEY_OVERLAP_HOURS:
       HODOR_REFRESH_RETRY_SECONDS:
@@ -151,6 +155,8 @@ services:
       HODOR_SECRET_KEYS: ${HODOR_SECRET_KEYS:?Set HODOR_SECRET_KEYS in .env, as identifier:key}
       # The server's address: the issuer of the logout tokens the worker sends starts with it.
       HODOR_PUBLIC_URL: ${HODOR_PUBLIC_URL:?Set HODOR_PUBLIC_URL in .env}
+      # The port of tenants' hosts: the issuer of what the worker sends for a host has it when it is not 443.
+      HODOR_TENANT_HOST_PORT:
       # Optional settings, as for the server. Without HODOR_SMTP_URL no message is delivered: they wait.
       HODOR_SMTP_URL:
       HODOR_MAIL_FROM:
@@ -172,12 +178,14 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  # Profile `https`. Answers on ports 80 and 443 for the name in HODOR_PUBLIC_URL, gets a certificate for
-  # it and renews it, and passes every request on to the server.
+  # Profile `https`. Answers on ports 80 and 443 for the name in HODOR_PUBLIC_URL and for tenants' own
+  # hosts, gets a certificate for each and renews it, and passes every request on to the server. Caddyfile
+  # asks the server's operations port, on this network alone, which names are hosts.
   https:
     profiles: [https]
     image: caddy:2.10-alpine
-    command: ["caddy", "reverse-proxy", "--from", "${HODOR_PUBLIC_URL:?Set HODOR_PUBLIC_URL in .env}", "--to", "server:8080"]
+    environment:
+      HODOR_PUBLIC_URL: ${HODOR_PUBLIC_URL:?Set HODOR_PUBLIC_URL in .env}
     ports:
       - "80:80"
       - "443:443"
@@ -186,6 +194,7 @@ services:
       # The certificates and their keys. Losing this volume means asking for new certificates.
       - https-data:/data
       - https-configuration:/config
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     security_opt: ["no-new-privileges:true"]
