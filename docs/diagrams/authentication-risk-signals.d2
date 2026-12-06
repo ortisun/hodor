@@ -1,0 +1,32 @@
+# How a sign-in's risk signals are worked out and used: the browser starts
+# the sign-in with its device cookie and proves a first factor; the sign-in
+# engine reads the device and the person's known networks, and places the
+# address in the geolocation database the operator gave; the flow's
+# conditions read the signals; at completion the device and the network are
+# recorded, the signals go to the audit log, and a notice is queued when one
+# is due. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/architecture/contexts/authentication.md, section "Risk
+# signals", and docs/guide/people/use-risk-signals-and-trusted-devices.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+browser: Browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  engine: Sign-in engine {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  geolocation: Geolocation database {class: actor; icon: ../../site/diagrams/icons/document.svg}
+  devices: Devices {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  networks: Known networks {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  audit: Audit log {class: actor; icon: ../../site/diagrams/icons/audit.svg}
+  queue: Message queue {class: actor; icon: ../../site/diagrams/icons/outbox.svg}
+}
+
+browser -> hodor.engine: ① {class: step}
+hodor.engine -> hodor.devices: ② {class: step}
+hodor.engine -> hodor.networks: ③ {class: step}
+hodor.engine -> hodor.geolocation: ④ {class: step}
+browser -> hodor.engine: ⑤ {class: step}
+hodor.engine -> hodor.audit: ⑥ {class: step}
+hodor.engine -> hodor.queue: ⑦ {class: step}

@@ -1,0 +1,21 @@
+# The states of a device for one person: a completed sign-in on it makes it
+# Known; trusting it after a sign-in of two factors makes it Trusted; the end
+# of the trust's days, a password reset, a second factor removed by an
+# administrator or the tenant turning trust off make it Known again; the
+# person or an administrator forgetting it, or the history passing, end it.
+# Shown in docs/architecture/contexts/session.md, section "Devices".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+known: Known {class: box; width: 130}
+trusted: Trusted {class: box; width: 130}
+end: "" {class: end}
+
+start -> known: "completed sign-in" {class: flow}
+known -> known: "sign-in" {class: flow}
+known -> trusted: "trusted after\ntwo factors" {class: flow}
+trusted -> known: "days over, password reset,\nfactor removed, policy off" {class: flow}
+known -> end: "forgotten, or\nhistory passed" {class: flow}
+trusted -> end: "forgotten" {class: flow}

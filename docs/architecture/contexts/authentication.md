@@ -455,7 +455,116 @@ Failed password attempts are counted, per tenant, against two things: the identi
 - **The same sign-in submitted many times at once** counts once per submission until one of them succeeds. If more arrive together than the limit allows, the surplus is answered with "too many attempts"; one submission completes the sign-in, exactly one session starts, and the success clears the count, so nothing remains locked.
 - **Addresses keep their count after a success.** Signing in to one's own account does not buy an address more guesses.
 
-A lockout can be used to keep a real user out by failing on purpose. That is the cost of this protection; the short, growing durations limit it, and stronger answers such as recognizing the user's own device belong to Phase 4.
+A lockout can be used to keep a real user out by failing on purpose. That is the cost of this protection; the short, growing durations limit it. Recognizing the person's own [device](session.md#devices) does not lift a lockout: it is counted before anyone is known, and a device is worth nothing until the person has proved a first factor ([risk signals](#risk-signals)).
+
+## Risk signals
+
+> [!NOTE]
+> Specified for Issue-192 of Milestone 26 ([Decision 0137](../../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet. The conditions they join are those of a tenant's flow, Decision 0135 (Issue-191).
+
+A **risk signal** is a fact about where a sign-in comes from: a device, an address or a country the person has not signed in from before, or travel faster than anyone can go. A tenant's flow reads signals in the conditions of its steps, such as "ask a second factor only from a new device or a new country". **A signal decides nothing by itself**: a sign-in with every signal holding goes on exactly as its flow says, and the built-in flow reads none.
+
+![How a sign-in's risk signals are worked out and used, between the browser and Hodor's sign-in engine, the person's devices and known networks, the geolocation database the operator gave, the audit log and the message queue](../../images/diagrams/authentication-risk-signals.svg)
+
+1. The browser starts a sign-in, presenting the [device cookie](session.md#devices) it holds, if any, and the person satisfies the required steps or an alternative: they are identified and have proved a first factor.
+2. The sign-in engine asks the session context what the device is to this person: new, known or trusted.
+3. It reads the person's known networks and countries, and the place and time of their latest completed sign-in.
+4. It places the address with the [geolocation database](#the-geolocation-database), in memory, and works out the signals, which it keeps on the transaction.
+5. The person answers the steps the flow's conditions ask for, reading the signals: a second factor from a new device, nothing more from a trusted one.
+6. At completion, the session starts on the device, the network and the place join the person's history, and `authentication.succeeded` is recorded with the signals that held.
+7. When a signal calls for it and the tenant asks for it, a [notice](#telling-the-person) is queued for the person's mailbox.
+
+### The signals
+
+| Fact | Holds when |
+|---|---|
+| `new_device` | The browser presented no [device](session.md#devices) of this tenant, or one on which this person has not completed a sign-in within the tenant's history |
+| `trusted_device` | The browser presented a device this person [trusts](session.md#trusted-devices), its trust not ended, while the tenant's [policy](tenant.md#sign-in-risk-policy) has trusted devices on |
+| `new_address` | The address's network is not among the networks this person completed a sign-in from within the history. The network is the `/24` of an IPv4 address and the `/64` of an IPv6 one; an IPv4 address held in an IPv6 one is read as the IPv4 address |
+| `new_country` | The address is placed in a country this person has not completed a sign-in from within the history |
+| `impossible_travel` | Going from the place of this person's latest completed sign-in to this one, in the time between them, would mean more than 1,000 kilometres an hour, over at least 500 kilometres. The distance is the great circle between the two places' whole degrees; a time under a minute counts as a minute |
+| `place_unknown` | The address could not be placed: the installation has no geolocation database, the address is not in it, or it is private, reserved or loopback |
+
+| Rule | Why |
+|---|---|
+| Signals are worked out once, when the last required step or an alternative is satisfied, and for a step-up when it starts. They are kept on the transaction | Every later step, completion, the audit record and report-only read the same values; nothing is worked out for someone who has not proved a first factor, so an attacker without the password learns nothing from them |
+| The history is made of completed sign-ins only, step-ups included | Failing on purpose cannot make an address, a country or a device known |
+| A signal that cannot be worked out does not hold, and `place_unknown` says when a place is missing | A tenant that wants to ask more when a place is unknown says so: `{ "any": [ { "fact": "new_country" }, { "fact": "place_unknown" } ] }` |
+| A person's first sign-in, with no history, finds the device, the address and the country new, and no travel | There is nothing to compare with |
+| `new_device` and `trusted_device` never hold together; `place_unknown` excludes `new_country` and `impossible_travel` | The check of a version knows it when it looks for steps no sign-in can reach |
+
+### Signals in a flow
+
+The six facts join the conditions of a tenant's flow, written as the others are, `{ "fact": "new_device" }`, inside `all`, `any` and `not` and under the same limits. A flow that asks a second factor only from a new device or a new country:
+
+```json
+{ "key": "second_factor", "choice": ["webauthn", "totp"], "requirement": "conditional",
+  "condition": { "all": [ { "fact": "stronger_assurance_needed" },
+                          { "any": [ { "fact": "new_device" }, { "fact": "new_country" } ] } ] },
+  "substitutes": ["recovery_code"] }
+```
+
+**A trusted device is a fact, never a factor.** A step passed over because the device is trusted is a step the sign-in did not need: the sign-in's methods, its assurance, its `amr` and its `acr` are those of the steps performed. When the tenant's [second factor policy](tenant.md#authentication-policy), the flow's minimum or an application asks for multi-factor, completion still requires it, so a tenant that requires a second factor keeps `assurance_not_reached` true of the step: `{ "any": [ { "fact": "assurance_not_reached" }, { "all": [ { "fact": "stronger_assurance_needed" }, { "not": { "fact": "trusted_device" } } ] } ] }`.
+
+The check of a version adds three warnings:
+
+| Warning | When |
+|---|---|
+| `geolocation_unavailable` | A condition reads `new_country`, `impossible_travel` or `place_unknown`, and the installation has no geolocation database: the first two never hold, the third always does |
+| `trusted_devices_off` | A condition reads `trusted_device`, and the tenant has trusted devices off: it never holds |
+| `trusted_device_below_requirement` | A step that proves a factor is passed over on a trusted device while `assurance_not_reached` holds: under a tenant that requires a second factor, that sign-in would fail at completion |
+
+A **simulation** reads no device and no history: its context takes the signals as given, `"signals": { "new_device": true, "new_country": false }`, each false unless given. **Report-only** reads the signals of the real sign-in from its transaction.
+
+### The geolocation database
+
+Places come from a file the operator gives, in the MaxMind DB format (`.mmdb`), named by `HODOR_GEOLOCATION_DATABASE` on the server ([the settings](../../development/local-setup.md#hodor-server)). Hodor ships none: each database has a licence the operator accepts, and goes out of date within weeks.
+
+| Database | Gives |
+|---|---|
+| GeoLite2 City or GeoIP2 City, of MaxMind | Country, subdivision and coordinates: every signal |
+| IP to City Lite, of DB-IP, in its MMDB edition | The same |
+| GeoLite2 Country, GeoIP2 Country, IP to Country Lite | Country only: `new_country` works, `impossible_travel` never holds |
+
+| Rule | Why |
+|---|---|
+| Hodor reads the file itself, whole, into memory, through the port `Geolocation` and the crate `adapters-geolocation`. Nothing is asked of any service | An address never leaves Hodor to be placed, and placing it costs no request |
+| The file is checked when the server starts: one that is set and cannot be read, is not in the format, is larger than 512 mebibytes, or holds neither countries nor cities stops the server | A setting that is wrong is found at once, not at the first sign-in |
+| Every ten minutes the server looks at the file's size and modification time. When they changed, it reads the new file whole, checks it as at start, and puts it in place of the old one at once; a new file that fails the check is logged, counted, and the old one kept | MaxMind's `geoipupdate`, or any tool that replaces the file, is enough; a broken download never leaves the server without places |
+| Without a database, `new_address` and the device's facts work, `new_country` and `impossible_travel` never hold, and `place_unknown` always does | A signal that cannot be worked out does not hold |
+| `hodor-cli geolocation check --file <path> [--address <address>]` checks a file as the server would, prints its kind, its build date and its size, and for an address what Hodor would keep of its place | The operator tries a file before giving it to the server |
+
+The gauge `hodor.geolocation.database_age_days`, from the database's build date, and the counter `hodor.geolocation.reloads`, by `outcome`, `loaded` or `refused`, are in [the metrics of the server](../../operations/deployment.md#observability).
+
+### What is kept
+
+**Never a precise location.** Of a place Hodor keeps the country, as the two letters of ISO 3166-1, the name of the first subdivision as the database gives it in English, such as "São Paulo", and the latitude and longitude rounded to whole degrees: what the distance needs, and no more. Whole degrees err by less than 80 kilometres a place, which the 500 kilometres of impossible travel absorb. The city, the postal code, the accuracy radius and the precise coordinates are never read into anything kept.
+
+**Of an address, its network.** The person's history keeps the `/24` or the `/64`, with its place, when they first and last completed a sign-in from it. The address of a request stays where it already is, in [the session](session.md#what-a-session-is) and the [audit log](audit.md#the-client-and-the-address).
+
+| What | Kept for | Limit |
+|---|---|---|
+| A known network, with its place | The tenant's history, 90 days by default, after the person's last completed sign-in from it | 100 a person; past that, the one seen longest ago is forgotten |
+| The signals of a sign-in in progress | The transaction's life | — |
+| The signals of a completed sign-in | The audit record's life, the tenant's retention | — |
+
+Every row names a person, and is [personal data](identity.md#a-persons-data): it is in the person's export, under `known_networks`, and erased with them. The worker's cleanup `known_networks` removes what passed the history.
+
+### Telling the person
+
+When a sign-in completes from a new device, or with impossible travel, the person is told by email at their primary verified address, if the tenant's [policy](tenant.md#sign-in-risk-policy) asks for it: `new_device_sign_in` and `impossible_travel_sign_in` of [the notification context](notification.md#templates).
+
+| Rule | Why |
+|---|---|
+| The message says when, the device in words, such as "Firefox on Linux", and the place by region and country; then what to do if it was not them, with a link to [their devices](../hosted-pages.md#a-persons-devices). Never the address, the network or the coordinates | Enough to recognize it; nothing more leaves Hodor by email. The device is read from the browser's description as [the sessions page](../hosted-pages.md#a-persons-sessions) reads it; the place is written when the sign-in completes, from the names the database gives in the person's language, or in English, and is erased from the message once it is sent, as every variable is |
+| Impossible travel is told by default, a new device is not: each is a switch of the policy | A new device is every new browser, which some tenants would rather not mail about |
+| Not for a person's first sign-in, which has no history. When both hold, only the message of impossible travel is sent | A person who just registered is not told they signed in |
+| At most one message of each kind a person an hour | A browser that clears its cookies does not fill a mailbox. The signals stay in the audit log either way |
+| A person without a verified address is not told | There is nowhere to tell them |
+
+### Other sources of signals
+
+The network history, the place and the device are the first three implementations of a port, **`RiskSignalSource`**. A source has a name, declares the signals it gives, and answers for a person, an address, a device and the browser's description within 100 milliseconds; an answer late, failed or missing holds no signal, is counted in `hodor.authentication.risk_source.skipped` and logged without anything about the person. A condition names another source's signal as `{ "signal": "<source>.<name>" }`; until [Issue-227](../../product/epics.md#milestone-33-plugins) binds plugins to the port, such a condition is refused with `condition_invalid`.
 
 ## Completing a sign-in
 
@@ -466,12 +575,13 @@ When the last step is satisfied:
 2. The satisfied methods must reach [what the sign-in must reach](#what-a-sign-in-must-reach), with the tenant's policy as it is now. If they do not, the sign-in fails as in step 1: `authentication.failed` is recorded and no session starts.
 3. The transaction is marked completed. Only one request can do this.
    Then the port `SignInCompletion` is told that the sign-in completed, as whom and with which methods: the federation context makes there the [link that waited](federation.md#linking-at-a-sign-in) for this sign-in, when the person proved the account it was for ([Decision 0127](../../decisions/0127-linking-with-proof-of-control.md)). If it fails with an error, no session starts and the person signs in again.
-4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts and the client details. A [step-up](#step-up) raises its session instead.
+4. A session is started for the user, with the methods that were satisfied, the assurance they amount to, the tenant's session timeouts, the client details and the [device](session.md#devices) the browser presented, recognized or made now (Issue-192). A [step-up](#step-up) raises its session instead.
 5. When the user is a [break-glass account](identity.md#break-glass-accounts), the use is recorded, `sign_in` for a new session and `step_up` for a raised one ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)). If it cannot be recorded, the sign-in fails with the error and the token is never returned: the use of a break-glass account is never silent.
 6. When the person [asked for their account's deletion](identity.md#deletion-asked-by-the-person) and it is still due, it is cancelled: the identity context clears it and records `identity.deletion_cancelled`, with the person as the actor ([Decision 0122](../../decisions/0122-a-persons-data-exported-and-erased.md)).
-7. `authentication.succeeded` is recorded, in the same unit of work as the cancellation.
+7. The network and the place of the sign-in join the person's [history](#what-is-kept), the device's last sign-in for the person is moved to now, and a [notice](#telling-the-person) is queued when a signal and the tenant's policy call for one (Issue-192).
+8. `authentication.succeeded` is recorded, in the same unit of work as the cancellation, with the [signals](#risk-signals) that held.
 
-The session token is returned to the caller, which hands it to the browser. Nothing else about the session leaves the server.
+The session token is returned to the caller, which hands it to the browser, with the device's cookie when the browser presented no device of the tenant or one that was not recognized. Nothing else about the session leaves the server.
 
 Marking the transaction completed and starting the session are two separate writes. If the second fails, the transaction is already spent and the person signs in again; the failure can never leave a session without a completed sign-in behind it.
 
@@ -479,8 +589,8 @@ Marking the transaction completed and starting the session are two separate writ
 
 | Event type | When |
 |---|---|
-| `authentication.succeeded` | A sign-in completed; carries the user, the session and the methods |
-| `authentication.failed` | A step was rejected; carries the step and, when known, the user. Never the identifier typed or anything about the password |
+| `authentication.succeeded` | A sign-in completed; carries the user, the session and the methods; with Issue-192, `signals`, the names of the [risk signals](#risk-signals) that held, and `country`, the code of the place, when one was worked out |
+| `authentication.failed` | A step was rejected; carries the step and, when known, the user. Never the identifier typed or anything about the password. A sign-in that fails at completion carries `signals` and `country` too (Issue-192) |
 | `authentication.locked_out` | An identifier or an address reached its limit; carries which kind and until when |
 | `authentication.registration_completed` | A person finished registering; carries the user |
 | `authentication.recovery_requested` | A recovery link was sent; carries the user. Not recorded when the address belongs to nobody |
@@ -809,6 +919,7 @@ An administrator sees which factors a person has and removes them, the HOTP toke
 
 - **The policy does not hold an administrator back.** An administrator may remove a person's last second factor: that is what helping someone who lost it means. Under a policy that requires one, the person then [sets up a new one](#enrolling-a-second-factor-during-a-sign-in) at their next sign-in, after the first factor; an operator can also enroll an authenticator application for them with `hodor-cli totp enroll`. The recovery codes go with the last factor, as above.
 - **Removing a factor ends no session.** A factor that is gone cannot be used again; whether the sessions made with it should end is a separate decision, which the administrator makes by ending them.
+- **Removing a factor ends the trust of the person's devices** (Issue-192): a device trusted after a sign-in with the factor that went asks for both factors again, wherever the flow reads `trusted_device` ([trusted devices](session.md#trusted-devices)).
 - What an administrator removes is recorded with the administrator as the actor.
 
 Every change, by the person or by an administrator, is recorded through the events of [the credential context](credential.md#events), which carry the user and never a secret, a code or a name.
@@ -836,15 +947,17 @@ Every change, by the person or by an administrator, is recorded through the even
 | Generate recovery codes | For a signed-in person with a second factor: a new set in place of the old one |
 | Remove recovery codes | For an administrator |
 | Cancel sign-in | Ends a transaction |
+| Work out the signals | Once a sign-in's person is known and has proved a first factor: reads the device, the known networks and the place, and keeps the [risk signals](#risk-signals) on the transaction (Issue-192) |
+| Record the sign-in's place | At completion: adds the network and the place to the person's history, and queues the [notice](#telling-the-person) a signal calls for (Issue-192) |
 | Request registration | Sends a registration link, or a note that the address already has an account |
 | Complete registration | Uses a registration token: creates the user, sets the password and [signs the person in](#signed-in-at-the-end) |
 | Request recovery | Sends a recovery link if the address belongs to a user who may sign in |
-| Reset password | Uses a recovery token: sets the password, ends the user's sessions and [signs the person in](#signed-in-at-the-end) |
+| Reset password | Uses a recovery token: sets the password, ends the user's sessions and the trust of their devices (Issue-192), and [signs the person in](#signed-in-at-the-end) |
 | Choose a new password | For a sign-in waiting for `new_password`: sets the password without the mark and completes the sign-in |
 | Request an email change | For the signed-in person, or for an administrator: sends a link to the new address, or a note that it has an account |
 | Confirm an email change | Uses an `email_change` token: replaces the person's address and tells the previous one |
 | Change own password | For the signed-in person: checks the current password, sets the new one, ends the person's other sessions |
-| Give a temporary password | For an administrator: sets a password marked temporary and ends the person's sessions |
+| Give a temporary password | For an administrator: sets a password marked temporary and ends the person's sessions and the trust of their devices (Issue-192) |
 | Ask for one's deletion | For the signed-in person: [marks their deletion due](#asking-for-ones-accounts-deletion) after the tenant's grace, ends what they hold and tells them by email |
 
 ### Ports
@@ -856,6 +969,9 @@ Every change, by the person or by an administrator, is recorded through the even
 | `VerificationTokenStore` | Store tokens; replace the earlier ones of an address or user; find a good one; use one up exactly once |
 | `EmailSignInStore` | Keep what was sent for a sign-in by email, in place of what was sent for it before; load it; use it up exactly once |
 | `TextMessageCodeStore` | Keep a code by text message for a sign-in, or for a person verifying a number, in place of the one before; load it; count a wrong code of a verification; use it up exactly once. Issue-190 |
+| `KnownNetworkStore` | Keep a person's known networks with their places; read whether a network or a country is known within the history and the latest place; forget the oldest past the limit; remove what passed the history. Issue-192 |
+| `Geolocation` | Place an address: its country, its first subdivision and its whole degrees, or nothing. Answered by `adapters-geolocation` from the operator's database, held in memory and reloaded when the file changes. Issue-192 |
+| `RiskSignalSource` | Give named signals for a person, an address, a device and a browser's description within 100 milliseconds. The network history, the place and the device are its first implementations; plugins are bound to it by Issue-227. Issue-192 |
 | `Authenticator` | Perform one step, say whether the person has the means for it, and make a challenge when the step needs one. The built-in ones live in this context; other contexts and plugins add theirs |
 | `SignInRouting` | Whether Hodor's own ways are allowed for an address, or for none, in a sign-in of an application from an address. Answered by the federation context's [routing rules](federation.md#routing-and-home-realm-discovery) |
 | `SignInCompletion` | Told when a sign-in completes, with the person and the methods satisfied, before the session starts. Answered by the federation context, which makes the [link that waited](federation.md#linking-at-a-sign-in) for the sign-in |
@@ -887,6 +1003,9 @@ This context calls the `identity`, `credential`, `session`, `tenant` and `notifi
 | `started_at`, `expires_at` | `timestamptz` | |
 | `client_address`, `client_description` | `text` | |
 | `application_id` | `uuid` | The application of the sign-in, for the [routing rules](federation.md#which-rule-decides); null when there is none. An application of the OAuth context; not a database foreign key. Added by migration 0182 |
+| `device_id` | `uuid` | The [device](session.md#devices) whose cookie the browser presented when the sign-in started, recognized; null when it presented none that was. A device of the session context; not a database foreign key. Migration 0205, Issue-192 |
+| `signals` | `text[]` | The [risk signals](#risk-signals) that held, once worked out; null before. Migration 0205 |
+| `place_country`, `place_region`, `place_latitude`, `place_longitude` | `text`, `text`, `smallint`, `smallint` | The place of the address, as [kept](#what-is-kept); null when unknown or not yet worked out. Migration 0205 |
 | `binding` | `bytea` | SHA-256 of the secret held by the browser |
 | `version` | `integer` | A stale update is rejected, which is what makes completion happen once |
 
@@ -930,6 +1049,20 @@ Primary key: `tenant_id`, `subject_kind`, `subject_key`.
 | `created_at`, `expires_at` | `timestamptz` | |
 | `used_at` | `timestamptz` | Null until it is used |
 
+### `authentication.known_network`
+
+Added by migration 0205, Issue-192: the networks a person completed a sign-in from, with their places, which the [risk signals](#risk-signals) read.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `user_id`, `network` | `uuid`, `uuid`, `cidr` | Primary key. The `/24` of an IPv4 address or the `/64` of an IPv6 one, never the address |
+| `country` | `text` | Two letters of ISO 3166-1; null when the address could not be placed |
+| `region` | `text` | The first subdivision's name, as the database gives it in English; null when unknown |
+| `latitude`, `longitude` | `smallint` | Whole degrees; null when unknown or when the database gives countries only |
+| `first_seen_at`, `last_seen_at` | `timestamptz` | The first and the latest completed sign-in from the network |
+
+A tenant table under row-level security, with an index on `(tenant_id, user_id, last_seen_at)` for the latest place. At most 100 rows a person: adding one more removes the row seen longest ago, in the same statement. The worker removes the rows whose `last_seen_at` is older than the tenant's history, the cleanup kind `known_networks`; erasing a person removes theirs.
+
 ### `authentication.text_message_code`
 
 Added by migration 0199, Issue-190.
@@ -970,3 +1103,5 @@ All five are tenant tables under row-level security. The worker removes the rows
 | Adding a second email address to an account, beside the primary one. Today an address is changed, replacing the primary one | Not scheduled |
 | A temporary password that expires on its own, or one Hodor makes and shows once | Not scheduled |
 | Removing old transactions, counters and verification tokens | Later in Phase 1 |
+| Risk signals from sources other than Hodor's own, through plugins | Issue-227 |
+| A sign-in refused by a signal without a condition of the flow saying so | Not planned ([Decision 0137](../../decisions/0137-risk-signals-and-trusted-devices.md)) |

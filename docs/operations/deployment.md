@@ -193,6 +193,8 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
 | `text_message_codes` | The [code by text message](../architecture/contexts/authentication.md#codes-by-text-message), to sign in or to verify a phone number, expired, five minutes after it was made. Issue-190 | 1 day | — |
 | `messages` | It was sent, failed or expired. Its contents were already erased | 30 days | — |
+| `known_networks` | A person's [known network](../architecture/contexts/authentication.md#what-is-kept) was last signed in from longer ago than the tenant's [history](../architecture/contexts/tenant.md#sign-in-risk-policy). Issue-192 | 0 | — |
+| `devices` | A person's record of a [device](../architecture/contexts/session.md#devices) was last signed in on, and trusted until, longer ago than the tenant's history; then a device no person is known on. Issue-192 | 0 | — |
 | `webauthn_registrations` | A security key or passkey registration was never finished and expired | 0 | — |
 | `authorization_requests` | The request kept while the person signs in expired, or a pushed request was never used within its life | 0 | — |
 | `authorization_codes` | The code expired | 1 day | — |
@@ -234,6 +236,28 @@ Each kind is a job of its own, run like the others: it finds the tenants that ha
 | `hodor.cleanup.passes` | Counter | `job`: the kind; `outcome`: `ok`, `error` |
 
 Rows that are never removed today: the counters of failed attempts, which keep the escalation of lockouts, and an authenticator application enrollment that was never confirmed, of which a person has at most one.
+
+## The geolocation database
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+The [risk signals](../architecture/contexts/authentication.md#risk-signals) `new_country` and `impossible_travel` need the place of an address, which Hodor reads from a file the operator gives: a database in the MaxMind DB format (`.mmdb`), such as GeoLite2 City or GeoIP2 City of MaxMind, or IP to City Lite of DB-IP. Hodor ships none.
+
+1. **Choose a database and accept its licence.** GeoLite2 needs a free account of MaxMind and its end-user licence, which asks that the file be kept up to date; DB-IP's Lite editions are under Creative Commons Attribution 4.0, which asks that DB-IP be credited where places are shown. A city edition gives every signal; a country edition gives `new_country` only.
+2. **Put the file where the server reads it**, on every server, and set `HODOR_GEOLOCATION_DATABASE` to its path ([the server's settings](../development/local-setup.md#hodor-server)). The worker does not need it.
+3. **Check it first**: `hodor-cli geolocation check --file <path> --address 203.0.113.9` prints its kind, its build date and its size, and what Hodor would keep of the address's place.
+4. **Keep it up to date by replacing the file**, with MaxMind's `geoipupdate` or a download of your own, written beside it and moved over it. Every ten minutes each server looks at the file's size and modification time, reads a changed file whole, checks it and uses it at once; a file that fails the check is logged and the old one kept.
+
+A file that is set and cannot be read, is not in the format, is larger than 512 mebibytes or holds neither countries nor cities stops the server when it starts. Without a file, nothing stops: `new_address` and the device's signals work, and `new_country` and `impossible_travel` never hold. The whole file is held in memory, about the size of the file for each server.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.geolocation.database_age_days` | Gauge | — |
+| `hodor.geolocation.reloads` | Counter | `outcome`: `loaded`, `refused` |
+| `hodor.authentication.risk_source.skipped` | Counter | `source`: a [source of signals](../architecture/contexts/authentication.md#other-sources-of-signals) that answered late or failed |
+
+`hodor.geolocation.database_age_days` counts the days since the database in use was built: a month and more means its updates stopped.
 
 ## Configuration and secrets
 

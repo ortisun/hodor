@@ -27,7 +27,7 @@ There is no dynamic loading of native libraries. Rust has no stable binary inter
 | Claims mapper | `ClaimsMapper` (`oauth`) | Attribute, role, group, constant, template | Yes |
 | Event handler | `EventHandler` (`kernel`) | Audit writer, webhook dispatcher, cache invalidators | Yes |
 | Key provider | `KeyProvider` (`keys`) | Local, cloud key management service, Vault | No |
-| Risk signal | `RiskSignal` (`authentication`) | New device, new IP, velocity | Yes |
+| Risk signal | `RiskSignalSource` (`authentication`) | New device, new address, new country, impossible travel ([risk signals](contexts/authentication.md#other-sources-of-signals), Issue-192) | Yes, Issue-227 |
 
 ## Sandboxed plugin model
 

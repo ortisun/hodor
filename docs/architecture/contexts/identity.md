@@ -49,7 +49,7 @@ An administrator manages a person's life through [the administration interface](
 
 | Operation | From | To | What else happens, in the same unit of work |
 |---|---|---|---|
-| Suspend, with a reason | Active | Suspended | Every session of the person ends and every grant is revoked, with the reason `user_suspended` |
+| Suspend, with a reason | Active | Suspended | Every session of the person ends and every grant is revoked, with the reason `user_suspended`; the trust of their [devices](session.md#trusted-devices) ends (Issue-192) |
 | Reactivate | Suspended, or Deactivated | Active | Nothing comes back: what the suspension ended stays ended. A Deactivated person needs a login identifier left, or `identity.identifier_required` |
 | Remove | Pending, Active, Suspended or Deactivated | Deleted, through Deactivated | The person is erased as marking Deleted says, taken out of every group and organization, and every session ends and every grant is revoked, with the reason `user_removed`. Removing a Deleted person changes nothing |
 
@@ -78,6 +78,8 @@ An export is one JSON document, in the format `hodor.personal_data.v1`, made of 
 | `groups`, `organizations` | The groups the person is directly in, and the organizations they are a member of with their units, each by identifier and name | This context |
 | `factors` | Whether an authenticator application is in use, `null` when the installation offers none; each security key and passkey by its identifier, name, whether it is a passkey, when it was added and last used; how many recovery codes are left. Never a secret, a public key, a credential's identifier or a code | [The credential context](credential.md), through the authentication context |
 | `sessions` | Every session the tenant still keeps, active or ended: when it started, was last used and ends or ended, why it ended, the address and the browser's description it started with, the methods and the assurance it reached, and the applications signed in with it. Never its token | [The session context](session.md), and the OAuth context for the applications |
+| `devices` | Each [device](session.md#devices) the person is known on: its identifier, its host, the browser's description, when they first and last signed in on it, and until when they trust it. Never its secret. Issue-192 | [The session context](session.md#devices) |
+| `known_networks` | Each network the person signed in from, the `/24` or `/64`, with its country, region and whole degrees, and when they first and last signed in from it ([what is kept](authentication.md#what-is-kept)). Issue-192 | The authentication context |
 | `consents`, `consent_history` | The agreements that stand, with the application, the scopes and their times; and the latest 100 entries of their history | [The OAuth context](oauth.md#consent) |
 | `linked_identities` | Each link to an identity provider, by its identifier, the provider's alias and name, when it was made and last used. Never the subject at the provider | [The federation context](federation.md#links) |
 | `audit_records` | The records about the person, newest first, at most 10,000, and `more`, true when there are older ones | [The audit context](audit.md#records-about-a-person) |
@@ -111,8 +113,8 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 |---|---|
 | [Credential](credential.md) | The password with its history; the authenticator application; every security key and passkey, and registrations not finished; recovery codes; access tokens of the administration interface |
 | [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a [pending link](federation.md#linking-at-a-sign-in) waiting for the person to prove their account; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
-| [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
-| [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
+| [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it; what each [device](session.md#devices) is to the person, their trust included, and the devices only they were known on (Issue-192) |
+| [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses; their [known networks](authentication.md#what-is-kept) (Issue-192) |
 | [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person; device requests the person answered; the [authorization details](oauth.md#what-the-person-is-asked) of their grants, and those their refresh token families' last moves asked for, set to null |
 | [Notification](notification.md) | Messages to the person's addresses, waiting, sent, failed or expired |
 | This context | Invitations to the person's addresses, and the mark of a [break-glass account](../admin-console.md#break-glass-accounts); then the person's identifiers, profile, claims, attributes and memberships, as marking Deleted says |

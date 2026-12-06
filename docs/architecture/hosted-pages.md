@@ -15,8 +15,9 @@ All paths are relative to the tenant: `https://{host}/t/{slug}` on the installat
 | `/account/complete-registration` | Arrives from the link in the message, chooses a password, and is signed in | [`POST /interaction/registration/complete`](../api/interaction-api.md#registering-and-recovering-a-password) |
 | `/account/recover` | Asks for a link to choose a new password | `POST /interaction/recovery` |
 | `/account/reset-password` | Arrives from the link in the message, chooses a new password, and is signed in | [`POST /interaction/recovery/complete`](../api/interaction-api.md#registering-and-recovering-a-password) |
-| `/account` | Sees that they are signed in, approves or denies the sign-ins applications asked for through the backchannel, sees which applications they agreed to and the history of those agreements, withdraws an agreement, starts a sign-in at an application that offers one, goes to their sessions, their linked identities, their profile, their attributes, their factors or their data, and signs out | `GET` and `DELETE /interaction/session`, [`GET` and `POST /interaction/backchannel-requests`](../api/interaction-api.md#backchannel-authentication-requests), [`GET` and `DELETE /interaction/consents`, `GET /interaction/consents/history`](../api/interaction-api.md#the-persons-consents) |
+| `/account` | Sees that they are signed in, approves or denies the sign-ins applications asked for through the backchannel, sees which applications they agreed to and the history of those agreements, withdraws an agreement, starts a sign-in at an application that offers one, goes to their sessions, their devices, their linked identities, their profile, their attributes, their factors or their data, and signs out | `GET` and `DELETE /interaction/session`, [`GET` and `POST /interaction/backchannel-requests`](../api/interaction-api.md#backchannel-authentication-requests), [`GET` and `DELETE /interaction/consents`, `GET /interaction/consents/history`](../api/interaction-api.md#the-persons-consents) |
 | `/account/sessions` | Sees their sessions, each with its device, address and last activity and the applications signed in with it; signs one application out of one session, ends another session, or ends every session but this one | [`GET` and `DELETE /interaction/sessions`, `DELETE /interaction/sessions/{session_id}` and `DELETE /interaction/sessions/{session_id}/applications/{client_id}`](../api/interaction-api.md#listing-sessions) |
+| `/account/devices` | Sees the devices they signed in on, each with its last sign-in, its place by region and country and its trust; trusts this browser; forgets one device or every other (Issue-192) | [`GET`, `PUT` and `DELETE /interaction/devices`](../api/interaction-api.md#a-persons-devices) |
 | `/account/identities` | Sees the identities of other providers linked to their account, links another after proving it at the provider, and unlinks one that is not their last way in | [The link routes](../api/interaction-api.md#linked-identities) |
 | `/account/sign-out` | Is asked whether to sign out, when an application asked Hodor to sign them out | `GET` and `DELETE /interaction/session` |
 | `/account/signed-out` | Waits, at most five seconds, while the applications they signed in to, or the one application they signed out of, are told through hidden frames that they signed out | [`GET /interaction/signed-out`](../api/interaction-api.md#the-frames-of-a-sign-out) |
@@ -31,7 +32,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}` on the installat
 | `/account/device` | Types the code a device shows, reads which application asks and for what, and allows or denies it | [`POST /interaction/device` and `/device/answer`](../api/interaction-api.md#a-devices-code), and `GET /interaction/session` |
 | `/account/sign-in-link` | Arrives from the link of a message to sign in, in the browser that asked for it | `GET /interaction/sign-in` and [`POST /interaction/sign-in/steps/email_link`](../api/interaction-api.md#signing-in-with-a-code-or-a-link-by-email) |
 
-`/account`, `/account/sessions`, `/account/identities`, `/account/profile`, `/account/attributes`, `/account/data` and `/account/security` send a person who is not signed in to `/account/sign-in`, and `/account/device` to `/account/sign-in?continue=device`, and `/account/sign-in` sends a person who is already signed in to `/account`.
+`/account`, `/account/sessions`, `/account/devices`, `/account/identities`, `/account/profile`, `/account/attributes`, `/account/data` and `/account/security` send a person who is not signed in to `/account/sign-in`, and `/account/device` to `/account/sign-in?continue=device`, and `/account/sign-in` sends a person who is already signed in to `/account`.
 
 **Signing in for an application.** When an application sends a person to Hodor's [authorization endpoint](contexts/oauth.md#signing-in-and-coming-back) and they must sign in, the server sends them to `/account/sign-in?continue=authorization`. With `continue=authorization` in its address the sign-in page does not stop at the session it finds: it goes on with the sign-in in progress, or starts one, even when someone is signed in already, since the application asked for one. A [step-up](contexts/authentication.md#step-up) that the authorization endpoint started is such a sign-in in progress: the page shows the step it names, the second factor or the password, without asking for the identifier. When a sign-in completes, by any way, the identity providers' page that the person comes back to included, and the answer carries `continue`, the page goes there instead of to the account page. The page goes only to an address that starts with its base followed by `/oauth2/`, `/t/{slug}/oauth2/` of its own tenant or `/oauth2/` on the tenant's host; anything else is ignored and the account page is shown. When the application sent `login_hint`, the address carries it too and the sign-in page starts with that identifier filled in; when it sent `domain_hint`, the address carries it, and the page [follows its route](#being-sent-to-ones-organizations-provider); when it sent `ui_locales`, the address carries them and the pages use the first of those languages they have ([the OpenID Provider](contexts/oauth.md#what-a-request-may-ask-of-the-sign-in)).
 
@@ -43,7 +44,7 @@ All paths are relative to the tenant: `https://{host}/t/{slug}` on the installat
 
 **Coming back from a provider to a second factor.** When the provider is accepted and the sign-in asks for a second factor next, the page the provider sends the person back to goes to `/account/sign-in`, which asks for it, with nothing said against the provider.
 
-**Signing in again.** `/account/sign-in?continue=security` starts a sign-in even when someone is signed in already, as `continue=authorization` does, and goes back to `/account/security` when it completes; `continue=profile` does the same for `/account/profile`, `continue=identities` for `/account/identities`, and `continue=data` for `/account/data`. The security page, the profile page, the linked identities page and the data page send the person there when a change needs [a recent sign-in](contexts/authentication.md#proving-oneself-again).
+**Signing in again.** `/account/sign-in?continue=security` starts a sign-in even when someone is signed in already, as `continue=authorization` does, and goes back to `/account/security` when it completes; `continue=profile` does the same for `/account/profile`, `continue=identities` for `/account/identities`, `continue=devices` for `/account/devices`, and `continue=data` for `/account/data`. The security page, the profile page, the linked identities page and the data page send the person there when a change needs [a recent sign-in](contexts/authentication.md#proving-oneself-again).
 
 **Signing in for a device.** `/account/sign-in?continue=device` goes back to `/account/device` when the sign-in completes. The device page keeps a code given in its address, `?user_code=…`, in the browser's session storage while the person signs in, for that tab alone, and fills the field in with it when they come back.
 
@@ -75,6 +76,7 @@ The page is a renderer for the answer of the interaction interface:
 - The `enrollment` step, for a person whose tenant requires a second factor and who has none, sets one up, as [its own section](#enrolling-a-second-factor-during-a-sign-in) says.
 - The `new_password` step, for a person who signed in with a temporary password, asks for a new one, as [its own section](#choosing-a-new-password-at-a-sign-in) says.
 - A sign-in that expired while the person was typing is started again, and the page says so.
+- A `completed` answer that carries `trust_device: "offered"` (Issue-192) is followed, before the page goes on, by one question: "Trust this browser for 30 days? You will be asked for less here", the tenant's number of days, with "Trust this browser" and "Not now". The first asks [`PUT /interaction/devices/current/trust`](../api/interaction-api.md#a-persons-devices); either then goes where the answer said. The page says that a shared or public computer should not be trusted. Nothing is asked when the answer does not offer it.
 - Under the heading, the page shows the tenant's message on the sign-in page in the language it is shown in, when the tenant wrote one in that language, as text.
 - At its end, "No account yet? Register" links to the registration page, only when the tenant accepts registrations. A closed tenant's sign-in page offers no registration ([Decision 0129](../decisions/0129-a-tenants-brand.md)).
 
@@ -269,6 +271,23 @@ A required attribute is marked so. Saving sends the values of the attributes the
 Signing an application out of this browser's session goes through `/account/signed-out?continue=sessions` when the server kept a frame for the application, as [telling the applications](#the-pages) says, and comes back here; otherwise the page says at once that the application was signed out, and that it may sign the person in again without asking while their session lasts. A session or an application gone in the meantime is taken off the list, with a notice that it was no longer there.
 
 The page reads the device from the description and nothing else: the browser's name, Edge, Opera, Firefox, Chrome or Safari, and its system, Windows, macOS, iOS, Android, ChromeOS or Linux, each the first it recognizes. It shows the description as text, never as markup.
+
+### A person's devices
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+`/account/devices` lists the [devices](contexts/session.md#devices) the person signed in on, last used first. The account page links to it.
+
+| Part | What the person sees and does |
+|---|---|
+| A device | Its browser and system, read from the description as [the sessions page](#a-persons-sessions) reads them, such as "Firefox on Linux"; the tenant's host when it is not the installation's address; when they first and last signed in on it; its latest place, such as "São Paulo, Brazil", the country's name written by the browser from its code, or "an unknown place". The device of this browser is marked "this browser" |
+| Its trust | "Trusted until 5 January", or nothing |
+| Trusting this browser | "Trust this browser", when the tenant lets people trust devices and this browser is not trusted. Needs a sign-in with two factors of the last five minutes: without one, a notice and a button to sign in again, which comes back here (`continue=devices`) |
+| Forgetting one | "Forget this device", beside each. Asks nothing more: the next sign-in on it is a new device |
+| Forgetting the others | "Forget every other device", when there are others; says how many were forgotten |
+
+When the tenant has trusted devices off, the page says so and offers no trust. A device gone in the meantime is taken off the list, with a notice that it was no longer there. The description is shown as text, never as markup.
 
 ### A person's linked identities
 

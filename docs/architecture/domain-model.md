@@ -32,6 +32,9 @@ Relevant relationships:
 | **Authentication Transaction** | One execution of an authentication flow, from start to session. |
 | **Single sign-on Session** | The browser's authenticated state in the tenant. |
 | **Client Session** | A client's participation in a single sign-on session. |
+| **Device** | One browser at one address of a tenant, recognized by a cookie holding a random identifier, never by a fingerprint; the device a session is started on. |
+| **Trusted Device** | A device a person chose to trust after a sign-in of two factors, for a number of days; a fact a flow's condition may read, never a factor. |
+| **Risk Signal** | A fact about where a sign-in comes from, such as a new device, a new country or impossible travel, which a flow's conditions read and which never refuses a sign-in by itself. |
 | **Application** | A registered system; owns one or more clients and may be a resource server. |
 | **Grant** | Authorization given to a client for a subject and a set of scopes. |
 | **Token Family** | The chain of refresh tokens that descends from one grant. |
@@ -77,7 +80,7 @@ Every credential has a `CredentialId`, an `owner: PrincipalId`, a `status` and c
 
 ### `session`
 
-![The session aggregates. SsoSession has the fields id (SessionId), user (UserId), authTime (Timestamp), acr (Acr), amr (a list of Amr), lastActivity and absoluteExpiry (Timestamp) and device (DeviceInfo), and the operations touch, elevate with acr and amr, and revoke with a reason. A single sign-on session holds any number of ClientSession, with the fields client (ClientId), startedAt (Timestamp) and sid (string). TrustedDevice stands apart, with the fields id (DeviceId), user (UserId), token (TokenHash) and expiresAt (Timestamp)](../images/diagrams/session-aggregate.svg)
+![The session aggregates. SsoSession has the fields id (SessionId), user (UserId), authTime (Timestamp), acr (Acr), amr (a list of Amr), lastActivity and absoluteExpiry (Timestamp) and device (DeviceId), and the operations touch, elevate with acr and amr, and revoke with a reason. A single sign-on session holds any number of ClientSession, with the fields client (ClientId), startedAt (Timestamp) and sid (string), and is started on a Device, with the fields id (DeviceId), secret (SecretHash), host (Host) and description (string) and the operation recognize with a secret. A device is known to each person as a KnownDevice, with the fields device (DeviceId), user (UserId), firstSignedIn, lastSignedIn and trustedUntil (Timestamp) and the operations trust until a time and forget with a reason](../images/diagrams/session-aggregate.svg)
 
 Browser sessions, the part built in Milestone 1, are specified in full in [the session context](contexts/session.md).
 

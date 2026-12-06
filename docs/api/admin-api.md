@@ -96,6 +96,9 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /users/{user_id}/factors/recovery-codes` | `credentials:write` | Remove a user's recovery codes |
 | `DELETE /users/{user_id}/factors/hotp` | `credentials:write` | Remove a user's HOTP token. Issue-190 |
 | `DELETE /users/{user_id}/phone-number` | `users:write` | Remove a user's phone number. Issue-190 |
+| `GET /users/{user_id}/devices` | `sessions:read` | List the [devices](#a-users-devices) a user is known on, with their trust. Issue-192 |
+| `DELETE /users/{user_id}/devices/{device_id}` | `sessions:revoke` | Forget one of a user's devices, its trust with it. Issue-192 |
+| `DELETE /users/{user_id}/devices` | `sessions:revoke` | Forget every device of a user. Issue-192 |
 | `DELETE /sessions/{session_id}` | `sessions:revoke` | End a session |
 | `GET /users/{user_id}/consents` | `users:read` | List the consents a user gave that stand |
 | `DELETE /users/{user_id}/consents/{client_id}` | `users:write` | Withdraw a user's consent for a client |
@@ -218,6 +221,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /email-sign-in` | `users:write` | Set it |
 | `GET /text-messages` | `users:read` | Read whether people of the tenant may add a phone number, sign in with a code by text message, and use one as a second factor, and the countries. Issue-190 |
 | `PUT /text-messages` | `users:write` | Set it. Issue-190 |
+| `GET /sign-in-risk` | `users:read` | Read the tenant's [sign-in risk policy](#sign-in-risk): how long sign-ins are remembered, whether devices may be trusted and for how long, and which notices people get; and whether the installation can place addresses. Issue-192 |
+| `PUT /sign-in-risk` | `users:write` | Set it. Issue-192 |
 | `GET /pushed-authorization-requests` | `applications:read` | Read how long a pushed authorization request lives and whether every client must push its requests |
 | `PUT /pushed-authorization-requests` | `applications:write` | Set it |
 | `GET /dpop` | `applications:read` | Read whether every DPoP proof sent to the tenant must carry a nonce |
@@ -638,6 +643,26 @@ It never holds a secret, a public key or a code. An administrator removes a fact
 `hotp` and `phone_number` are as [the person sees them](interaction-api.md#listing-them). An administrator removes a phone number but never adds one, nor sets one as verified: only the person, by typing back the code texted to it, makes a number a way in ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)).
 
 The tenant's second factor policy does not refuse an administrator's removal, and removing a factor ends none of the user's sessions; [the authentication context](../architecture/contexts/authentication.md#what-an-administrator-may-do) says why. When the last second factor goes, the user's recovery codes go with it. A user that does not exist is `404` with `identity.user_not_found`. Each removal is in the audit log with the administrator as the actor.
+
+### A user's devices
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+`GET /users/{user_id}/devices` answers with the [devices](../architecture/contexts/session.md#devices) the user is known on, last used first, as [the person sees their own](interaction-api.md#a-persons-devices) but without `current`:
+
+```json
+{ "items": [ { "device_id": "0193f2a0-…", "description": "Mozilla/5.0 …", "host": null,
+  "first_signed_in_at": "2026-09-02T08:10:00Z", "last_signed_in_at": "2026-12-06T09:00:00Z",
+  "place": { "country": "BR", "region": "São Paulo" }, "trusted_until": "2027-01-05T09:01:00Z" } ] }
+```
+
+An administrator forgets a device for a person who lost it, or who does not recognize it; the next sign-in on it is a new device, and its trust ends at once:
+
+- `DELETE /users/{user_id}/devices/{device_id}`: `204`, or `404` with `session.device_not_found` when the user is not known on it;
+- `DELETE /users/{user_id}/devices`: `200` with `{ "forgotten": 4 }`.
+
+Each records `session.device_forgotten` with the reason `administrator` and the administrator as the actor. An administrator never trusts a device: only the person does, on the device itself. Forgetting a device ends none of the sessions started on it; ending them is [a separate request](#sessions). A user that does not exist is `404` with `identity.user_not_found`.
 
 ### Consents
 
@@ -1784,6 +1809,31 @@ The tenant's [email sign-in policy](../architecture/contexts/tenant.md#email-sig
 ```
 
 `GET /email-sign-in` answers the policy in force, both `false` when none was set. `PUT /email-sign-in` takes the same document, both fields required, and answers it as it is now; a change applies to requests that arrive after it, and is recorded as `tenant.settings_changed`. Another body is `422` with `request.body_invalid`.
+
+### Sign-in risk
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+The tenant's [sign-in risk policy](../architecture/contexts/tenant.md#sign-in-risk-policy): how long a person's networks, places and devices are remembered for [the risk signals](../architecture/contexts/authentication.md#risk-signals), whether people may trust a device and for how long, and which sign-ins they are told of.
+
+```json
+{
+  "history_days": 90,
+  "trusted_devices": true,
+  "trusted_device_days": 30,
+  "notify_new_device": false,
+  "notify_impossible_travel": true,
+  "geolocation": { "available": true, "kind": "city", "built_at": "2026-12-01T00:00:00Z" }
+}
+```
+
+`GET /sign-in-risk` answers the policy in force, with its tag, the defaults when none was set. `geolocation` describes the installation, not the tenant: whether the operator gave a [geolocation database](../architecture/contexts/authentication.md#the-geolocation-database), whether it places addresses in a `city` or only a `country`, and when it was built; `{ "available": false }` without one. `PUT /sign-in-risk` takes the five other members, every one required, and answers the document as it is now; a change applies to sign-ins that start after it, and is recorded as `tenant.settings_changed`. Turning `trusted_devices` off ends the trust of every device of the tenant at once. Through the console, changing it needs [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in).
+
+| Situation | Status | Code |
+|---|---|---|
+| `history_days` outside 1 to 365, or `trusted_device_days` outside 1 to 90 | `422` | `tenant.settings_invalid` |
+| `geolocation` sent, or another body | `422` | `request.body_invalid` |
 
 ### Text messages
 

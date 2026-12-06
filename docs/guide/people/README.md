@@ -11,6 +11,7 @@ The people of a tenant are its users who sign in: they register or are created b
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
 - [Give people custom attributes](give-people-custom-attributes.md)
 - [Offer codes by text message and HOTP tokens](offer-codes-by-text-message-and-hotp-tokens.md) (Issue-190)
+- [Use risk signals and trusted devices](use-risk-signals-and-trusted-devices.md) (Issue-192, not built yet)
 - [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
 - [Manage your own account: sessions, applications, agreements, linked identities and your data](manage-your-own-account.md)
 - [Security of people's accounts](security.md)
@@ -41,6 +42,9 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 **Phone numbers, codes by text message and HOTP tokens** (Issue-190)
 :   A person adds a phone number, proved by a code texted to it, and signs in with a code or uses it as a second factor, in a tenant that turns each on for the countries it lists; a hardware token that shows a new code at each press is a second factor too. [Offer codes by text message and HOTP tokens](offer-codes-by-text-message-and-hotp-tokens.md)
 
+**Risk signals and trusted devices** (Issue-192, not built yet)
+:   A sign-in from a new device, a new country or a place too far from the last one is told apart, and the tenant's flow asks more of it, and less of a browser the person chose to trust; people see and forget their devices, and are told by email of a sign-in from somewhere new. [Use risk signals and trusted devices](use-risk-signals-and-trusted-devices.md)
+
 **A person's data, given and erased**
 :   Everything the tenant keeps about a person in one file, for the person or for an administrator answering them; a deletion asked by the person and carried out after the tenant's grace unless they sign in, or done at once by an administrator, erasing them from every part of Hodor. [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
 
@@ -54,6 +58,7 @@ The pages on how signing in works, its concepts, a first sign-in, and the limits
 - A person married and changed their address: they change it on their profile page, or you do it for them.
 - A person's mail does not arrive and they cannot recover their password: give them a temporary password over the telephone.
 - Your security team asks for 15 characters at least and a second factor for everyone: set the password and second factor policies.
+- People tire of a code at every sign-in: ask it only from a new device or a new country, and let them trust their own browser.
 
 ## What is not built yet
 

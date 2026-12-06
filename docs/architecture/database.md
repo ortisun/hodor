@@ -83,7 +83,8 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 |---|---|---|
 | `sso_session` | `id`, `id_hash` (unique), `user_id`, `auth_time`, `acr`, `amr text[]`, `last_activity_at`, `idle_expires_at`, `absolute_expires_at`, `ip`, `user_agent`, `device_id`, `revoked_at`, `revoke_reason` | Index on `(tenant_id, user_id)`; expired rows purged by the worker |
 | `client_session` | `session_id`, `client_id`, `sid`, `started_at` | — |
-| `trusted_device` | `id`, `user_id`, `token_hash`, `label`, `expires_at` | — |
+| `device` | `id`, `secret_hash`, `host`, `description` | A browser recognized by its [device cookie](contexts/session.md#devices) (migration 0204, Issue-192) |
+| `known_device` | `device_id`, `user_id`, `first_signed_in_at`, `last_signed_in_at`, `trusted_until` | What a device is to one person, their trust included (migration 0204) |
 
 ### `authn`
 
@@ -94,6 +95,7 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 | `auth_transaction` | `id`, `flow_id`, `flow_version`, `state jsonb`, `candidate_user_id`, `return_ref`, `expires_at` | Short-lived; unlogged-table candidate |
 | `login_attempt` | `id`, `identifier_hash`, `user_id`, `ip`, `outcome`, `reason`, `occurred_at` | Partitioned by day; drives lockout |
 | `account_lock` | `user_id`, `locked_until`, `failure_count` | — |
+| `known_network` | `user_id`, `network cidr`, `country`, `region`, `latitude`, `longitude`, `last_seen_at` | The networks a person completed a sign-in from, with their coarse places, for the [risk signals](contexts/authentication.md#risk-signals) (migration 0205, Issue-192) |
 | `verification_token` | `id`, `purpose` (email verify, recovery, magic link), `subject_id`, `token_hash`, `expires_at`, `used_at` | — |
 
 ### `federation`

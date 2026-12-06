@@ -1,5 +1,6 @@
-# The session aggregates: a single sign-on session with its client sessions, and
-# a trusted device, with their fields and operations.
+# The session aggregates: a single sign-on session with its client sessions,
+# started on a device, and the device with what it is to each person who
+# signed in on it, with their fields and operations.
 # Shown in docs/architecture/domain-model.md.
 ...@../../site/diagrams/style.d2
 
@@ -14,7 +15,7 @@ sso: SsoSession {
   amr: "Amr[]"
   lastActivity: Timestamp
   absoluteExpiry: Timestamp
-  device: DeviceInfo
+  device: DeviceId
   "touch()": ""
   "elevate(acr, amr)": ""
   "revoke(reason)": ""
@@ -27,12 +28,26 @@ client: ClientSession {
   sid: string
 }
 
-device: TrustedDevice {
+device: Device {
   class: record
   id: DeviceId
+  secret: SecretHash
+  host: Host
+  description: string
+  "recognize(secret)": ""
+}
+
+known: KnownDevice {
+  class: record
+  device: DeviceId
   user: UserId
-  token: TokenHash
-  expiresAt: Timestamp
+  firstSignedIn: Timestamp
+  lastSignedIn: Timestamp
+  trustedUntil: Timestamp
+  "trust(until)": ""
+  "forget(reason)": ""
 }
 
 sso -> client: "holds any\nnumber of" {class: flow}
+sso -> device: "started on" {class: flow}
+device -> known: "known to each\nperson as" {class: flow}

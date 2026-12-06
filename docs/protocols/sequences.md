@@ -256,4 +256,4 @@ Rules:
 | Revocation effects | `SessionRevoked` event → revoke grants bound to the session (except `offline_access`) → enqueue back-channel logout per client session |
 | Password change | Revokes all other sessions of the user |
 | Concurrent limit | Evaluated at creation: deny, or revoke the oldest |
-| Trusted device | Separate long-lived cookie; lets the flow skip multi-factor authentication when policy allows; never substitutes for the first factor |
+| Trusted device | A separate long-lived cookie naming the browser's [device](../architecture/contexts/session.md#devices); trusted by its person after a sign-in of two factors, it lets the flow pass a step over when a condition says so; never a factor, and never in place of the first factor (Issue-192) |

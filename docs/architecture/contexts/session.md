@@ -4,7 +4,7 @@ The `session` context owns sessions: the record that a user signed in to a tenan
 
 It does not sign anyone in. The `authentication` context decides that a user proved who they are and asks this context to start a session. Everything after that, such as the session's expiry and its revocation, belongs here.
 
-This page specifies the part built in Milestone 1, and what the account pages ask of it since Issue-176. Trusted devices and limits on concurrent sessions are added by later phases.
+This page specifies the part built in Milestone 1, what the account pages ask of it since Issue-176, and [devices](#devices), recognized by a cookie and trusted by their person (Issue-192, specified and not built yet). Limits on concurrent sessions are added by Issue-193.
 
 ## What a session is
 
@@ -20,6 +20,7 @@ This page specifies the part built in Milestone 1, and what the account pages as
 | Idle timeout | How long the session survives without activity |
 | Absolute expiry | The moment after which the session ends whatever happens |
 | Where from | The address and the browser description seen when it started, for the user's own review |
+| Device | The [device](#devices) it was started on, Issue-192 |
 | Revocation | When and why it was ended early, if it was |
 
 ### The token
@@ -85,6 +86,74 @@ A person sees and ends their own sessions on [the sessions page](../hosted-pages
 | Signing an application out of a session leaves the session active | The person's other applications still use it |
 | Ending a session tells its applications, as any revocation does | `session.revoked` reaches back-channel logout |
 
+## Devices
+
+> [!NOTE]
+> Specified for Issue-192 of Milestone 26 ([Decision 0137](../../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+A **device** is one browser at one address of one tenant, recognized by a cookie that holds a random identifier and a secret. It is what the [risk signals](authentication.md#risk-signals) `new_device` and `trusted_device` read, what a person trusts, and the device each session is started on. Issue-193 shows it on each of a person's sessions (Decision 0138): the device of a session and the device a person trusts are the same identifier.
+
+| Rule | Why |
+|---|---|
+| A device is made when a sign-in completes in a browser that presented no device of the tenant, or one that is unknown, of another tenant or whose secret is wrong: the answer sets [the device cookie](../../api/interaction-api.md#the-device-cookie). Nothing is made for a sign-in that does not complete | Someone who cannot sign in leaves nothing behind |
+| The cookie holds the device's identifier and a secret of 256 bits; Hodor keeps the secret's SHA-256, the [host](tenant.md#a-tenants-host) it was made at, and the description of the browser that first presented it, cut to 256 characters | A copy of the database recognizes no browser |
+| **Never a fingerprint.** Nothing about the browser is measured, hashed or compared: not its fonts, screen, canvas, plug-ins, languages or headers. A browser that cleared its cookies is a new device | Recognizing a browser without its consent would identify people across what they did not choose to link |
+| One device serves whoever signs in on it. What it is to each person is a record of its own: when they first and last completed a sign-in on it, and their trust | A device known to one person is new to another, and one person's trust is worth nothing to another |
+| The session records the device it started on, `device_id`. A step-up keeps the session's device | The sessions page names the device of each session; trusting needs the session's own device |
+| The same browser at the installation's address and at the tenant's own host is two devices | A cookie of one address is never sent to the other |
+| A device is looked up by tenant, identifier and the hash of the secret together | A cookie presented to another tenant finds nothing |
+
+### Trusted devices
+
+A person **trusts** a device so that their tenant's flow may ask less of it, such as no second factor. Trust is a [fact a condition reads](authentication.md#signals-in-a-flow), never a factor: a sign-in on a trusted device proves what its steps prove, and no more.
+
+![The states of a device for one person: a completed sign-in makes it Known; a sign-in keeps it Known; trusting it after a sign-in of two factors makes it Trusted; the end of the trust's days, a password reset, a second factor removed by an administrator or the tenant turning trust off make it Known again; forgetting it, or the history passing, ends it, and a Trusted device ends only by being forgotten](../../images/diagrams/session-known-device-states.svg)
+
+| Rule | Why |
+|---|---|
+| Only the person trusts a device, and only the device the browser holds: [`PUT /interaction/devices/current/trust`](../../api/interaction-api.md#a-persons-devices), with the session's CSRF token and the device's cookie | An administrator never trusts a device for someone |
+| It needs a session started on that very device, and methods proven in the last five minutes that reach multi-factor | Whoever holds only a password, or a session cookie copied to another browser, cannot trust their own browser |
+| Trusting replaces the device's secret, and the answer sets the cookie anew | A cookie copied before the device was trusted carries no trust |
+| Trust lasts the tenant's [trusted device days](tenant.md#sign-in-risk-policy), 30 by default, from the moment it was given; signing in does not extend it | Every so often the person proves both factors again |
+| At most 10 trusted devices a person; trusting another ends the trust of the one used longest ago | A person's trust does not spread without end |
+| Trust ends at once when the person or an administrator forgets the device; when the person's password is reset by recovery or replaced by a temporary one; when an administrator removes one of their second factors; when they are suspended, deactivated or removed; and, for every device of the tenant, when the tenant turns trusted devices off | Each is a moment someone else may have had the person's factors |
+| Trust is read at every sign-in from its row | An ended trust is ended for the next sign-in on every server |
+
+**Forgetting** a device removes what it is to the person, its trust with it: the next sign-in on it is a new device. It needs no recent sign-in, since it only asks more of the next sign-in. The device itself goes when no person is known on it any more.
+
+### A person's own devices
+
+A person sees and forgets their devices on [the devices page](../hosted-pages.md#a-persons-devices) of the account pages, through [the interaction interface](../../api/interaction-api.md#a-persons-devices); an administrator sees and forgets them [on the person's page](../admin-console.md#a-persons-page) and through [the administration interface](../../api/admin-api.md#a-users-devices).
+
+| What the person sees | Where it comes from |
+|---|---|
+| Each device they are known on, last used first | The device's record for the person |
+| The device in words, such as "Firefox on Linux", and its host | The description and the host of the device |
+| When they first and last signed in on it, and its latest place by region and country | Their record, and the place of their latest completed sign-in on it in [the authentication context](authentication.md#what-is-kept) |
+| Whether they trust it, and until when | Their record |
+| Whether it is the device of this browser | The device cookie of the request |
+
+### Limits and retention
+
+| What | Limit or retention |
+|---|---|
+| Devices a person is known on | 50; past that, the one used longest ago is forgotten, a trusted one last |
+| Trusted devices a person | 10 |
+| A device's record for a person | Removed the tenant's history, 90 days by default, after the person's last sign-in on it, unless it is trusted until later |
+| A device no person is known on | Removed by the cleanup `devices` |
+| The cookie | 400 days in the browser; worth nothing once its device is removed |
+
+Every record of a device names a person, its description included, and is personal data: in the person's export under `devices`, and erased with them.
+
+### Command-line tool
+
+| Command | What it does | Prints |
+|---|---|---|
+| `hodor-cli device list --tenant <slug> --user <id or login identifier>` | Lists the devices the person is known on, last used first | One line per device: `<id> <host or -> <last sign-in> <country or -> trusted-until <time or ->`, then its description |
+| `hodor-cli device forget --tenant <slug> --user <id or login identifier> (--device <id> \| --all)` | Forgets one device of the person, or all of them, as an administrator would, with the system as the actor | `forgotten <count>` |
+
+They need `HODOR_DATABASE_URL`, as the tenant commands do, and exit with a status that is not zero on a refusal.
+
 ## Administrator sessions
 
 The admin console keeps a record of its own beside a person's session: an **administrator session**, with its own last activity, idle limit and 12 hours ([Decision 0115](../../decisions/0115-administrators-sessions.md)). It belongs to this context because it is a fact about a session, and it is specified, with its rules and its states, in [the admin console](../admin-console.md#administrator-sessions). This context keeps it and computes its state; the console interface decides when to ask.
@@ -108,6 +177,11 @@ The admin console keeps a record of its own beside a person's session: an **admi
 | Revoke a user's sessions | Ends all of a user's active sessions, optionally keeping one: used when a password changes, where the session that made the change survives. It can also run in the caller's unit of work, as [deprovisioning](provisioning.md#deprovisioning) does |
 | Replace token | Gives a session a new token |
 | Raise session | Adds the methods of a step-up to a session, raises its assurance and replaces its token, as [raising a session](#raising-a-session) says |
+| Recognize a device | For a sign-in that starts: the device a cookie names, when its secret is right, in the tenant. Issue-192 |
+| Describe a device for a person | Whether it is new, known or trusted for the person. Issue-192 |
+| Record a sign-in on a device | At completion: makes the device when the browser presented none that was recognized, and moves the person's last sign-in on it to now. Issue-192 |
+| Trust a device, forget a device | As [trusted devices](#trusted-devices) says; forgetting also every device of a person, or every device but one. Issue-192 |
+| List a person's devices | For the person and for administrators. Issue-192 |
 | Admit an administrator | For a session the console interface recognized: finds its administrator session and records the activity when it is in force; otherwise starts a new one when it may, or says that the person must prove who they are again |
 
 ### Events
@@ -118,6 +192,8 @@ The admin console keeps a record of its own beside a person's session: an **admi
 | `session.revoked` | A session was ended on purpose; carries the reason |
 | `session.raised` | A step-up raised a session; carries the user, the new assurance and the methods proven |
 | `session.administrator_session_started` | An administrator session started; carries the session, the user and the assurance |
+| `session.device_trusted` | A person trusted a device; carries the device, the user and when the trust ends. Issue-192 |
+| `session.device_forgotten` | A device was forgotten for a person, or its trust ended before its time; carries the device, the user, whether it was trusted, and why: `person`, `administrator`, `password_reset`, `factor_removed`, `account_ended`, `limit` or `policy_off`. Issue-192 |
 
 Expiry produces no event, since nothing happens at that moment. Events carry identifiers and never a token or its hash. The address and browser description stay in the session row. The OAuth context hears `session.revoked`, with its `session_id` and `user_id`, to tell the applications signed in to with the session that it ended ([back-channel logout](oauth.md#back-channel-logout)); the session context does not know it does. When the session ends in its own browser, the HTTP layer also asks the OAuth context for the frames of [front-channel logout](oauth.md#front-channel-logout), which tell the same applications through that browser; the session context does not take part in that either.
 
@@ -127,6 +203,7 @@ Expiry produces no event, since nothing happens at that moment. Events carry ide
 |---|---|
 | `SessionStore` | Store and load sessions; find one by the hash of its token; list and revoke a user's sessions |
 | `AdministratorSessionStore` | Find the administrator session of a session; store one, replacing the one before |
+| `DeviceStore` | Find a device by its identifier and the hash of its secret; make one; keep what it is to each person; trust and forget; list a person's devices; remove what passed the history. Issue-192 |
 | `Digest` | Compute SHA-256. Defined in the kernel because every context that stores tokens needs it |
 | `RandomSource` | Produce the token's random bytes |
 
@@ -147,6 +224,7 @@ Expiry produces no event, since nothing happens at that moment. Events carry ide
 | `idle_timeout_seconds` | `integer` | Copied from the tenant's policy at the start |
 | `absolute_expires_at` | `timestamptz` | Never changes |
 | `client_address`, `client_description` | `text` | As seen at the start; the description is cut to 256 characters |
+| `device_id` | `uuid` | The [device](#devices) it was started on; null for a session started before migration 0204. Not a database foreign key, so that removing a device keeps the session's row |
 | `revoked_at` | `timestamptz` | Null unless revoked |
 | `revocation_reason` | `text` | |
 
@@ -167,9 +245,21 @@ Rows of expired and revoked sessions stay for seven days, then [the cleanup job]
 
 A tenant table under row-level security (migration 0160). The idle limit is not stored: it is the tenant's, read at each request.
 
+### `session.device` and `session.known_device`
+
+Added by migration 0204, Issue-192.
+
+| Table | Columns | Notes |
+|---|---|---|
+| `device` | `tenant_id`, `id` (primary key together), `secret_hash` (`bytea`, SHA-256 of the cookie's secret), `host` (`text`, the tenant's host it was made at, or null for the installation's address), `description` (`text`, cut to 256 characters), `created_at` | Looked up by tenant, identifier and hash together |
+| `known_device` | `tenant_id`, `device_id`, `user_id` (primary key together; `device_id` a foreign key to `device`), `first_signed_in_at`, `last_signed_in_at`, `trusted_at`, `trusted_until` (both null unless trusted) | What the device is to one person. A partial index on `(tenant_id, user_id)` where `trusted_until` is set serves the limit of trusted devices |
+
+Tenant tables under row-level security. The worker removes the rows of `known_device` whose `last_signed_in_at`, and `trusted_until` when it is later, are older than the tenant's history, then the devices no row names, the cleanup kind `devices`; erasing a person removes their rows of `known_device`, and the devices only they were known on.
+
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
 | Removing old rows | Later in Phase 1 |
-| Limits on concurrent sessions, trusted devices | Phase 4 |
+| Limits on concurrent sessions | Issue-193 |
+| Devices and trusted devices | Issue-192, specified here and not built yet |

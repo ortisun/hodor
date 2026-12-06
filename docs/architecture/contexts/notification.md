@@ -77,6 +77,8 @@ A template is a subject and a body, in plain text, with named placeholders. Temp
 | `security_alert` | An [alert](webhooks.md#alerts) was raised; sent to each of the tenant's security contacts, in English | `tenant_name`, `alert`, the alert's sentence; `severity`; `occurred_at`; `alert_id` |
 | `phone_number_added` | A phone number was verified and added to the account ([adding a phone number](authentication.md#adding-a-phone-number)); it names the tenant and nothing of the number. Issue-190 | `tenant_name` |
 | `phone_number_removed` | The account's phone number was taken by another account of the tenant that verified it. Issue-190 | `tenant_name` |
+| `new_device_sign_in` | A sign-in completed from a device the person had not signed in on, in a tenant whose [sign-in risk policy](tenant.md#sign-in-risk-policy) asks for it ([telling the person](authentication.md#telling-the-person)): when, the device and the place, and what to do if it was not them. Never the address. Issue-192 | `tenant_name`, `occurred_at`, `device`, `place`, `link` |
+| `impossible_travel_sign_in` | A sign-in completed from a place too far from the person's previous one for the time between them, in a tenant whose policy asks for it: the same, and that a network such as a virtual private network can explain it. Issue-192 | `tenant_name`, `occurred_at`, `device`, `place`, `link` |
 
 Rules:
 

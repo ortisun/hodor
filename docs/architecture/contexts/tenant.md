@@ -218,6 +218,25 @@ Texts also need the installation's [gateway](notification.md#the-gateway), which
 
 The policy is set with `hodor-cli tenant text-messages --slug <slug> [--phone-numbers <on|off>] [--sign-in <on|off>] [--second-factor <on|off>] [--country <code> …] [--no-countries]`, or with `GET` and `PUT /text-messages` of [the administration interface](../../api/admin-api.md#text-messages), applies to requests that arrive after it, and is recorded as `tenant.settings_changed`.
 
+### Sign-in risk policy
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+| Setting | Default | Allowed |
+|---|---|---|
+| History | 90 days | 1 to 365 days: how long a person's known networks, places and devices are remembered after their last sign-in from them, which is what [the risk signals](authentication.md#risk-signals) `new_address`, `new_country` and `new_device` compare with |
+| Trusted devices | Off | On or off: whether people may [trust a device](session.md#trusted-devices), so that the fact `trusted_device` may hold |
+| Trusted device days | 30 | 1 to 90: how long a device stays trusted from the moment it was trusted |
+| A notice of a new device | Off | On or off: whether a person is told by email of a sign-in from a device they had not signed in on |
+| A notice of impossible travel | On | On or off: whether a person is told by email of a sign-in with impossible travel |
+
+What the tenant remembers about where its people sign in from, and what it lets a trusted device do. Signals are worked out for every tenant, whatever this policy says; what they change is what the tenant's flow says of them. A trusted device asks less only of a flow that reads `trusted_device`, and never counts as a factor.
+
+Turning trusted devices off ends the trust of every device of the tenant at once, recorded as `session.device_forgotten` with the reason `policy_off`; turning them on again trusts nothing until people trust their devices again. Shortening the trusted device days changes no trust already given. Shortening the history removes, at the worker's next pass, what is now older than it. Settings stored before this policy existed read as the default.
+
+The policy is set with `hodor-cli tenant sign-in-risk --slug <slug> [--history-days <1 to 365>] [--trusted-devices <on|off>] [--trusted-device-days <1 to 90>] [--notify-new-device <on|off>] [--notify-impossible-travel <on|off>]`, or with `GET` and `PUT /sign-in-risk` of [the administration interface](../../api/admin-api.md#sign-in-risk), applies to sign-ins that start after it, and is recorded as `tenant.settings_changed`.
+
 ### Group policy
 
 | Setting | Default | Allowed |
@@ -1081,6 +1100,7 @@ Which tenant each [host](#a-tenants-host) belongs to, read before any tenant is 
 | `hodor-cli tenant group-depth --slug <slug> --depth <1 to 10>` | Sets the [group policy](#group-policy) | The depth now allowed |
 | `hodor-cli tenant email-sign-in --slug <slug> [--code <on\|off>] [--link <on\|off>]` | Sets the [email sign-in policy](#email-sign-in-policy); what is not given stays as it was | The policy now in force: `<slug> email-sign-in code <on\|off> link <on\|off>` |
 | `hodor-cli tenant text-messages --slug <slug> [--phone-numbers <on\|off>] [--sign-in <on\|off>] [--second-factor <on\|off>] [--country <code> …] [--no-countries]` | Sets the [text message policy](#text-message-policy); `--country` replaces the countries with those given, `--no-countries` removes them; what is not given stays as it was. Issue-190 | The policy now in force: `<slug> text-messages phone-numbers <on\|off> sign-in <on\|off> second-factor <on\|off> countries <codes, separated by commas, or none>` |
+| `hodor-cli tenant sign-in-risk --slug <slug> [--history-days <1 to 365>] [--trusted-devices <on\|off>] [--trusted-device-days <1 to 90>] [--notify-new-device <on\|off>] [--notify-impossible-travel <on\|off>]` | Sets the [sign-in risk policy](#sign-in-risk-policy); what is not given stays as it was. Issue-192 | The policy now in force: `<slug> sign-in-risk history-days <days> trusted-devices <on\|off> trusted-device-days <days> notify-new-device <on\|off> notify-impossible-travel <on\|off>` |
 | `hodor-cli tenant scim-deprovisioning --slug <slug> --policy <deactivate\|delete>` | Sets the [SCIM deprovisioning policy](#scim-deprovisioning-policy) | The policy now in force |
 | `hodor-cli tenant pushed-requests --slug <slug> [--seconds <10 to 600>] [--required <on\|off>]` | Sets the [pushed authorization request policy](#pushed-authorization-request-policy); what is not given stays as it was | The policy now in force: `<slug> pushed-requests seconds <seconds> required <on\|off>` |
 | `hodor-cli tenant dpop --slug <slug> --nonces <on\|off>` | Sets the [DPoP policy](#dpop-policy) | The policy now in force: `<slug> dpop nonces <on\|off>` |

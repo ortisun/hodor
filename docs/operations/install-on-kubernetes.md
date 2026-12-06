@@ -223,6 +223,20 @@ ingress:
 
 An Ingress controller that obtains certificates on demand, such as Caddy's, can ask the servers' operations port `GET /tenant-hosts?domain=<name>` instead of being given the list; the chart does not publish that port, so such a controller needs a Service of yours to it.
 
+### A geolocation database
+
+To place addresses for the [risk signals](../architecture/contexts/authentication.md#the-geolocation-database) (Issue-192, not built yet), give the servers a database in the MaxMind DB format from a volume of yours, kept up to date by a job of yours such as MaxMind's `geoipupdate`:
+
+```yaml
+geolocation:
+  volume:
+    persistentVolumeClaim:
+      claimName: geolocation
+  file: GeoLite2-City.mmdb
+```
+
+The chart mounts the volume read-only on every server at `/var/lib/hodor/geolocation` and sets `HODOR_GEOLOCATION_DATABASE` to the file in it. The servers read a replaced file by themselves; nothing is restarted. See [the geolocation database](deployment.md#the-geolocation-database) for the databases and their licences.
+
 ### Network policy
 
 With `networkPolicy.enabled`, one policy applies to every pod of the release:

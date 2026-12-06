@@ -192,6 +192,10 @@ With a web server of your own, do the same: a certificate for each host, obtaine
 
 A tenant's administrator then does the rest: [serve a tenant on its own host](../guide/tenants/serve-a-tenant-on-its-own-host.md).
 
+### A geolocation database
+
+To place addresses for the [risk signals](../architecture/contexts/authentication.md#the-geolocation-database) (Issue-192, not built yet), put a database in the MaxMind DB format, such as `GeoLite2-City.mmdb`, in `deploy/install/docker/geolocation/`, and set `HODOR_GEOLOCATION_DATABASE=/var/lib/hodor/geolocation/GeoLite2-City.mmdb` in `.env`: the Compose file mounts that folder read-only on the server. Replace the file to update it, with MaxMind's `geoipupdate` or by hand; the server reads it again by itself. See [the geolocation database](deployment.md#the-geolocation-database) for the databases and their licences.
+
 ## Day to day
 
 | Task | How |

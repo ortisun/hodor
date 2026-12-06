@@ -40,6 +40,19 @@ The application loses what it held: its refresh tokens stop working, and it is t
 
 The applications of each ended session are told, as when you sign out.
 
+## To see, trust and forget your devices
+
+> [!NOTE]
+> Issue-192, specified and not built yet.
+
+**Devices**, `/account/devices`, lists every browser you signed in on, such as "Firefox on Linux", with when you last signed in there and roughly where, by region and country.
+
+- **To trust this browser**, so that your organization's sign-in asks less of it, choose **Trust this browser**, after signing in with both your password and your second factor. Only do it on a computer that is yours alone. It lasts the number of days your organization set, 30 unless it chose otherwise. The sign-in page may offer it too, right after you sign in.
+- **To forget a browser**, such as a laptop you lost, choose **Forget this device** beside it. Its trust ends at once, and the next sign-in there is treated as new. End its sessions too, on **Sessions**.
+- **To forget every other browser**, choose **Forget every other device**.
+
+Hodor recognizes a browser by a cookie it gives it when you sign in, nothing else: a private window, or a browser whose cookies you cleared, is a new device.
+
 ## To read and withdraw what you agreed to
 
 1. On the account page, under **Applications you let in**, each application is listed with what it may do and until when.
@@ -94,6 +107,7 @@ At the bottom of every page, choose **Language** and **Appearance**. The pages c
 ## What else you are told
 
 - **A second factor added** to your account, an authenticator application, a security key or a passkey, sends a message to your address. If you did not add it, someone holds your account: end your other sessions, change your password and remove the factor on the security page.
+- **A sign-in from a new browser, or from a place too far from your last one**, can send you a message, when your organization asks for it (Issue-192). If it was not you, change your password, forget the browser on **Devices** and end its session on **Sessions**. A network that leaves in another country, such as a virtual private network, can explain the second.
 - **Registering and recovering a password end signed in.** After you choose your password from the link in the message, you are signed in; if you have a second factor, you give it first.
 
 ## Related

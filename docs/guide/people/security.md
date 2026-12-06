@@ -19,6 +19,8 @@ What protects a person's account while it is managed, and what an administrator 
 | A stolen session cannot export or delete the account | Both need a sign-in of the last five minutes; a deletion waits the tenant's grace, tells the person by email, and is cancelled by their next sign-in ([Threat-Identity-09](../../security/threat-model.md#people-and-their-attributes)) |
 | A deleted person is gone from every part of Hodor | Erasure removes their rows from every context in the same change, and a test fails for a table it forgets ([Threat-Identity-10](../../security/threat-model.md#people-and-their-attributes)) |
 | Every change is attributable | The audit log records each change with its actor and never an address or a password |
+| A trusted browser never stands for a factor, and a copied cookie is worth little (Issue-192, not built yet) | Trust needs both factors of the last five minutes on that very browser, never counts towards the second factor policy or an `acr`, and ends at a password reset; the device cookie holds a random identifier only, never a fingerprint ([Threat-General-43](../../security/threat-model.md#general-stride), [Threat-Identity-15](../../security/threat-model.md#people-and-their-attributes)) |
+| Where people sign in from is kept coarse and short (Issue-192, not built yet) | A country, a region and whole degrees, and the `/24` or `/64` of an address, for the tenant's history; in the person's export and erased with them ([Threat-Identity-14](../../security/threat-model.md#people-and-their-attributes)) |
 
 ## What an administrator must do
 
@@ -26,6 +28,7 @@ What protects a person's account while it is managed, and what an administrator 
 - **Suspend rather than remove** when the person may come back: a removal erases them.
 - **Check who asks** before you export a person's data or remove them on request: Hodor cannot tell who wrote to the tenant. Give `users:export` only to those who answer such requests, and send the file through a channel you trust.
 - **Read before you change**, and send the tag: a `412` means someone else changed the person, and you should look again.
+- **Turn trusted devices on only with a flow that keeps asking what matters** (Issue-192): keep `assurance_not_reached` in the condition of the second factor, and tell people not to trust a shared computer ([use risk signals and trusted devices](use-risk-signals-and-trusted-devices.md)).
 - **Tell people that a resource server checking tokens by their signature alone** keeps accepting an access token until it expires, even after the person was removed. Use introspection where that matters.
 
 ## Related

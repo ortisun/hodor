@@ -84,6 +84,7 @@ Every response about a sign-in has the same shape:
 | `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/t/{slug}/oauth2/authorize/resume`, instead of the account page |
 | `recovery_codes` | When the answer satisfied the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) and a new set of recovery codes was made with the factor | The codes, once: `["7K2M-QX9D-4HVN-R8TA", …]`. The pages show them before going on |
 | `link` | When `rejected` by a provider whose identity is not linked and whose address an account of the tenant has, and in `GET /interaction/sign-in` while that link waits: [a link waits](#when-a-link-waits) | The provider, `{ "provider": "google", "display_name": "Google" }` |
+| `trust_device` | When `completed`, the tenant has [trusted devices](../architecture/contexts/session.md#trusted-devices) on, the sign-in proved methods that reach multi-factor, and the person does not trust this browser's device yet. Issue-192 | `"offered"`: the pages ask whether to [trust this browser](#a-persons-devices) before they go on |
 
 | Status | HTTP status | What the pages do |
 |---|---|---|
@@ -530,6 +531,25 @@ The cookie holds nothing but the token. Whether the session is still valid is de
 
 On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) every cookie of this page is written with the stricter `__Host-` prefix in place of `__Secure-`, with `Path=/` and without `Domain`, such as `__Host-hodor_session`; a cookie with the `__Secure-` prefix is not read there.
 
+### The device cookie
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+A completed sign-in also sets the cookie that names the browser's [device](../architecture/contexts/session.md#devices), when the browser presented none of this tenant, or one the server did not recognize. Trusting the device sets it anew, with a new secret.
+
+| Attribute | Value | Why |
+|---|---|---|
+| Name | `__Secure-hodor_device` | |
+| Value | The device's identifier and a secret of 256 bits; the server keeps the secret's SHA-256 | |
+| `HttpOnly` | Yes | Scripts cannot read it |
+| `Secure` | Yes | Never sent in clear text |
+| `SameSite` | `Lax` | Sent when an application sends the person to the authorization endpoint, so that a step-up started there knows the device |
+| `Path` | `/t/{slug}` | Sent to this tenant only |
+| `Max-Age` | 400 days | The longest a browser keeps a cookie. The server, not the cookie's age, decides whether its device is still known |
+
+It is not a session and signs no one in: it only tells a sign-in which device it is on, which the [risk signals](../architecture/contexts/authentication.md#risk-signals) read. Signing out leaves it; the browser keeps being the same device. Nothing about the browser is read to recognize it but this cookie. On a tenant's own host it is `__Host-hodor_device` with `Path=/`, as every cookie of this page is.
+
 ### Routes for a signed-in person
 
 | Method and path | Purpose |
@@ -540,6 +560,10 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 | `DELETE /interaction/sessions/{session_id}` | End one of the person's sessions |
 | `DELETE /interaction/sessions` | End all of the person's sessions except this one |
 | `DELETE /interaction/sessions/{session_id}/applications/{client_id}` | Sign one application out of one of the person's sessions |
+| `GET /interaction/devices` | List the person's devices. Issue-192 |
+| `PUT /interaction/devices/current/trust` | Trust this browser's device. Issue-192 |
+| `DELETE /interaction/devices/{device_id}` | Forget one of the person's devices, its trust with it. Issue-192 |
+| `DELETE /interaction/devices` | Forget every device of the person but this browser's. Issue-192 |
 | `POST /interaction/webauthn/registrations` | Begin registering a WebAuthn credential |
 | `POST /interaction/webauthn/registrations/{registration_id}` | Finish registering it |
 | `GET /interaction/factors` | List the person's factors |
@@ -651,6 +675,47 @@ When the session is the current one and the client has a front-channel logout ad
 | A client with no active grant of the person in that session that holds `openid`, or not a client identifier | `404` | `oauth.application_not_signed_in` |
 
 It needs the session's CSRF token and passes the origin check, as every change does.
+
+### A person's devices
+
+> [!NOTE]
+> Specified for Issue-192 ([Decision 0137](../decisions/0137-risk-signals-and-trusted-devices.md)); not built yet.
+
+These routes are what [the devices page](../architecture/hosted-pages.md#a-persons-devices) and the question at the end of a sign-in use. The rules behind them are in [the session context](../architecture/contexts/session.md#devices).
+
+`GET /interaction/devices` answers with the devices the person is known on, last used first:
+
+```json
+{
+  "trusted_devices": true,
+  "devices": [
+    {
+      "device_id": "0193f2a0-…",
+      "current": true,
+      "description": "Mozilla/5.0 …",
+      "host": null,
+      "first_signed_in_at": "2026-09-02T08:10:00Z",
+      "last_signed_in_at": "2026-12-06T09:00:00Z",
+      "place": { "country": "BR", "region": "São Paulo" },
+      "trusted_until": "2027-01-05T09:01:00Z"
+    }
+  ]
+}
+```
+
+`current` marks the device of this browser's cookie. `place` is that of the person's latest completed sign-in on the device, `null` when it could not be placed; the page writes the country's name from its code. `trusted_until` is `null` when the person does not trust the device. `trusted_devices` says whether the tenant lets people trust devices at all. A device's secret never appears.
+
+`PUT /interaction/devices/current/trust`, with no body, trusts this browser's device: `200` with the device as listed, and the device cookie set anew with a new secret. It needs the CSRF token.
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has trusted devices off | `409` | `session.trusted_devices_off` |
+| No device cookie, one not recognized, or a device that is not the one the session was started on | `409` | `session.device_not_current` |
+| The session's methods proven in the last five minutes do not reach multi-factor | `403` | `authentication.recent_multi_factor_required` |
+
+The pages answer the last by sending the person to sign in again with both factors (`continue=devices`). Trusting a device already trusted gives it its full days again, from now.
+
+`DELETE /interaction/devices/{device_id}` forgets one device of the person: `204`. Its trust ends at once, and the next sign-in on it is a new device. Forgetting this browser's own device leaves its cookie: the browser is still a device, new to the person. A device the person is not known on, or that does not exist, is `404` with `session.device_not_found`, alike. `DELETE /interaction/devices` forgets every device of the person but this browser's: `200` with `{ "forgotten": 3 }`. Neither needs a recent sign-in, since forgetting only asks more of the next sign-in; both need the CSRF token.
 
 ### Registering a WebAuthn credential
 
@@ -996,7 +1061,7 @@ What Hodor keeps about the person, and their account's deletion ([a person's dat
 }
 ```
 
-The members are those [the export](../architecture/contexts/identity.md#the-export) lists; `claims` holds the [standard claims](#the-persons-profile) the person has, as the profile writes them; `factors.authenticator_application` is `null` where the installation offers none; a record of `audit_records` whose details name another user has `"details": null` and `"names_another_user": true`.
+The members are those [the export](../architecture/contexts/identity.md#the-export) lists, `devices` and `known_networks` among them once Issue-192 is built; `claims` holds the [standard claims](#the-persons-profile) the person has, as the profile writes them; `factors.authenticator_application` is `null` where the installation offers none; a record of `audit_records` whose details name another user has `"details": null` and `"names_another_user": true`.
 
 `GET /interaction/deletion` answers how long the tenant waits, and needs a session only:
 
