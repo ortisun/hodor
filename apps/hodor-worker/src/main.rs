@@ -57,6 +57,7 @@ use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgDueDomainChecks}
 use hodor_adapters_postgres::{
     PgGroupPolicy, PgLinkStore, PgMappedMembershipStore, PgProviderStore, ProviderLifecycleWork,
 };
+use hodor_adapters_sms::{GatewaySettings, text_message_sender};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
@@ -453,6 +454,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         .filter(|host| !host.is_empty())
         .collect();
     let mail_sender = mail_sender(config.smtp_url, config.mail_from.as_deref())?;
+    // The text message gateway, from HODOR_SMS_*: a provider named with a
+    // setting missing or malformed stops the worker here, naming it.
+    let gateway = GatewaySettings::from_lookup(|name| std::env::var(name).ok())?;
     let rotation_policy = RotationPolicy::new(
         time::Duration::days(config.key_rotation_days),
         time::Duration::hours(config.key_publication_hours),
@@ -490,17 +494,38 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         }),
     ]);
 
-    let delivery = mail_sender.map(|sender| {
-        DeliveryService::new(
+    let texts = text_message_sender(&gateway, text_message_client(development_hosts.clone())?);
+    let delivery = match (mail_sender, texts) {
+        (Some(sender), texts) => {
+            let delivery = DeliveryService::new(
+                Arc::new(database.clone()),
+                Arc::new(PgMessageQueue),
+                Arc::new(PgPendingMessages::new(platform.clone())),
+                Arc::new(sender),
+                Arc::new(SystemClock),
+            );
+            Some(match texts {
+                Some(texts) => delivery.with_text_messages(texts),
+                None => delivery,
+            })
+        }
+        (None, Some(texts)) => Some(DeliveryService::for_text_messages_only(
             Arc::new(database.clone()),
             Arc::new(PgMessageQueue),
             Arc::new(PgPendingMessages::new(platform.clone())),
-            Arc::new(sender),
+            texts,
             Arc::new(SystemClock),
-        )
-    });
-    if delivery.is_none() {
+        )),
+        (None, None) => None,
+    };
+    if mail_sender_missing(delivery.as_ref()) {
         tracing::warn!("HODOR_SMTP_URL is not set: no mail is delivered and messages wait");
+    }
+    match gateway.provider() {
+        Some(provider) => tracing::info!(provider, "text messages go through the gateway"),
+        None => tracing::warn!(
+            "HODOR_SMS_PROVIDER is not set: no text message is sent, and the codes wait and expire"
+        ),
     }
 
     // Every event becomes an audit record, in the transaction that marks
@@ -2122,6 +2147,24 @@ fn notification_sender(
     ))
 }
 
+/// Whether the worker delivers no email: it has no delivery, or delivers
+/// texts only.
+fn mail_sender_missing(delivery: Option<&DeliveryService>) -> bool {
+    delivery.is_none_or(|delivery| !delivery.delivers_email())
+}
+
+/// What hands texts to the gateway: the guarded outbound client, with its
+/// usual time limits and a small limit on answers.
+fn text_message_client(
+    development_hosts: Vec<String>,
+) -> Result<Arc<dyn HttpClient>, Box<dyn Error>> {
+    Ok(Arc::new(GuardedHttpClient::new(OutboundPolicy {
+        max_response_bytes: 64 * 1024,
+        development_hosts,
+        ..OutboundPolicy::default()
+    })?))
+}
+
 /// Sets up the mail server, if one is configured.
 fn mail_sender(
     smtp_url: Option<String>,
@@ -2154,6 +2197,12 @@ async fn delivery_loop(
         .u64_counter("hodor.notification.messages")
         .with_description("Messages handled, by outcome")
         .build();
+    // Every text costs money: no tenant, number or template is a label.
+    let texts: Counter<u64> = meter
+        .u64_counter("hodor.notification.text_messages")
+        .with_description("Text messages handled, by outcome and provider")
+        .build();
+    let provider = delivery.text_message_provider();
     let passes: Counter<u64> = meter
         .u64_counter("hodor.notification.passes")
         .with_description("Message delivery passes, by outcome")
@@ -2170,6 +2219,22 @@ async fn delivery_loop(
                     ("expired", report.expired),
                 ] {
                     messages.add(count as u64, &[KeyValue::new("outcome", outcome)]);
+                }
+                if let Some(provider) = provider {
+                    let counts = report.text_messages;
+                    for (outcome, count) in [
+                        ("sent", counts.sent),
+                        ("failed", counts.failed),
+                        ("expired", counts.expired),
+                    ] {
+                        texts.add(
+                            count as u64,
+                            &[
+                                KeyValue::new("outcome", outcome),
+                                KeyValue::new("provider", provider),
+                            ],
+                        );
+                    }
                 }
                 if report.retrying + report.failed > 0 {
                     tracing::warn!(

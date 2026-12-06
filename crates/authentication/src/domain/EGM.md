@@ -4,8 +4,8 @@
 
 The domain model of the authentication context: flows as data, the engine that
 interprets them, the sign-in transaction and its states, the authenticator
-extension point, attempt counting and lockout, verification tokens, and the
-context's events. The code here does no input or output; time, randomness and
+extension point, attempt counting and lockout, verification tokens, codes by
+text message, and the context's events. The code here does no input or output; time, randomness and
 hashing arrive as parameters. Every module is `pub(crate)`; the public names
 reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 
@@ -116,6 +116,33 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
   belonging to someone and of that hash; `mark_used(now)`.
 - `EmailUse { Accepted(UserId), AlreadyUsed, Refused }`: what using one up led
   to.
+
+### What is sent by text message (`text_message.rs`)
+
+- `TextMessagePurpose { SignIn, SecondFactor, PhoneVerification }`,
+  `as_str()` `sign_in` / `second_factor` / `phone_verification`,
+  `from_stored` (an unknown name is an internal
+  `authentication.stored_data_invalid`).
+- `TextMessageCodeHash::of_presented(value, digest)`: the SHA-256 of six ASCII
+  digits (spaces around trimmed), `None` for anything else; `matches` looks
+  at every byte; `Debug` prints `TextMessageCodeHash(..)`.
+- `TextMessageCodeSnapshot { id, purpose, transaction_id, number_key,
+  phone_number, user_id, code_hash, rejections, created_at, expires_at,
+  used_at }`: `transaction_id` for a sign-in only, `phone_number` (E.164)
+  for a verification only, `number_key` the digest of the number made as the
+  identifier step makes it; `Debug` leaves out the number.
+- `TextMessageCode`: `LIFETIME` (five minutes), `MAX_REJECTIONS` (5, wrong
+  codes that end a verification). `issue_for_sign_in(transaction, purpose,
+  number_key, user_id, now, random, digest)` never lives past the
+  transaction, and is made for nobody all the same when the number belongs to
+  no one; `issue_for_verification(user_id, phone_number, number_key, now,
+  random, digest)`. Both return the six digits to send. `waits_at(now)`,
+  `accepts(purpose, presented, now)` (waiting, of the purpose, belonging to
+  someone, of that hash), `mark_used(now)`, `record_rejection()`.
+- `TextMessageUse { Accepted(UserId), AlreadyUsed, Refused }`: what using one
+  up led to.
+- `number_hint(phone_number)`: two dots and the last two digits, for a page
+  to show.
 - `AuthenticatorTraits { identifies, factor, second_factor, method }`;
   `second_factor` is a second kind of evidence the same step provides, as a
   passkey's user verification does.
@@ -167,8 +194,13 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 
 ### Attempts (`attempt.rs`)
 
-- `AttemptSubject`: `Identifier([u8; 32])`, `Address([u8; 32])`; `kind()`
-  gives `"identifier"` or `"address"`, `key()` the digest.
+- `AttemptSubject`: `Identifier([u8; 32])`, `Address([u8; 32])`,
+  `TextMessageNumber([u8; 32])` and `TextMessageAddress([u8; 32])`; `kind()`
+  gives `"identifier"`, `"address"`, `"text_message_number"` or
+  `"text_message_address"`, `key()` the digest. The last two count asking
+  for a code by text message, apart from signing in, so that asking never
+  locks anyone out; a number has the identifier's limit and an address the
+  address's.
 - `LockoutRules { max_failures, window, first_lockout, longest_lockout }`;
   `ADDRESS_FACTOR` is 10; `limit_for(subject)`.
 - `AttemptCounter`: `new`, `from_stored`, accessors, `locked_until(now)`,
@@ -200,12 +232,13 @@ implements `hodor_kernel::DomainEvent`:
 | `RecoveryRequested` | `user_id` | `authentication.recovery_requested` |
 | `PasswordReset` | `user_id` | `authentication.password_reset` |
 | `EmailSignInSent` | `user_id`, `method` | `authentication.email_sign_in_sent` |
+| `TextMessageSent` | `user_id`, `purpose` (`sign_in`, `second_factor` or `phone_verification`) | `authentication.text_message_sent` |
 | `SecondFactorEnrolled` | `user_id`, `kind` | `authentication.second_factor_enrolled` |
 
 ## Invariants
 
-- Events never carry the typed identifier, an email address, a token, a link
-  or anything about a password (`event.rs` module comment; the variants
+- Events never carry the typed identifier, an email address, a phone number,
+  a code, a token, a link or anything about a password (`event.rs` module comment; the variants
   carry only the fields above).
 - `FlowEngine::validate` returns `Invalid` code `authentication.flow_invalid`
   when a flow has no steps, repeats a step key, names an unknown
@@ -269,7 +302,9 @@ implements `hodor_kernel::DomainEvent`:
 - `VerificationToken::issue` draws 32 bytes from the `hodor_kernel::RandomSource`
   it is given and hashes the secret with the given `Digest`
   (`verification.rs:VerificationToken::issue`); `VerificationTokenHash::of_presented`
-  hashes with the given `Digest`.
+  hashes with the given `Digest`. `TextMessageCode`'s issuing draws eight
+  bytes for its six digits and hashes them with the given `Digest`
+  (`text_message.rs:six_digits`).
 - `FlowEngine::submit` calls the registered `Authenticator::perform`, whose
   side effects belong to the authenticator (`engine.rs:FlowEngine::submit`).
 

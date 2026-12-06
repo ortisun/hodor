@@ -49,6 +49,25 @@ export const enTenant = {
   emailCodeLabel: "Sign in with a code sent by email",
   emailLinkLabel: "Sign in with a link sent by email",
   saveEmailSignIn: "Save email sign-in",
+  textMessagesTitle: "Text messages",
+  textMessagesLead:
+    "Whether people may add a phone number, sign in with a code texted to it, and use it as a second factor, and the country calling codes a number may have.",
+  phoneNumbersLabel: "People may add a phone number",
+  textSignInLabel: "Sign in with a code by text message",
+  textSecondFactorLabel: "A code by text message as a second factor",
+  countriesLabel: "Country calling codes",
+  noCountries: "None",
+  countryLabel: "Country calling code",
+  countryHint: "Digits only, such as 55 for Brazil or 351 for Portugal.",
+  addCountry: "Add a country",
+  removeCountry: "Remove",
+  countriesRule: "From 1 to 50 country calling codes, each given once, while phone numbers are on.",
+  usesNeedPhoneNumbers: "Signing in and the second factor stay off while phone numbers are off.",
+  saveTextMessages: "Save text messages",
+  textSignInOnWarning:
+    "Whoever holds a person's phone then signs in with it and with nothing else, and every text sent is paid for.",
+  textSecondFactorOffWarning:
+    "The tenant requires a second factor: the people whose only second factor is their phone will set up another at their next sign-in, trusting whoever holds their password then.",
   administratorSessionsTitle: "Administrators' sessions",
   administratorSessionsLead:
     "How long a session of this console lasts without a request, and whether administrators must sign in with a security key or a passkey.",
@@ -291,4 +310,6 @@ export const enTenantInvalid: Record<string, string> = {
   "request.body_too_large": "What was sent is larger than the server takes. A logo is at most 256 kibibytes.",
   "tenant.support_grant_not_found": "This tenant has no such support grant.",
   "tenant.support_grant_invalid_transition": "The grant was answered or ended since you opened it.",
+  "credential.hotp_not_found": "The person has no HOTP token in use.",
+  "identity.phone_number_not_found": "The person has no phone number.",
 };

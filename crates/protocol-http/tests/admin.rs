@@ -90,6 +90,8 @@ struct World {
     keys_of_people: hodor_credential::testing::InMemoryWebAuthn,
     /// People's authenticator applications.
     totp: hodor_credential::api::TotpService,
+    /// People's HOTP tokens.
+    hotp: hodor_credential::api::HotpService,
     /// The record of decisions.
     decisions: hodor_authorization::testing::InMemoryDecisionLog,
     /// The webhooks of every tenant, and the outbound client their
@@ -287,6 +289,7 @@ fn factors(
     hodor_authentication::api::FactorService,
     hodor_credential::testing::InMemoryWebAuthn,
     hodor_credential::api::TotpService,
+    hodor_credential::api::HotpService,
 ) {
     let units = || Arc::new(units_of_work.clone());
     let keys = hodor_credential::testing::InMemoryWebAuthn::default();
@@ -313,6 +316,14 @@ fn factors(
         Arc::new(FakeSecretBox),
         Arc::new(hodor_credential::testing::FakeHmacSha1),
         Arc::new(hodor_adapters_crypto::OsRandom),
+        clock.clone(),
+    );
+    let hotp = hodor_credential::api::HotpService::new(
+        units(),
+        Arc::new(hodor_credential::testing::InMemoryHotps::default()),
+        Arc::new(FakeSecretBox),
+        Arc::new(hodor_credential::testing::FakeHmacSha1),
+        Arc::new(hodor_adapters_crypto::OsRandom),
         clock,
     );
     let service = hodor_authentication::api::FactorService::new(
@@ -321,8 +332,9 @@ fn factors(
         webauthn,
         recovery_codes,
     )
-    .with_totp(totp.clone());
-    (service, keys, totp)
+    .with_totp(totp.clone())
+    .with_hotp(hotp.clone());
+    (service, keys, totp, hotp)
 }
 
 async fn world() -> World {
@@ -428,7 +440,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         .await
         .expect("system tenant");
     let system = TenantContext::assume(system.id());
-    let (factor_service, keys_of_people, totp) =
+    let (factor_service, keys_of_people, totp, hotp) =
         factors(&units_of_work, clock.clone(), &identity, &tenants);
     let oauth = applications(&units_of_work, clock.clone());
     let decision_store = hodor_authorization::testing::InMemoryDecisionLog::default();
@@ -726,6 +738,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         tenants,
         keys_of_people,
         totp,
+        hotp,
         decisions: decision_store,
         webhooks: webhook_rows,
         endpoints: hodor_webhooks::testing::RecordingEndpoints::default(),
@@ -1070,7 +1083,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 263);
+    assert_eq!(served.len(), 267);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -6516,8 +6529,8 @@ async fn an_administrator_reads_and_replaces_the_tenant_s_bounds_on_requests() {
     let in_force = read.body["in_force"].as_array().expect("every bound");
     assert_eq!(
         in_force.len(),
-        32,
-        "twelve endpoints, eight with a bound per client"
+        34,
+        "thirteen endpoints, eight with a bound per client"
     );
     assert_eq!(
         in_force[0],
@@ -16274,4 +16287,168 @@ async fn a_host_that_breaks_a_rule_is_refused_with_its_code() {
     assert_eq!(unknown_field.status, StatusCode::UNPROCESSABLE_ENTITY);
     let none = world.as_administrator(Method::GET, "/host", None).await;
     assert_eq!(none.body["host"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn an_administrator_sets_the_text_message_policy_one_rule_at_a_time() {
+    let world = world().await;
+    let defaults = world
+        .as_administrator(Method::GET, "/text-messages", None)
+        .await;
+    assert_eq!(defaults.status, StatusCode::OK, "{:?}", defaults.body);
+    assert_eq!(
+        defaults.body,
+        serde_json::json!({
+            "phone_numbers": false,
+            "sign_in": false,
+            "second_factor": false,
+            "countries": []
+        })
+    );
+    let policy = serde_json::json!({
+        "phone_numbers": true,
+        "sign_in": false,
+        "second_factor": true,
+        "countries": ["55", "351"]
+    });
+    let set = world
+        .as_administrator(Method::PUT, "/text-messages", Some(policy.clone()))
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
+    assert_eq!(set.body, policy);
+    assert_eq!(
+        world
+            .as_administrator(Method::GET, "/text-messages", None)
+            .await
+            .body,
+        policy
+    );
+    for bad in [
+        serde_json::json!({ "phone_numbers": false, "sign_in": true, "second_factor": false, "countries": [] }),
+        serde_json::json!({ "phone_numbers": true, "sign_in": false, "second_factor": false, "countries": [] }),
+        serde_json::json!({ "phone_numbers": true, "sign_in": false, "second_factor": false, "countries": ["55", "55"] }),
+        serde_json::json!({ "phone_numbers": true, "sign_in": false, "second_factor": false, "countries": ["999"] }),
+    ] {
+        let refused = world
+            .as_administrator(Method::PUT, "/text-messages", Some(bad))
+            .await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(refused.code(), "tenant.settings_invalid");
+    }
+    let unknown = world
+        .as_administrator(
+            Method::PUT,
+            "/text-messages",
+            Some(serde_json::json!({ "phone_numbers": false, "sign_in": false, "second_factor": false, "countries": [], "gateway": "twilio" })),
+        )
+        .await;
+    assert_eq!(unknown.code(), "request.body_invalid");
+}
+
+#[tokio::test]
+async fn an_administrator_sees_and_removes_a_persons_hotp_token_and_phone_number() {
+    use hodor_kernel::UnitOfWorkFactory as _;
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (ana, _) = world.person(&acme, "ana@example.com", &[]).await;
+    let enrollment = world
+        .hotp
+        .begin_enrollment(&acme, ana, "Acme", "ana@example.com")
+        .await
+        .expect("begin");
+    let secret = hodor_credential::testing::base32_secret(enrollment.secret());
+    let code = hodor_credential::api::hotp_code(
+        &hodor_credential::testing::FakeHmacSha1,
+        &secret,
+        0,
+        hodor_credential::api::HotpDigits::Six,
+    );
+    world
+        .hotp
+        .confirm_enrollment(
+            &acme,
+            ana,
+            &hodor_kernel::Secret::from(code),
+            Caller::system(),
+        )
+        .await
+        .expect("confirm");
+    let mut settings = world
+        .tenants
+        .get(&acme)
+        .await
+        .expect("tenant")
+        .snapshot()
+        .settings
+        .clone();
+    let policy = &mut settings.authentication.text_messages;
+    policy.phone_numbers = true;
+    policy.second_factor = true;
+    policy.countries = vec!["55".to_owned()];
+    world
+        .tenants
+        .change_settings(&acme, settings, Caller::system())
+        .await
+        .expect("settings");
+    let mut uow = world.units_of_work.begin(&acme).await.expect("begin");
+    world
+        .identity
+        .give_verified_phone_in(uow.as_mut(), ana, "+5511912345678", Caller::system())
+        .await
+        .expect("phone");
+    uow.commit().await.expect("commit");
+
+    let listed = world
+        .as_administrator(Method::GET, &format!("/users/{ana}/factors"), None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["hotp"], serde_json::json!({ "in_use": true }));
+    assert_eq!(
+        listed.body["phone_number"],
+        serde_json::json!({ "hint": "••78", "second_factor": true })
+    );
+    assert!(
+        listed.body.get("phone_numbers").is_none(),
+        "for the person only"
+    );
+    let user = world
+        .as_administrator(Method::GET, &format!("/users/{ana}"), None)
+        .await;
+    let phone = user.body["identifiers"]
+        .as_array()
+        .expect("identifiers")
+        .iter()
+        .find(|identifier| identifier["kind"] == "phone")
+        .expect("the number is an identifier");
+    assert_eq!(phone["value"], "+5511912345678");
+    assert_eq!(phone["verified"], true);
+    assert_eq!(phone["primary"], true);
+
+    for (path, missing) in [
+        ("factors/hotp", "credential.hotp_not_found"),
+        ("phone-number", "identity.phone_number_not_found"),
+    ] {
+        let removed = world
+            .as_administrator(Method::DELETE, &format!("/users/{ana}/{path}"), None)
+            .await;
+        assert_eq!(
+            removed.status,
+            StatusCode::NO_CONTENT,
+            "{path}: {:?}",
+            removed.body
+        );
+        let again = world
+            .as_administrator(Method::DELETE, &format!("/users/{ana}/{path}"), None)
+            .await;
+        assert_eq!(again.status, StatusCode::NOT_FOUND);
+        assert_eq!(again.code(), missing);
+    }
+    let removed = world
+        .units_of_work
+        .committed_events()
+        .into_iter()
+        .rfind(|event| event.event_type == "identity.identifier_removed")
+        .expect("recorded");
+    assert_eq!(removed.payload["reason"], "removed");
+    assert_eq!(removed.payload["identifier_kind"], "phone");
 }

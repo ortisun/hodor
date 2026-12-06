@@ -28,7 +28,7 @@ pub mod api {
     };
     pub use crate::application::service::{
         CreateUser, DELETION_REQUESTED, IdentityService, PersonChanges, USER_REMOVED,
-        USER_SUSPENDED,
+        USER_SUSPENDED, phone_number_not_found,
     };
     pub use crate::application::workloads::{
         ChangeWorkload, CreateWorkload, WORKLOAD_DELETED, WORKLOAD_DISABLED, WorkloadService,
@@ -58,6 +58,7 @@ pub mod api {
     };
     pub use crate::domain::identifier::{
         IdentifierId, IdentifierKind, LoginIdentifier, NormalizedIdentifier,
+        phone_number_country_not_allowed, phone_number_invalid,
     };
     pub use crate::domain::lists::{
         AGENTS, GROUPS, ORGANIZATIONS, SERVICE_ACCOUNTS, USER_KINDS, USER_STATUSES, USERS,

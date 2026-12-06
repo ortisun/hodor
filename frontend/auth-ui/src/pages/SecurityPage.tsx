@@ -4,7 +4,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useEffect, useState } from "react";
 import { type Enrollment, type Factors, Failure, type Key } from "../client";
-import { describe, fieldProblem, type FieldProblem } from "../messages";
+import { describe, fieldProblem, type FieldProblem, phoneProblem } from "../messages";
 import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
@@ -24,14 +24,35 @@ interface SecurityPageProps extends PageProps {
 type View =
   | { kind: "overview" }
   | { kind: "setting-up"; enrollment: Enrollment }
+  | { kind: "setting-up-hotp"; enrollment: Enrollment }
+  | { kind: "resynchronizing" }
+  /** The number field, with the warning before a number is added. */
+  | { kind: "adding-phone" }
+  /** A code was texted to `number`; the person types it. */
+  | { kind: "confirming-phone"; number: string }
   | { kind: "codes"; codes: string[] }
-  | { kind: "removing"; what: "application" | Key }
+  | { kind: "removing"; what: "application" | "hotp" | "phone" | Key }
   | { kind: "generating" }
   | { kind: "renaming"; key: Key };
 
 /** Whether changes are allowed now, by the time the server gave. */
 function recent(factors: Factors): boolean {
   return factors.recentSignInUntil !== null && Date.parse(factors.recentSignInUntil) > Date.now();
+}
+
+/** How many second factors the person has: the application, the token, a phone number that counts, and the keys. */
+function secondFactors(factors: Factors): number {
+  return (
+    (factors.authenticatorApplication?.inUse === true ? 1 : 0) +
+    (factors.hotp?.inUse === true ? 1 : 0) +
+    (factors.phoneNumber?.secondFactor === true ? 1 : 0) +
+    factors.keys.length
+  );
+}
+
+/** The digits of the end of a number, as the server writes it, such as `••78`. */
+function ending(hint: string): string {
+  return hint.replace(/\D/g, "");
 }
 
 /**
@@ -48,6 +69,15 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
   const [failure, setFailure] = useState<Failure | null>(null);
   const [done, setDone] = useState(false);
   const [code, setCode] = useState("");
+  /** The second of two codes of an HOTP token, to bring it back in step. */
+  const [nextCode, setNextCode] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  /** What is wrong with the number typed, said next to its field. */
+  const [numberProblem, setNumberProblem] = useState<string | null>(null);
+  /** The tenant refused phone numbers: the card is not shown again. */
+  const [phoneRefused, setPhoneRefused] = useState(false);
+  /** Something said in place of "done", once a change succeeded. */
+  const [doneWords, setDoneWords] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("");
   const [newName, setNewName] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
@@ -88,6 +118,7 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
     setBusy(true);
     setFailure(null);
     setDone(false);
+    setDoneWords(null);
     try {
       const next = await action();
       if (next !== null) {
@@ -103,6 +134,22 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
       if (failed.code === "authentication.recent_sign_in_required") {
         setView({ kind: "overview" });
         setFactors(await client.factors().catch(() => factors));
+      }
+      if (failed.code === "authentication.method_not_offered") {
+        // The tenant does not use phone numbers: the card goes.
+        setPhoneRefused(true);
+        setView({ kind: "overview" });
+        setFailure(failed);
+        return;
+      }
+      const aboutNumber = phoneProblem(failed, text);
+      if (aboutNumber !== null) {
+        setNumberProblem(aboutNumber);
+        return;
+      }
+      if (failed.code === "authentication.phone_verification_not_found") {
+        // Nothing waits any more: the number is asked again.
+        setView({ kind: "adding-phone" });
       }
       setFailure(failed);
     } finally {
@@ -151,6 +198,46 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
     });
   }
 
+  function confirmHotp(event: FormEvent) {
+    event.preventDefault();
+    void change(async () => {
+      const codes = await client.confirmHotp(code.replace(/\s/g, ""));
+      setCode("");
+      return shownCodes(codes);
+    });
+  }
+
+  function resynchronize(event: FormEvent) {
+    event.preventDefault();
+    void change(async () => {
+      await client.resynchronizeHotp(code.replace(/\s/g, ""), nextCode.replace(/\s/g, ""));
+      setCode("");
+      setNextCode("");
+      setDoneWords(text.hotpResynchronized);
+      return { kind: "overview" };
+    });
+  }
+
+  /** Texts a code to the number typed. Asking again replaces the code. */
+  function askPhoneCode(number: string) {
+    setNumberProblem(null);
+    void change(async () => {
+      await client.askToAddPhoneNumber(number.trim(), text.locale);
+      setCode("");
+      return { kind: "confirming-phone", number: number.trim() };
+    });
+  }
+
+  function confirmPhone(event: FormEvent) {
+    event.preventDefault();
+    void change(async () => {
+      const added = await client.confirmPhoneNumber(code.replace(/\s/g, ""));
+      setCode("");
+      setPhoneNumber("");
+      return shownCodes(added.recoveryCodes);
+    });
+  }
+
   function addKey(passkey: boolean) {
     void change(async () => {
       const begun = await client.beginKey(passkey);
@@ -175,7 +262,17 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
   }
 
   const title =
-    view.kind === "codes" ? text.codesTitle : view.kind === "setting-up" ? text.setUpApplication : text.securityTitle;
+    view.kind === "codes"
+      ? text.codesTitle
+      : view.kind === "setting-up"
+        ? text.setUpApplication
+        : view.kind === "setting-up-hotp"
+          ? text.setUpHotp
+          : view.kind === "resynchronizing"
+            ? text.resynchronizeHotp
+            : view.kind === "adding-phone" || view.kind === "confirming-phone"
+              ? text.addPhoneNumber
+              : text.securityTitle;
 
   if (factors === null) {
     return (
@@ -186,13 +283,25 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
   }
 
   const allowed = recent(factors);
-  const lastFactor =
-    (factors.authenticatorApplication?.inUse === true ? 1 : 0) + factors.keys.length === 1;
+  const lastFactor = secondFactors(factors) === 1;
+  // Shown when the tenant says it uses phone numbers, or when the person has one; when the server does not say,
+  // until the tenant refuses.
+  const showsPhone =
+    !phoneRefused &&
+    (factors.phoneNumber !== null || factors.phoneNumbersOffered === true || factors.phoneNumbersOffered === null);
+  const removedName = (what: "application" | "hotp" | "phone" | Key) =>
+    what === "application"
+      ? text.theApplication
+      : what === "hotp"
+        ? text.theHotpToken
+        : what === "phone"
+          ? text.thePhoneNumber
+          : what.name;
 
   return (
     <Frame tenant={tenant} title={title} text={text}>
       {failure !== null ? <Notice kind="danger">{describe(failure, text)}</Notice> : null}
-      {done && failure === null ? <Notice kind="success">{text.changed}</Notice> : null}
+      {done && failure === null ? <Notice kind="success">{doneWords ?? text.changed}</Notice> : null}
 
       {view.kind === "codes" ? (
         <VStack gap={4}>
@@ -248,19 +357,144 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
         </Form>
       ) : null}
 
+      {view.kind === "setting-up-hotp" ? (
+        <Form onSubmit={confirmHotp}>
+          <Words>{text.hotpSetUpLead}</Words>
+          <QrCode value={view.enrollment.uri} label={text.hotpQrLabel} />
+          <VStack gap={1}>
+            <Text as="p" type="supporting" color="secondary">
+              {text.secretLabel}
+            </Text>
+            <Text as="p" className="auth-code">
+              {grouped(view.enrollment.secret)}
+            </Text>
+          </VStack>
+          <Field
+            label={text.hotpLabel}
+            hint={text.hotpHint}
+            name="code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            value={code}
+            onChange={setCode}
+          />
+          <Submit label={text.confirmApplication} busy={busy} text={text} />
+          <Action
+            variant="ghost"
+            label={text.cancel}
+            onClick={() => {
+              setCode("");
+              setView({ kind: "overview" });
+            }}
+          />
+        </Form>
+      ) : null}
+
+      {view.kind === "resynchronizing" ? (
+        <Form onSubmit={resynchronize}>
+          <Words>{text.hotpResynchronizeLead}</Words>
+          <Field
+            label={text.hotpFirstCodeLabel}
+            name="code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            value={code}
+            onChange={setCode}
+          />
+          <Field
+            label={text.hotpNextCodeLabel}
+            name="next-code"
+            autoComplete="off"
+            inputMode="numeric"
+            value={nextCode}
+            onChange={setNextCode}
+          />
+          <Submit label={text.resynchronizeHotp} busy={busy} text={text} />
+          <Action
+            variant="ghost"
+            label={text.cancel}
+            onClick={() => {
+              setCode("");
+              setNextCode("");
+              setView({ kind: "overview" });
+            }}
+          />
+        </Form>
+      ) : null}
+
+      {view.kind === "adding-phone" ? (
+        <Form
+          onSubmit={(event) => {
+            event.preventDefault();
+            askPhoneCode(phoneNumber);
+          }}
+        >
+          <Notice kind="warning">{text.phoneWarning}</Notice>
+          <Field
+            label={text.phoneNumberLabel}
+            hint={text.phoneNumberHint}
+            name="phone-number"
+            type="tel"
+            autoComplete="tel"
+            autoFocus
+            verbatim
+            value={phoneNumber}
+            error={numberProblem}
+            onChange={setPhoneNumber}
+          />
+          <Submit label={text.textCodeToNumber} busy={busy} text={text} />
+          <Action
+            variant="ghost"
+            label={text.cancel}
+            onClick={() => {
+              setNumberProblem(null);
+              setView({ kind: "overview" });
+            }}
+          />
+        </Form>
+      ) : null}
+
+      {view.kind === "confirming-phone" ? (
+        <Form onSubmit={confirmPhone}>
+          <Notice kind="info">{text.phoneCodeSent}</Notice>
+          <Field
+            label={text.textMessageCodeLabel}
+            hint={text.textMessageCodeHint}
+            name="code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            verbatim
+            value={code}
+            onChange={setCode}
+          />
+          <Submit label={text.confirmPhoneNumber} busy={busy} text={text} />
+          <Action variant="ghost" label={text.sendAnotherCode} busy={busy} onClick={() => askPhoneCode(view.number)} />
+          <Action
+            variant="ghost"
+            label={text.useAnotherNumber}
+            onClick={() => {
+              setCode("");
+              setView({ kind: "adding-phone" });
+            }}
+          />
+        </Form>
+      ) : null}
+
       {view.kind === "removing" || view.kind === "generating" ? (
         <VStack gap={4}>
           <Heading level={2}>
             {view.kind === "generating"
               ? text.generateCodes
-              : text.removeTitle(view.what === "application" ? text.theApplication : view.what.name)}
+              : text.removeTitle(removedName(view.what))}
           </Heading>
           <Words>{view.kind === "generating" ? text.generateCodesLead : text.removeLead}</Words>
           {view.kind === "removing" && lastFactor ? <Words>{text.removeLastLead}</Words> : null}
           <HStack gap={2} wrap="wrap">
             <Action label={text.keepIt} variant="primary" onClick={() => setView({ kind: "overview" })} />
             <Action
-              label={view.kind === "generating" ? text.generateCodes : text.removeKey(view.what === "application" ? text.theApplication : view.what.name)}
+              label={view.kind === "generating" ? text.generateCodes : text.removeKey(removedName(view.what))}
               busy={busy}
               onClick={() =>
                 void change(async () => {
@@ -269,6 +503,10 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
                   }
                   if (view.what === "application") {
                     await client.removeAuthenticatorApplication();
+                  } else if (view.what === "hotp") {
+                    await client.removeHotp();
+                  } else if (view.what === "phone") {
+                    await client.removePhoneNumber();
                   } else {
                     await client.removeKey(view.what.id);
                   }
@@ -310,6 +548,75 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
                       variant="ghost"
                       label={text.removeApplication}
                       onClick={() => setView({ kind: "removing", what: "application" })}
+                    />
+                  ) : null}
+                </VStack>
+              ) : null}
+            </VStack>
+          ) : null}
+
+          {factors.hotp !== null ? (
+            <VStack as="section" gap={3}>
+              <Heading level={2}>{text.hotpHeading}</Heading>
+              <Words>{factors.hotp.inUse ? text.hotpInUse : text.hotpNotInUse}</Words>
+              {allowed ? (
+                <VStack gap={2}>
+                  <Action
+                    label={factors.hotp.inUse ? text.replaceHotp : text.setUpHotp}
+                    busy={busy}
+                    onClick={() =>
+                      void change(async () => ({ kind: "setting-up-hotp", enrollment: await client.beginHotp() }))
+                    }
+                  />
+                  {factors.hotp.inUse ? (
+                    <>
+                      <Action
+                        variant="ghost"
+                        label={text.resynchronizeHotp}
+                        onClick={() => {
+                          setCode("");
+                          setNextCode("");
+                          setView({ kind: "resynchronizing" });
+                        }}
+                      />
+                      <Action
+                        variant="ghost"
+                        label={text.removeHotp}
+                        onClick={() => setView({ kind: "removing", what: "hotp" })}
+                      />
+                    </>
+                  ) : null}
+                </VStack>
+              ) : null}
+            </VStack>
+          ) : null}
+
+          {showsPhone ? (
+            <VStack as="section" gap={3}>
+              <Heading level={2}>{text.phoneHeading}</Heading>
+              {factors.phoneNumber === null ? (
+                <Words>{text.phoneNone}</Words>
+              ) : (
+                <Words>
+                  {text.phoneEnding(ending(factors.phoneNumber.hint))}{" "}
+                  {factors.phoneNumber.secondFactor ? text.phoneCountsAsSecondFactor : text.phoneSignsInOnly}
+                </Words>
+              )}
+              {allowed ? (
+                <VStack gap={2}>
+                  <Action
+                    label={factors.phoneNumber === null ? text.addPhoneNumber : text.replacePhoneNumber}
+                    onClick={() => {
+                      setFailure(null);
+                      setNumberProblem(null);
+                      setView({ kind: "adding-phone" });
+                    }}
+                  />
+                  {factors.phoneNumber !== null ? (
+                    <Action
+                      variant="ghost"
+                      label={text.removePhoneNumber}
+                      onClick={() => setView({ kind: "removing", what: "phone" })}
                     />
                   ) : null}
                 </VStack>
@@ -392,7 +699,7 @@ export function SecurityPage({ tenant, client, text, go, path, reauthenticate }:
                 ? text.recoveryRemaining(factors.recoveryCodesRemaining)
                 : text.recoveryNone}
             </Words>
-            {allowed && (factors.authenticatorApplication?.inUse === true || factors.keys.length > 0) ? (
+            {allowed && secondFactors(factors) > 0 ? (
               <Action label={text.generateCodes} onClick={() => setView({ kind: "generating" })} />
             ) : null}
           </VStack>

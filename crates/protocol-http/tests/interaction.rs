@@ -7,19 +7,21 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use hodor_authentication::api::SignInRouting;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, EmailAuthenticator,
-    EmailSignInPorts, FlowEngine, IdentifierAuthenticator, PasswordAuthenticator,
-    RecoveryCodeAuthenticator, Requirement, TotpAuthenticator,
+    EmailSignInPorts, FlowEngine, HotpAuthenticator, IdentifierAuthenticator,
+    PasswordAuthenticator, PhoneNumberService, RecoveryCodeAuthenticator, Requirement,
+    TextMessageAuthenticator, TextMessagePorts, TotpAuthenticator,
 };
 use hodor_authentication::testing::{
-    InMemoryAttempts, InMemoryEmailSignIns, InMemoryTransactions, InMemoryVerificationTokens,
+    InMemoryAttempts, InMemoryEmailSignIns, InMemoryTextMessageCodes, InMemoryTransactions,
+    InMemoryVerificationTokens,
 };
 use hodor_credential::api::{
-    CredentialService, NewPassword, PasswordRules, RecoveryCodeService, STEP_SECONDS, TotpService,
-    totp_code_at,
+    CredentialService, HotpDigits, HotpService, NewPassword, PasswordRules, RecoveryCodeService,
+    STEP_SECONDS, TotpService, hotp_code, totp_code_at,
 };
 use hodor_credential::testing::{
-    FakeHasher, FakeHmacSha1, InMemoryPasswords, InMemoryRecoveryCodes, InMemoryTotps,
-    base32_secret,
+    FakeHasher, FakeHmacSha1, InMemoryHotps, InMemoryPasswords, InMemoryRecoveryCodes,
+    InMemoryTotps, base32_secret,
 };
 use hodor_federation::api::{
     CreateProvider, FederationService, ProviderKind, ProviderSettings, RoutingPorts,
@@ -52,8 +54,8 @@ use hodor_protocol_http::{
 };
 use hodor_session::api::SessionService;
 use hodor_session::testing::{InMemorySessions, SequentialRandom};
-use hodor_tenant::api::{CreateTenant, TenantService};
-use hodor_tenant::testing::InMemoryTenants;
+use hodor_tenant::api::{CreateTenant, RequestLimitCeilings, RequestLimits, TenantService};
+use hodor_tenant::testing::{InMemoryRequestLimiter, InMemoryTenants};
 use http_body_util::BodyExt as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -102,6 +104,10 @@ struct World {
     credentials: CredentialService,
     /// People, for a test that adds one or reads one.
     identity: IdentityService,
+    /// HOTP tokens; nobody has one unless a test gives it.
+    hotp: HotpService,
+    /// For a test that changes a person in its own unit of work.
+    units_of_work: InMemoryUnitOfWorkFactory,
     /// The tenants' routing rules.
     routing: RoutingService,
     /// The tenants' identity providers, which rules name.
@@ -171,7 +177,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
     let tenants = TenantService::new(
         units(),
         Arc::new(tenant_rows.clone()),
-        Arc::new(tenant_rows),
+        Arc::new(tenant_rows.clone()),
         clock.clone(),
     );
     let sessions = SessionService::new(
@@ -246,10 +252,10 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         clock: clock.clone(),
     });
     let engine = FlowEngine::new()
-        .with(Arc::new(IdentifierAuthenticator::new(
-            identity.clone(),
-            digest.clone(),
-        )))
+        .with(Arc::new(
+            IdentifierAuthenticator::new(identity.clone(), digest.clone())
+                .with_phone_policy(tenants.clone()),
+        ))
         .with(Arc::new(
             PasswordAuthenticator::new(
                 credentials.clone(),
@@ -274,7 +280,20 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         Arc::new(CountingRandom::default()),
         clock.clone(),
     );
+    let hotp = HotpService::new(
+        units(),
+        Arc::new(InMemoryHotps::default()),
+        Arc::new(FakeSecretBox),
+        Arc::new(FakeHmacSha1),
+        Arc::new(CountingRandom::default()),
+        clock.clone(),
+    );
     let engine = engine
+        .with(Arc::new(HotpAuthenticator::new(
+            hotp.clone(),
+            tenants.clone(),
+            guard.clone(),
+        )))
         .with(Arc::new(TotpAuthenticator::new(
             totp.clone(),
             tenants.clone(),
@@ -286,6 +305,30 @@ async fn world_behind(proxies: TrustedProxies) -> World {
             guard.clone(),
         )));
     let messages = InMemoryMessages::default();
+    let texts = Arc::new(TextMessagePorts {
+        units_of_work: units(),
+        codes: Arc::new(InMemoryTextMessageCodes::default()),
+        identity: identity.clone(),
+        tenants: tenants.clone(),
+        notifier: Notifier::new(Arc::new(messages.clone()), clock.clone()),
+        guard: guard.clone(),
+        limits: RequestLimits::new(
+            units(),
+            Arc::new(tenant_rows),
+            Arc::new(InMemoryRequestLimiter::default()),
+            RequestLimitCeilings::default(),
+            clock.clone(),
+        ),
+        digest: digest.clone(),
+        random: Arc::new(CountingRandom::default()),
+        clock: clock.clone(),
+        host: HOST.to_owned(),
+    });
+    let engine = engine
+        .with(Arc::new(TextMessageAuthenticator::step(texts.clone())))
+        .with(Arc::new(
+            TextMessageAuthenticator::sign_in(texts.clone()).with_routing(held.clone()),
+        ));
     let by_email = EmailSignInPorts {
         units_of_work: units(),
         sent: Arc::new(InMemoryEmailSignIns::default()),
@@ -313,7 +356,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         sessions.clone(),
         tenants.clone(),
         Notifier::new(Arc::new(messages.clone()), clock.clone()),
-        guard,
+        guard.clone(),
         digest.clone(),
         Arc::new(SequentialRandom::default()),
         clock.clone(),
@@ -330,9 +373,30 @@ async fn world_behind(proxies: TrustedProxies) -> World {
                 TotpAuthenticator::KIND,
                 Requirement::Optional,
             )
+            .with_step(
+                HotpAuthenticator::KIND,
+                HotpAuthenticator::KIND,
+                Requirement::Optional,
+            )
+            .with_step(
+                TextMessageAuthenticator::STEP_KIND,
+                TextMessageAuthenticator::STEP_KIND,
+                Requirement::Conditional(
+                    hodor_authentication::api::Condition::MultiFactorNotReached,
+                ),
+            )
             .with_substitute(TotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND)
+            .with_substitute(HotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND)
+            .with_substitute(
+                TextMessageAuthenticator::STEP_KIND,
+                RecoveryCodeAuthenticator::KIND,
+            )
             .with_alternative(EmailAuthenticator::CODE_KIND, EmailAuthenticator::CODE_KIND)
-            .with_alternative(EmailAuthenticator::LINK_KIND, EmailAuthenticator::LINK_KIND),
+            .with_alternative(EmailAuthenticator::LINK_KIND, EmailAuthenticator::LINK_KIND)
+            .with_alternative(
+                TextMessageAuthenticator::SIGN_IN_KIND,
+                TextMessageAuthenticator::SIGN_IN_KIND,
+            ),
         identity.clone(),
         sessions.clone(),
         tenants.clone(),
@@ -399,7 +463,10 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         webauthn_service(units_of_work.clone(), clock.clone()),
         recovery_codes.clone(),
     )
-    .with_totp(totp.clone());
+    .with_totp(totp.clone())
+    .with_hotp(hotp.clone())
+    .with_attempt_guard(guard.clone(), digest.clone());
+    let phone_numbers = PhoneNumberService::new(texts, factors.clone());
     let personal_data = hodor_protocol_http::PersonalData {
         identity: identity.clone(),
         groups: hodor_identity::api::GroupService::new(
@@ -442,6 +509,7 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         personal_data,
         routing: Some(routing.clone()),
         authorizations: Some(authorizations.clone()),
+        phone_numbers: Some(phone_numbers),
     };
     let router = public_router_behind(
         Arc::new(Tenants {
@@ -465,6 +533,8 @@ async fn world_behind(proxies: TrustedProxies) -> World {
         messages,
         credentials,
         identity,
+        hotp,
+        units_of_work,
         routing,
         federation,
         verified,
@@ -3441,4 +3511,444 @@ async fn asking_the_route_of_an_address_needs_a_sign_in_its_token_and_one_value(
         .await;
     assert_eq!(username.status, StatusCode::OK);
     assert_eq!(username.body["routed"], false);
+}
+
+const ANA_PHONE: &str = "+5511912345678";
+
+impl World {
+    /// Sets Acme's text message policy, with Brazil as its one country.
+    async fn use_texts(&self, phone_numbers: bool, sign_in: bool, second_factor: bool) {
+        let mut settings = self
+            .tenants
+            .get(&self.acme)
+            .await
+            .expect("tenant")
+            .snapshot()
+            .settings
+            .clone();
+        let policy = &mut settings.authentication.text_messages;
+        policy.phone_numbers = phone_numbers;
+        policy.sign_in = sign_in;
+        policy.second_factor = second_factor;
+        policy.countries = if phone_numbers {
+            vec!["55".to_owned()]
+        } else {
+            Vec::new()
+        };
+        self.tenants
+            .change_settings(&self.acme, settings, Caller::system())
+            .await
+            .expect("settings");
+    }
+
+    /// Gives Ana her number, verified, as typing back a code would.
+    async fn give_ana_her_phone(&self) {
+        use hodor_kernel::UnitOfWorkFactory as _;
+        let mut uow = self.units_of_work.begin(&self.acme).await.expect("begin");
+        self.identity
+            .give_verified_phone_in(uow.as_mut(), self.ana, ANA_PHONE, Caller::system())
+            .await
+            .expect("phone");
+        uow.commit().await.expect("commit");
+    }
+
+    /// Puts an HOTP token in use for Ana, and answers its secret: the
+    /// code of counter 0 was used to confirm it.
+    async fn give_ana_a_token(&self) -> Vec<u8> {
+        let enrollment = self
+            .hotp
+            .begin_enrollment(&self.acme, self.ana, "Acme", "ana@example.com")
+            .await
+            .expect("begin");
+        let secret = base32_secret(enrollment.secret());
+        self.hotp
+            .confirm_enrollment(
+                &self.acme,
+                self.ana,
+                &Secret::from(token_code(&secret, 0)),
+                Caller::system(),
+            )
+            .await
+            .expect("confirm");
+        secret
+    }
+}
+
+/// The code an HOTP token of `secret` shows at `counter`.
+fn token_code(secret: &[u8], counter: u64) -> String {
+    hotp_code(&FakeHmacSha1, secret, counter, HotpDigits::Six)
+}
+
+impl Browser {
+    /// Starts a sign-in and gives Ana's identifier and password.
+    async fn after_the_password(&mut self, world: &World) -> Reply {
+        self.start(world).await;
+        self.identifier(world, "ana@example.com").await;
+        self.password(world, PASSWORD).await
+    }
+
+    async fn step(&mut self, world: &World, step: &str, body: Option<serde_json::Value>) -> Reply {
+        self.send(
+            world,
+            Method::POST,
+            &format!("/t/acme/interaction/sign-in/steps/{step}"),
+            body,
+        )
+        .await
+    }
+
+    async fn phone(
+        &mut self,
+        world: &World,
+        method: Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Reply {
+        self.send(world, method, &format!("/t/acme/interaction/{path}"), body)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn an_hotp_token_is_set_up_on_the_security_page_and_asked_for_after_the_password() {
+    let world = world().await;
+    let mut browser = signed_in_browser(&world).await;
+    assert_eq!(
+        browser.factors(&world).await.body["hotp"],
+        serde_json::json!({ "in_use": false })
+    );
+    let begun = browser.factor(&world, Method::POST, "hotp").await;
+    assert_eq!(begun.status, StatusCode::CREATED, "{}", begun.body);
+    let uri = begun.body["uri"].as_str().expect("uri");
+    assert!(
+        uri.starts_with("otpauth://hotp/") && uri.contains("counter=0"),
+        "{uri}"
+    );
+    let secret = base32_secret(begun.body["secret"].as_str().expect("secret"));
+
+    let wrong = browser
+        .phone(
+            &world,
+            Method::POST,
+            "factors/hotp/confirmation",
+            Some(serde_json::json!({ "code": "000000" })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmed = browser
+        .phone(
+            &world,
+            Method::POST,
+            "factors/hotp/confirmation",
+            Some(serde_json::json!({ "code": token_code(&secret, 0) })),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+    assert!(
+        confirmed.body["recovery_codes"]
+            .as_array()
+            .is_some_and(|codes| !codes.is_empty()),
+        "the first second factor comes with recovery codes: {}",
+        confirmed.body
+    );
+    assert_eq!(browser.factors(&world).await.body["hotp"]["in_use"], true);
+
+    let mut later = Browser::default();
+    let pending = later.after_the_password(&world).await;
+    assert_eq!(pending.body["status"], "pending", "{}", pending.body);
+    assert_eq!(pending.body["step"], "hotp");
+    let done = later
+        .step(
+            &world,
+            "hotp",
+            Some(serde_json::json!({ "code": token_code(&secret, 1) })),
+        )
+        .await;
+    assert_eq!(done.body, serde_json::json!({ "status": "completed" }));
+    assert_eq!(
+        later.session(&world, "acme").await.body["methods"],
+        serde_json::json!(["password", "hotp"])
+    );
+
+    // Removing it needs a recent sign-in, which the browser has.
+    let removed = browser.factor(&world, Method::DELETE, "hotp").await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let again = browser.factor(&world, Method::DELETE, "hotp").await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    assert_eq!(again.code(), "credential.hotp_not_found");
+}
+
+#[tokio::test]
+async fn a_token_pressed_too_often_is_brought_back_with_two_codes_in_a_row() {
+    let world = world().await;
+    let mut browser = signed_in_browser(&world).await;
+    let secret = world.give_ana_a_token().await;
+
+    // At the sign-in: one code past the look-ahead window is rejected, two
+    // in a row are accepted.
+    let mut signing_in = Browser::default();
+    assert_eq!(
+        signing_in.after_the_password(&world).await.body["step"],
+        "hotp"
+    );
+    let far = signing_in
+        .step(
+            &world,
+            "hotp",
+            Some(serde_json::json!({ "code": token_code(&secret, 50) })),
+        )
+        .await;
+    assert_eq!(far.body["status"], "rejected", "{}", far.body);
+    let brought_back = signing_in
+        .step(
+            &world,
+            "hotp",
+            Some(serde_json::json!({
+                "code": token_code(&secret, 50),
+                "next_code": token_code(&secret, 51),
+            })),
+        )
+        .await;
+    assert_eq!(
+        brought_back.body["status"], "completed",
+        "{}",
+        brought_back.body
+    );
+
+    // On the security page.
+    let wrong = browser
+        .phone(
+            &world,
+            Method::POST,
+            "factors/hotp/resynchronization",
+            Some(serde_json::json!({
+                "code": token_code(&secret, 200),
+                "next_code": token_code(&secret, 202),
+            })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong.code(), "credential.hotp_code_wrong");
+    let right = browser
+        .phone(
+            &world,
+            Method::POST,
+            "factors/hotp/resynchronization",
+            Some(serde_json::json!({
+                "code": token_code(&secret, 200),
+                "next_code": token_code(&secret, 201),
+            })),
+        )
+        .await;
+    assert_eq!(right.status, StatusCode::OK, "{}", right.body);
+    assert_eq!(right.body, serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn a_phone_number_is_added_by_typing_back_the_code_texted_to_it() {
+    let world = world().await;
+    let mut browser = signed_in_browser(&world).await;
+    let factors = browser.factors(&world).await.body;
+    assert_eq!(factors["phone_numbers"], false);
+    assert_eq!(factors["phone_number"], serde_json::Value::Null);
+    let off = browser
+        .phone(
+            &world,
+            Method::POST,
+            "phone-number",
+            Some(serde_json::json!({ "phone_number": ANA_PHONE })),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::FORBIDDEN);
+    assert_eq!(off.code(), "authentication.method_not_offered");
+
+    world.use_texts(true, false, true).await;
+    assert_eq!(browser.factors(&world).await.body["phone_numbers"], true);
+    let elsewhere = browser
+        .phone(
+            &world,
+            Method::POST,
+            "phone-number",
+            Some(serde_json::json!({ "phone_number": "+351 912 345 678" })),
+        )
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        elsewhere.code(),
+        "identity.phone_number_country_not_allowed"
+    );
+    let asked = browser
+        .phone(
+            &world,
+            Method::POST,
+            "phone-number",
+            Some(serde_json::json!({ "phone_number": "+55 (11) 91234-5678", "locale": "pt-BR" })),
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    assert_eq!(asked.body, serde_json::json!({ "status": "accepted" }));
+    let code = world.newest_to(ANA_PHONE, "code").expect("a text");
+
+    let wrong = browser
+        .phone(
+            &world,
+            Method::POST,
+            "phone-number/confirmation",
+            Some(serde_json::json!({ "code": "000000" })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(wrong.code(), "authentication.phone_verification_code_wrong");
+    let confirmed = browser
+        .phone(
+            &world,
+            Method::POST,
+            "phone-number/confirmation",
+            Some(serde_json::json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+    assert_eq!(confirmed.body["phone_number"], ANA_PHONE);
+    assert_eq!(confirmed.body["second_factor"], true);
+    assert!(
+        confirmed.body["recovery_codes"].is_array(),
+        "{}",
+        confirmed.body
+    );
+    assert!(world.templates().contains(&"phone_number_added"));
+    assert_eq!(
+        browser.factors(&world).await.body["phone_number"],
+        serde_json::json!({ "hint": "••78", "second_factor": true })
+    );
+    let used = browser
+        .phone(
+            &world,
+            Method::POST,
+            "phone-number/confirmation",
+            Some(serde_json::json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(used.status, StatusCode::NOT_FOUND);
+    assert_eq!(used.code(), "authentication.phone_verification_not_found");
+
+    let removed = browser
+        .phone(&world, Method::DELETE, "phone-number", None)
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT);
+    let none = browser
+        .phone(&world, Method::DELETE, "phone-number", None)
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+    assert_eq!(none.code(), "identity.phone_number_not_found");
+}
+
+#[tokio::test]
+async fn a_code_by_text_message_signs_in_in_place_of_the_identifier_and_the_password() {
+    let world = world().await;
+    world.give_ana_her_phone().await;
+    let mut browser = Browser::default();
+    browser.start(&world).await;
+    let off = browser
+        .step(
+            &world,
+            "text_message_code/send",
+            Some(serde_json::json!({ "phone_number": ANA_PHONE })),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::FORBIDDEN);
+    assert_eq!(off.code(), "authentication.method_not_offered");
+
+    world.use_texts(true, true, false).await;
+    let alternatives = browser
+        .send(
+            &world,
+            Method::GET,
+            "/t/acme/interaction/sign-in/alternatives",
+            None,
+        )
+        .await;
+    assert!(
+        alternatives.body["alternatives"]
+            .as_array()
+            .expect("alternatives")
+            .contains(&serde_json::json!("text_message_code")),
+        "{}",
+        alternatives.body
+    );
+    // A number of nobody has the same answer, and nothing is texted.
+    let nobody = browser
+        .step(
+            &world,
+            "text_message_code/send",
+            Some(serde_json::json!({ "phone_number": "+5521987654321" })),
+        )
+        .await;
+    assert_eq!(nobody.status, StatusCode::ACCEPTED);
+    assert_eq!(world.newest_to("+5521987654321", "code"), None);
+    let asked = browser
+        .step(
+            &world,
+            "text_message_code/send",
+            Some(serde_json::json!({ "phone_number": "+55 11 91234-5678", "locale": "pt-BR" })),
+        )
+        .await;
+    assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+    assert_eq!(asked.body, nobody.body);
+    let code = world.newest_to(ANA_PHONE, "code").expect("a text");
+    let done = browser
+        .step(
+            &world,
+            "text_message_code",
+            Some(serde_json::json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(done.body, serde_json::json!({ "status": "completed" }));
+    assert_eq!(
+        browser.session(&world, "acme").await.body["methods"],
+        serde_json::json!(["text_message_code"])
+    );
+}
+
+#[tokio::test]
+async fn after_the_password_a_code_by_text_message_is_the_second_factor() {
+    let world = world().await;
+    world.give_ana_her_phone().await;
+    // Off as a second factor, the number is not asked for.
+    let mut browser = Browser::default();
+    assert_eq!(
+        browser.after_the_password(&world).await.body["status"],
+        "completed"
+    );
+
+    world.use_texts(true, false, true).await;
+    let mut browser = Browser::default();
+    let pending = browser.after_the_password(&world).await;
+    assert_eq!(pending.body["step"], "text_message", "{}", pending.body);
+    let sent = browser.step(&world, "text_message/send", None).await;
+    assert_eq!(sent.status, StatusCode::ACCEPTED, "{}", sent.body);
+    assert_eq!(
+        sent.body,
+        serde_json::json!({ "status": "accepted", "number_hint": "••78" })
+    );
+    let code = world.newest_to(ANA_PHONE, "code").expect("a text");
+    let wrong = browser
+        .step(
+            &world,
+            "text_message",
+            Some(serde_json::json!({ "code": "000000" })),
+        )
+        .await;
+    assert_eq!(wrong.body["status"], "rejected");
+    let done = browser
+        .step(
+            &world,
+            "text_message",
+            Some(serde_json::json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(done.body, serde_json::json!({ "status": "completed" }));
+    assert_eq!(
+        browser.session(&world, "acme").await.body["methods"],
+        serde_json::json!(["password", "text_message"])
+    );
 }

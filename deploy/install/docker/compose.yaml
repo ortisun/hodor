@@ -160,6 +160,16 @@ services:
       # Optional settings, as for the server. Without HODOR_SMTP_URL no message is delivered: they wait.
       HODOR_SMTP_URL:
       HODOR_MAIL_FROM:
+      # Without HODOR_SMS_PROVIDER no text message is sent: the codes wait and expire.
+      HODOR_SMS_PROVIDER:
+      HODOR_SMS_FROM:
+      HODOR_SMS_TWILIO_ACCOUNT:
+      HODOR_SMS_TWILIO_KEY:
+      HODOR_SMS_TWILIO_SECRET:
+      HODOR_SMS_TWILIO_MESSAGING_SERVICE:
+      HODOR_SMS_TWILIO_URL:
+      HODOR_SMS_HTTP_URL:
+      HODOR_SMS_HTTP_TOKEN:
       HODOR_LOG_FORMAT:
       HODOR_LOG_FILTER:
       HODOR_OTLP_METRICS_ENDPOINT:

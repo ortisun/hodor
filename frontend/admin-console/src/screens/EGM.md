@@ -372,9 +372,20 @@ change sends the tag of what the person saw (Decision 0118).
   (`endSession`) calls `client.endSession(sessionId)`; both go through
   `Confirm`. With `credentials:read` it shows the user's factors from
   `client.listFactors(id)`; with `credentials:write` (`removeFactor`, level 2,
-  the typed primary identifier) it removes the application, a key or the
-  recovery codes, and the dialog says when it is the last second factor and
-  that no session ends. A card `standardClaims` lists the person's standard
+  the typed primary identifier) it removes the application, the HOTP token
+  (`removeHotp`, `client.removeHotp`), a key or the recovery codes, and the
+  dialog says when it is the last second factor and that no session ends.
+  The factors show whether an HOTP token is in use (`noHotpOffered` when the
+  installation offers none) and the end of the phone number with whether it
+  counts as a second factor. The identifiers show a phone number labelled
+  `phoneNumber`, verified; with `users:write`, "Remove the phone number"
+  (`removePhoneNumber`, level 2, the address typed) calls
+  `client.removePhoneNumber(id)` and reads the person again; its dialog says
+  the number no longer signs in nor receives codes and that only the person
+  adds one again, and, when the number counted as the last second factor,
+  that the recovery codes go too. With no number the card says
+  `phoneOnlyThePerson`: there is no form to add one (Issue-190). The typed
+  confirmation and the name of the page are never the phone number. A card `standardClaims` lists the person's standard
   claims that have a value, each labelled `text.claimLabel(claim)`, the
   telephone number with a badge `verified` or `notVerified`; with none it
   says `noStandardClaims`. The console shows them and does not change them.
@@ -587,7 +598,16 @@ change sends the tag of what the person saw (Decision 0118).
     six colors written `#rrggbb` (`themeWritten`), starting from the Hodor
     theme's own; a refusal of the server names the pair of colors it
     refuses. "Choose a logo" and "Remove the logo" (`setLogo`,
-    `removeLogo`, level 1) read the brand again after.
+    `removeLogo`, level 1) read the brand again after. The card of text
+    messages (`changeTextMessages`, level 2, slug typed, Issue-190) reads
+    `client.getTextMessages()` with `client.getSecondFactorRequired()`; its
+    form has a switch for phone numbers, one for signing in and one for the
+    second factor, the two uses disabled and turned off while phone numbers
+    are off, and the country calling codes, one field each, added and
+    removed, ready when `countriesReady` (1 to 3 digits, each once, at most
+    50, at least one while phone numbers are on). Turning signing in on
+    warns `textSignInOnWarning`; turning the second factor off while the
+    tenant requires one warns `textSecondFactorOffWarning`.
   - `SupportGrantsScreen.tsx:SupportGrantsScreen` - the grants asked of the
     tenant, those waiting first; one is read whole before Approve (level 2,
     slug typed), Deny or End.

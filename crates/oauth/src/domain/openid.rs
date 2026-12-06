@@ -32,7 +32,7 @@ pub const OPENID_SCOPE: &str = "openid";
 pub const UI_LOCALES: [&str; 2] = ["en", "pt-BR"];
 
 /// The values of `amr` (RFC 8176) in the order an ID token lists them.
-const AMR_ORDER: [&str; 5] = ["pwd", "otp", "pop", "user", "mfa"];
+const AMR_ORDER: [&str; 6] = ["pwd", "otp", "sms", "pop", "user", "mfa"];
 
 /// What a sign-in by one of Hodor's methods says, in the terms of RFC 8176.
 struct MethodFacts {
@@ -55,7 +55,7 @@ fn facts(method: &str) -> MethodFacts {
             knows: true,
             ..none
         },
-        "totp" | "recovery_code" => MethodFacts {
+        "totp" | "hotp" | "recovery_code" => MethodFacts {
             amr: &["otp"],
             holds: true,
             ..none
@@ -87,6 +87,19 @@ fn facts(method: &str) -> MethodFacts {
             ..none
         },
         "email_link" => MethodFacts {
+            knows: true,
+            ..none
+        },
+        // A code texted to the person's number: something held at the
+        // step, never phishing-resistant; and something known for the
+        // alternative, as a code by email is (Decision 0134).
+        "text_message" => MethodFacts {
+            amr: &["sms"],
+            holds: true,
+            ..none
+        },
+        "text_message_code" => MethodFacts {
+            amr: &["sms"],
             knows: true,
             ..none
         },

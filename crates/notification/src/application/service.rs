@@ -1,9 +1,9 @@
 //! The use cases of the notification context.
 
-use crate::application::ports::{EmailSender, MessageQueue, PendingMessages};
+use crate::application::ports::{EmailSender, MessageQueue, PendingMessages, TextMessageSender};
 use crate::domain::event::NotificationEvent;
 use crate::domain::message::{Locale, Message, MessageId};
-use crate::domain::template::Template;
+use crate::domain::template::{Channel, Template};
 use hodor_kernel::{
     Caller, Clock, DomainError, ErrorKind, EventEnvelope, EventMetadata, TenantContext, Timestamp,
     UnitOfWork, UnitOfWorkFactory,
@@ -14,9 +14,10 @@ use std::sync::Arc;
 /// What is needed to queue a message.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EnqueueMessage {
-    /// The email address to send to.
+    /// The email address to send to, or for a text message the phone
+    /// number in E.164.
     pub recipient: String,
-    /// Which message to send.
+    /// Which message to send; its channel says how.
     pub template: Template,
     /// The language to write it in.
     pub locale: Locale,
@@ -92,8 +93,23 @@ pub struct DeliveryReport {
     pub failed: usize,
     /// Messages dropped because they expired.
     pub expired: usize,
-    /// Messages another worker was delivering or had already dealt with.
+    /// Messages another worker was delivering or had already dealt with,
+    /// and text messages left waiting for want of a gateway.
     pub skipped: usize,
+    /// Of the above, what became of text messages, for the metric
+    /// `hodor.notification.text_messages`.
+    pub text_messages: TextMessageCounts,
+}
+
+/// What became of the text messages of one pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextMessageCounts {
+    /// Texts the gateway accepted.
+    pub sent: usize,
+    /// Texts that failed for good.
+    pub failed: usize,
+    /// Texts dropped because they expired.
+    pub expired: usize,
 }
 
 impl DeliveryReport {
@@ -118,7 +134,8 @@ pub struct DeliveryService {
     units_of_work: Arc<dyn UnitOfWorkFactory>,
     queue: Arc<dyn MessageQueue>,
     pending: Arc<dyn PendingMessages>,
-    sender: Arc<dyn EmailSender>,
+    sender: Option<Arc<dyn EmailSender>>,
+    texts: Option<Arc<dyn TextMessageSender>>,
     clock: Arc<dyn Clock>,
 }
 
@@ -142,9 +159,53 @@ impl DeliveryService {
             units_of_work,
             queue,
             pending,
-            sender,
+            sender: Some(sender),
+            texts: None,
             clock,
         }
+    }
+
+    /// Wires the use case to its ports for an installation that has a text
+    /// message gateway and no mail server: emails are left, untried, for
+    /// a worker that has one.
+    #[must_use]
+    pub fn for_text_messages_only(
+        units_of_work: Arc<dyn UnitOfWorkFactory>,
+        queue: Arc<dyn MessageQueue>,
+        pending: Arc<dyn PendingMessages>,
+        texts: Arc<dyn TextMessageSender>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            units_of_work,
+            queue,
+            pending,
+            sender: None,
+            texts: Some(texts),
+            clock,
+        }
+    }
+
+    /// Hands text messages to the installation's gateway. Without one, a
+    /// text waits in the queue, untried, until it expires with its code.
+    #[must_use]
+    pub fn with_text_messages(mut self, texts: Arc<dyn TextMessageSender>) -> Self {
+        self.texts = Some(texts);
+        self
+    }
+
+    /// Whether this delivers emails: false when it was made for text
+    /// messages only.
+    #[must_use]
+    pub const fn delivers_email(&self) -> bool {
+        self.sender.is_some()
+    }
+
+    /// The installation's text message gateway, `twilio` or `http`, if it
+    /// has one.
+    #[must_use]
+    pub fn text_message_provider(&self) -> Option<&'static str> {
+        self.texts.as_ref().map(|texts| texts.provider())
     }
 
     /// Tries to deliver up to `limit` messages that are due.
@@ -162,11 +223,23 @@ impl DeliveryService {
             // establish a tenant context: the tenant comes from the stored
             // message, not from any request.
             let tenant = TenantContext::assume(tenant_id);
-            match self.deliver_one(&tenant, message_id).await? {
-                Outcome::Sent => report.sent += 1,
+            let (outcome, channel) = self.deliver_one(&tenant, message_id).await?;
+            let texts = &mut report.text_messages;
+            let is_text = channel == Some(Channel::TextMessage);
+            match outcome {
+                Outcome::Sent => {
+                    report.sent += 1;
+                    texts.sent += usize::from(is_text);
+                }
                 Outcome::Retrying => report.retrying += 1,
-                Outcome::Failed => report.failed += 1,
-                Outcome::Expired => report.expired += 1,
+                Outcome::Failed => {
+                    report.failed += 1;
+                    texts.failed += usize::from(is_text);
+                }
+                Outcome::Expired => {
+                    report.expired += 1;
+                    texts.expired += usize::from(is_text);
+                }
                 Outcome::Skipped => report.skipped += 1,
             }
         }
@@ -177,34 +250,60 @@ impl DeliveryService {
         &self,
         tenant: &TenantContext,
         id: MessageId,
-    ) -> Result<Outcome, DomainError> {
+    ) -> Result<(Outcome, Option<Channel>), DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         let Some(mut message) = self.queue.take(uow.as_mut(), id).await? else {
-            return Ok(Outcome::Skipped);
+            return Ok((Outcome::Skipped, None));
         };
+        let channel = message.snapshot().channel;
 
         let (outcome, event) = if message.is_expired_at(self.clock.now()) {
             (Outcome::Expired, Some(message.expire()?))
         } else {
-            match message.render() {
+            let sent = match channel {
+                Channel::Email => match &self.sender {
+                    Some(sender) => match message.render() {
+                        Ok(email) => Some(Ok(sender.send(&email).await)),
+                        Err(error) => Some(Err(error)),
+                    },
+                    None => {
+                        message.wait_for_a_mail_server(self.clock.now())?;
+                        self.queue.update(uow.as_mut(), &message).await?;
+                        uow.commit().await?;
+                        return Ok((Outcome::Skipped, Some(channel)));
+                    }
+                },
+                Channel::TextMessage => match &self.texts {
+                    Some(texts) => match message.render_text() {
+                        Ok(text) => Some(Ok(texts.send(&text).await)),
+                        Err(error) => Some(Err(error)),
+                    },
+                    None => None,
+                },
+            };
+            match sent {
+                // No gateway: the text waits, untried, and expires with
+                // its code.
+                None => {
+                    message.wait_for_a_gateway()?;
+                    (Outcome::Skipped, None)
+                }
                 // Trying again would not help: the message cannot be written.
-                Err(error) => (
+                Some(Err(error)) => (
                     Outcome::Failed,
                     Some(message.fail_for_good(&describe(&error))?),
                 ),
-                Ok(email) => match self.sender.send(&email).await {
-                    Ok(()) => (Outcome::Sent, Some(message.mark_sent(self.clock.now())?)),
-                    Err(error) if error.kind() == ErrorKind::Invalid => (
-                        Outcome::Failed,
-                        Some(message.fail_for_good(&describe(&error))?),
-                    ),
-                    Err(error) => {
-                        match message.record_failure(self.clock.now(), &describe(&error))? {
-                            Some(event) => (Outcome::Failed, Some(event)),
-                            None => (Outcome::Retrying, None),
-                        }
+                Some(Ok(Ok(()))) => (Outcome::Sent, Some(message.mark_sent(self.clock.now())?)),
+                Some(Ok(Err(error))) if error.kind() == ErrorKind::Invalid => (
+                    Outcome::Failed,
+                    Some(message.fail_for_good(&describe(&error))?),
+                ),
+                Some(Ok(Err(error))) => {
+                    match message.record_failure(self.clock.now(), &describe(&error))? {
+                        Some(event) => (Outcome::Failed, Some(event)),
+                        None => (Outcome::Retrying, None),
                     }
-                },
+                }
             }
         };
 
@@ -213,7 +312,7 @@ impl DeliveryService {
             self.record(uow.as_mut(), &event)?;
         }
         uow.commit().await?;
-        Ok(outcome)
+        Ok((outcome, Some(channel)))
     }
 
     fn record(

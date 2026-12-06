@@ -161,6 +161,9 @@ pub enum ExpiredKind {
     VerificationTokens,
     /// Codes and links to sign in by email that expired.
     EmailSignIns,
+    /// Codes by text message, to sign in or to verify a phone number,
+    /// that expired.
+    TextMessageCodes,
     /// Messages that were sent, failed or expired.
     Messages,
     /// Security key and passkey registrations never finished.
@@ -288,12 +291,13 @@ const SESSIONS: (&str, &str) = (
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Sessions,
         Self::SignIns,
         Self::PendingLinks,
         Self::VerificationTokens,
         Self::EmailSignIns,
+        Self::TextMessageCodes,
         Self::Messages,
         Self::WebauthnRegistrations,
         Self::AuthorizationRequests,
@@ -325,6 +329,7 @@ impl ExpiredKind {
             Self::PendingLinks => "pending_links",
             Self::VerificationTokens => "verification_tokens",
             Self::EmailSignIns => "email_sign_ins",
+            Self::TextMessageCodes => "text_message_codes",
             Self::Messages => "messages",
             Self::WebauthnRegistrations => "webauthn_registrations",
             Self::AuthorizationRequests => "authorization_requests",
@@ -365,6 +370,7 @@ impl ExpiredKind {
             | Self::ResourceLocks => 0,
             Self::SignIns
             | Self::EmailSignIns
+            | Self::TextMessageCodes
             | Self::AuthorizationCodes
             | Self::BackchannelAuthenticationRequests
             | Self::DeviceAuthorizations => 1,
@@ -392,6 +398,9 @@ impl ExpiredKind {
             // latest, so its expiry says when it stopped being useful.
             Self::EmailSignIns => {
                 expired_rows!("authentication.email_sign_in", "expires_at <= $1")
+            }
+            Self::TextMessageCodes => {
+                expired_rows!("authentication.text_message_code", "expires_at <= $1")
             }
             Self::VerificationTokens => expired_rows!(
                 "authentication.verification_token",

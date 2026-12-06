@@ -5,7 +5,8 @@
 use crate::uow::{connection, database_error};
 use hodor_credential::api::{
     AccessToken, AccessTokenHash, AccessTokenId, AccessTokenSnapshot, AccessTokenStore, Challenge,
-    CoseAlgorithm, HistoricHash, PasswordHash, PasswordRecord, PasswordStore, PendingRegistration,
+    CoseAlgorithm, HistoricHash, Hotp, HotpDigits, HotpId, HotpOrigin, HotpSnapshot, HotpStatus,
+    HotpStore, PasswordHash, PasswordRecord, PasswordStore, PendingRegistration,
     PendingRegistrationSnapshot, RecoveryCodeSet, RecoveryCodeStore, Totp, TotpId, TotpSnapshot,
     TotpStatus, TotpStore, WebAuthnCredential, WebAuthnCredentialId, WebAuthnCredentialSnapshot,
     WebAuthnRegistrationId, WebAuthnStore,
@@ -535,6 +536,259 @@ impl TotpStore for PgTotpStore {
         let had: Option<(i64,)> = sqlx::query_as(
             "WITH gone AS (
                  DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2
+                 RETURNING status
+             )
+             SELECT count(*) FROM gone WHERE status = 'active'",
+        )
+        .bind(tenant.as_uuid())
+        .bind(user_id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(had.is_some_and(|(count,)| count > 0))
+    }
+}
+
+/// [`HotpStore`] on `credential.hotp`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PgHotpStore;
+
+const HOTP_COLUMNS: &str = "id, user_id, status, sealed_secret, digits, next_counter, origin,
+     created_at, confirmed_at, last_used_at";
+
+type HotpRow = (
+    Uuid,
+    Uuid,
+    String,
+    Vec<u8>,
+    i16,
+    i64,
+    String,
+    Timestamp,
+    Option<Timestamp>,
+    Option<Timestamp>,
+);
+
+fn to_hotp(row: HotpRow) -> Result<Hotp, DomainError> {
+    let (
+        id,
+        user_id,
+        status,
+        sealed_secret,
+        digits,
+        next_counter,
+        origin,
+        created_at,
+        confirmed_at,
+        last_used_at,
+    ) = row;
+    Ok(Hotp::from_snapshot(HotpSnapshot {
+        id: HotpId::from_uuid(id),
+        user_id: UserId::from_uuid(user_id),
+        status: HotpStatus::parse(&status).ok_or_else(|| out_of_range("unknown status"))?,
+        sealed_secret: SealedSecret::from_stored(sealed_secret),
+        digits: u8::try_from(digits)
+            .ok()
+            .and_then(|digits| HotpDigits::from_count(digits).ok())
+            .ok_or_else(|| out_of_range("unknown number of digits"))?,
+        next_counter: u64::try_from(next_counter).map_err(|_| out_of_range("negative counter"))?,
+        origin: HotpOrigin::parse(&origin).ok_or_else(|| out_of_range("unknown origin"))?,
+        created_at,
+        confirmed_at,
+        last_used_at,
+    }))
+}
+
+fn stored_counter(counter: u64) -> Result<i64, DomainError> {
+    i64::try_from(counter).map_err(|_| out_of_range("counter out of range"))
+}
+
+impl PgHotpStore {
+    async fn by_status(
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+        status: HotpStatus,
+    ) -> Result<Option<Hotp>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let row: Option<HotpRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {HOTP_COLUMNS} FROM credential.hotp
+             WHERE tenant_id = $1 AND user_id = $2 AND status = $3"
+        )))
+        .bind(tenant.as_uuid())
+        .bind(user_id.as_uuid())
+        .bind(status.as_str())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        row.map(to_hotp).transpose()
+    }
+
+    async fn delete(
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+        status: Option<HotpStatus>,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "DELETE FROM credential.hotp
+             WHERE tenant_id = $1 AND user_id = $2 AND ($3::text IS NULL OR status = $3)",
+        )
+        .bind(tenant.as_uuid())
+        .bind(user_id.as_uuid())
+        .bind(status.map(HotpStatus::as_str))
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+
+    async fn insert(uow: &mut dyn UnitOfWork, token: &Hotp) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let state = token.snapshot();
+        sqlx::query(
+            "INSERT INTO credential.hotp
+                 (tenant_id, id, user_id, status, sealed_secret, digits, next_counter, origin,
+                  created_at, confirmed_at, last_used_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(tenant.as_uuid())
+        .bind(state.id.as_uuid())
+        .bind(state.user_id.as_uuid())
+        .bind(state.status.as_str())
+        .bind(state.sealed_secret.as_bytes())
+        .bind(i16::from(state.digits.count()))
+        .bind(stored_counter(state.next_counter)?)
+        .bind(state.origin.as_str())
+        .bind(state.created_at)
+        .bind(state.confirmed_at)
+        .bind(state.last_used_at)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+}
+
+fn hotp_enrollment_not_found() -> DomainError {
+    DomainError::not_found(
+        "credential.hotp_enrollment_not_found",
+        "there is no enrollment of an HOTP token waiting to be confirmed; begin again",
+    )
+}
+
+#[async_trait::async_trait]
+impl HotpStore for PgHotpStore {
+    async fn active(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Option<Hotp>, DomainError> {
+        Self::by_status(uow, user_id, HotpStatus::Active).await
+    }
+
+    async fn pending(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Option<Hotp>, DomainError> {
+        Self::by_status(uow, user_id, HotpStatus::Pending).await
+    }
+
+    async fn replace_pending(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        enrollment: &Hotp,
+    ) -> Result<(), DomainError> {
+        Self::delete(
+            uow,
+            enrollment.snapshot().user_id,
+            Some(HotpStatus::Pending),
+        )
+        .await?;
+        Self::insert(uow, enrollment).await
+    }
+
+    async fn activate(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        confirmed: &Hotp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let state = confirmed.snapshot();
+        // The enrollment is locked first. A second confirmation of the same
+        // enrollment waits here, then finds it no longer pending and
+        // changes nothing.
+        let waiting: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT id FROM credential.hotp
+             WHERE tenant_id = $1 AND id = $2 AND status = 'pending'
+             FOR UPDATE",
+        )
+        .bind(tenant.as_uuid())
+        .bind(state.id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        if waiting.is_none() {
+            return Err(hotp_enrollment_not_found());
+        }
+        Self::delete(uow, state.user_id, Some(HotpStatus::Active)).await?;
+        let updated = sqlx::query(
+            "UPDATE credential.hotp
+             SET status = 'active', confirmed_at = $3, next_counter = $4, last_used_at = $5
+             WHERE tenant_id = $1 AND id = $2 AND status = 'pending'",
+        )
+        .bind(tenant.as_uuid())
+        .bind(state.id.as_uuid())
+        .bind(state.confirmed_at)
+        .bind(stored_counter(state.next_counter)?)
+        .bind(state.last_used_at)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        if updated.rows_affected() == 0 {
+            return Err(hotp_enrollment_not_found());
+        }
+        Ok(())
+    }
+
+    async fn import(&self, uow: &mut dyn UnitOfWork, imported: &Hotp) -> Result<(), DomainError> {
+        Self::delete(uow, imported.snapshot().user_id, None).await?;
+        Self::insert(uow, imported).await
+    }
+
+    async fn advance(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: HotpId,
+        used: u64,
+        to: u64,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // One statement: of two requests with the same code, the row lock
+        // makes the second see the counter the first stored and change
+        // nothing. The counter is never moved back.
+        let updated = sqlx::query(
+            "UPDATE credential.hotp SET next_counter = $4, last_used_at = $5
+             WHERE tenant_id = $1 AND id = $2 AND status = 'active'
+               AND next_counter <= $3 AND $4 > $3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(id.as_uuid())
+        .bind(stored_counter(used)?)
+        .bind(stored_counter(to)?)
+        .bind(now)
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn remove(&self, uow: &mut dyn UnitOfWork, user_id: UserId) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let had: Option<(i64,)> = sqlx::query_as(
+            "WITH gone AS (
+                 DELETE FROM credential.hotp WHERE tenant_id = $1 AND user_id = $2
                  RETURNING status
              )
              SELECT count(*) FROM gone WHERE status = 'active'",

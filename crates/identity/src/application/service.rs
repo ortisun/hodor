@@ -16,6 +16,15 @@ use hodor_kernel::{
 };
 use std::sync::Arc;
 
+/// The refusal of removing a phone number a person does not have.
+#[must_use]
+pub fn phone_number_not_found() -> DomainError {
+    DomainError::not_found(
+        "identity.phone_number_not_found",
+        "this person has no phone number",
+    )
+}
+
 /// What is needed to create a user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateUser {
@@ -686,6 +695,72 @@ impl IdentityService {
         let now = self.clock.now();
         self.change_in(uow, id, caller, |user| user.replace_email(email, now))
             .await
+    }
+
+    /// Gives the person `phone`, verified and primary, in place of the
+    /// number they had, in the caller's unit of work: for the
+    /// authentication context, once the person typed back the code texted
+    /// to it. When another person of the tenant holds the number, it is
+    /// taken from them first, recorded with the reason
+    /// `claimed_by_another`. Answers the person as they are now, and who
+    /// lost the number, if anyone.
+    ///
+    /// # Errors
+    ///
+    /// As [`User::give_phone`], `Invalid` with
+    /// `identity.phone_number_invalid` for a value that is not a phone
+    /// number, and `Conflict` with `identity.identifier_taken` if another
+    /// request gave it to someone at the same moment. After an error the
+    /// unit of work must be abandoned.
+    pub async fn give_verified_phone_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: UserId,
+        phone: &str,
+        caller: Caller,
+    ) -> Result<(User, Option<UserId>), DomainError> {
+        let phone = NormalizedIdentifier::parse(IdentifierKind::Phone, phone)?;
+        let now = self.clock.now();
+        let holder = self
+            .users
+            .find_by_identifier(uow, &phone)
+            .await?
+            .map(|holder| holder.id())
+            .filter(|holder| *holder != id);
+        if let Some(holder) = holder {
+            self.change_in(uow, holder, caller, |user| user.lose_phone_to_another(now))
+                .await?;
+        }
+        let user = self
+            .change_in(uow, id, caller, |user| user.give_phone(phone, now))
+            .await?;
+        Ok((user, holder))
+    }
+
+    /// Removes a person's phone number, for the person or an
+    /// administrator.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` with `identity.phone_number_not_found` when the
+    /// person has none, `NotFound` if there is no such user, and
+    /// `Conflict` with `identity.last_identifier` if it is the last login
+    /// identifier of a person who can still be used.
+    pub async fn remove_phone(
+        &self,
+        tenant: &TenantContext,
+        id: UserId,
+        caller: Caller,
+    ) -> Result<User, DomainError> {
+        let now = self.clock.now();
+        self.change(tenant, id, caller, |user| {
+            let held = user
+                .primary_identifier(IdentifierKind::Phone)
+                .map(|identifier| identifier.id)
+                .ok_or_else(phone_number_not_found)?;
+            user.remove_identifier(held, now)
+        })
+        .await
     }
 
     async fn end_access(

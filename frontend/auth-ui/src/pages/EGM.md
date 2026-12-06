@@ -84,6 +84,20 @@ address.
     `isDirectory` shows a username and password form here that calls
     `client.signInWithDirectory(alias, identifier, password)`; any other
     calls `client.chooseProvider(alias)` and passes the answer to `leave`.
+    When `client.alternatives()` names `text_message_code`, an `Action`
+    `text.textMeACode`: a value typed in the identifier field that starts
+    with `+` is asked at once with
+    `client.askTextMessageCode(number, text.locale)`; anything else shows a
+    form of its own with one field (`text.phoneNumberLabel`, `type="tel"`,
+    `autocomplete="tel"`). `identity.phone_number_invalid` and
+    `identity.phone_number_country_not_allowed` are said next to that field
+    (`phoneProblem`, `../messages/index.ts`). Then the same answer whatever
+    the number, `text.textMessageCodeSent`, and a code field
+    (`text.textMessageCodeLabel`, `autocomplete="one-time-code"`,
+    `inputmode="numeric"`) sent with `client.submitTextMessageCode`; "send
+    another code" appears `RESEND_AFTER_MS` (thirty seconds) after each text,
+    and `text.useAnotherNumber` starts the sign-in again. A value starting
+    with `+` sent as the identifier is not asked of the route first.
   - `password` - `client.submitPassword`, with a hidden read-only `username`
     input for password managers.
   - `totp` - `client.submitTotp`, one field (`text.totpLabel`, hint
@@ -98,6 +112,21 @@ address.
     switch the field shown takes the focus, in a task of its own once the
     press has been handled (`switches`, `codeField`): `autoFocus` alone
     leaves it on the button.
+  - `hotp` - `client.submitHotp(code)`, the same field as `totp`
+    (`text.hotpLabel`, hint `text.hotpHint`). Once a code was rejected,
+    `text.hotpNotAccepted` shows two fields, `text.hotpFirstCodeLabel` and
+    `text.hotpNextCodeLabel`, sent together with
+    `client.submitHotp(code, nextCode)` so that the server resynchronizes the
+    token; `text.hotpOneCode` goes back to one field. The recovery code form
+    goes back with `text.useTokenCode`.
+  - `text_message` - nothing is sent until the person presses
+    `text.textMessageAsk` (lead `text.textMessageLead`); then
+    `client.askTextMessage()`, `text.textMessageSentTo(ending)` with the
+    digits of the `number_hint`, and a code field
+    (`text.textMessageCodeLabel`, `autocomplete="one-time-code"`) sent with
+    `client.submitTextMessage`; "send another code" after
+    `RESEND_AFTER_MS`; the recovery code form goes back with
+    `text.useTextMessageInstead`.
   - `webauthn` - a button that asks `client.webAuthnOptions()`, then the
     authenticator through `askAuthenticator`, and sends its answer with
     `client.submitWebAuthn`. When the authenticator gives no answer nothing
@@ -379,7 +408,24 @@ address.
   `reauthenticate`. Views: the overview; setting up an application (`QrCode`
   of `uri`, the secret in groups of four, a code field); the recovery codes
   shown once, until "I have kept them"; a confirmation before removing the
-  application or a key, or generating new codes; renaming a key in place.
+  application, the HOTP token, the phone number or a key, or generating new
+  codes; renaming a key in place. The HOTP card (`text.hotpHeading`) is
+  shown when `factors.hotp` is not `null`: setting up or replacing a token
+  (`client.beginHotp`, the `QrCode` of its `uri` labelled
+  `text.hotpQrLabel`, the secret grouped, a code sent with
+  `client.confirmHotp`), resynchronizing it with two codes in a row
+  (`client.resynchronizeHotp`, then `text.hotpResynchronized`), and removing
+  it (`client.removeHotp`). The phone number card (`text.phoneHeading`) is
+  shown when the person has a number, when `factors.phoneNumbersOffered` is
+  `true`, or when the server does not say (`null`) until a change is refused
+  with `authentication.method_not_offered`. It shows the end of the number
+  and whether it counts as a second factor; adding or replacing a number
+  shows `text.phoneWarning` first, then one field (`type="tel"`,
+  `autocomplete="tel"`) sent with `client.askToAddPhoneNumber(number,
+  text.locale)`, then the code sent with `client.confirmPhoneNumber`; the
+  recovery codes of a first second factor are shown once. A refused number
+  is said next to its field; `authentication.phone_verification_not_found`
+  asks for the number again. Removing calls `client.removePhoneNumber`.
   `authentication.recent_sign_in_required` from any change goes back to the
   overview with the sign-in-again notice. Adding a key goes through
   `askToCreate` (`webauthn.ts`) and `client.finishKey`.
@@ -469,4 +515,6 @@ address.
   `pages.test.tsx`, which drives the pages against the scripted client of
   `../testing.ts`, and `routing.test.tsx`, the sign-in page following the
   route, the hints and the refusals `authentication.method_not_offered` in
-  both languages), `npm run typecheck`, `npm run lint`.
+  both languages, and `text-messages.test.tsx`, the HOTP step, codes by text
+  message and the HOTP and phone number cards), `npm run typecheck`,
+  `npm run lint`.

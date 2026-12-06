@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { en } from "./messages/en";
 import { download } from "./parts/download";
 import { inOrder } from "./screens/SupportGrantsScreen";
-import { hasBound, levelsReady, limitsReady } from "./screens/SettingsScreen";
+import { countriesReady, hasBound, levelsReady, limitsReady } from "./screens/SettingsScreen";
 import { show } from "./showing";
 import { ANA, GRANT, grantBody, json, meBody, problem, SECURITY, tagged } from "./testing";
 
@@ -16,7 +16,11 @@ afterEach(() => {
 
 const OTHER_GRANT = "0193f3a0-0000-7000-8000-000000000091";
 
-/** The eleven documents of the tenant's settings, each read with its tag. */
+/**
+ * The twelve documents of the tenant's settings, each read with its tag.
+ * The second factor policy is read twice: by its own card and by the card
+ * of text messages, whose form warns when the tenant requires one.
+ */
 const settings = (permissions: string[] = SECURITY) => ({
   "GET /console/api/me": [json(200, meBody(permissions))],
   "GET /console/api/password-policy": [tagged(200, { min_length: 12, max_length: 128, history_depth: 5 }, "password-1")],
@@ -24,9 +28,15 @@ const settings = (permissions: string[] = SECURITY) => ({
   "GET /console/api/session-policy": [
     tagged(200, { idle_timeout_seconds: 1800, absolute_timeout_seconds: 43200 }, "session-1"),
   ],
-  "GET /console/api/second-factor-policy": [tagged(200, { second_factor: "required" }, "second-1")],
+  "GET /console/api/second-factor-policy": [
+    tagged(200, { second_factor: "required" }, "second-1"),
+    tagged(200, { second_factor: "required" }, "second-1"),
+  ],
   "GET /console/api/registration-policy": [tagged(200, { registration: "closed" }, "registration-1")],
   "GET /console/api/email-sign-in": [tagged(200, { code: false, link: false }, "email-1")],
+  "GET /console/api/text-messages": [
+    tagged(200, { phone_numbers: false, sign_in: false, second_factor: false, countries: [] }, "texts-1"),
+  ],
   "GET /console/api/administrator-sessions": [
     tagged(200, { idle_minutes: 15, phishing_resistant_required: true }, "administrators-1"),
   ],
@@ -85,6 +95,7 @@ describe("the tenant's settings", () => {
       en.secondFactorTitle,
       en.registrationTitle,
       en.emailSignInTitle,
+      en.textMessagesTitle,
       en.administratorSessionsTitle,
       en.scimTitle,
       en.assuranceTitle,
@@ -343,6 +354,101 @@ describe("the tenant's settings", () => {
     expect(put?.ifMatch).toBe('"retention-1"');
   });
 
+  it("changes text messages at level 2: phone numbers first, then their uses, with the countries", async () => {
+    const { sent, user } = show("/t/acme/console/settings", {
+      ...settings(),
+      "PUT /console/api/text-messages": [
+        tagged(200, { phone_numbers: true, sign_in: true, second_factor: true, countries: ["55", "351"] }, "texts-2"),
+      ],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    expect(within(dialog).getByText(en.level(2), { exact: false })).toBeTruthy();
+    // The uses stay off while phone numbers are off.
+    const signIn = within(dialog).getByRole("switch", { name: en.textSignInLabel });
+    expect(signIn.getAttribute("aria-disabled") === "true" || signIn.hasAttribute("disabled")).toBe(true);
+    await user.click(within(dialog).getByRole("switch", { name: en.phoneNumbersLabel }));
+    // Phone numbers on with no country is not one the server takes.
+    expect(within(dialog).getByText(en.countriesRule)).toBeTruthy();
+    for (const country of ["55", "351"]) {
+      await user.click(within(dialog).getByRole("button", { name: en.addCountry }));
+      const fields = within(dialog).getAllByLabelText(en.countryLabel);
+      await user.click(fields[fields.length - 1] as HTMLElement);
+      await user.paste(country);
+    }
+    expect(within(dialog).queryByText(en.countriesRule)).toBeNull();
+    await user.click(within(dialog).getByRole("switch", { name: en.textSignInLabel }));
+    expect(within(dialog).getByText(en.textSignInOnWarning)).toBeTruthy();
+    await user.click(within(dialog).getByRole("switch", { name: en.textSecondFactorLabel }));
+    const save = within(dialog).getByRole("button", { name: en.saveTextMessages });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(save);
+    expect(await screen.findByText("+55, +351")).toBeTruthy();
+    const put = sent.find((request) => request.method === "PUT");
+    expect(put?.path).toBe("/console/api/text-messages");
+    expect(put?.body).toEqual({ phone_numbers: true, sign_in: true, second_factor: true, countries: ["55", "351"] });
+    expect(put?.ifMatch).toBe('"texts-1"');
+  });
+
+  it("says what turning the second factor of text messages off does while the tenant requires one, and turns the uses off with phone numbers", async () => {
+    const on = { phone_numbers: true, sign_in: true, second_factor: true, countries: ["55"] };
+    const { sent, user } = show("/t/acme/console/settings", {
+      ...settings(),
+      "GET /console/api/text-messages": [tagged(200, on, "texts-1")],
+      "PUT /console/api/text-messages": [
+        tagged(200, { phone_numbers: false, sign_in: false, second_factor: false, countries: ["55"] }, "texts-2"),
+      ],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    expect(within(dialog).queryByText(en.textSignInOnWarning)).toBeNull();
+    await user.click(within(dialog).getByRole("switch", { name: en.textSecondFactorLabel }));
+    expect(within(dialog).getByText(en.textSecondFactorOffWarning)).toBeTruthy();
+    await user.click(within(dialog).getByRole("switch", { name: en.phoneNumbersLabel }));
+    expect(within(dialog).getByRole<HTMLInputElement>("switch", { name: en.textSignInLabel }).checked).toBe(false);
+    expect(within(dialog).getByRole<HTMLInputElement>("switch", { name: en.textSecondFactorLabel }).checked).toBe(false);
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(within(dialog).getByRole("button", { name: en.saveTextMessages }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent.find((request) => request.method === "PUT")?.body).toEqual({
+      phone_numbers: false,
+      sign_in: false,
+      second_factor: false,
+      countries: ["55"],
+    });
+  });
+
+  it("does not warn about the second factor of text messages when the tenant requires none", async () => {
+    const { user } = show("/t/acme/console/settings", {
+      ...settings(),
+      "GET /console/api/second-factor-policy": [
+        tagged(200, { second_factor: "not_required" }, "second-1"),
+        tagged(200, { second_factor: "not_required" }, "second-1"),
+      ],
+      "GET /console/api/text-messages": [
+        tagged(200, { phone_numbers: true, sign_in: false, second_factor: true, countries: ["55"] }, "texts-1"),
+      ],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    await user.click(within(dialog).getByRole("switch", { name: en.textSecondFactorLabel }));
+    expect(within(dialog).queryByText(en.textSecondFactorOffWarning)).toBeNull();
+  });
+
+  it("shows the server's refusal of a text message policy in the form", async () => {
+    const { user } = show("/t/acme/console/settings", {
+      ...settings(),
+      "GET /console/api/text-messages": [
+        tagged(200, { phone_numbers: true, sign_in: false, second_factor: false, countries: ["55"] }, "texts-1"),
+      ],
+      "PUT /console/api/text-messages": [problem(422, "tenant.settings_invalid")],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    await user.click(within(dialog).getByRole("switch", { name: en.textSignInLabel }));
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(within(dialog).getByRole("button", { name: en.saveTextMessages }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
   it("shows the latest when the document changed since it was read", async () => {
     const { user } = show("/t/acme/console/settings", {
       ...settings(),
@@ -356,6 +462,20 @@ describe("the tenant's settings", () => {
 });
 
 describe("the rules of the settings' forms", () => {
+  it("takes from one to fifty country calling codes, each once, while phone numbers are on", () => {
+    expect(countriesReady([], false)).toBe(true);
+    expect(countriesReady([], true)).toBe(false);
+    expect(countriesReady(["55", "351", "1"], true)).toBe(true);
+    expect(countriesReady([" 55 "], true)).toBe(true);
+    expect(countriesReady(["55", "55"], true)).toBe(false);
+    expect(countriesReady(["+55"], true)).toBe(false);
+    expect(countriesReady(["0"], true)).toBe(false);
+    expect(countriesReady(["1234"], true)).toBe(false);
+    expect(countriesReady([""], false)).toBe(false);
+    expect(countriesReady(Array.from({ length: 50 }, (_, index) => String(index + 1)), true)).toBe(true);
+    expect(countriesReady(Array.from({ length: 51 }, (_, index) => String(index + 1)), true)).toBe(false);
+  });
+
   it("offers no bound per client where an endpoint has none", () => {
     expect(hasBound("token", "client")).toBe(true);
     expect(hasBound("interaction", "client")).toBe(false);

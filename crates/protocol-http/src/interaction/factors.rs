@@ -1,5 +1,6 @@
 //! A signed-in person's own factors: listing them, the authenticator
-//! application, renaming and removing keys, and recovery codes.
+//! application, an HOTP token, renaming and removing keys, and recovery
+//! codes.
 //!
 //! Specified in `docs/api/interaction-api.md`, "Managing one's factors".
 //! Every change needs a recent sign-in, checked here before anything else
@@ -7,6 +8,7 @@
 
 use super::{InteractionState, SignedIn, signed_in, signed_in_to_change, written};
 use crate::problem::Problem;
+use crate::request::ClientAddress;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
@@ -48,6 +50,14 @@ impl From<&WebAuthnCredential> for KeyBody {
     }
 }
 
+/// The end of a person's phone number, and whether it counts as a second
+/// factor in the tenant.
+#[derive(Debug, Serialize)]
+pub(crate) struct PhoneBody {
+    pub(crate) hint: String,
+    pub(crate) second_factor: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct RemainingBody {
     pub(crate) remaining: u32,
@@ -57,6 +67,11 @@ pub(crate) struct RemainingBody {
 #[derive(Debug, Serialize)]
 pub(crate) struct FactorsBody {
     pub(crate) authenticator_application: Option<ApplicationBody>,
+    pub(crate) hotp: Option<ApplicationBody>,
+    pub(crate) phone_number: Option<PhoneBody>,
+    /// Whether the tenant has phone numbers on: for the person only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) phone_numbers: Option<bool>,
     pub(crate) keys: Vec<KeyBody>,
     pub(crate) recovery_codes: RemainingBody,
     pub(crate) second_factor_required: bool,
@@ -70,6 +85,12 @@ impl From<&Factors> for FactorsBody {
             authenticator_application: factors
                 .authenticator_application
                 .map(|in_use| ApplicationBody { in_use }),
+            hotp: factors.hotp.map(|in_use| ApplicationBody { in_use }),
+            phone_number: factors.phone_number.as_ref().map(|phone| PhoneBody {
+                hint: phone.hint.clone(),
+                second_factor: phone.second_factor,
+            }),
+            phone_numbers: None,
             keys: factors.keys.iter().map(KeyBody::from).collect(),
             recovery_codes: RemainingBody {
                 remaining: factors.recovery_codes_remaining,
@@ -103,6 +124,14 @@ struct EnrollmentBody {
 #[derive(Deserialize)]
 pub(super) struct ConfirmBody {
     code: String,
+}
+
+/// Two codes a token showed one after the other. No `Debug`: these are
+/// codes until they are wrapped.
+#[derive(Deserialize)]
+pub(super) struct ResynchronizeBody {
+    code: String,
+    next_code: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -158,6 +187,7 @@ pub(super) async fn list_factors(
     {
         Ok(factors) => {
             let mut body = FactorsBody::from(&factors);
+            body.phone_numbers = Some(factors.phone_numbers && state.phone_numbers.is_some());
             body.recent_sign_in_until = Some(
                 recent_sign_in_until(person.session.snapshot().signed_in_at, state.clock.now())
                     .map(written),
@@ -236,6 +266,110 @@ pub(super) async fn remove_authenticator_application(
     match state
         .factors
         .remove_authenticator_application(
+            &tenant,
+            person.session.user_id(),
+            Remover::Person,
+            person.caller(),
+        )
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+pub(super) async fn begin_hotp(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let person = match recently_signed_in(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    match state
+        .factors
+        .begin_hotp(&tenant, person.session.user_id())
+        .await
+    {
+        Ok(enrollment) => (
+            StatusCode::CREATED,
+            Json(EnrollmentBody {
+                secret: enrollment.secret().to_owned(),
+                uri: enrollment.address().to_owned(),
+            }),
+        )
+            .into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+pub(super) async fn confirm_hotp(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    Json(body): Json<ConfirmBody>,
+) -> Response {
+    // Confirming finishes what was begun with a recent sign-in.
+    let person = match signed_in_to_change(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    let code = Secret::from(body.code);
+    match state
+        .factors
+        .confirm_hotp(&tenant, person.session.user_id(), &code, person.caller())
+        .await
+    {
+        Ok(codes) => Json(CodesBody {
+            recovery_codes: codes_of(codes.as_ref()),
+        })
+        .into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+pub(super) async fn resynchronize_hotp(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(ClientAddress(address)): Extension<ClientAddress>,
+    headers: HeaderMap,
+    Json(body): Json<ResynchronizeBody>,
+) -> Response {
+    let person = match recently_signed_in(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    let (code, next_code) = (Secret::from(body.code), Secret::from(body.next_code));
+    let address = address.map(|address| address.to_string());
+    match state
+        .factors
+        .resynchronize_hotp(
+            &tenant,
+            person.session.user_id(),
+            (&code, &next_code),
+            address.as_deref(),
+            person.caller(),
+        )
+        .await
+    {
+        Ok(()) => Json(serde_json::json!({})).into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+pub(super) async fn remove_hotp(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let person = match recently_signed_in(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    match state
+        .factors
+        .remove_hotp(
             &tenant,
             person.session.user_id(),
             Remover::Person,

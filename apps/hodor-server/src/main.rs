@@ -26,28 +26,29 @@ use hodor_adapters_postgres::{
     PgClientStore, PgConsentStore, PgDecisionLogStore, PgDeliveryStore, PgDeprovisioningPolicy,
     PgDeviceAuthorizationStore, PgDpopProofStore, PgEmailSignInStore, PgEndpointStore,
     PgEngineBindingStore, PgFrontChannelLogoutStore, PgGrantStore, PgGroupPolicy,
-    PgGroupRepository, PgIdempotencyStore, PgInitialAccessTokenStore, PgInstanceStatusStore,
-    PgInstanceStore, PgIntermediateStore, PgInvitationRepository, PgJwtBearerAssertionStore,
-    PgKeyStore, PgLinkStore, PgLogoStore, PgMappedMembershipStore, PgMessageQueue,
-    PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore, PgPasswordStore,
-    PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser, PgPolicyVersionStore,
-    PgPostureStore, PgProviderStore, PgProvisionedGroupRepository, PgProvisionedUserRepository,
-    PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore, PgRequestLimiter,
-    PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore, PgRoutingRuleStore,
-    PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
+    PgGroupRepository, PgHotpStore, PgIdempotencyStore, PgInitialAccessTokenStore,
+    PgInstanceStatusStore, PgInstanceStore, PgIntermediateStore, PgInvitationRepository,
+    PgJwtBearerAssertionStore, PgKeyStore, PgLinkStore, PgLogoStore, PgMappedMembershipStore,
+    PgMessageQueue, PgNativeRoleStore, PgOrganizationRepository, PgPairwiseSecretStore,
+    PgPasswordStore, PgPendingAuthorizationStore, PgPendingLinkStore, PgPersonalDataEraser,
+    PgPolicyVersionStore, PgPostureStore, PgProviderStore, PgProvisionedGroupRepository,
+    PgProvisionedUserRepository, PgPublicationStore, PgRecoveryCodeStore, PgRefreshTokenStore,
+    PgRequestLimiter, PgResourceLocks, PgResourceServerStore, PgRoleAssignmentStore,
+    PgRoutingRuleStore, PgSealingStateStore, PgSessionClients, PgSessionStore, PgSimulationStore,
     PgSoftwareStatementIssuerStore, PgStreamRecords, PgSupportGrantStore, PgTenantDirectory,
-    PgTenantPurgeStore, PgTenantRepository, PgTotpStore, PgTransactionStore, PgTrustDomainStore,
-    PgUploadedDecisionStore, PgUserRepository, PgVerificationTokenStore, PgVerifiedDomains,
-    PgWebAuthnStore, PgWorkloadRepository,
+    PgTenantPurgeStore, PgTenantRepository, PgTextMessageCodeStore, PgTotpStore,
+    PgTransactionStore, PgTrustDomainStore, PgUploadedDecisionStore, PgUserRepository,
+    PgVerificationTokenStore, PgVerifiedDomains, PgWebAuthnStore, PgWorkloadRepository,
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgHostDirectory, PgHostStore};
 use hodor_audit::api::AuditService;
 use hodor_authentication::api::{
     AccountService, AttemptGuard, AuthFlow, AuthenticationService, Condition, EmailAuthenticator,
-    EmailSignInPorts, EnrollmentAuthenticator, FactorService, FlowEngine, IdentifierAuthenticator,
-    InvitationContexts, InvitationService, LockoutRules, PasskeyAuthenticator,
-    PasswordAuthenticator, RecoveryCodeAuthenticator, Requirement, SignInRouting,
-    TotpAuthenticator, WebAuthnAuthenticator,
+    EmailSignInPorts, EnrollmentAuthenticator, FactorService, FlowEngine, HotpAuthenticator,
+    IdentifierAuthenticator, InvitationContexts, InvitationService, LockoutRules,
+    PasskeyAuthenticator, PasswordAuthenticator, PhoneNumberService, RecoveryCodeAuthenticator,
+    Requirement, SignInRouting, TextMessageAuthenticator, TextMessagePorts, TotpAuthenticator,
+    WebAuthnAuthenticator,
 };
 use hodor_authorization::api::{
     AccessListService, AuthorizationService, DecisionLog, EngineRegistry, EvaluationService,
@@ -58,8 +59,8 @@ use hodor_authorization_opa::api::{
     BundleService, Instances, OpenPolicyAgentEngine, PolicyService, StoredRevisions,
 };
 use hodor_credential::api::{
-    AccessTokenService, ApiKeyService, BreachedPasswords, CredentialService, RecoveryCodeService,
-    RelyingParty, TotpService, WebAuthnService,
+    AccessTokenService, ApiKeyService, BreachedPasswords, CredentialService, HotpService,
+    RecoveryCodeService, RelyingParty, TotpService, WebAuthnService,
 };
 use hodor_federation::api::{
     EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, FacebookClient,
@@ -855,11 +856,13 @@ fn interaction(
     // link by email, registration and recovery.
     let routing = routing_service(database);
     let held: Arc<dyn SignInRouting> = Arc::new(routing.clone());
+    // A phone number is a login identifier only where the tenant turned
+    // phone numbers on.
     let mut engine = FlowEngine::new()
-        .with(Arc::new(IdentifierAuthenticator::new(
-            identity.clone(),
-            digest.clone(),
-        )))
+        .with(Arc::new(
+            IdentifierAuthenticator::new(identity.clone(), digest.clone())
+                .with_phone_policy(tenants.clone()),
+        ))
         .with(Arc::new(
             PasswordAuthenticator::new(
                 credentials.clone(),
@@ -949,11 +952,77 @@ fn interaction(
             )
             .with_substitute(TotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND);
     }
+    // An HOTP token, which counts presses, comes after the application, and
+    // likewise needs an installation that can keep secrets.
+    let hotp = hotp_service(config, database, random.clone())?;
+    if let Some(hotp) = &hotp {
+        engine = engine.with(Arc::new(HotpAuthenticator::new(
+            hotp.clone(),
+            tenants.clone(),
+            guard.clone(),
+        )));
+        flow = flow
+            .with_step(
+                HotpAuthenticator::KIND,
+                HotpAuthenticator::KIND,
+                second_factor,
+            )
+            .with_substitute(HotpAuthenticator::KIND, RecoveryCodeAuthenticator::KIND);
+    }
+    // A code by text message: a second factor after every stronger one,
+    // and an alternative to the identifier and the password, each only
+    // where the tenant turned it on. The server queues the text; the
+    // worker hands it to the gateway.
+    let texts = Arc::new(TextMessagePorts {
+        units_of_work: units(),
+        codes: Arc::new(PgTextMessageCodeStore),
+        identity: identity.clone(),
+        tenants: tenants.clone(),
+        notifier: Notifier::new(Arc::new(PgMessageQueue), clock.clone()),
+        guard: guard.clone(),
+        limits: RequestLimits::new(
+            units(),
+            Arc::new(PgTenantRepository),
+            Arc::new(PgRequestLimiter),
+            config.request_limits.clone(),
+            clock.clone(),
+        ),
+        digest: digest.clone(),
+        random: random.clone(),
+        clock: clock.clone(),
+        host: host_of(&config.public_url),
+    });
+    engine = engine
+        .with(Arc::new(TextMessageAuthenticator::step(texts.clone())))
+        .with(Arc::new(
+            TextMessageAuthenticator::sign_in(texts.clone()).with_routing(held.clone()),
+        ));
+    flow = flow
+        .with_step(
+            TextMessageAuthenticator::STEP_KIND,
+            TextMessageAuthenticator::STEP_KIND,
+            second_factor,
+        )
+        .with_substitute(
+            TextMessageAuthenticator::STEP_KIND,
+            RecoveryCodeAuthenticator::KIND,
+        )
+        .with_alternative(
+            TextMessageAuthenticator::SIGN_IN_KIND,
+            TextMessageAuthenticator::SIGN_IN_KIND,
+        );
     // A person whose tenant requires a second factor and who has none sets
     // one up at the last step, after the first factor, through the use
     // cases of their own pages. Never in a step-up, never for a person who
     // has a factor: they are asked for it by the steps before.
     let factors = factor_service(config, database, &identity, &tenants, webauthn)?;
+    let factors = match hotp {
+        Some(hotp) => factors
+            .with_hotp(hotp)
+            .with_attempt_guard(guard.clone(), digest.clone()),
+        None => factors,
+    };
+    let phone_numbers = PhoneNumberService::new(texts, factors.clone());
     engine = engine.with(Arc::new(EnrollmentAuthenticator::new(
         factors.clone(),
         identity.clone(),
@@ -1051,6 +1120,7 @@ fn interaction(
             routing: Some(routing),
             // Set once the authorization endpoint is built.
             authorizations: None,
+            phone_numbers: Some(phone_numbers),
         },
         invitations,
     ))
@@ -2138,6 +2208,39 @@ fn totp_service(
     )))
 }
 
+/// HOTP tokens, which need an installation that can keep secrets.
+fn hotp_service(
+    config: &Config,
+    database: &Database,
+    random: Arc<OsRandom>,
+) -> Result<Option<HotpService>, DomainError> {
+    let Some(setting) = &config.secret_keys else {
+        return Ok(None);
+    };
+    Ok(Some(HotpService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgHotpStore),
+        secret_box(setting, database)?,
+        Arc::new(AwsLcHmacSha1),
+        random,
+        Arc::new(SystemClock),
+    )))
+}
+
+/// The host of the public address, without its port: the last line of a
+/// code by text message binds the code to it.
+fn host_of(public_url: &str) -> String {
+    let rest = public_url
+        .split_once("://")
+        .map_or(public_url, |(_, rest)| rest);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    authority
+        .rsplit_once(':')
+        .filter(|(_, port)| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(authority, |(host, _)| host)
+        .to_owned()
+}
+
 fn external_sign_in(
     config: &Config,
     database: &Database,
@@ -2884,5 +2987,18 @@ async fn stop_signal() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_of;
+
+    #[test]
+    fn the_host_of_a_code_by_text_message_has_no_scheme_port_or_path() {
+        assert_eq!(host_of("https://login.example.com"), "login.example.com");
+        assert_eq!(host_of("https://login.example.com/"), "login.example.com");
+        assert_eq!(host_of("http://localhost:8080"), "localhost");
+        assert_eq!(host_of("https://[::1]:8443/path"), "[::1]");
     }
 }

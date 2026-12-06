@@ -119,8 +119,11 @@ component. `App.tsx` decides what a person sees from who they are
   `identity-providers:write`; `claimDomain`, `verifyDomain` (0),
   `releaseDomain` (3), `makeHost` (3, `PUT /host`), `removeHost` (3,
   `DELETE /host`), all `domains:write`; `removeFactor` (2,
-  `credentials:write`), which names the three removals of a person's
-  factors; `withdrawAcceptance` (1, `DELETE
+  `credentials:write`), which names the four removals of a person's
+  factors, the HOTP token among them; `removePhoneNumber` (2,
+  `users:write`, `DELETE /users/{user_id}/phone-number`) and
+  `changeTextMessages` (2, `users:write`, `PUT /text-messages`), both of
+  Issue-190; `withdrawAcceptance` (1, `DELETE
   /posture/acceptances/{acceptance_id}`), `acceptFinding` (2, `POST
   /posture/acceptances`), both `posture:write`. Issue-175 adds:
   `changeUser`, `reactivateUser`, `changeClaims`, `changeAttributes`,
@@ -271,7 +274,7 @@ component. `App.tsx` decides what a person sees from who they are
   | `getCertificateAuthority()`, `createCertificateAuthority(asked)`, `installAuthorityCertificate(certificate, chain)`, `removeCertificateAuthority()` | `GET /certificate-authority`, `null` for `keys.authority_not_found`; `POST /certificate-authority` with only what was given, `lifetime_days` for a root only; `POST /certificate-authority:install`; `DELETE /certificate-authority` |
   | `listIntermediates(cursor)`, `getIntermediate(id)`, `signIntermediate(request, lifetimeDays)`, `withdrawIntermediate(id, reason)` | `GET /certificate-authority/intermediates?limit=50[&cursor=]`, `GET /certificate-authority/intermediates/{id}`, `POST /certificate-authority/intermediates`, `POST /certificate-authority/intermediates/{id}:withdraw` |
   | `listClientCertificateAuthorities()`, `getClientCertificateAuthority(id)`, `addClientCertificateAuthority(name, certificate)`, `removeClientCertificateAuthority(id)` | `GET` and `POST /client-certificate-authorities`, `GET` and `DELETE /client-certificate-authorities/{id}` |
-  | `getPasswordPolicy()`, `getSessionPolicy()`, `getSecondFactorRequired()`, `getRegistrationOpen()`, `getEmailSignIn()`, `getAdministratorSessions()`, `getScimDeprovisioning()`, `getBreachedPasswords()`, `getAssuranceLevels()`, `getRequestLimits()`, `getRetention()`, and a `change…` of each | `GET` and `PUT` of `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy`, `/email-sign-in`, `/administrator-sessions`, `/scim-deprovisioning`, `/breached-passwords`, `/assurance-levels`, `/request-limits` (the tenant's own bounds sent, `in_force` read) and `/retention`, each document sent whole |
+  | `getPasswordPolicy()`, `getSessionPolicy()`, `getSecondFactorRequired()`, `getRegistrationOpen()`, `getEmailSignIn()`, `getTextMessages()`, `getAdministratorSessions()`, `getScimDeprovisioning()`, `getBreachedPasswords()`, `getAssuranceLevels()`, `getRequestLimits()`, `getRetention()`, and a `change…` of each | `GET` and `PUT` of `/password-policy`, `/session-policy`, `/second-factor-policy`, `/registration-policy`, `/email-sign-in`, `/text-messages`, `/administrator-sessions`, `/scim-deprovisioning`, `/breached-passwords`, `/assurance-levels`, `/request-limits` (the tenant's own bounds sent, `in_force` read) and `/retention`, each document sent whole |
   | `getAlerts()`, `changeAlerts(securityContacts, turnedOff)` | `GET /alerts`; `PUT /alerts` with `{ security_contacts, turned_off }`, both whole |
   | `listAuditStreams()`, `getAuditStream(id)`, `makeAuditStream(settings)`, `retryAuditStream(id)`, `rotateAuditStreamSecret(id, overlapHours)`, `removeAuditStream(id)` | `GET /audit-streams` (`items`, no pages), `GET /audit-streams/{id}`; `POST /audit-streams` with `format`, `address`, a description when given and, for syslog, a certificate authority when given, answering the stream and its secret, `null` for syslog; `POST /audit-streams/{id}:retry`; `POST /audit-streams/{id}:rotate-secret` with `{ overlap_hours }`; `DELETE /audit-streams/{id}`. A stream's place is kept as text |
   | `getAuditChain()` | `GET /audit-chain`, the sequences as text |
@@ -370,7 +373,7 @@ component. `App.tsx` decides what a person sees from who they are
   `SupportGrantState`, `SupportGrant`, `KEY_SETS`, `KeySet`, `KeyVersion`
   (nothing of the key), `CertificateAuthority`, `NewAuthority`,
   `Intermediate`, `ClientCertificateAuthority`, `PasswordPolicy`,
-  `SessionPolicy`, `EmailSignIn`, `AdministratorSessions`,
+  `SessionPolicy`, `EmailSignIn`, `TextMessages`, `AdministratorSessions`,
   `BreachedPasswords`, `REQUIREMENTS`, `Requirement`, `AssuranceLevel`,
   `LIMITED_ENDPOINTS`, `BOUNDS`, `RequestLimit`, `RequestLimits`,
   `Retention` (with `accountDeletionGraceDays`, sent back in every change),

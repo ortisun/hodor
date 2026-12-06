@@ -50,6 +50,26 @@ surface through `pub mod api`.
   - Domain: `Tenant`, `TenantSnapshot`, `TenantStatus`, `Slug`,
     `TenantSettings`, `PasswordPolicy`, `SessionPolicy`, `LockoutPolicy`,
     `RegistrationPolicy`, `AuthenticationPolicy`, `SecondFactorPolicy`.
+  - The text message policy (Decision 0134): `TextMessagePolicy`, kept in
+    `AuthenticationPolicy.text_messages`, with `phone_numbers`, `sign_in`,
+    `second_factor` (every use off by default, and settings stored before
+    it existed read as the default) and `countries`, the country calling
+    codes a number may have; `allows_country_of(number)`. Validation
+    refuses `sign_in` or `second_factor` without `phone_numbers`, phone
+    numbers with no country, more than `MAX_COUNTRIES` (50), a code listed
+    twice, and a code not in `COUNTRY_CALLING_CODES` (those of the
+    International Telecommunication Union that name a country or an area;
+    no code begins another). `country_calling_code(number)` gives the code
+    a number written as `+` and its digits begins with.
+  - Request limits: `LimitedEndpoint`, `Bound`, `RequestLimit`,
+    `RequestLimitCeilings`, `RequestLimitPolicy`, `Window`,
+    `WINDOW_SECONDS`, `MOST_PER_MINUTE`, `LONGEST_COUNTED_CLIENT_ID`, and
+    `counted_address(address)`, the address a limit counts (an IPv4
+    address whole, an IPv6 one by its network of 64 bits), which the HTTP
+    layer and the authentication context share. `LimitedEndpoint::TextMessage`
+    (`text_message`) is not a route: it counts each asking for a code by
+    text message, 60 a minute for the tenant and 10 for an address by
+    default.
   - From the kernel: `hodor_kernel::Caller`.
 - `testing` (public test-support module, compiled only under
   `#[cfg(any(test, feature = "testing"))]`; the `testing` feature enables

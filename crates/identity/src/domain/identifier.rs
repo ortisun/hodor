@@ -14,6 +14,8 @@ pub enum IdentifierKind {
     Username,
     /// An email address.
     Email,
+    /// A phone number in E.164, which exists on an account only verified.
+    Phone,
 }
 
 impl IdentifierKind {
@@ -23,6 +25,7 @@ impl IdentifierKind {
         match self {
             Self::Username => "username",
             Self::Email => "email",
+            Self::Phone => "phone",
         }
     }
 
@@ -36,6 +39,7 @@ impl IdentifierKind {
         match value {
             "username" => Ok(Self::Username),
             "email" => Ok(Self::Email),
+            "phone" => Ok(Self::Phone),
             other => Err(DomainError::internal(
                 "identity.identifier_kind_unknown",
                 "the user could not be loaded",
@@ -47,7 +51,7 @@ impl IdentifierKind {
     /// Whether the user must prove control of identifiers of this kind.
     #[must_use]
     pub const fn needs_verification(self) -> bool {
-        matches!(self, Self::Email)
+        matches!(self, Self::Email | Self::Phone)
     }
 }
 
@@ -73,6 +77,7 @@ impl NormalizedIdentifier {
         let normalized = match kind {
             IdentifierKind::Username => normalize_username(display),
             IdentifierKind::Email => normalize_email(display),
+            IdentifierKind::Phone => normalize_phone(display),
         };
         normalized
             .map(|normalized| Self {
@@ -89,18 +94,22 @@ impl NormalizedIdentifier {
                     "identity.email_invalid",
                     "this is not a valid email address",
                 ),
+                IdentifierKind::Phone => phone_number_invalid(),
             })
     }
 
-    /// Interprets what a person typed in a login form: an email address if
-    /// it contains `@`, a username otherwise.
+    /// Interprets what a person typed in a login form: a phone number if it
+    /// starts with `+`, an email address if it contains `@`, a username
+    /// otherwise.
     ///
     /// A value that is not a well-formed identifier of its kind matches
     /// nobody, so this returns `None` rather than an error: a login form
     /// must not reveal the rules of valid identifiers.
     #[must_use]
     pub fn from_login(value: &str) -> Option<Self> {
-        let kind = if value.contains('@') {
+        let kind = if value.trim_start().starts_with('+') {
+            IdentifierKind::Phone
+        } else if value.contains('@') {
             IdentifierKind::Email
         } else {
             IdentifierKind::Username
@@ -151,6 +160,39 @@ fn normalize_username(value: &str) -> Option<String> {
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     valid.then(|| value.to_ascii_lowercase())
+}
+
+/// The refusal of a value that is not a phone number once spaces,
+/// hyphens, dots and parentheses are taken out.
+#[must_use]
+pub fn phone_number_invalid() -> DomainError {
+    DomainError::invalid(
+        "identity.phone_number_invalid",
+        "a phone number is written with its country code, such as +55 11 91234-5678",
+    )
+}
+
+/// The refusal of a phone number of a country the tenant does not list.
+#[must_use]
+pub fn phone_number_country_not_allowed() -> DomainError {
+    DomainError::invalid(
+        "identity.phone_number_country_not_allowed",
+        "phone numbers of this country are not accepted here",
+    )
+}
+
+/// E.164: `+`, then a digit from 1 to 9, then 6 to 14 more digits, once
+/// spaces, hyphens, dots and parentheses are taken out.
+fn normalize_phone(value: &str) -> Option<String> {
+    let compact: String = value
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '.' | '(' | ')'))
+        .collect();
+    let digits = compact.strip_prefix('+')?;
+    let valid = (7..=15).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !digits.starts_with('0');
+    valid.then_some(compact)
 }
 
 fn normalize_email(value: &str) -> Option<String> {
@@ -239,6 +281,69 @@ mod tests {
     }
 
     #[test]
+    fn phone_numbers_are_written_in_e164_without_signs() {
+        let phone = |value: &str| NormalizedIdentifier::parse(IdentifierKind::Phone, value);
+        for (typed, normalized) in [
+            ("+5511912345678", "+5511912345678"),
+            ("+55 (11) 91234-5678", "+5511912345678"),
+            (" +1.415.555.0100 ", "+14155550100"),
+            ("+3511234567", "+3511234567"),
+            ("+1234567", "+1234567"),
+            ("+123456789012345", "+123456789012345"),
+        ] {
+            let parsed = phone(typed).expect(typed);
+            assert_eq!(parsed.normalized(), normalized, "{typed}");
+            assert_eq!(parsed.kind(), IdentifierKind::Phone);
+        }
+        for invalid in [
+            "",
+            "+",
+            "5511912345678",
+            "+0511912345678",
+            "+123456",
+            "+1234567890123456",
+            "+55 11 9123x5678",
+            "+55\t11912345678",
+            "+55 11 91234-5678 ext 12",
+            "++5511912345678",
+            "+５５11912345678",
+        ] {
+            assert_eq!(
+                phone(invalid).expect_err(invalid).code(),
+                "identity.phone_number_invalid",
+                "{invalid}"
+            );
+        }
+        // Normalizing twice changes nothing.
+        let once = phone("+55 (11) 91234-5678").expect("valid");
+        assert_eq!(
+            phone(once.normalized()).expect("again").normalized(),
+            once.normalized()
+        );
+    }
+
+    #[test]
+    fn a_login_starting_with_a_plus_is_a_phone_number() {
+        let found = NormalizedIdentifier::from_login("+55 11 91234-5678").expect("a number");
+        assert_eq!(found.kind(), IdentifierKind::Phone);
+        assert_eq!(found.normalized(), "+5511912345678");
+        assert_eq!(NormalizedIdentifier::from_login("+not a number"), None);
+        assert_eq!(
+            NormalizedIdentifier::from_login("ana@example.com").map(|i| i.kind()),
+            Some(IdentifierKind::Email)
+        );
+        assert_eq!(
+            NormalizedIdentifier::from_login("ana").map(|i| i.kind()),
+            Some(IdentifierKind::Username)
+        );
+        assert!(IdentifierKind::Phone.needs_verification());
+        assert_eq!(
+            IdentifierKind::from_stored("phone").expect("known"),
+            IdentifierKind::Phone
+        );
+    }
+
+    #[test]
     fn email_addresses_are_validated_and_lowercased() {
         for (typed, normalized) in [
             ("ana@example.com", "ana@example.com"),
@@ -302,13 +407,17 @@ mod tests {
 
     #[test]
     fn stored_kinds_round_trip() {
-        for kind in [IdentifierKind::Username, IdentifierKind::Email] {
+        for kind in [
+            IdentifierKind::Username,
+            IdentifierKind::Email,
+            IdentifierKind::Phone,
+        ] {
             assert_eq!(
                 IdentifierKind::from_stored(kind.as_str()).expect("known"),
                 kind
             );
         }
-        assert!(IdentifierKind::from_stored("phone").is_err());
+        assert!(IdentifierKind::from_stored("telephone").is_err());
     }
 
     fn kind() -> impl Strategy<Value = IdentifierKind> {

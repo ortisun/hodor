@@ -1,0 +1,24 @@
+[package]
+name = "hodor-adapters-sms"
+description = "Text message adapter: hands the notification context's text messages to a gateway, Twilio or a relay of the operator's."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+form_urlencoded.workspace = true
+hodor-kernel.workspace = true
+hodor-notification.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

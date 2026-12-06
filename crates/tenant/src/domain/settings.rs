@@ -367,6 +367,11 @@ pub struct AuthenticationPolicy {
     /// Settings stored before this policy existed read as the default.
     #[serde(default)]
     pub email_sign_in: EmailSignInPolicy,
+    /// Whether people may add a phone number and use it to sign in or as
+    /// a second factor. Settings stored before this policy existed read as
+    /// the default, every use off.
+    #[serde(default)]
+    pub text_messages: TextMessagePolicy,
 }
 
 /// Whether people of the tenant may sign in with a code or a link sent to
@@ -380,6 +385,101 @@ pub struct EmailSignInPolicy {
     /// A link sent to the address, opened in the browser that asked.
     #[serde(default)]
     pub link: bool,
+}
+
+/// The most country calling codes a tenant lists.
+pub const MAX_COUNTRIES: usize = 50;
+
+/// The country calling codes of the International Telecommunication Union
+/// that name a country or an area, without the codes of services shared
+/// by every country, such as `800` or `882`. No code begins another, so a
+/// number has at most one of them.
+pub const COUNTRY_CALLING_CODES: &[&str] = &[
+    "1", "7", "20", "27", "30", "31", "32", "33", "34", "36", "39", "40", "41", "43", "44", "45",
+    "46", "47", "48", "49", "51", "52", "53", "54", "55", "56", "57", "58", "60", "61", "62", "63",
+    "64", "65", "66", "81", "82", "84", "86", "90", "91", "92", "93", "94", "95", "98", "211",
+    "212", "213", "216", "218", "220", "221", "222", "223", "224", "225", "226", "227", "228",
+    "229", "230", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240", "241",
+    "242", "243", "244", "245", "246", "247", "248", "249", "250", "251", "252", "253", "254",
+    "255", "256", "257", "258", "260", "261", "262", "263", "264", "265", "266", "267", "268",
+    "269", "290", "291", "297", "298", "299", "350", "351", "352", "353", "354", "355", "356",
+    "357", "358", "359", "370", "371", "372", "373", "374", "375", "376", "377", "378", "379",
+    "380", "381", "382", "383", "385", "386", "387", "389", "420", "421", "423", "500", "501",
+    "502", "503", "504", "505", "506", "507", "508", "509", "590", "591", "592", "593", "594",
+    "595", "596", "597", "598", "599", "670", "672", "673", "674", "675", "676", "677", "678",
+    "679", "680", "681", "682", "683", "685", "686", "687", "688", "689", "690", "691", "692",
+    "850", "852", "853", "855", "856", "880", "886", "960", "961", "962", "963", "964", "965",
+    "966", "967", "968", "970", "971", "972", "973", "974", "975", "976", "977", "992", "993",
+    "994", "995", "996", "998",
+];
+
+/// The country calling code a number written as `+` and its digits
+/// begins with, if it begins with one Hodor knows.
+#[must_use]
+pub fn country_calling_code(number: &str) -> Option<&'static str> {
+    let digits = number.strip_prefix('+')?;
+    COUNTRY_CALLING_CODES
+        .iter()
+        .copied()
+        .find(|code| digits.starts_with(code))
+}
+
+/// Whether people of the tenant may use their phone: add a number, sign in
+/// with a code texted to it, and count it as a second factor, each on its
+/// own, and the countries a number may belong to. Every use is off by
+/// default. Specified in `docs/architecture/contexts/tenant.md`, "Text
+/// message policy".
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TextMessagePolicy {
+    /// Whether people may add a verified phone number and be found by it.
+    #[serde(default)]
+    pub phone_numbers: bool,
+    /// Whether a code by text message signs a person in on its own.
+    #[serde(default)]
+    pub sign_in: bool,
+    /// Whether a code by text message is a second factor.
+    #[serde(default)]
+    pub second_factor: bool,
+    /// The country calling codes a number may have, such as `55`.
+    #[serde(default)]
+    pub countries: Vec<String>,
+}
+
+impl TextMessagePolicy {
+    /// Whether a number written as `+` and its digits belongs to a
+    /// country the tenant lists.
+    #[must_use]
+    pub fn allows_country_of(&self, number: &str) -> bool {
+        country_calling_code(number)
+            .is_some_and(|code| self.countries.iter().any(|listed| listed == code))
+    }
+
+    fn validate(&self) -> Result<(), DomainError> {
+        if (self.sign_in || self.second_factor) && !self.phone_numbers {
+            return Err(invalid(
+                "a code by text message to sign in or as a second factor needs phone numbers on",
+            ));
+        }
+        if self.phone_numbers && self.countries.is_empty() {
+            return Err(invalid(
+                "phone numbers need at least one country calling code",
+            ));
+        }
+        if self.countries.len() > MAX_COUNTRIES {
+            return Err(invalid("a tenant lists at most 50 country calling codes"));
+        }
+        for (index, country) in self.countries.iter().enumerate() {
+            if !COUNTRY_CALLING_CODES.contains(&country.as_str()) {
+                return Err(invalid(
+                    "a country is one of the country calling codes of the International Telecommunication Union",
+                ));
+            }
+            if self.countries[..index].contains(country) {
+                return Err(invalid("a country calling code is listed once"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The bound on how deep groups may be nested.
@@ -772,6 +872,7 @@ impl TenantSettings {
         self.request_limits.validate()?;
         self.retention.validate()?;
         self.branding.validate()?;
+        self.authentication.text_messages.validate()?;
         self.authentication.assurance_levels.validate()
     }
 }
@@ -779,6 +880,90 @@ impl TenantSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text_messages(
+        phone_numbers: bool,
+        sign_in: bool,
+        second_factor: bool,
+        countries: &[&str],
+    ) -> TextMessagePolicy {
+        TextMessagePolicy {
+            phone_numbers,
+            sign_in,
+            second_factor,
+            countries: countries.iter().map(|code| (*code).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_text_message_policy_is_off_by_default_and_read_from_older_settings() {
+        let settings = TenantSettings::default();
+        assert_eq!(
+            settings.authentication.text_messages,
+            TextMessagePolicy::default()
+        );
+        let mut stored = serde_json::to_value(&settings).expect("serialize");
+        stored["authentication"]
+            .as_object_mut()
+            .expect("object")
+            .remove("text_messages");
+        let read: TenantSettings = serde_json::from_value(stored).expect("older settings");
+        assert_eq!(
+            read.authentication.text_messages,
+            TextMessagePolicy::default()
+        );
+    }
+
+    #[test]
+    fn the_text_message_policy_follows_its_rules() {
+        let check = |policy: TextMessagePolicy| {
+            let mut settings = TenantSettings::default();
+            settings.authentication.text_messages = policy;
+            settings.validate()
+        };
+        assert!(check(text_messages(true, true, true, &["55", "351", "1"])).is_ok());
+        assert!(check(text_messages(true, false, false, &["55"])).is_ok());
+        assert!(check(text_messages(false, false, false, &["55"])).is_ok());
+        for refused in [
+            text_messages(false, true, false, &["55"]),
+            text_messages(false, false, true, &["55"]),
+            text_messages(true, false, false, &[]),
+            text_messages(true, false, false, &["55", "55"]),
+            text_messages(true, false, false, &["800"]),
+            text_messages(true, false, false, &["5"]),
+            text_messages(true, false, false, &["+55"]),
+        ] {
+            let error = check(refused).expect_err("refused");
+            assert_eq!(error.code(), "tenant.settings_invalid");
+        }
+        let many: Vec<&str> = COUNTRY_CALLING_CODES.iter().copied().take(51).collect();
+        assert!(check(text_messages(true, false, false, &many)).is_err());
+        assert!(check(text_messages(true, false, false, &many[..50])).is_ok());
+    }
+
+    #[test]
+    fn no_country_calling_code_begins_another() {
+        for (index, code) in COUNTRY_CALLING_CODES.iter().enumerate() {
+            assert!(code.bytes().all(|byte| byte.is_ascii_digit()) && !code.starts_with('0'));
+            for (other_index, other) in COUNTRY_CALLING_CODES.iter().enumerate() {
+                if index != other_index {
+                    assert!(!other.starts_with(code), "{code} begins {other}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_number_belongs_to_one_country_and_the_policy_lists_it_or_not() {
+        assert_eq!(country_calling_code("+5511912345678"), Some("55"));
+        assert_eq!(country_calling_code("+351912345678"), Some("351"));
+        assert_eq!(country_calling_code("+14155550100"), Some("1"));
+        assert_eq!(country_calling_code("+80012345678"), None);
+        assert_eq!(country_calling_code("5511912345678"), None);
+        let policy = text_messages(true, true, false, &["55"]);
+        assert!(policy.allows_country_of("+5511912345678"));
+        assert!(!policy.allows_country_of("+351912345678"));
+    }
 
     #[test]
     fn the_defaults_match_the_specification_and_are_valid() {

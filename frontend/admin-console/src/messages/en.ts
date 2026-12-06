@@ -305,6 +305,18 @@ export const en = {
   removeConsequenceSessions: "Active sessions",
   removeConsequenceSessionsValue: "Not ended",
   factorRemoved: "Removed.",
+  phoneNumber: "Phone number",
+  phoneOnlyThePerson:
+    "Only the person adds a phone number, on their security page, by typing back the code texted to it. No administrator adds one or sets one as verified.",
+  removePhoneNumber: "Remove the phone number",
+  phoneCountsAsSecondFactor: "Counts as a second factor",
+  phoneSignsInOnly: "Not a second factor",
+  hotpToken: "HOTP token",
+  noHotpOffered: "This installation offers no HOTP token.",
+  removeHotp: "Remove the HOTP token",
+  removeConsequenceIdentifier: "Can sign in with the number, or receive codes on it",
+  removeConsequenceAddsAgain: "A number again",
+  removeConsequenceAddsAgainValue: "Only the person adds one",
 
   // Ladder
   level: (level: number) => `Level ${level}`,

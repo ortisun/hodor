@@ -34,7 +34,12 @@ type KeyRow = { id: string; key: PersonKey };
 type Open = "change" | "email" | "password" | "claims" | "reactivate" | "remove";
 
 /** What is being removed from a person, when the dialog is open. */
-type Removing = { kind: "application" } | { kind: "key"; key: PersonKey } | { kind: "codes" };
+type Removing =
+  | { kind: "application" }
+  | { kind: "hotp" }
+  | { kind: "phone" }
+  | { kind: "key"; key: PersonKey }
+  | { kind: "codes" };
 
 export function UserScreen({ id, client, tenant, me, text, go, path, say }: ScreenProps & { id: string }) {
   const loadUser = useCallback(() => client.getUser(id), [client, id]);
@@ -52,6 +57,8 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
         ? client.listFactors(id)
         : Promise.resolve<PersonFactors>({
             authenticatorApplication: null,
+            hotp: null,
+            phoneNumber: null,
             keys: [],
             recoveryCodesRemaining: 0,
             secondFactorRequired: false,
@@ -117,15 +124,26 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
 
   const shown = user.value;
   const who = nameOf(shown, text);
-  // What the person types to confirm: the address, or the identifier when there is none.
-  const typed = shown.identifiers.find((identifier) => identifier.primary)?.value ?? shown.id;
+  // What the person types to confirm: the address, or the identifier when there is none. A phone
+  // number is primary of its own kind, and never what is typed.
+  const typed =
+    shown.identifiers.find((identifier) => identifier.primary && identifier.kind !== "phone")?.value ?? shown.id;
   const active = sessions.state === "loaded" ? sessions.value : [];
   const shownFactors = factors.state === "loaded" ? factors.value : null;
   const secondFactors =
     shownFactors === null
       ? 0
-      : (shownFactors.authenticatorApplication?.inUse === true ? 1 : 0) + shownFactors.keys.length;
+      : (shownFactors.authenticatorApplication?.inUse === true ? 1 : 0) +
+        (shownFactors.hotp?.inUse === true ? 1 : 0) +
+        (shownFactors.phoneNumber?.secondFactor === true ? 1 : 0) +
+        shownFactors.keys.length;
   const mayRemove = may(me.permissions, "removeFactor");
+  const phone = shown.identifiers.find((identifier) => identifier.kind === "phone") ?? null;
+  // Whether the thing removed is one of the person's second factors, for the consequences.
+  const removesASecondFactor =
+    removing !== null &&
+    removing.kind !== "codes" &&
+    (removing.kind !== "phone" || shownFactors?.phoneNumber?.secondFactor === true);
   // The forms of a person's page are a person's: a workload's changes are on its own screen.
   const person = shown.kind === "human" && shown.status !== "deleted";
   const self = shown.id === me.user.id;
@@ -239,14 +257,23 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
             <Heading level={2}>{text.identifiers}</Heading>
             {shown.identifiers.map((identifier) => (
               <HStack key={identifier.id} gap={2} vAlign="center" wrap="wrap">
+                {identifier.kind === "phone" ? <Text weight="semibold">{text.phoneNumber}</Text> : null}
                 <Text>{identifier.value}</Text>
                 <Badge
                   variant={identifier.verified ? "success" : "warning"}
                   label={identifier.verified ? text.verified : text.notVerified}
                 />
                 {identifier.primary ? <Badge label={text.primary} /> : null}
+                {identifier.kind === "phone" && person && may(me.permissions, "removePhoneNumber") ? (
+                  <Button size="sm" label={text.removePhoneNumber} onClick={() => setRemoving({ kind: "phone" })} />
+                ) : null}
               </HStack>
             ))}
+            {person && phone === null ? (
+              <Text type="supporting" color="secondary">
+                {text.phoneOnlyThePerson}
+              </Text>
+            ) : null}
           </VStack>
         </Card>
       </div>
@@ -342,6 +369,34 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
                     </>
                   )}
                 </HStack>
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text weight="semibold">{text.hotpToken}</Text>
+                  {shownFactors.hotp === null ? (
+                    <Text color="secondary">{text.noHotpOffered}</Text>
+                  ) : (
+                    <>
+                      <Badge
+                        variant={shownFactors.hotp.inUse ? "success" : "neutral"}
+                        label={shownFactors.hotp.inUse ? text.inUse : text.notInUse}
+                      />
+                      {shownFactors.hotp.inUse && mayRemove ? (
+                        <Button size="sm" label={text.removeHotp} onClick={() => setRemoving({ kind: "hotp" })} />
+                      ) : null}
+                    </>
+                  )}
+                </HStack>
+                {shownFactors.phoneNumber !== null ? (
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Text weight="semibold">{text.phoneNumber}</Text>
+                    <Text>{shownFactors.phoneNumber.hint}</Text>
+                    <Badge
+                      variant={shownFactors.phoneNumber.secondFactor ? "success" : "neutral"}
+                      label={
+                        shownFactors.phoneNumber.secondFactor ? text.phoneCountsAsSecondFactor : text.phoneSignsInOnly
+                      }
+                    />
+                  </HStack>
+                ) : null}
                 <Table<KeyRow>
                   data={shownFactors.keys.map((key) => ({ id: key.id, key }))}
                   idKey="id"
@@ -401,15 +456,19 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
         </Card>
       ) : null}
 
-      {removing !== null && shownFactors !== null ? (
+      {removing !== null && (shownFactors !== null || removing.kind === "phone") ? (
         <Confirm
-          action="removeFactor"
+          action={removing.kind === "phone" ? "removePhoneNumber" : "removeFactor"}
           title={
             removing.kind === "application"
               ? text.removeApplicationTitle
-              : removing.kind === "key"
-                ? text.removePersonKeyTitle(removing.key.name)
-                : text.removeCodesTitle
+              : removing.kind === "hotp"
+                ? text.removeHotp
+                : removing.kind === "phone"
+                  ? text.removePhoneNumber
+                  : removing.kind === "key"
+                    ? text.removePersonKeyTitle(removing.key.name)
+                    : text.removeCodesTitle
           }
           confirmLabel={text.remove}
           typed={typed}
@@ -418,6 +477,11 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
           onConfirm={async () => {
             if (removing.kind === "application") {
               await client.removeAuthenticatorApplication(shown.id);
+            } else if (removing.kind === "hotp") {
+              await client.removeHotp(shown.id);
+            } else if (removing.kind === "phone") {
+              await client.removePhoneNumber(shown.id);
+              againUser();
             } else if (removing.kind === "key") {
               await client.removePersonKey(shown.id, removing.key.id);
             } else {
@@ -429,13 +493,18 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
           }}
         >
           <ul className="console-facts">
-            {removing.kind !== "codes" ? (
+            {removing.kind === "phone" ? (
+              <>
+                <Consequence what={text.removeConsequenceIdentifier} value={text.removeConsequenceUseValue} />
+                <Consequence what={text.removeConsequenceAddsAgain} value={text.removeConsequenceAddsAgainValue} />
+              </>
+            ) : removing.kind !== "codes" ? (
               <Consequence what={text.removeConsequenceUse} value={text.removeConsequenceUseValue} />
             ) : null}
-            {removing.kind !== "codes" && secondFactors === 1 ? (
+            {removesASecondFactor && shownFactors !== null && secondFactors === 1 ? (
               <Consequence what={text.removeConsequenceLast} value={shownFactors.recoveryCodesRemaining} />
             ) : null}
-            {removing.kind !== "codes" && secondFactors === 1 && shownFactors.secondFactorRequired ? (
+            {removesASecondFactor && shownFactors !== null && secondFactors === 1 && shownFactors.secondFactorRequired ? (
               <Consequence what={text.removeConsequenceLocked} value={text.removeConsequenceLockedValue} />
             ) : null}
             <Consequence what={text.removeConsequenceSessions} value={text.removeConsequenceSessionsValue} />

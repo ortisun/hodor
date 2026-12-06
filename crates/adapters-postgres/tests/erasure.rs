@@ -9,7 +9,7 @@ use hodor_identity::api::{
     CreateUser, IdentifierKind, IdentityService, Profile, UserKind, UserStatus,
 };
 use hodor_kernel::clock::testing::FixedClock;
-use hodor_kernel::{Caller, TenantContext, TenantId, Timestamp, UserId};
+use hodor_kernel::{Caller, TenantContext, TenantId, Timestamp, UnitOfWorkFactory, UserId};
 use sqlx::PgPool;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -79,11 +79,13 @@ async fn every_table_that_can_name_a_person_is_erased_or_kept() {
 
 const ANA: &str = "ana@example.com";
 const BIA: &str = "bia@example.com";
+const ANA_PHONE: &str = "+5511911110001";
+const BIA_PHONE: &str = "+5511922220002";
 
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 42] = [
+const ROWS: [(&str, &str); 45] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -105,6 +107,28 @@ const ROWS: [(&str, &str); 42] = [
              algorithm, sign_count, backup_eligible, backed_up, transports, name, created_at)
          VALUES ($1, gen_random_uuid(), $2, convert_to(gen_random_uuid()::text, 'UTF8'), '\\x02',
              -7, 0, false, false, ARRAY['usb'], 'Key', now())",
+    ),
+    (
+        "credential.hotp",
+        "INSERT INTO credential.hotp (tenant_id, id, user_id, status, sealed_secret, digits,
+             next_counter, origin, created_at, confirmed_at)
+         VALUES ($1, gen_random_uuid(), $2, 'active', '\\x05', 6, 3, 'imported', now(), now())",
+    ),
+    (
+        "authentication.text_message_code",
+        "INSERT INTO authentication.text_message_code (tenant_id, id, purpose, transaction_id,
+             number_key, user_id, code_hash, created_at, expires_at)
+         VALUES ($1, gen_random_uuid(), 'second_factor', gen_random_uuid(),
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), $2,
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now(), now() + interval '5 minutes')",
+    ),
+    (
+        "authentication.text_message_code",
+        "INSERT INTO authentication.text_message_code (tenant_id, id, purpose, number_key,
+             phone_number, user_id, code_hash, created_at, expires_at)
+         VALUES ($1, gen_random_uuid(), 'phone_verification',
+             sha256(convert_to('phone:+351912345678', 'UTF8')), '+351912345678', $2,
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now(), now() + interval '5 minutes')",
     ),
     (
         "credential.webauthn_registration",
@@ -372,6 +396,53 @@ const ROWS: [(&str, &str); 42] = [
     ),
 ];
 
+/// Every row the test puts for a person's phone number: `$1` is the
+/// tenant, `$2` the person and `$3` the number. Each statement puts one
+/// row that names the number and not the person.
+const PHONE_ROWS: [&str; 3] = [
+    "INSERT INTO notification.message (tenant_id, id, channel, recipient, template, locale, variables,
+         status, attempts, next_attempt_at, expires_at, created_at)
+     SELECT $1, gen_random_uuid(), 'text_message', $3, 'sign_in_code_text', 'en', '{}', 'expired', 0,
+         now(), now() + interval '5 minutes', now() WHERE $2::uuid IS NOT NULL",
+    "INSERT INTO authentication.attempt_counter (tenant_id, subject_kind, subject_key, failures,
+         window_started_at, lockouts)
+     SELECT $1, 'text_message_number', sha256(convert_to('phone:' || $3, 'UTF8')), 1, now(), 0
+     WHERE $2::uuid IS NOT NULL",
+    "INSERT INTO authentication.text_message_code (tenant_id, id, purpose, transaction_id, number_key,
+         code_hash, created_at, expires_at)
+     SELECT $1, gen_random_uuid(), 'sign_in', gen_random_uuid(),
+         sha256(convert_to('phone:' || $3, 'UTF8')),
+         sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now(), now() + interval '5 minutes'
+     WHERE $2::uuid IS NOT NULL",
+];
+
+/// Gives a person a verified phone number, and puts the rows that name it.
+async fn give_phone(
+    database: &TestDatabase,
+    identity: &IdentityService,
+    tenant: &TenantContext,
+    person: UserId,
+    phone: &str,
+) {
+    let mut uow = UnitOfWorkFactory::begin(database.app(), tenant)
+        .await
+        .expect("begin");
+    identity
+        .give_verified_phone_in(uow.as_mut(), person, phone, Caller::system())
+        .await
+        .expect("phone");
+    uow.commit().await.expect("commit");
+    for statement in PHONE_ROWS {
+        sqlx::query(statement)
+            .bind(tenant.tenant_id().as_uuid())
+            .bind(person.as_uuid())
+            .bind(phone)
+            .execute(database.owner())
+            .await
+            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+    }
+}
+
 /// What every tenant of the test needs for the rows to point at: an
 /// application and a client, an identity provider and an organization,
 /// each with the tenant's own identifier, and a counter of failures by
@@ -483,11 +554,15 @@ async fn erasing_a_person_leaves_no_row_of_theirs_and_every_row_of_another() {
     for (_, statement) in ROWS {
         run(owner, statement, acme, ana, typed).await;
     }
+    give_phone(&database, &identity, &acme_context, ana, ANA_PHONE).await;
     let with_ana = counts(owner, acme).await;
     for (_, statement) in ROWS {
         run(owner, statement, acme, bia, BIA).await;
         run(owner, statement, globex, other, typed).await;
     }
+    give_phone(&database, &identity, &acme_context, bia, BIA_PHONE).await;
+    // Another tenant's person, with Ana's number.
+    give_phone(&database, &identity, &globex_context, other, ANA_PHONE).await;
     let acme_before = counts(owner, acme).await;
     let globex_before = counts(owner, globex).await;
     for table in ERASED_TABLES {
@@ -529,7 +604,7 @@ async fn erasing_a_person_leaves_no_row_of_theirs_and_every_row_of_another() {
         "SELECT (SELECT count(*) FROM session.session WHERE user_id = $1)
               + (SELECT count(*) FROM oauth.consent_history WHERE user_id = $1)
               + (SELECT count(*) FROM notification.message
-                 WHERE tenant_id = $2 AND lower(recipient) = $3)
+                 WHERE tenant_id = $2 AND lower(recipient) IN ($3, $4))
               + (SELECT count(*) FROM authentication.verification_token
                  WHERE tenant_id = $2 AND lower(email) = $3)
               + (SELECT count(*) FROM federation.pending_authorization
@@ -539,6 +614,7 @@ async fn erasing_a_person_leaves_no_row_of_theirs_and_every_row_of_another() {
     .bind(ana.as_uuid())
     .bind(acme.as_uuid())
     .bind(ANA)
+    .bind(ANA_PHONE)
     .fetch_one(owner)
     .await
     .expect("left");

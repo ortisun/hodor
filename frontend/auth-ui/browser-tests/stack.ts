@@ -3,6 +3,8 @@
 
 export const SERVER = process.env["HODOR_URL"] ?? "http://localhost:8080";
 export const MAIL = process.env["HODOR_MAIL_URL"] ?? "http://localhost:8025";
+/** The development receiver of text messages (docs/development/local-setup.md). */
+export const TEXTS = process.env["HODOR_TEXT_MESSAGE_RECEIVER_URL"] ?? `http://localhost:${process.env["HODOR_TEXT_MESSAGE_RECEIVER_PORT"] ?? "9800"}`;
 export const TENANT = process.env["HODOR_TENANT"] ?? "acme";
 /** The alias of the development identity provider in that tenant. */
 export const PROVIDER = process.env["HODOR_PROVIDER"] ?? "development";

@@ -16,6 +16,9 @@ pub mod testing;
 pub mod api {
     pub use crate::application::access_tokens::{AccessTokenService, AccessTokenStore};
     pub use crate::application::api_keys::{ApiKeyService, ApiKeyStore};
+    pub use crate::application::hotp::{
+        HotpCheck, HotpService, HotpStore, hotp_code, hotp_not_found,
+    };
     pub use crate::application::ports::{
         BreachedPasswords, PasswordHasher, PasswordStore, PasswordVerification,
     };
@@ -39,6 +42,15 @@ pub mod api {
         looks_like_api_key,
     };
     pub use crate::domain::event::PasswordEvent;
+    pub use crate::domain::hotp::{
+        ENROLLMENT_LIFETIME as HOTP_ENROLLMENT_LIFETIME, Hotp, HotpDigits, HotpEnrollment,
+        HotpEvent, HotpId, HotpOrigin, HotpSnapshot, HotpStatus,
+        LARGEST_COUNTER as HOTP_LARGEST_COUNTER,
+        LONGEST_IMPORTED_SECRET as HOTP_LONGEST_IMPORTED_SECRET, LOOK_AHEAD as HOTP_LOOK_AHEAD,
+        RESYNCHRONIZATION_WINDOW as HOTP_RESYNCHRONIZATION_WINDOW,
+        SEALING_PURPOSE as HOTP_SEALING_PURPOSE,
+        SHORTEST_IMPORTED_SECRET as HOTP_SHORTEST_IMPORTED_SECRET, read_token_secret,
+    };
     pub use crate::domain::password::{
         HistoricHash, MAX_PASSWORD_BYTES, PasswordHash, PasswordRecord, PasswordRules,
         breach_check_unavailable, check_acceptable, password_breached,

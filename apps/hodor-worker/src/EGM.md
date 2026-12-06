@@ -6,7 +6,7 @@ The background process, in one file, `main.rs`. It runs its loops side by
 side: the outbox dispatch loop, which turns every outbox event into an audit
 record, the published ones into webhook deliveries and `session.revoked`
 into logout deliveries, the mail delivery loop, which sends queued messages
-over SMTP, the webhook loop, which sends webhook deliveries many at once,
+over SMTP and queued text messages through the gateway, the webhook loop, which sends webhook deliveries many at once,
 the audit stream loop, which sends the tenants' audit logs to their
 security event management systems, one batch per stream at a time,
 the logout loop, which signs and sends logout tokens many at once, the
@@ -87,10 +87,19 @@ Configuration (`Config`, clap, command name `hodor-worker`):
 | `--otlp-traces-endpoint` | `HODOR_OTLP_TRACES_ENDPOINT` | unset: no export |
 | `--otlp-metrics-endpoint` | `HODOR_OTLP_METRICS_ENDPOINT` | unset: no export |
 
+The text message gateway is not a clap flag: `run` reads it from the
+environment with `hodor_adapters_sms::GatewaySettings::from_lookup`
+(`HODOR_SMS_PROVIDER`, `twilio`, `http` or unset, and the `HODOR_SMS_*`
+settings of the chosen gateway, described in
+`crates/adapters-sms/src/EGM.md`). Unset, no text message is sent.
+
 Symbols:
 
 - `run` builds `DeliveryService` (with `PgMessageQueue`,
-  `PgPendingMessages::new(platform)`, `SmtpSender`, `SystemClock`),
+  `PgPendingMessages::new(platform)`, `SmtpSender`, `SystemClock`, and
+  `with_text_messages` the sender of `text_message_sender` when a gateway is
+  set; with a gateway and no mail server,
+  `DeliveryService::for_text_messages_only`; with neither, none),
   `AuditService` (with `PgAuditLog`, `Sha256Digest`), and
   `PendingAuthorizationCleanup::new(platform, database)`,
   `AccessTokenCleanup::new(platform, database)`,
@@ -209,7 +218,12 @@ Symbols:
   `tenant purge failed` per failed tenant.
 - `policy_check_loop` calls `PolicyCheckJob::run()`; `policy_service` builds
   `PolicyService` over the PostgreSQL stores.
-- `mail_sender` builds the optional `SmtpSender`.
+- `mail_sender` builds the optional `SmtpSender`. `text_message_client`
+  builds the outbound client the gateway is called through: a
+  `GuardedHttpClient` with its usual time limits, answers of at most 64
+  kibibytes and the `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`.
+  `mail_sender_missing(delivery)` is true when there is no delivery or it
+  delivers texts only.
 - `PoolCheck` implements `hodor_protocol_http::ReadinessCheck` over
   `ping_pool`; the checks are named `database` and `platform_database`.
 - `LogFormatArg`, `MIN_ERROR_PAUSE`, `wait_for`, `stop_signal`, `main`.
@@ -220,8 +234,14 @@ Symbols:
   without a from address fails with "HODOR_MAIL_FROM is required when
   HODOR_SMTP_URL is set" (`mail_sender`); clap rejects `--mail-from` without
   `--smtp-url` (`Config.mail_from`).
-- Without `HODOR_SMTP_URL` the worker logs a warning, messages wait, and
-  `delivery_loop` returns at once.
+- Text message settings are checked before any database connection too: a
+  provider named with a setting missing or malformed stops the worker,
+  naming the setting (`GatewaySettings::from_lookup`).
+- Without `HODOR_SMTP_URL` the worker logs a warning and emails wait; a
+  worker with a gateway and no mail server leaves each email for another
+  worker a minute later. Without `HODOR_SMS_PROVIDER` it logs a warning and
+  texts wait, untried, until they expire with their code; with one it logs
+  the provider. With neither, `delivery_loop` returns at once.
 - The rotation policy is checked with `RotationPolicy::new` before any
   connection: an overlap under 65 minutes, for example, stops the worker
   with `keys.rotation_policy_invalid`. Without `HODOR_SECRET_KEYS` the worker
@@ -269,8 +289,9 @@ Symbols:
   from every context (`cleanup_loop`, job `account_deletions`).
 - Appends to the file, or posts to the service, named by
   `HODOR_AUDIT_ANCHOR_URL` (`audit_anchor::anchor_loop`).
-- Sends mail through `SmtpSender` when `HODOR_SMTP_URL` is set
-  (`delivery_loop`).
+- Sends mail through `SmtpSender` when `HODOR_SMTP_URL` is set, and text
+  messages through the gateway of `HODOR_SMS_PROVIDER`, Twilio or the
+  operator's relay, when it is set (`delivery_loop`).
 - Deletes expired rows of `federation.pending_authorization`, inside each
   tenant, through `PendingAuthorizationCleanup` (`cleanup_loop`), and logs
   how many when any were removed; and deletes the records of access tokens
@@ -289,6 +310,9 @@ Symbols:
   `error`), `hodor.keys.rotation.changes` (attribute `change`: `created`,
   `activated`, `retired`), `hodor.outbox.events`, `hodor.outbox.passes`,
   `hodor.notification.messages`, `hodor.notification.passes`,
+  `hodor.notification.text_messages` (attributes `outcome`: `sent`,
+  `failed`, `expired`, and `provider`: `twilio` or `http`; no tenant,
+  number or template, and only with a gateway),
   `hodor.cleanup.removed` and `hodor.cleanup.passes` (attribute `job` =
   `pending_authorizations`, `access_tokens`, `decision_log`,
   `account_deletions` or the name of an `ExpiredKind`), `hodor.policy.check.passes`

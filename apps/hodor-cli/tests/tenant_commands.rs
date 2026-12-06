@@ -1525,3 +1525,100 @@ async fn an_operator_makes_lists_and_removes_a_tenants_host() {
         stderr(&invalid_port)
     );
 }
+
+#[tokio::test]
+async fn the_text_message_policy_is_set_one_choice_at_a_time() {
+    let database = TestDatabase::start().await;
+    let created = cli(&database, &["create", "--slug", "acme", "--name", "Acme"]);
+    assert!(created.status.success(), "{}", stderr(&created));
+    let shown = cli(&database, &["text-messages", "--slug", "acme"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert_eq!(
+        stdout(&shown),
+        "acme text-messages phone-numbers off sign-in off second-factor off countries none"
+    );
+
+    // A use needs phone numbers, and phone numbers need a country.
+    let refused = cli(
+        &database,
+        &["text-messages", "--slug", "acme", "--sign-in", "on"],
+    );
+    assert!(!refused.status.success(), "a use without phone numbers");
+    assert!(
+        stderr(&refused).contains("tenant.settings_invalid"),
+        "{}",
+        stderr(&refused)
+    );
+    let refused = cli(
+        &database,
+        &["text-messages", "--slug", "acme", "--phone-numbers", "on"],
+    );
+    assert!(!refused.status.success(), "phone numbers without a country");
+
+    let set = cli(
+        &database,
+        &[
+            "text-messages",
+            "--slug",
+            "acme",
+            "--phone-numbers",
+            "on",
+            "--second-factor",
+            "on",
+            "--country",
+            "55",
+            "--country",
+            "351",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme text-messages phone-numbers on sign-in off second-factor on countries 55,351"
+    );
+    let set = cli(
+        &database,
+        &["text-messages", "--slug", "acme", "--sign-in", "on"],
+    );
+    assert_eq!(
+        stdout(&set),
+        "acme text-messages phone-numbers on sign-in on second-factor on countries 55,351"
+    );
+    let refused = cli(
+        &database,
+        &["text-messages", "--slug", "acme", "--country", "800"],
+    );
+    assert!(!refused.status.success(), "a code that is not a country");
+    let set = cli(
+        &database,
+        &[
+            "text-messages",
+            "--slug",
+            "acme",
+            "--phone-numbers",
+            "off",
+            "--sign-in",
+            "off",
+            "--second-factor",
+            "off",
+            "--no-countries",
+        ],
+    );
+    assert!(set.status.success(), "{}", stderr(&set));
+    assert_eq!(
+        stdout(&set),
+        "acme text-messages phone-numbers off sign-in off second-factor off countries none"
+    );
+    let (stored,): (Option<String>,) = sqlx::query_as(
+        "SELECT (settings -> 'authentication' -> 'text_messages')::text FROM tenant.tenant",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("the setting");
+    assert_eq!(
+        stored.as_deref(),
+        Some(
+            r#"{"sign_in": false, "countries": [], "phone_numbers": false, "second_factor": false}"#
+        )
+    );
+}

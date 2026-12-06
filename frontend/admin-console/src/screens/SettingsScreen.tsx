@@ -27,6 +27,7 @@ import {
   REQUIREMENTS,
   type Retention,
   type SessionPolicy,
+  type TextMessages,
   type Theme,
   type ThemeColors,
 } from "../client";
@@ -142,6 +143,16 @@ const readRegistration = (client: Client) => client.getRegistrationOpen();
 const saveRegistration = (client: Client, value: boolean) => client.changeRegistrationOpen(value);
 const readEmail = (client: Client) => client.getEmailSignIn();
 const saveEmail = (client: Client, value: EmailSignIn) => client.changeEmailSignIn(value);
+/** The text message policy, with whether the tenant requires a second factor, which its form warns about. */
+type TextMessagesCard = { policy: TextMessages; secondFactorRequired: boolean };
+const readTexts = async (client: Client): Promise<TextMessagesCard> => {
+  const [policy, secondFactorRequired] = await Promise.all([client.getTextMessages(), client.getSecondFactorRequired()]);
+  return { policy, secondFactorRequired };
+};
+const saveTexts = async (client: Client, value: TextMessagesCard): Promise<TextMessagesCard> => ({
+  policy: await client.changeTextMessages(value.policy),
+  secondFactorRequired: value.secondFactorRequired,
+});
 const readAdministrators = (client: Client) => client.getAdministratorSessions();
 const saveAdministrators = (client: Client, value: AdministratorSessions) => client.changeAdministratorSessions(value);
 const readLevels = (client: Client) => client.getAssuranceLevels();
@@ -258,6 +269,25 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               </MetadataList>
             )}
             Form={EmailForm}
+          />
+          <Setting<TextMessagesCard>
+            {...common}
+            title={text.textMessagesTitle}
+            lead={text.textMessagesLead}
+            read={readTexts}
+            save={saveTexts}
+            action="changeTextMessages"
+            shown={({ policy }) => (
+              <MetadataList>
+                <MetadataListItem label={text.phoneNumbersLabel}>{yesOrNo(policy.phoneNumbers, text)}</MetadataListItem>
+                <MetadataListItem label={text.textSignInLabel}>{yesOrNo(policy.signIn, text)}</MetadataListItem>
+                <MetadataListItem label={text.textSecondFactorLabel}>{yesOrNo(policy.secondFactor, text)}</MetadataListItem>
+                <MetadataListItem label={text.countriesLabel}>
+                  {policy.countries.length === 0 ? text.noCountries : policy.countries.map((country) => `+${country}`).join(", ")}
+                </MetadataListItem>
+              </MetadataList>
+            )}
+            Form={TextMessagesForm}
           />
           <Setting<AdministratorSessions>
             {...common}
@@ -515,6 +545,107 @@ function EmailForm({ current, submit, onLatest, onClose, text }: FormProps<Email
     >
       <Switch label={text.emailCodeLabel} value={code} onChange={setCode} />
       <Switch label={text.emailLinkLabel} value={link} onChange={setLink} />
+    </SettingsForm>
+  );
+}
+
+/** The most country calling codes a tenant lists. */
+const MOST_COUNTRIES = 50;
+
+/**
+ * Whether the countries are ones the server takes: each a country calling
+ * code of one to three digits, given once, at most fifty, and at least one
+ * while phone numbers are on.
+ */
+export function countriesReady(countries: readonly string[], phoneNumbers: boolean): boolean {
+  const codes = countries.map((country) => country.trim());
+  return (
+    codes.length <= MOST_COUNTRIES &&
+    (!phoneNumbers || codes.length >= 1) &&
+    codes.every((code) => /^[1-9][0-9]{0,2}$/.test(code)) &&
+    new Set(codes).size === codes.length
+  );
+}
+
+function TextMessagesForm({ current, tenant, submit, onLatest, onClose, text }: FormProps<TextMessagesCard>) {
+  const before = current.policy;
+  const [phoneNumbers, setPhoneNumbers] = useState(before.phoneNumbers);
+  const [signIn, setSignIn] = useState(before.signIn && before.phoneNumbers);
+  const [secondFactor, setSecondFactor] = useState(before.secondFactor && before.phoneNumbers);
+  const [countries, setCountries] = useState<string[]>(before.countries);
+  const ready = countriesReady(countries, phoneNumbers);
+  // Turning phone numbers off turns both uses off: the server refuses a use without them.
+  const choosePhoneNumbers = (on: boolean) => {
+    setPhoneNumbers(on);
+    if (!on) {
+      setSignIn(false);
+      setSecondFactor(false);
+    }
+  };
+  return (
+    <SettingsForm
+      action="changeTextMessages"
+      title={text.textMessagesTitle}
+      submitLabel={text.saveTextMessages}
+      typed={tenant}
+      ready={ready}
+      onSubmit={() =>
+        submit({
+          policy: { phoneNumbers, signIn, secondFactor, countries: countries.map((country) => country.trim()) },
+          secondFactorRequired: current.secondFactorRequired,
+        })
+      }
+      onLatest={onLatest}
+      onClose={onClose}
+      text={text}
+      width={640}
+    >
+      <Switch label={text.phoneNumbersLabel} value={phoneNumbers} onChange={choosePhoneNumbers} />
+      <Switch
+        label={text.textSignInLabel}
+        value={signIn}
+        onChange={setSignIn}
+        isDisabled={!phoneNumbers}
+        disabledMessage={text.usesNeedPhoneNumbers}
+      />
+      <Switch
+        label={text.textSecondFactorLabel}
+        value={secondFactor}
+        onChange={setSecondFactor}
+        isDisabled={!phoneNumbers}
+        disabledMessage={text.usesNeedPhoneNumbers}
+      />
+      {countries.map((country, index) => (
+        <HStack key={index} gap={2} vAlign="end" wrap="wrap">
+          <TextInput
+            label={text.countryLabel}
+            description={text.countryHint}
+            value={country}
+            onChange={(typed) => setCountries((all) => all.map((one, at) => (at === index ? typed : one)))}
+            autoComplete="off"
+            inputMode="numeric"
+          />
+          <Button
+            variant="ghost"
+            label={text.removeCountry}
+            onClick={() => setCountries((all) => all.filter((_, at) => at !== index))}
+          />
+        </HStack>
+      ))}
+      {countries.length < MOST_COUNTRIES ? (
+        <HStack>
+          <Button label={text.addCountry} onClick={() => setCountries((all) => [...all, ""])} />
+        </HStack>
+      ) : null}
+      {ready ? null : (
+        <Text type="supporting" color="secondary">
+          {text.countriesRule}
+        </Text>
+      )}
+      {!before.signIn && signIn ? <Banner status="warning" title={text.textSignInOnWarning} /> : null}
+      {current.secondFactorRequired && before.secondFactor && !secondFactor ? (
+        <Banner status="warning" title={text.textSecondFactorOffWarning} />
+      ) : null}
     </SettingsForm>
   );
 }

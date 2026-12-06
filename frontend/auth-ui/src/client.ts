@@ -140,11 +140,31 @@ export interface InvitationDescription {
 export interface Factors {
   /** `null` when the installation offers no authenticator application. */
   authenticatorApplication: { inUse: boolean } | null;
+  /** `null` when the installation offers no HOTP token. */
+  hotp: { inUse: boolean } | null;
+  /**
+   * The end of the person's verified phone number, as the server writes it,
+   * such as `••78`, and whether it counts as a second factor; `null` when
+   * they have none or the tenant has not turned phone numbers on.
+   */
+  phoneNumber: { hint: string; secondFactor: boolean } | null;
+  /**
+   * Whether the tenant turned phone numbers on, when the server says;
+   * `null` when it does not, and the page then learns it from a refusal.
+   */
+  phoneNumbersOffered: boolean | null;
   keys: Key[];
   recoveryCodesRemaining: number;
   secondFactorRequired: boolean;
   /** Until when changes are allowed without signing in again; `null` when they are not now. */
   recentSignInUntil: string | null;
+}
+
+/** A phone number just added: as stored, whether it counts as a second factor, and the recovery codes made with it. */
+export interface AddedPhoneNumber {
+  phoneNumber: string;
+  secondFactor: boolean;
+  recoveryCodes: string[] | null;
 }
 
 /** An authenticator application being set up: its secret, shown once. */
@@ -884,6 +904,44 @@ export class Client {
     return this.#signIn(await this.#send("POST", "/sign-in/steps/totp", { code }));
   }
 
+  /**
+   * Sends a code of the person's HOTP token; with `nextCode`, the code the
+   * token showed after it, to resynchronize the token.
+   */
+  async submitHotp(code: string, nextCode?: string): Promise<SignInAnswer> {
+    const body = nextCode === undefined ? { code } : { code, next_code: nextCode };
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/hotp", body));
+  }
+
+  /**
+   * Asks for a code by text message to the person's own number, at the
+   * `text_message` step. Answers the end of the number it went to, as the
+   * server writes it, or `null` when it said none.
+   */
+  async askTextMessage(): Promise<string | null> {
+    const reply = await this.#send("POST", "/sign-in/steps/text_message/send");
+    return text(reply.body["number_hint"]);
+  }
+
+  /** Sends the code texted at the `text_message` step. */
+  async submitTextMessage(code: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/text_message", { code }));
+  }
+
+  /**
+   * Asks for a code by text message to a number, in place of the
+   * identifier and the password. The answer is the same whoever the number
+   * belongs to.
+   */
+  async askTextMessageCode(phoneNumber: string, locale: string): Promise<void> {
+    await this.#send("POST", "/sign-in/steps/text_message_code/send", { phone_number: phoneNumber, locale });
+  }
+
+  /** Sends the code texted in place of the identifier and the password. */
+  async submitTextMessageCode(code: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/text_message_code", { code }));
+  }
+
   /** The challenge of the WebAuthn step, in the options the interface gives. */
   async webAuthnOptions(): Promise<Record<string, unknown>> {
     return this.#publicKey("/sign-in/steps/webauthn/options");
@@ -1438,6 +1496,11 @@ export class Client {
   async factors(): Promise<Factors> {
     const reply = await this.#send("GET", "/factors");
     const application = reply.body["authenticator_application"];
+    const hotp = reply.body["hotp"];
+    const phone = reply.body["phone_number"];
+    const phoneFields = typeof phone === "object" && phone !== null ? (phone as Record<string, unknown>) : null;
+    const hint = phoneFields === null ? null : text(phoneFields["hint"]);
+    const offered = reply.body["phone_numbers"];
     const codes = reply.body["recovery_codes"];
     const remaining =
       typeof codes === "object" && codes !== null ? (codes as Record<string, unknown>)["remaining"] : null;
@@ -1447,6 +1510,11 @@ export class Client {
         typeof application === "object" && application !== null
           ? { inUse: (application as Record<string, unknown>)["in_use"] === true }
           : null,
+      hotp:
+        typeof hotp === "object" && hotp !== null ? { inUse: (hotp as Record<string, unknown>)["in_use"] === true } : null,
+      phoneNumber:
+        phoneFields !== null && hint !== null ? { hint, secondFactor: phoneFields["second_factor"] === true } : null,
+      phoneNumbersOffered: typeof offered === "boolean" ? offered : null,
       keys: keys.flatMap((key: unknown) => keyOf(key) ?? []),
       recoveryCodesRemaining: typeof remaining === "number" ? remaining : 0,
       secondFactorRequired: reply.body["second_factor_required"] === true,
@@ -1473,6 +1541,56 @@ export class Client {
 
   async removeAuthenticatorApplication(): Promise<void> {
     await this.#send("DELETE", "/factors/authenticator-application");
+  }
+
+  /** Begins setting up an HOTP token. The secret is given once. */
+  async beginHotp(): Promise<Enrollment> {
+    const reply = await this.#send("POST", "/factors/hotp");
+    const secret = text(reply.body["secret"]);
+    const uri = text(reply.body["uri"]);
+    if (secret === null || uri === null) {
+      throw new Failure(null, reply.status);
+    }
+    return { secret, uri };
+  }
+
+  /** Puts the token in use with the first code it shows. Answers new recovery codes, when it is the first factor. */
+  async confirmHotp(code: string): Promise<string[] | null> {
+    const reply = await this.#send("POST", "/factors/hotp/confirmation", { code });
+    return codesOf(reply.body);
+  }
+
+  /** Brings back a token pressed too often away from Hodor, with two codes it showed one after the other. */
+  async resynchronizeHotp(code: string, nextCode: string): Promise<void> {
+    await this.#send("POST", "/factors/hotp/resynchronization", { code, next_code: nextCode });
+  }
+
+  async removeHotp(): Promise<void> {
+    await this.#send("DELETE", "/factors/hotp");
+  }
+
+  /** Texts a code to a number the person wants to add. The answer is the same whoever holds the number. */
+  async askToAddPhoneNumber(phoneNumber: string, locale: string): Promise<void> {
+    await this.#send("POST", "/phone-number", { phone_number: phoneNumber, locale });
+  }
+
+  /** Makes the number the person's, with the code texted to it. */
+  async confirmPhoneNumber(code: string): Promise<AddedPhoneNumber> {
+    const reply = await this.#send("POST", "/phone-number/confirmation", { code });
+    const phoneNumber = text(reply.body["phone_number"]);
+    if (phoneNumber === null) {
+      throw new Failure(null, reply.status);
+    }
+    const codes = codesOf(reply.body);
+    return {
+      phoneNumber,
+      secondFactor: reply.body["second_factor"] === true,
+      recoveryCodes: codes !== null && codes.length > 0 ? codes : null,
+    };
+  }
+
+  async removePhoneNumber(): Promise<void> {
+    await this.#send("DELETE", "/phone-number");
   }
 
   /** Begins registering a security key, or a passkey. */

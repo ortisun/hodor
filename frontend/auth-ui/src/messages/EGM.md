@@ -68,6 +68,25 @@ words (comment on `index.ts:describe`).
     `dataDownloaded(file)`, `deletionGrace(days)` (`0` is "within
     minutes"), `deletionRequested(when)`. The word to type is `delete` in
     every language.
+  - HOTP tokens and text messages (docs/architecture/hosted-pages.md):
+    the sign-in step `hotpLabel`, `hotpHint`, `hotpNotAccepted`,
+    `hotpResynchronizeLead`, `hotpFirstCodeLabel`, `hotpNextCodeLabel`,
+    `hotpOneCode`, `useTokenCode`; the text message step
+    `textMessageLead`, `textMessageAsk`, `textMessageSentTo(ending)`,
+    `textMessageCodeLabel`, `textMessageCodeHint`, `useTextMessageInstead`;
+    signing in with a code by text `textMeACode`, `phoneNumberLabel`,
+    `phoneNumberHint`, `textMessageCodeSent`, `useAnotherNumber`; the
+    refusals `phoneNumberInvalid`, `phoneNumberCountryNotAllowed`,
+    `phoneNumberSame`, `phoneNumberNotFound`, `phoneVerificationNotFound`,
+    `phoneVerificationCodeWrong`, `hotpCodeWrong`, `hotpNotFound`,
+    `hotpUnavailable`, `phoneNumbersNotOffered`; the security page
+    `hotpHeading`, `hotpInUse`, `hotpNotInUse`, `setUpHotp`, `replaceHotp`,
+    `resynchronizeHotp`, `removeHotp`, `hotpSetUpLead`, `hotpQrLabel`,
+    `hotpResynchronized`, `theHotpToken`, `phoneHeading`, `phoneNone`,
+    `phoneEnding(ending)`, `phoneCountsAsSecondFactor`, `phoneSignsInOnly`,
+    `addPhoneNumber`, `replacePhoneNumber`, `removePhoneNumber`,
+    `thePhoneNumber`, `phoneWarning`, `textCodeToNumber`, `phoneCodeSent`,
+    `confirmPhoneNumber`.
 - `en.ts:Messages` - `typeof en`, the shape every language must have.
 - `pt-BR.ts:ptBR` - the Brazilian Portuguese catalog (`locale: "pt-BR"`),
   typed as `Messages`, with the same keys as `en`.
@@ -89,6 +108,11 @@ words (comment on `index.ts:describe`).
     field, `credential.current_password_wrong` to the current password
     field, and `identity.email_invalid` and `identity.identifier_duplicate`
     to the email field; `null` for any other code.
+  - `phoneProblem(failure, text): string | null` - the words said next to a
+    phone number field: `identity.phone_number_invalid`,
+    `identity.phone_number_country_not_allowed` and
+    `identity.identifier_duplicate` (`phoneNumberSame`); `null` for any
+    other code.
   - `describe(failure, text): string` - `unreachable` when the server could
     not be reached; `authentication.too_many_attempts` gives `tooManyAttempts`
     plus a wait (`tryAgainLater` without a `Retry-After`, seconds below 60,
@@ -102,7 +126,14 @@ words (comment on `index.ts:describe`).
     `federation.last_way_in` (`lastWayIn`), `federation.link_not_found`
     (`linkGone`), `identity.deletion_not_confirmed`
     (`deletionNotConfirmed`) and `identity.invalid_transition`
-    (`deletionNotHere`); anything else is
+    (`deletionNotHere`); so do the codes of HOTP tokens and phone numbers:
+    `credential.hotp_enrollment_not_found` (`enrollmentExpired`),
+    `credential.hotp_code_wrong`, `credential.hotp_not_found`,
+    `credential.hotp_unavailable`, `identity.phone_number_invalid`,
+    `identity.phone_number_country_not_allowed`,
+    `identity.phone_number_not_found`,
+    `authentication.phone_verification_not_found` and
+    `authentication.phone_verification_code_wrong`; anything else is
     `somethingWentWrong`, followed by `requestIdentifier(requestId)` when the
     failure carries one.
   - Re-exports `type Messages`.

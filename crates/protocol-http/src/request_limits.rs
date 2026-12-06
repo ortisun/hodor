@@ -16,11 +16,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hodor_kernel::{CorrelationId, Digest, TenantContext};
 use hodor_tenant::api::{
-    Admission, LimitedEndpoint, LimitedRequest, RequestLimits, WINDOW_SECONDS,
+    Admission, LimitedEndpoint, LimitedRequest, RequestLimits, WINDOW_SECONDS, counted_address,
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
-use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 
 /// What the layer needs: the use case that counts, and a digest for the
@@ -130,21 +129,6 @@ const fn answers_oauth_errors(endpoint: LimitedEndpoint) -> bool {
             | LimitedEndpoint::Introspection
             | LimitedEndpoint::Registration
     )
-}
-
-/// The address counted: an IPv4 address as it is, an IPv6 one by its
-/// network of 64 bits, which one host usually holds whole.
-pub(crate) fn counted_address(address: IpAddr) -> String {
-    match address.to_canonical() {
-        IpAddr::V4(address) => address.to_string(),
-        IpAddr::V6(address) => {
-            let segments = address.segments();
-            format!(
-                "{:x}:{:x}:{:x}:{:x}::/64",
-                segments[0], segments[1], segments[2], segments[3]
-            )
-        }
-    }
 }
 
 /// Undoes the form encoding of a value: `+` is a space and `%XX` a byte.
@@ -481,18 +465,6 @@ mod tests {
         ] {
             assert_eq!(endpoint_of(method, path), expected, "{method} {path}");
         }
-    }
-
-    #[test]
-    fn an_address_is_counted_whole_and_an_ipv6_one_by_its_network() {
-        let v4: IpAddr = "203.0.113.7".parse().expect("address");
-        assert_eq!(counted_address(v4), "203.0.113.7");
-        let mapped: IpAddr = "::ffff:203.0.113.7".parse().expect("address");
-        assert_eq!(counted_address(mapped), "203.0.113.7");
-        let one: IpAddr = "2001:db8:1:2:aaaa::1".parse().expect("address");
-        let other: IpAddr = "2001:db8:1:2:bbbb::9".parse().expect("address");
-        assert_eq!(counted_address(one), "2001:db8:1:2::/64");
-        assert_eq!(counted_address(one), counted_address(other));
     }
 
     #[test]

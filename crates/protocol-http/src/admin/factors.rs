@@ -1,5 +1,5 @@
-//! A user's second factors, as the administration and console interfaces
-//! show and remove them.
+//! A user's second factors and phone number, as the administration and
+//! console interfaces show and remove them.
 //!
 //! Specified in `docs/api/admin-api.md`, "A user's factors". An
 //! administrator sees which factors a person has and removes them, never a
@@ -26,7 +26,9 @@ pub(super) fn routes() -> Router<Shared> {
             "/users/{user}/factors/authenticator-application",
             delete(remove_authenticator_application),
         )
+        .route("/users/{user}/factors/hotp", delete(remove_hotp))
         .route("/users/{user}/factors/keys/{key}", delete(remove_key))
+        .route("/users/{user}/phone-number", delete(remove_phone_number))
         .route(
             "/users/{user}/factors/recovery-codes",
             delete(remove_recovery_codes),
@@ -74,6 +76,64 @@ async fn remove_authenticator_application(
             state
                 .factors
                 .remove_authenticator_application(&tenant, user, Remover::Administrator, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+async fn remove_hotp(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(
+                &state,
+                &tenant,
+                &headers,
+                "DELETE",
+                "/users/{user_id}/factors/hotp",
+            )
+            .await?;
+            let user = user_of(&parameters)?;
+            state
+                .factors
+                .remove_hotp(&tenant, user, Remover::Administrator, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+/// Removes a user's phone number: it stops being a login identifier and a
+/// second factor. An administrator never adds one.
+async fn remove_phone_number(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(
+                &state,
+                &tenant,
+                &headers,
+                "DELETE",
+                "/users/{user_id}/phone-number",
+            )
+            .await?;
+            let user = user_of(&parameters)?;
+            state
+                .factors
+                .remove_phone_number(&tenant, user, Remover::Administrator, caller)
                 .await
                 .map_err(failed)?;
             Ok(StatusCode::NO_CONTENT.into_response())

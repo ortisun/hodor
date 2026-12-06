@@ -200,6 +200,11 @@ its header); the pages see plain values.
     | `submitPassword(password)` | `POST /sign-in/steps/password` |
     | `submitNewPassword(password)` | `POST /sign-in/steps/new_password` |
     | `submitTotp(code)` | `POST /sign-in/steps/totp` |
+    | `submitHotp(code, nextCode?)` | `POST /sign-in/steps/hotp` `{ code }`, or `{ code, next_code }` to resynchronize the token |
+    | `askTextMessage()` | `POST /sign-in/steps/text_message/send` (answers the `number_hint`, `null` when there is none) |
+    | `submitTextMessage(code)` | `POST /sign-in/steps/text_message` |
+    | `askTextMessageCode(phoneNumber, locale)` | `POST /sign-in/steps/text_message_code/send` `{ phone_number, locale }` |
+    | `submitTextMessageCode(code)` | `POST /sign-in/steps/text_message_code` |
     | `webAuthnOptions()` | `POST /sign-in/steps/webauthn/options` (answers `public_key`) |
     | `submitWebAuthn(answer)` | `POST /sign-in/steps/webauthn` |
     | `submitRecoveryCode(code)` | `POST /sign-in/steps/recovery_code` |
@@ -246,6 +251,14 @@ its header); the pages see plain values.
     | `changePassword(currentPassword, newPassword)` | `PUT /password` `{ current_password, new_password }` |
     | `askToChangeEmail(email, locale)` | `POST /email` |
     | `confirmEmail(token)` | `POST /email/confirm` (answers the account's address now) |
+    | `factors()` | `GET /factors`; besides the application, the keys and the recovery codes, `hotp` (`{ inUse }`, `null` when the installation offers no HOTP), `phoneNumber` (`{ hint, secondFactor }` or `null`) and `phoneNumbersOffered` (the `phone_numbers` boolean, `null` when the server does not send it) |
+    | `beginHotp()` | `POST /factors/hotp` (answers an `Enrollment`, `{ secret, uri }`) |
+    | `confirmHotp(code)` | `POST /factors/hotp/confirmation` (answers the recovery codes of a first second factor, or none) |
+    | `resynchronizeHotp(code, nextCode)` | `POST /factors/hotp/resynchronization` `{ code, next_code }` |
+    | `removeHotp()` | `DELETE /factors/hotp` |
+    | `askToAddPhoneNumber(phoneNumber, locale)` | `POST /phone-number` `{ phone_number, locale }` |
+    | `confirmPhoneNumber(code)` | `POST /phone-number/confirmation` (answers an `AddedPhoneNumber`: `phoneNumber`, `secondFactor`, `recoveryCodes` or `null`) |
+    | `removePhoneNumber()` | `DELETE /phone-number` |
 
 - `webauthn.ts` - `toBase64url`, `fromBase64url`, `requestOptions(options)`
   (the interface's options as `navigator.credentials.get` takes them),

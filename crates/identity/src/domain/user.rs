@@ -8,6 +8,22 @@ use crate::domain::identifier::{
 };
 use hodor_kernel::{DomainError, Timestamp, UserId};
 
+/// The refusal of adding a phone number any other way than by the person
+/// typing back a code texted to it.
+fn phone_number_refused() -> DomainError {
+    DomainError::invalid(
+        "identity.phone_number_refused",
+        "a phone number is added only by the person, by typing back a code texted to it",
+    )
+}
+
+/// The reason of a login identifier removed by the person or an
+/// administrator.
+pub(crate) const REMOVED: &str = "removed";
+/// The reason of a phone number taken from a person because another
+/// person of the tenant verified it.
+pub(crate) const CLAIMED_BY_ANOTHER: &str = "claimed_by_another";
+
 /// What sort of principal a user is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UserKind {
@@ -503,6 +519,9 @@ impl User {
                 "a service account or an agent has no login identifier",
             ));
         }
+        if value.kind() == IdentifierKind::Phone {
+            return Err(phone_number_refused());
+        }
         if self.state.identifiers.len() >= Self::MAX_IDENTIFIERS {
             return Err(DomainError::invalid(
                 "identity.too_many_identifiers",
@@ -651,6 +670,7 @@ impl User {
             user_id,
             identifier_id: id,
             identifier_kind: kind.as_str(),
+            reason: REMOVED,
         }];
         if removed.primary
             && let Some(next) = self
@@ -819,6 +839,109 @@ impl User {
             events.extend(removed);
         }
         Ok(events)
+    }
+
+    /// Gives the person `phone`, a phone number they just proved they
+    /// receive texts at: verified and primary from the moment it is added,
+    /// in place of the number they had. A phone number is added only this
+    /// way.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Invalid` with `identity.phone_number_invalid` for a value
+    /// that is not a phone number, `Invalid` with
+    /// `identity.workload_identifier_refused` for a service account or an
+    /// agent, `Conflict` with `identity.identifier_duplicate` if the
+    /// person has this number already, `Invalid` with
+    /// `identity.too_many_identifiers` when the person has the maximum
+    /// number of identifiers and no number to replace, and `Conflict` if
+    /// the person is deleted.
+    pub fn give_phone(
+        &mut self,
+        phone: NormalizedIdentifier,
+        now: Timestamp,
+    ) -> Result<Vec<UserEvent>, DomainError> {
+        if phone.kind() != IdentifierKind::Phone {
+            return Err(crate::domain::identifier::phone_number_invalid());
+        }
+        self.require_not_deleted()?;
+        if self.state.kind.is_workload() {
+            return Err(DomainError::invalid(
+                "identity.workload_identifier_refused",
+                "a service account or an agent has no login identifier",
+            ));
+        }
+        if self.identifier_matching(&phone).is_some() {
+            return Err(DomainError::conflict(
+                "identity.identifier_duplicate",
+                "the user already has this login identifier",
+            ));
+        }
+        let mut events = Vec::new();
+        // The number the person had is replaced, so the new one is added
+        // without counting against the limit.
+        let held = self.primary_identifier(IdentifierKind::Phone).map(|i| i.id);
+        if held.is_none() && self.state.identifiers.len() >= Self::MAX_IDENTIFIERS {
+            return Err(DomainError::invalid(
+                "identity.too_many_identifiers",
+                "a user has at most 10 login identifiers",
+            ));
+        }
+        if let Some(held) = held {
+            events.extend(self.drop_phone(held, REMOVED));
+        }
+        let id = IdentifierId::generate();
+        self.state.identifiers.push(LoginIdentifier {
+            id,
+            value: phone,
+            verified_at: Some(now),
+            primary: true,
+            created_at: now,
+        });
+        self.state.updated_at = now;
+        let user_id = self.state.id;
+        let kind = IdentifierKind::Phone.as_str();
+        events.push(UserEvent::IdentifierAdded {
+            user_id,
+            identifier_id: id,
+            identifier_kind: kind,
+        });
+        events.push(UserEvent::IdentifierVerified {
+            user_id,
+            identifier_id: id,
+            identifier_kind: kind,
+        });
+        Ok(events)
+    }
+
+    /// Takes the person's phone number away because another person of the
+    /// tenant proved they receive its texts now. Unlike removing an
+    /// identifier, it is taken even when it is the person's last one: the
+    /// number is no longer theirs. Returns no event when they have none.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Conflict` if the person is deleted.
+    pub fn lose_phone_to_another(&mut self, now: Timestamp) -> Result<Vec<UserEvent>, DomainError> {
+        self.require_not_deleted()?;
+        let Some(held) = self.primary_identifier(IdentifierKind::Phone).map(|i| i.id) else {
+            return Ok(Vec::new());
+        };
+        let events = self.drop_phone(held, CLAIMED_BY_ANOTHER);
+        self.state.updated_at = now;
+        Ok(events)
+    }
+
+    /// Removes a phone identifier. There is at most one, so no other
+    /// becomes primary.
+    fn drop_phone(&mut self, id: IdentifierId, reason: &'static str) -> Vec<UserEvent> {
+        self.state.identifiers.retain(|i| i.id != id);
+        vec![UserEvent::IdentifierRemoved {
+            user_id: self.state.id,
+            identifier_id: id,
+            identifier_kind: IdentifierKind::Phone.as_str(),
+            reason,
+        }]
     }
 
     /// Replaces the person's primary username with `username`, or removes

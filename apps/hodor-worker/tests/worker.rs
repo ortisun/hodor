@@ -53,6 +53,7 @@ fn worker_command(database: &TestDatabase) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hodor-worker"));
     command
         .env_remove("HODOR_SMTP_URL")
+        .env_remove("HODOR_SMS_PROVIDER")
         .env_remove("HODOR_MAIL_FROM")
         .env_remove("HODOR_SECRET_KEYS")
         .env("HODOR_DATABASE_URL", database.app_url())

@@ -21,10 +21,11 @@ pub mod api {
     pub use crate::domain::settings::{
         ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AdministratorSessionPolicy, AssuranceLevel,
         AssuranceLevels, AssuranceRequirement, AuthenticationPolicy,
-        BackchannelAuthenticationPolicy, BreachedUnreachable, Deprovisioning, DpopPolicy,
-        EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy, ProvisioningPolicy,
-        PushedRequestPolicy, RegistrationPolicy, RetentionPolicy, SecondFactorPolicy,
-        SessionManagementPolicy, SessionPolicy, TenantSettings,
+        BackchannelAuthenticationPolicy, BreachedUnreachable, COUNTRY_CALLING_CODES,
+        Deprovisioning, DpopPolicy, EmailSignInPolicy, GroupPolicy, LockoutPolicy, MAX_COUNTRIES,
+        PasswordPolicy, ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy,
+        RetentionPolicy, SecondFactorPolicy, SessionManagementPolicy, SessionPolicy,
+        TenantSettings, TextMessagePolicy, country_calling_code,
     };
     pub use crate::domain::slug::Slug;
 
@@ -126,6 +127,6 @@ pub mod api {
     };
     pub use crate::domain::limits::{
         Bound, LONGEST_COUNTED_CLIENT_ID, LimitedEndpoint, MOST_PER_MINUTE, RequestLimit,
-        RequestLimitCeilings, RequestLimitPolicy, WINDOW_SECONDS, Window,
+        RequestLimitCeilings, RequestLimitPolicy, WINDOW_SECONDS, Window, counted_address,
     };
 }

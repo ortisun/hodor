@@ -20,8 +20,9 @@ use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use hodor_authentication::api::{
     AccountRequest, AccountService, AuthenticationService, EmailAuthenticator,
-    EnrollmentAuthenticator, EnrollmentKind, ExternalInput, FactorService, PasskeyAuthenticator,
-    ProvenSignIn, SignIn, StepInput, TransactionId, WebAuthnAuthenticator,
+    EnrollmentAuthenticator, EnrollmentKind, ExternalInput, FactorService, HotpAuthenticator,
+    PasskeyAuthenticator, PhoneNumberService, ProvenSignIn, SignIn, StepInput,
+    TextMessageAuthenticator, TransactionId, WebAuthnAuthenticator,
 };
 use hodor_credential::api::{RegistrationResponse, WebAuthnRegistrationId};
 use hodor_federation::api::{Alias, EXTERNAL_STEP, ExternalSignIn};
@@ -39,6 +40,7 @@ mod attributes;
 mod data;
 pub(crate) mod factors;
 mod links;
+mod phone_number;
 mod profile;
 mod route;
 
@@ -89,6 +91,9 @@ pub struct InteractionState {
     /// answers no authorization request: no sign-in has an application
     /// then.
     pub authorizations: Option<hodor_oauth::api::AuthorizationCodeService>,
+    /// Adding and removing one's phone number. `None` when this
+    /// installation sends no text: no tenant offers phone numbers then.
+    pub phone_numbers: Option<PhoneNumberService>,
 }
 
 impl std::fmt::Debug for InteractionState {
@@ -110,6 +115,20 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route("/sign-in/steps/identifier", post(submit_identifier))
         .route("/sign-in/steps/password", post(submit_password))
         .route("/sign-in/steps/totp", post(submit_totp))
+        .route("/sign-in/steps/hotp", post(submit_hotp))
+        .route(
+            "/sign-in/steps/text_message/send",
+            post(ask_for_text_at_the_step),
+        )
+        .route("/sign-in/steps/text_message", post(submit_text_message))
+        .route(
+            "/sign-in/steps/text_message_code/send",
+            post(ask_for_text_to_sign_in),
+        )
+        .route(
+            "/sign-in/steps/text_message_code",
+            post(submit_text_message_code),
+        )
         .route("/sign-in/steps/recovery_code", post(submit_recovery_code))
         .route("/sign-in/steps/webauthn/options", post(webauthn_options))
         .route("/sign-in/steps/webauthn", post(submit_webauthn))
@@ -178,6 +197,20 @@ pub fn interaction_routes(state: InteractionState) -> Router {
             "/factors/authenticator-application/confirmation",
             post(factors::confirm_authenticator_application),
         )
+        .route(
+            "/factors/hotp",
+            post(factors::begin_hotp).delete(factors::remove_hotp),
+        )
+        .route("/factors/hotp/confirmation", post(factors::confirm_hotp))
+        .route(
+            "/factors/hotp/resynchronization",
+            post(factors::resynchronize_hotp),
+        )
+        .route(
+            "/phone-number",
+            post(phone_number::ask).delete(phone_number::remove),
+        )
+        .route("/phone-number/confirmation", post(phone_number::confirm))
         .route(
             "/factors/keys/{key_id}",
             axum::routing::patch(factors::rename_key).delete(factors::remove_key),
@@ -332,6 +365,15 @@ struct PasswordBody {
 #[derive(Deserialize)]
 struct TotpBody {
     code: String,
+}
+
+/// The code of an HOTP token, and the next one when the person
+/// resynchronizes it. No `Debug`: these are codes until they are wrapped.
+#[derive(Deserialize)]
+struct HotpBody {
+    code: String,
+    #[serde(default)]
+    next_code: Option<String>,
 }
 
 /// No `Debug`: this holds a recovery code until it is wrapped.
@@ -830,6 +872,24 @@ async fn submit_totp(
     submit(&state, &tenant, &here, &headers, input).await
 }
 
+async fn submit_hotp(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(here): Extension<RequestAddress>,
+    headers: HeaderMap,
+    Json(body): Json<HotpBody>,
+) -> Response {
+    let mut fields = vec![("code".to_owned(), Secret::from(body.code))];
+    if let Some(next_code) = body.next_code {
+        fields.push(("next_code".to_owned(), Secret::from(next_code)));
+    }
+    let input = StepInput::External(ExternalInput {
+        step: HotpAuthenticator::KIND.to_owned(),
+        fields,
+    });
+    submit(&state, &tenant, &here, &headers, input).await
+}
+
 /// A recovery code, in place of the second factor the sign-in waits for.
 async fn submit_recovery_code(
     State(state): State<InteractionState>,
@@ -974,7 +1034,7 @@ struct EmailAskBody {
 
 /// No `Debug`: this holds a code until it is wrapped.
 #[derive(Deserialize)]
-struct EmailCodeBody {
+struct CodeBody {
     code: String,
 }
 
@@ -1051,7 +1111,7 @@ async fn submit_email_code(
     Extension(tenant): Extension<TenantContext>,
     Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
-    Json(body): Json<EmailCodeBody>,
+    Json(body): Json<CodeBody>,
 ) -> Response {
     let input = one_field(EmailAuthenticator::CODE_KIND, "code", body.code);
     submit(&state, &tenant, &here, &headers, input).await
@@ -1065,6 +1125,93 @@ async fn submit_email_link(
     Json(body): Json<EmailLinkBody>,
 ) -> Response {
     let input = one_field(EmailAuthenticator::LINK_KIND, "token", body.token);
+    submit(&state, &tenant, &here, &headers, input).await
+}
+
+/// What a person gives when asking for a code by text message to sign in.
+/// No `Debug`: the number is personal.
+#[derive(Deserialize)]
+struct TextAskBody {
+    phone_number: String,
+    #[serde(default)]
+    locale: Option<String>,
+}
+
+/// The answer to asking for a text at the `text_message` step: the end of
+/// the number it went to.
+#[derive(Debug, Serialize)]
+struct TextSentBody {
+    status: &'static str,
+    number_hint: String,
+}
+
+/// Asks for a code by text message in place of the identifier and the
+/// password: the same answer whoever the number belongs to.
+async fn ask_for_text_to_sign_in(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    Json(body): Json<TextAskBody>,
+) -> Response {
+    let mut fields = vec![("phone_number".to_owned(), Secret::from(body.phone_number))];
+    if let Some(locale) = body.locale {
+        fields.push(("locale".to_owned(), Secret::from(locale)));
+    }
+    let asked = ExternalInput {
+        step: TextMessageAuthenticator::SIGN_IN_KIND.to_owned(),
+        fields,
+    };
+    match challenge(&state, &tenant, &headers, asked).await {
+        Ok(_) => accepted(Ok(())),
+        Err(response) => *response,
+    }
+}
+
+/// Texts a code to the person's number at the `text_message` step.
+async fn ask_for_text_at_the_step(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let asked = ExternalInput {
+        step: TextMessageAuthenticator::STEP_KIND.to_owned(),
+        fields: Vec::new(),
+    };
+    match challenge(&state, &tenant, &headers, asked).await {
+        Ok(options) => (
+            StatusCode::ACCEPTED,
+            Json(TextSentBody {
+                status: "accepted",
+                number_hint: options["number_hint"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+        )
+            .into_response(),
+        Err(response) => *response,
+    }
+}
+
+async fn submit_text_message(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(here): Extension<RequestAddress>,
+    headers: HeaderMap,
+    Json(body): Json<CodeBody>,
+) -> Response {
+    let input = one_field(TextMessageAuthenticator::STEP_KIND, "code", body.code);
+    submit(&state, &tenant, &here, &headers, input).await
+}
+
+async fn submit_text_message_code(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(here): Extension<RequestAddress>,
+    headers: HeaderMap,
+    Json(body): Json<CodeBody>,
+) -> Response {
+    let input = one_field(TextMessageAuthenticator::SIGN_IN_KIND, "code", body.code);
     submit(&state, &tenant, &here, &headers, input).await
 }
 

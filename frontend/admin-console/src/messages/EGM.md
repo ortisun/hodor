@@ -58,7 +58,19 @@ read it from a `Messages` object.
   `RoutingSentenceParts`, `routingOwnWaysOff` and `routingOwnWaysOn`, and
   the lookup tables `domainStatuses`, `checkOutcomes` and
   `domainStateLeads`); and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
-  `chooseGroupHint`, `chooseNothingFound`) and `serverReason`.
+  `chooseGroupHint`, `chooseNothingFound`) and `serverReason`. Issue-190
+  adds to `en-tenant.ts` the card of text messages (`textMessagesTitle`,
+  `textMessagesLead`, the switches `phoneNumbersLabel`, `textSignInLabel`,
+  `textSecondFactorLabel`, the countries `countriesLabel`, `noCountries`,
+  `countryLabel`, `countryHint`, `addCountry`, `removeCountry`,
+  `countriesRule`, `usesNeedPhoneNumbers`, `saveTextMessages`, and the
+  warnings `textSignInOnWarning`, `textSecondFactorOffWarning`), the
+  refusals `credential.hotp_not_found` and `identity.phone_number_not_found`
+  to `enTenantInvalid`, and to `en.ts` a person's number and token
+  (`phoneNumber`, `phoneOnlyThePerson`, `removePhoneNumber`,
+  `phoneCountsAsSecondFactor`, `phoneSignsInOnly`, `hotpToken`,
+  `noHotpOffered`, `removeHotp`, `removeConsequenceIdentifier`,
+  `removeConsequenceAddsAgain`, `removeConsequenceAddsAgainValue`).
 - `en.ts:en` groups - plain keys (`locale`, `product`, `console`, `loading`,
   `scope`, `navigation`, `tenant`), then comment-marked groups for who may be
   here, the frame, navigation, failures, users, one user, the ladder, audit,
