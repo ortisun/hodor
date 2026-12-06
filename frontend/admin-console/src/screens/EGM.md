@@ -233,7 +233,13 @@ change sends the tag of what the person saw (Decision 0118).
   `LastCheck` what the last check found in words from `text.checkOutcomes`
   and when, or that it was never checked; `nextCheck` when the worker checks
   it next, or that an unverified one is checked only when someone verifies
-  it.
+  it. Above the table, the tenant's host (`client.getHost`, `HostCard`): its
+  name, its issuer and the name to point it at, each with a button that
+  copies it (`Copyable`, exported for `DomainScreen`), its discovery address
+  and when it was made, or that it has none, or that the installation
+  offers none; the host's domain carries a "Host" badge in the table.
+  "Remove the host" (`Confirm` `removeHost`, level 3, the host's name
+  typed) sends `DELETE /host` with the read's tag.
 - `DomainScreen.tsx:DomainScreen` - one domain (`client.getDomain`): its
   state in a sentence as the lead; the `TXT` record to publish, its name and
   value each whole with a button that copies it (`useClipboard`); its
@@ -243,7 +249,13 @@ change sends the tag of what the person saw (Decision 0118).
   name it, each a link. "Verify now" (`verifyDomain`, level 0,
   `client.verifyDomain`) replaces the shown domain and says what the check
   found; "Release the domain" (`Confirm` `releaseDomain`, level 3, the name
-  typed) then `go`es to `domains`.
+  typed) then `go`es to `domains`. It says whether the domain is the tenant's
+  host, and, for a verified domain that is not, while the installation
+  offers hosts, "Make it the tenant's host" (`Confirm` `makeHost`, level 3,
+  the name typed, not destructive) says that applications get a second
+  issuer, that passkeys and security keys are registered again there and
+  that a current host is replaced, shows the name to point it at, and sends
+  `PUT /host` with `{ domain_id }` and the read's tag.
 - `names.tsx:PrincipalOf` - on `ClientScreen`, the workload a client acts as:
   asked as a service account, then as an agent, and shown as a link with its
   name; without `workloads:read`, the identifier.

@@ -267,7 +267,7 @@ export function App(props: AppProps) {
         }
         if (found === null) {
           // Nobody is signed in.
-          leave(signInPath(place.tenant));
+          leave(signInPath(place.base));
         } else {
           setMe({ state: "loaded", value: found });
         }
@@ -281,7 +281,7 @@ export function App(props: AppProps) {
     return () => {
       current = false;
     };
-  }, [client, leave, place.tenant, turn]);
+  }, [client, leave, place.base, turn]);
 
   useEffect(() => {
     document.title = `${text.console} · ${place.tenant}`;
@@ -313,7 +313,7 @@ export function App(props: AppProps) {
     return (
       <Alone title={text.enrollmentTitle}>
         <Text>{text.enrollment(place.tenant)}</Text>
-        <Link href={securityPath(place.tenant)} hasUnderline>
+        <Link href={securityPath(place.base)} hasUnderline>
           {text.goToSecurity}
         </Link>
         <Button
@@ -343,7 +343,7 @@ export function App(props: AppProps) {
                 setTurn((count) => count + 1);
               }
             }}
-            onSignOut={() => void client.signOut().finally(() => leave(signInPath(place.tenant)))}
+            onSignOut={() => void client.signOut().finally(() => leave(signInPath(place.base)))}
           />
         ) : null}
       </Alone>
@@ -356,7 +356,7 @@ export function App(props: AppProps) {
         <Text type="supporting" color="secondary">
           {text.signedInAs(nameOf(me.value.user, text))}
         </Text>
-        <Link href={accountPath(place.tenant)} hasUnderline>
+        <Link href={accountPath(place.base)} hasUnderline>
           {text.goToAccount}
         </Link>
       </Alone>
@@ -366,7 +366,7 @@ export function App(props: AppProps) {
 }
 
 function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProps & { me: Me }) {
-  const { tenant } = place;
+  const { tenant, base } = place;
   const [palette, setPalette] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [asking, setAsking] = useState<{ reason: StepUpReason; answer: (proven: boolean) => void } | null>(null);
@@ -414,7 +414,7 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
     return () => clearInterval(timer);
   }, [idleSeconds]);
   const entries = useMemo(() => entriesFor(me), [me]);
-  const path = useCallback((screen: Screen) => pathOf(tenant, screen), [tenant]);
+  const path = useCallback((screen: Screen) => pathOf(base, screen), [base]);
   const say = useCallback((message: string) => void showToast({ body: message }), [showToast]);
 
   useHotkeys([{ keys: "mod+k", onPress: () => setPalette(true), allowInInputs: true }]);
@@ -430,23 +430,23 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   // A pasted user identifier opens that user; anything else finds a screen.
   const source = useMemo(
     () => ({
-      bootstrap: () => entries.map((entry) => ({ id: pathOf(tenant, entry.screen), label: text.goTo(entry.label(text)) })),
+      bootstrap: () => entries.map((entry) => ({ id: pathOf(base, entry.screen), label: text.goTo(entry.label(text)) })),
       search: (query: string) => {
         const wanted = query.trim().toLowerCase();
         const screens = entries
-          .map((entry) => ({ id: pathOf(tenant, entry.screen), label: text.goTo(entry.label(text)) }))
+          .map((entry) => ({ id: pathOf(base, entry.screen), label: text.goTo(entry.label(text)) }))
           .filter((item) => item.label.toLowerCase().includes(wanted));
         return isIdentifier(wanted) && me.permissions.includes("users:read")
-          ? [{ id: pathOf(tenant, { name: "user", id: wanted }), label: text.openUser(wanted) }, ...screens]
+          ? [{ id: pathOf(base, { name: "user", id: wanted }), label: text.openUser(wanted) }, ...screens]
           : screens;
       },
     }),
-    [entries, tenant, text, me.permissions],
+    [entries, base, text, me.permissions],
   );
 
   function run(chosen: string) {
     setPalette(false);
-    const entry = entries.find((candidate) => pathOf(tenant, candidate.screen) === chosen);
+    const entry = entries.find((candidate) => pathOf(base, candidate.screen) === chosen);
     const user = chosen.split("/").pop() ?? "";
     if (entry) {
       go(entry.screen);
@@ -464,7 +464,7 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
       await client.signOut();
     } finally {
       // Signed out or not, the console is left: the sign-in page says where the person stands.
-      leave(signInPath(tenant));
+      leave(signInPath(base));
     }
   }
 

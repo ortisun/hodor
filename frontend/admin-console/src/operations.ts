@@ -111,6 +111,7 @@ export const READS = [
   "GET /routing-rules/{rule_id}",
   "GET /domains",
   "GET /domains/{domain_id}",
+  "GET /host",
   "GET /branding",
 ] as const;
 
@@ -210,6 +211,8 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /routing-rules/{rule_id}": "/routing-rules/{rule_id}",
   "POST /domains/{domain_id}:verify": "/domains/{domain_id}",
   "DELETE /domains/{domain_id}": "/domains/{domain_id}",
+  "PUT /host": "/host",
+  "DELETE /host": "/host",
   "PUT /branding": "/branding",
   "PUT /branding/logo": "/branding",
   "DELETE /branding/logo": "/branding",
