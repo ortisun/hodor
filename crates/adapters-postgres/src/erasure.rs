@@ -47,7 +47,7 @@ pub const ERASED_TABLES: [&str; 28] = [
 
 /// The tables that can name a person and keep what they hold of them, and
 /// why. See `docs/architecture/contexts/identity.md`, "Erasure".
-pub const KEPT_TABLES: [(&str, &str); 35] = [
+pub const KEPT_TABLES: [(&str, &str); 36] = [
     (
         "identity.user",
         "the person's row: identifier, kind, status Deleted and times",

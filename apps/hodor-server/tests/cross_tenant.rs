@@ -14985,6 +14985,8 @@ async fn a_session_of_one_tenant_is_no_session_at_another_tenants_host() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["user_id"], acme.ana.to_string());
+}
+
 /// A confidential client of the tenant with the JWT bearer grant, made
 /// through the administration interface: its identifier and secret.
 async fn assertion_client(world: &World, tenant: &Tenant) -> (String, String) {
@@ -15179,4 +15181,174 @@ async fn one_tenants_issuers_of_assertions_and_their_assertions_mean_nothing_in_
     .await
     .expect("rows");
     assert_eq!(rows, [("acme".to_owned(), 1), ("globex".to_owned(), 1)]);
+}
+
+/// The issuer discovery names at the tenant host `host`.
+async fn issuer_at(world: &World, host: &str) -> String {
+    let response = Client::new()
+        .get(format!(
+            "{}/.well-known/openid-configuration",
+            world.server.base
+        ))
+        .header(reqwest::header::HOST, host)
+        .send()
+        .await
+        .expect("response");
+    let found: serde_json::Value = response.json().await.expect("discovery");
+    found["issuer"].as_str().expect("an issuer").to_owned()
+}
+
+/// Posts `assertion` to the token endpoint at the tenant host `host`.
+async fn trade_assertion_at_host(
+    world: &World,
+    host: &str,
+    client: (&str, &str),
+    assertion: &str,
+) -> (StatusCode, serde_json::Value) {
+    let response = Client::new()
+        .post(format!("{}/oauth2/token", world.server.base))
+        .header(reqwest::header::HOST, host)
+        .basic_auth(client.0, Some(client.1))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .append_pair("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
+                .append_pair("assertion", assertion)
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("response");
+    let status = response.status();
+    (
+        status,
+        response.json().await.unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn an_assertion_is_for_the_issuer_of_the_address_the_request_reached() {
+    const PARTNER: &str = "https://tokens.partner.example";
+    let world = world_with(&[
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_TENANT_HOST_TARGET", HOST_TARGET),
+    ])
+    .await;
+    let (acme, globex) = (&world.acme, &world.globex);
+    make_host(&world.database, acme, "login.acme.example").await;
+    make_host(&world.database, globex, "login.globex.example").await;
+    let acme_host = issuer_at(&world, "login.acme.example").await;
+    let globex_host = issuer_at(&world, "login.globex.example").await;
+    let acme_installation = format!("http://localhost:8080/t/{}", acme.slug);
+    assert_ne!(acme_host, acme_installation);
+
+    let token = &acme.administrator_token;
+    let (status, answer) = world
+        .admin(acme, token, Method::POST, "/keys/sig:rotate", None)
+        .await;
+    assert!(status.is_success(), "{answer}");
+    let client = assertion_client(&world, acme).await;
+    let key = support::DpopKey::generate();
+    let mut jwk = key.jwk().clone();
+    jwk["kid"] = serde_json::json!("partner-1");
+    let named = |issuer: &str| {
+        serde_json::json!({
+            "issuer": issuer,
+            "name": "Partner token service",
+            "keys": [jwk.clone()],
+            "client_ids": [client.0],
+            "scopes": ["invoices:read"],
+            "subject_rule": { "kind": "user_id" },
+        })
+    };
+    // Neither of the tenant's own issuers is ever an issuer of assertions.
+    for own in [acme_host.as_str(), acme_installation.as_str()] {
+        let (status, refused) = world
+            .admin(
+                acme,
+                token,
+                Method::POST,
+                "/assertion-issuers",
+                Some(named(own)),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{own}: {refused}");
+        assert_eq!(refused["code"], "oauth.assertion_issuer_invalid", "{own}");
+    }
+    let (status, issuer) = world
+        .admin(
+            acme,
+            token,
+            Method::POST,
+            "/assertion-issuers",
+            Some(named(PARTNER)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{issuer}");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let assertion = |audience: &str, jti: &str| {
+        key.signed(
+            &serde_json::json!({ "alg": "ES256" }),
+            &serde_json::json!({
+                "iss": PARTNER,
+                "sub": acme.ana.to_string(),
+                "aud": audience,
+                "iat": now,
+                "exp": now + 120,
+                "jti": jti,
+            }),
+        )
+    };
+    let client = (client.0.as_str(), client.1.as_str());
+    // At the host, the host's issuer and its token endpoint.
+    for (audience, jti) in [
+        (acme_host.clone(), "host"),
+        (format!("{acme_host}/oauth2/token"), "host endpoint"),
+    ] {
+        let (status, issued) = trade_assertion_at_host(
+            &world,
+            "login.acme.example",
+            client,
+            &assertion(&audience, jti),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{audience}: {issued}");
+    }
+    // At the host, the installation's issuer or another tenant's host is
+    // not this address; at the installation's address, the host is not.
+    for (audience, jti) in [
+        (acme_installation.as_str(), "installation"),
+        (globex_host.as_str(), "globex"),
+    ] {
+        let (status, refused) = trade_assertion_at_host(
+            &world,
+            "login.acme.example",
+            client,
+            &assertion(audience, jti),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{audience}: {refused}");
+        assert_eq!(refused["error"], "invalid_grant", "{audience}");
+    }
+    let (status, refused) = trade_assertion(
+        &world,
+        acme,
+        client,
+        &assertion(&acme_host, "at the installation"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["error"], "invalid_grant");
+    let (status, issued) = trade_assertion(
+        &world,
+        acme,
+        client,
+        &assertion(&acme_installation, "installation 2"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{issued}");
 }

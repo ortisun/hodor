@@ -427,7 +427,7 @@ Administration and console handlers, shared by both routers
 | GET, DELETE | `/client-registration/initial-access-tokens/{token}` | `get_token`, `revoke_token` |
 | GET, POST | `/client-certificate-authorities` | `list`, `add` (`admin/client_certificate_authorities.rs`) |
 | GET, DELETE | `/client-certificate-authorities/{authority}` | `read`, `remove` |
-| GET, POST | `/assertion-issuers` | `list_issuers`, `add_issuer`, the tenant's own issuer formed from the public address and the slug (`admin/assertion_issuers.rs`, Issue-196) |
+| GET, POST | `/assertion-issuers` | `list_issuers`, `add_issuer`, which refuses the tenant's own issuer at the installation's address and at its host (`admin/assertion_issuers.rs`, Issue-196) |
 | GET, PUT, DELETE | `/assertion-issuers/{issuer}` | `get_issuer`, `replace_issuer` and `remove_issuer`, both with `If-Match` |
 | GET, POST | `/resource-servers` | `list_resource_servers`, `create_resource_server` |
 | GET, PATCH | `/resource-servers/{resource_server}` | `get_resource_server`, `change_resource_server` |

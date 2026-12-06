@@ -37,10 +37,19 @@ fn not_found() -> Box<Response> {
     failed(assertion_issuer_not_found())
 }
 
-/// The tenant's own issuer, which is never named as an issuer of
-/// assertions.
-fn tenant_issuer(state: &Shared, slug: &str) -> String {
-    format!("{}/t/{slug}", state.public_url.trim_end_matches('/'))
+/// The tenant's own issuer that `issuer` would be: its host's when it is
+/// that, the installation's otherwise. Neither is ever named as an issuer
+/// of assertions.
+async fn tenant_issuer(
+    state: &Shared,
+    tenant: &TenantContext,
+    slug: &str,
+    issuer: &str,
+) -> Result<String, Box<Response>> {
+    let host = state.hosts.get(tenant).await.map_err(failed)?.issuer;
+    Ok(host
+        .filter(|own| own == issuer)
+        .unwrap_or_else(|| format!("{}/t/{slug}", state.public_url.trim_end_matches('/'))))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -245,15 +254,10 @@ async fn add_issuer(
             let caller = authorize(&state, &tenant, &headers, "POST", LIST).await?;
             let given: NewIssuerBody = body(&bytes)?;
             let (issuer, settings) = given.split();
+            let own = tenant_issuer(&state, &tenant, &slug, &issuer).await?;
             let added = state
                 .assertion_issuers
-                .add(
-                    &tenant,
-                    &tenant_issuer(&state, &slug),
-                    &issuer,
-                    &settings,
-                    caller,
-                )
+                .add(&tenant, &own, &issuer, &settings, caller)
                 .await
                 .map_err(failed)?;
             Ok((StatusCode::CREATED, Json(IssuerBody::from(&added))).into_response())
