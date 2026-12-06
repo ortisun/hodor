@@ -4052,6 +4052,7 @@ With `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`:
 | `assertion` | Required, once: one JSON Web Token in compact form, signed by the issuer |
 | `scope` | Optional: the scopes asked for |
 | `resource` | Optional, once: the resource server the token is for, as for [client credentials](#client-credentials) |
+| `authorization_details` | Refused with `invalid_request`, as with client credentials: no person agrees to [details](#rich-authorization-requests) here, and an issuer cannot speak for one (Issue-197) |
 
 The client proves who it is as for any grant ([how a client proves who it is](#how-a-client-proves-who-it-is)), `invalid_client` with `401` otherwise, and must have the grant, `unauthorized_client` otherwise. A request with `client_id` alone names a public client, which never has the grant.
 
@@ -4261,7 +4262,7 @@ A client has `authorization_details_types`, the types it may ask for, at most 20
 
 **How it is written.** In a form or a query it is a string that holds a JSON array; in a request object or a [signed backchannel request](#signed-requests) it is a JSON array, and a string there is refused. It is given at most once.
 
-**It is refused**, with `invalid_request`, with `client_credentials`, where no person agrees to anything; at a poll of the device or backchannel grant, whose tokens carry what the person answered; and with a [response type](#response-types-of-a-client) that returns an access token through the browser.
+**It is refused**, with `invalid_request`, with `client_credentials` and with [the JWT bearer grant](#the-jwt-bearer-grant), where no person agrees to anything here; at a poll of the device or backchannel grant, whose tokens carry what the person answered; and with a [response type](#response-types-of-a-client) that returns an access token through the browser.
 
 **The checks**, in order; the first that fails is answered `invalid_authorization_details` (the specification, section 5), with an `error_description` that names the index of the detail, a JSON pointer to the member and the reason, never a value:
 
