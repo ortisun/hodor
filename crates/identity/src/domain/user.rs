@@ -118,6 +118,18 @@ impl Profile {
     /// Longest display name, in characters.
     pub const MAX_DISPLAY_NAME_LENGTH: usize = 200;
 
+    /// The profile as it is kept: each part trimmed, an empty one no
+    /// value, for whoever must know beforehand whether a part would be
+    /// taken, such as an identity provider that leaves out what breaks a
+    /// rule.
+    ///
+    /// # Errors
+    ///
+    /// Returns `identity.display_name_invalid` or `identity.locale_invalid`.
+    pub fn checked(self) -> Result<Self, DomainError> {
+        self.validated()
+    }
+
     fn validated(self) -> Result<Self, DomainError> {
         let display_name = self
             .display_name

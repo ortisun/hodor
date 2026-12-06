@@ -386,7 +386,7 @@ export const en = {
   disableConsequenceOfferedValue: "No longer",
   disableConsequenceSignIn: "People can sign in through it",
   disableConsequenceSignInValue: "No, until it is enabled",
-  disableConsequenceAccounts: "Accounts and links of the people it let in",
+  disableConsequenceAccounts: "Accounts of the people it let in",
   disableConsequenceAccountsValue: "Kept",
   enableProvider: "Enable provider",
   enableProviderTitle: (name: string) => `Enable ${name}`,

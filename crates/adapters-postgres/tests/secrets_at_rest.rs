@@ -201,6 +201,9 @@ fn provider() -> CreateProvider {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         client_secret: Secret::from("the-client-secret".to_owned()),
     }

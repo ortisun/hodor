@@ -1,8 +1,12 @@
 //! The use cases of the federation context.
 
-use crate::application::ports::{HeldKeys, LinkStore, ProviderStore};
+use crate::application::ports::{
+    HeldKeys, LinkStore, MappedMembershipStore, PersonSessions, ProviderStore,
+};
 use crate::domain::event::FederationEvent;
+use crate::domain::lifecycle::{DisablePolicy, group_not_in_tenant};
 use crate::domain::link::{ExternalIdentity, LinkId, Subject};
+use hodor_identity::api::GroupService;
 
 use crate::domain::provider::{
     Alias, IdentityProvider, MAX_PROVIDERS, ProviderId, ProviderKind, ProviderSettings,
@@ -41,7 +45,21 @@ pub const PROOF_ANOTHER_PROVIDER: &str = "another_provider";
 /// How the account of a link was proved: not by the person, but by the
 /// provider's automatic linking domains, verified by the tenant.
 pub const PROOF_TRUSTED_DOMAIN: &str = "trusted_domain";
+/// Where a link removed by the `unlink` policy of a disabled provider is
+/// recorded as removed, and the reason of the sessions its policies end.
+pub const PROVIDER_DISABLED: &str = "provider_disabled";
+/// How the removal of a link by a policy was decided: by an administrator.
+pub const PROOF_ADMINISTRATOR: &str = "administrator";
+/// Where mapped groups were given or taken away: a sign-in.
+pub const GROUPS_AT_SIGN_IN: &str = "sign_in";
+/// Where mapped groups were taken away: a link removed.
+pub const GROUPS_AT_UNLINK: &str = "unlink";
+/// Where mapped groups were taken away: a mapping removed or changed.
+pub const GROUPS_AT_MAPPING_CHANGED: &str = "mapping_changed";
 const MAX_SECRET_BYTES: usize = 4096;
+
+mod lifecycle;
+pub use lifecycle::PolicyProgress;
 
 /// What is needed to add a provider.
 #[derive(Debug)]
@@ -82,6 +100,19 @@ pub struct FederationService {
     /// The keys the key provider holds for providers, such as Apple's;
     /// `None` when not wired, and then no Apple provider can be added.
     held_keys: Option<Arc<dyn HeldKeys>>,
+    /// The groups a provider gave, and the use cases of groups; `None`
+    /// when not wired, and then no provider gives a group.
+    mapped: Option<MappedGroupPorts>,
+    /// What ends a person's sessions and grants, for disable policies;
+    /// `None` when not wired, and then no policy is applied.
+    sessions: Option<Arc<dyn PersonSessions>>,
+}
+
+/// What giving and taking away mapped groups needs.
+#[derive(Clone)]
+struct MappedGroupPorts {
+    memberships: Arc<dyn MappedMembershipStore>,
+    groups: GroupService,
 }
 
 impl std::fmt::Debug for FederationService {
@@ -123,7 +154,33 @@ impl FederationService {
             development_hosts: Arc::from(Vec::new()),
             directory_hosts: Arc::from(Vec::new()),
             held_keys: None,
+            mapped: None,
+            sessions: None,
         }
+    }
+
+    /// The same use cases, giving and taking away the groups providers'
+    /// mappings name: `memberships` keeps which provider gave which,
+    /// `groups` changes the members.
+    #[must_use]
+    pub fn with_mapped_groups(
+        mut self,
+        memberships: Arc<dyn MappedMembershipStore>,
+        groups: GroupService,
+    ) -> Self {
+        self.mapped = Some(MappedGroupPorts {
+            memberships,
+            groups,
+        });
+        self
+    }
+
+    /// The same use cases, able to apply a disable policy: `sessions` ends
+    /// a person's sessions and grants.
+    #[must_use]
+    pub fn with_person_sessions(mut self, sessions: Arc<dyn PersonSessions>) -> Self {
+        self.sessions = Some(sessions);
+        self
     }
 
     /// The same use cases, handing Apple's keys to the key provider
@@ -291,6 +348,8 @@ impl FederationService {
         }
 
         let mut uow = self.units_of_work.begin(tenant).await?;
+        self.check_mapped_groups(uow.as_mut(), provider.snapshot())
+            .await?;
         if self.providers.list(uow.as_mut()).await?.len() >= MAX_PROVIDERS {
             return Err(DomainError::conflict(
                 "federation.too_many_providers",
@@ -346,18 +405,60 @@ impl FederationService {
         caller: Caller,
     ) -> Result<IdentityProvider, DomainError> {
         let now = to_the_microsecond(self.clock.now());
-        let development_hosts = self.development_hosts.clone();
-        let service = self.clone();
-        self.change_with(tenant, command.id, caller, move |provider| {
-            service.check_directory(provider.snapshot().kind, &command.settings.issuer)?;
-            Ok(provider
-                .change(command.settings, &development_hosts, now)?
-                .then(|| FederationEvent::ProviderChanged {
-                    provider_id: provider.id(),
-                    alias: provider.alias().as_str().to_owned(),
-                }))
-        })
-        .await
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let mut provider = self
+            .providers
+            .get(uow.as_mut(), command.id)
+            .await?
+            .ok_or_else(provider_not_found)?;
+        self.check_directory(provider.snapshot().kind, &command.settings.issuer)?;
+        let mappings_before = provider.snapshot().settings.group_mappings.clone();
+        let settings = provider.change(command.settings, &self.development_hosts, now)?;
+        if settings.is_empty() {
+            return Ok(provider);
+        }
+        if provider.snapshot().settings.group_mappings != mappings_before {
+            self.check_mapped_groups(uow.as_mut(), provider.snapshot())
+                .await?;
+        }
+        self.providers.update(uow.as_mut(), &provider).await?;
+        let event = FederationEvent::ProviderChanged {
+            provider_id: provider.id(),
+            alias: provider.alias().as_str().to_owned(),
+            settings,
+        };
+        self.record(uow.as_mut(), caller, &event)?;
+        uow.commit().await?;
+        Ok(provider)
+    }
+
+    /// Refuses group mappings that name a group the tenant does not have,
+    /// by the place of the first such mapping.
+    async fn check_mapped_groups(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider: &crate::domain::provider::ProviderSnapshot,
+    ) -> Result<(), DomainError> {
+        let mappings = &provider.settings.group_mappings;
+        if mappings.is_empty() {
+            return Ok(());
+        }
+        let Some(mapped) = &self.mapped else {
+            return Err(DomainError::internal(
+                "federation.groups_not_configured",
+                "this installation cannot give groups through a provider",
+            ));
+        };
+        for (place, mapping) in mappings.iter().enumerate() {
+            match mapped.groups.get_in(uow, mapping.group_id).await {
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return Err(group_not_in_tenant(place));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     /// Replaces a provider's client secret.
@@ -440,8 +541,9 @@ impl FederationService {
         .map(|_| ())
     }
 
-    /// Enables or disables a provider. Setting the status it already has
-    /// changes nothing and announces nothing.
+    /// Enables or disables a provider; disabling applies its own disable
+    /// policy. Setting the status it already has changes nothing and
+    /// announces nothing.
     ///
     /// # Errors
     ///
@@ -454,18 +556,91 @@ impl FederationService {
         status: ProviderStatus,
         caller: Caller,
     ) -> Result<IdentityProvider, DomainError> {
+        match status {
+            ProviderStatus::Enabled => self.enable_provider(tenant, id, caller).await,
+            ProviderStatus::Disabled => self.disable_provider(tenant, id, None, caller).await,
+        }
+    }
+
+    /// Disables a provider with `policy`, the policy of this time, or its
+    /// own disable policy when none is given. Nobody signs in through it
+    /// from the commit on; under `end_sessions` and `unlink` a run of the
+    /// policy is kept on it for the worker. Disabling a disabled provider
+    /// again starts a run of another policy, and with `keep`, or the policy
+    /// of the run in progress, changes nothing. See
+    /// `docs/architecture/contexts/federation.md`, "Disabling a provider".
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound`, or `Conflict` if someone else changed the
+    /// provider first.
+    pub async fn disable_provider(
+        &self,
+        tenant: &TenantContext,
+        id: ProviderId,
+        policy: Option<DisablePolicy>,
+        caller: Caller,
+    ) -> Result<IdentityProvider, DomainError> {
         let now = to_the_microsecond(self.clock.now());
         self.change_with(tenant, id, caller, |provider| {
-            let (provider_id, alias) = (provider.id(), provider.alias().as_str().to_owned());
-            let event = match status {
-                ProviderStatus::Enabled => FederationEvent::ProviderEnabled { provider_id, alias },
-                ProviderStatus::Disabled => {
-                    FederationEvent::ProviderDisabled { provider_id, alias }
-                }
-            };
-            Ok(provider.set_status(status, now).then_some(event))
+            let policy = policy.unwrap_or(provider.snapshot().settings.on_disable);
+            Ok(provider
+                .disable(policy, now)
+                .then(|| FederationEvent::ProviderDisabled {
+                    provider_id: provider.id(),
+                    alias: provider.alias().as_str().to_owned(),
+                    policy: policy.as_str(),
+                }))
         })
         .await
+    }
+
+    /// Enables a provider, and stops a run of a policy in progress: what
+    /// it ended stays ended, and `federation.provider_policy_applied`
+    /// records how far it went.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound`, or `Conflict` if someone else changed the
+    /// provider first.
+    pub async fn enable_provider(
+        &self,
+        tenant: &TenantContext,
+        id: ProviderId,
+        caller: Caller,
+    ) -> Result<IdentityProvider, DomainError> {
+        let now = to_the_microsecond(self.clock.now());
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let mut provider = self
+            .providers
+            .get(uow.as_mut(), id)
+            .await?
+            .ok_or_else(provider_not_found)?;
+        let Some(stopped) = provider.enable(now) else {
+            return Ok(provider);
+        };
+        self.providers.update(uow.as_mut(), &provider).await?;
+        let (provider_id, alias) = (provider.id(), provider.alias().as_str().to_owned());
+        if let Some(run) = stopped {
+            self.record(
+                uow.as_mut(),
+                caller,
+                &FederationEvent::ProviderPolicyApplied {
+                    provider_id,
+                    alias: alias.clone(),
+                    policy: run.policy.as_str(),
+                    people: run.people,
+                    complete: false,
+                },
+            )?;
+        }
+        self.record(
+            uow.as_mut(),
+            caller,
+            &FederationEvent::ProviderEnabled { provider_id, alias },
+        )?;
+        uow.commit().await?;
+        Ok(provider)
     }
 
     /// The provider with this identifier.
@@ -763,10 +938,27 @@ impl FederationService {
                 proof: PROOF_RECENT_SIGN_IN,
             },
         )?;
+        // The groups the provider gave go with its last link to the person.
+        let still_linked = self
+            .links
+            .list_for_user(uow.as_mut(), user_id)
+            .await?
+            .iter()
+            .any(|other| other.provider_id == link.provider_id);
+        if !still_linked {
+            self.take_away_given(
+                uow.as_mut(),
+                link.provider_id,
+                user_id,
+                GROUPS_AT_UNLINK,
+                caller,
+            )
+            .await?;
+        }
         uow.commit().await
     }
 
-    fn record(
+    pub(crate) fn record(
         &self,
         uow: &mut dyn UnitOfWork,
         caller: Caller,

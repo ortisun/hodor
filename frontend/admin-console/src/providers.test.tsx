@@ -113,6 +113,9 @@ describe("adding a provider of each kind", () => {
       client_id: "Iv1.abc",
       client_secret: SECRET,
       trusts_email: false,
+      automatic_linking_domains: [],
+      precedence: {},
+      on_disable: "keep",
       custom_attributes: {},
     });
     expect(screen.queryByText(SECRET)).toBeNull();
@@ -147,6 +150,8 @@ describe("adding a provider of each kind", () => {
       client_id: "1234567890123456",
       client_secret: SECRET,
       trusts_email: false,
+      precedence: {},
+      on_disable: "keep",
       custom_attributes: {},
     });
   });
@@ -178,6 +183,8 @@ describe("adding a provider of each kind", () => {
       client_id: "86abcdefghij12",
       client_secret: SECRET,
       trusts_email: false,
+      precedence: {},
+      on_disable: "keep",
       custom_attributes: {},
     });
   });
@@ -241,6 +248,9 @@ describe("adding a provider of each kind", () => {
         filter: "(uid={identifier})",
         claim_attributes: { family_name: "sn" },
       },
+      automatic_linking_domains: [],
+      precedence: {},
+      on_disable: "keep",
       custom_attributes: { department: "departmentNumber" },
     });
   });
@@ -281,6 +291,9 @@ describe("adding a provider of each kind", () => {
         email_attribute: "mail",
         claim_attributes: {},
       },
+      automatic_linking_domains: [],
+      precedence: {},
+      on_disable: "keep",
       custom_attributes: { department: "dept" },
     });
   });

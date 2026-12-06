@@ -85,7 +85,10 @@ async fn an_operator_adds_lists_disables_and_enables_a_provider() {
     let listed = tool.run(&["provider", "list", "--tenant", "acme"], None);
     assert_eq!(
         text(&listed.stdout),
-        "example enabled https://accounts.example.com https://auth.example/t/acme/account/providers/example/callback"
+        "example enabled https://accounts.example.com https://auth.example/t/acme/account/providers/example/callback\n\
+         \x20 on-disable keep\n\
+         \x20 precedence -\n\
+         \x20 group-mappings 0"
     );
 
     let disabled = tool.run(
@@ -365,7 +368,12 @@ async fn an_operator_adds_a_saml_provider_without_a_secret() {
     let listed = tool.run(&["provider", "list", "--tenant", "acme"], None);
     assert_eq!(
         text(&listed.stdout),
-        format!("corp enabled urn:hodor:development-saml-provider {metadata}")
+        format!(
+            "corp enabled urn:hodor:development-saml-provider {metadata}\n\
+             \x20 on-disable keep\n\
+             \x20 precedence -\n\
+             \x20 group-mappings 0"
+        )
     );
 
     let refused = tool.run(
@@ -618,5 +626,194 @@ async fn an_operator_adds_facebook_and_linkedin_which_trust_no_address() {
         let refused = tool.run(&arguments, Some(CLIENT_SECRET));
         assert!(!refused.status.success());
         assert!(text(&refused.stderr).contains(code), "{refused:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_operator_sets_and_changes_what_a_provider_keeps_up_to_date() {
+    let database = TestDatabase::start().await;
+    let tool = Tool {
+        database: &database,
+        keys: format!("test:{}", SecretKeys::generate(&OsRandom).expose()),
+    };
+    let created = tool.run(
+        &["tenant", "create", "--slug", "acme", "--name", "Acme"],
+        None,
+    );
+    assert!(created.status.success(), "{created:?}");
+    let tenant: sqlx::types::Uuid =
+        sqlx::query_scalar("SELECT id FROM tenant.tenant WHERE slug = 'acme'")
+            .fetch_one(database.owner())
+            .await
+            .expect("the tenant");
+    let finance = sqlx::types::Uuid::new_v4();
+    let staff = sqlx::types::Uuid::new_v4();
+    for (id, name) in [(finance, "Finance"), (staff, "Staff")] {
+        sqlx::query(
+            "INSERT INTO identity.\"group\" (tenant_id, id, name, name_normalized, created_at,
+                 updated_at)
+             VALUES ($1, $2, $3, lower($3), now(), now())",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(name)
+        .execute(database.owner())
+        .await
+        .expect("a group");
+    }
+
+    // Added with a policy, a precedence and a mapping, the group by name.
+    let mut arguments = ADD.to_vec();
+    let staff_id = staff.to_string();
+    arguments.extend([
+        "--custom-attribute",
+        "department=dept",
+        "--on-disable",
+        "end_sessions",
+        "--precedence",
+        "given_name=provider",
+        "--precedence",
+        "custom_attributes.department = person",
+        "--group-mapping",
+        "groups",
+        "cn=finance,ou=groups,dc=example,dc=com",
+        "finance",
+        "--group-mapping",
+        "groups",
+        "-staff-",
+        &staff_id,
+    ]);
+    let added = tool.run(&arguments, Some(CLIENT_SECRET));
+    assert!(added.status.success(), "{added:?}");
+    let (on_disable, precedence, mappings): (String, serde_json::Value, serde_json::Value) =
+        sqlx::query_as(
+            "SELECT on_disable, precedence, group_mappings FROM federation.identity_provider",
+        )
+        .fetch_one(database.owner())
+        .await
+        .expect("stored");
+    assert_eq!(on_disable, "end_sessions");
+    assert_eq!(
+        precedence,
+        serde_json::json!({ "given_name": "provider", "custom_attributes.department": "person" })
+    );
+    assert_eq!(
+        mappings,
+        serde_json::json!([
+            { "claim": "groups", "value": "cn=finance,ou=groups,dc=example,dc=com",
+              "group_id": finance.to_string() },
+            { "claim": "groups", "value": "-staff-", "group_id": staff.to_string() },
+        ])
+    );
+    let listed = tool.run(&["provider", "list", "--tenant", "acme"], None);
+    let said = text(&listed.stdout);
+    assert!(said.contains("\n  on-disable end_sessions\n"), "{said}");
+    assert!(
+        said.contains("\n  precedence custom_attributes.department=person given_name=provider\n"),
+        "{said}"
+    );
+    assert!(said.ends_with("\n  group-mappings 2"), "{said}");
+
+    // Changed: what is given is replaced whole, the rest stays.
+    let changed = tool.run(
+        &[
+            "provider",
+            "change",
+            "--tenant",
+            "acme",
+            "--alias",
+            "example",
+            "--no-group-mappings",
+            "--precedence",
+            "name=once",
+            "--automatic-linking-domain",
+            "example.com",
+        ],
+        None,
+    );
+    assert!(changed.status.success(), "{changed:?}");
+    let said = text(&changed.stdout);
+    assert!(said.contains("\n  on-disable end_sessions\n"), "{said}");
+    assert!(said.contains("\n  precedence name=once\n"), "{said}");
+    assert!(said.ends_with("\n  group-mappings 0"), "{said}");
+    let domains: Vec<String> =
+        sqlx::query_scalar("SELECT automatic_linking_domains FROM federation.identity_provider")
+            .fetch_one(database.owner())
+            .await
+            .expect("stored");
+    assert_eq!(domains, ["example.com"]);
+
+    // Disabled with its own policy, the run is printed; with another this
+    // time, that one runs.
+    let disabled = tool.run(
+        &[
+            "provider", "disable", "--tenant", "acme", "--alias", "example",
+        ],
+        None,
+    );
+    let said = text(&disabled.stdout);
+    assert!(said.starts_with("example disabled "), "{disabled:?}");
+    assert!(
+        said.contains("\n  policy-run end_sessions 0 since "),
+        "{said}"
+    );
+    let again = tool.run(
+        &[
+            "provider", "disable", "--tenant", "acme", "--alias", "example", "--policy", "unlink",
+        ],
+        None,
+    );
+    assert!(
+        text(&again.stdout).contains("\n  policy-run unlink 0 since "),
+        "{again:?}"
+    );
+    let enabled = tool.run(
+        &[
+            "provider", "enable", "--tenant", "acme", "--alias", "example",
+        ],
+        None,
+    );
+    assert!(enabled.status.success(), "{enabled:?}");
+    let listed = tool.run(&["provider", "list", "--tenant", "acme"], None);
+    assert!(!text(&listed.stdout).contains("policy-run"), "{listed:?}");
+
+    // What breaks a rule is refused with its reason.
+    for (arguments, code) in [
+        (
+            vec!["--policy", "forget"],
+            "federation.disable_policy_invalid",
+        ),
+        (
+            vec!["--on-disable", "forget"],
+            "federation.disable_policy_invalid",
+        ),
+        (
+            vec!["--precedence", "email=provider"],
+            "federation.precedence_invalid",
+        ),
+        (
+            vec!["--precedence", "name"],
+            "federation.precedence_invalid",
+        ),
+        (
+            vec!["--group-mapping", "groups", "sales", "Sales"],
+            "federation.group_mappings_invalid",
+        ),
+    ] {
+        let command = if arguments[0] == "--policy" {
+            "disable"
+        } else {
+            "change"
+        };
+        let mut full = vec![
+            "provider", command, "--tenant", "acme", "--alias", "example",
+        ];
+        full.extend(arguments);
+        let refused = tool.run(&full, None);
+        assert!(!refused.status.success(), "{full:?}");
+        assert!(
+            text(&refused.stderr).contains(code),
+            "{full:?}: {refused:?}"
+        );
     }
 }

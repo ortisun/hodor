@@ -173,9 +173,9 @@ component. `App.tsx` decides what a person sees from who they are
   | `listProviders()` | `GET /identity-providers` |
   | `getProvider(id)` | `GET /identity-providers/{id}` |
   | `addProvider(added)` | `POST /identity-providers`, with `kind` when given and only the fields that kind takes: no issuer for GitHub, Apple, Microsoft, Facebook or LinkedIn when empty, no client identifier or secret for SAML, `directory` for a directory, `saml` for SAML, `apple` with the team and key identifiers for Apple, whose `.p8` key is the client secret, `microsoft` with either `allowed_tenants` or `any_tenant: true` for Microsoft, attribute names left out when empty |
-  | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` with only what the change gives; Apple's `team_id` alone, Microsoft's `microsoft` whole |
+  | `changeProvider(id, change)` | `PATCH /identity-providers/{id}` with only what the change gives; Apple's `team_id` alone, Microsoft's `microsoft` whole; `automatic_linking_domains`, `precedence`, `group_mappings` and `on_disable`, each whole, when given, as `addProvider` sends them |
   | `replaceClientSecret(id, secret, keyId?)` | `PUT /identity-providers/{id}/client-secret`, with `key_id` for Apple's new key |
-  | `disableProvider(id)` | `POST /identity-providers/{id}:disable` |
+  | `disableProvider(id, policy?)` | `POST /identity-providers/{id}:disable`, with `{ policy }` when one is given and no body otherwise |
   | `enableProvider(id)` | `POST /identity-providers/{id}:enable` |
   | `listApplications()` | `GET /applications?limit=100`: every application, at most 100 in a tenant, in one page |
   | `getApplication(id)` | `GET /applications/{id}` |
@@ -345,8 +345,14 @@ component. `App.tsx` decides what a person sees from who they are
   `attributes`, the custom attributes by name. `Provider` has `directory`
   (`ProviderDirectory`), `saml` (`ProviderSaml`), `apple` (`ProviderApple`,
   the team and key identifiers, never the key), `microsoft`
-  (`ProviderMicrosoft`, the tenants let in or any), `metadataAddress` and
-  `customAttributes`; `PROVIDER_KINDS` and `ProviderKind`, Apple and
+  (`ProviderMicrosoft`, the tenants let in or any), `metadataAddress`,
+  `customAttributes`, and, from Issue-184, `automaticLinkingDomains`,
+  `precedence` (a field to a `Precedence` of `PRECEDENCES`, `once`,
+  `person` or `provider`), `groupMappings` (`GroupMapping`: `claim`,
+  `value`, `groupId`), `onDisable` (a `DisablePolicy` of
+  `DISABLE_POLICIES`, `keep`, `end_sessions` or `unlink`) and `policyRun`
+  (`PolicyRun`, or `null`); `NewProvider` and `ProviderChange` take the
+  first four; `PROVIDER_KINDS` and `ProviderKind`, Apple and
   Microsoft included. Issue-175 adds
   `UserChange`, `EmailChange`, `ClaimsSettings`, `Consent`,
   `ATTRIBUTE_TYPES`, `AttributeType`, `AttributeValue`,

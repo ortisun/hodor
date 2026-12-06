@@ -1,15 +1,16 @@
 //! In-memory stores and the contract every implementation passes.
 
 use crate::api::{
-    Alias, AppleSettings, ExternalIdentity, HeldKey, HeldKeyId, IdentityProvider, KeptAnswer,
-    LinkId, LinkStore, MicrosoftSettings, PendingAuthorization, PendingAuthorizationStore,
-    PendingLink, PendingLinkStore, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
+    Alias, AppleSettings, DisablePolicy, ExternalIdentity, GroupMapping, HeldKey, HeldKeyId,
+    IdentityProvider, KeptAnswer, LinkId, LinkStore, MappedMembership, MappedMembershipStore,
+    MicrosoftSettings, PendingAuthorization, PendingAuthorizationStore, PendingLink,
+    PendingLinkStore, Precedence, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
     ProviderStatus, ProviderStore, Subject,
 };
 use hodor_authentication::api::TransactionId;
 use hodor_kernel::{
-    DomainError, SealedSecret, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
-    UserId,
+    DomainError, GroupId, SealedSecret, TenantContext, TenantId, Timestamp, UnitOfWork,
+    UnitOfWorkFactory, UserId,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -25,6 +26,7 @@ type ProviderRows = BTreeMap<(TenantId, ProviderId), ProviderSnapshot>;
 type LinkRows = BTreeMap<(TenantId, ProviderId, Subject), ExternalIdentity>;
 type PendingRows = BTreeMap<(TenantId, TransactionId), PendingAuthorization>;
 type PendingLinkRows = BTreeMap<(TenantId, TransactionId), PendingLink>;
+type MembershipRows = BTreeMap<(TenantId, ProviderId, UserId, GroupId), Timestamp>;
 
 /// Providers and links kept in memory. One value serves as both stores,
 /// since a link must name a provider that exists.
@@ -34,9 +36,31 @@ pub struct InMemoryFederation {
     links: Arc<Mutex<LinkRows>>,
     pending: Arc<Mutex<PendingRows>>,
     pending_links: Arc<Mutex<PendingLinkRows>>,
+    memberships: Arc<Mutex<MembershipRows>>,
 }
 
 impl InMemoryFederation {
+    fn memberships(&self) -> std::sync::MutexGuard<'_, MembershipRows> {
+        self.memberships.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every group any provider gave anyone, of every tenant, for a test to
+    /// look at what is kept.
+    #[must_use]
+    pub fn stored_memberships(&self) -> Vec<MappedMembership> {
+        self.memberships()
+            .iter()
+            .map(
+                |((_, provider_id, user_id, group_id), given_at)| MappedMembership {
+                    provider_id: *provider_id,
+                    user_id: *user_id,
+                    group_id: *group_id,
+                    given_at: *given_at,
+                },
+            )
+            .collect()
+    }
+
     fn pending_links(&self) -> std::sync::MutexGuard<'_, PendingLinkRows> {
         self.pending_links.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -150,6 +174,14 @@ impl ProviderStore for InMemoryFederation {
             .collect();
         found.sort_by(|a, b| a.alias().cmp(b.alias()));
         Ok(found)
+    }
+
+    async fn take_for_run(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ProviderId,
+    ) -> Result<Option<IdentityProvider>, DomainError> {
+        ProviderStore::get(self, uow, id).await
     }
 
     async fn find(
@@ -273,6 +305,142 @@ impl LinkStore for InMemoryFederation {
             .links()
             .remove(&(uow.tenant().tenant_id(), provider_id, subject.clone()))
             .map(|link| link.user_id))
+    }
+
+    async fn people_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        after: Option<UserId>,
+        limit: u32,
+    ) -> Result<Vec<UserId>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let people: std::collections::BTreeSet<UserId> = self
+            .links()
+            .iter()
+            .filter(|((owner, provider, _), link)| {
+                *owner == tenant
+                    && *provider == provider_id
+                    && after.is_none_or(|after| link.user_id > after)
+            })
+            .map(|(_, link)| link.user_id)
+            .collect();
+        Ok(people.into_iter().take(limit as usize).collect())
+    }
+
+    async fn remove_of_person(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        user_id: UserId,
+    ) -> Result<u32, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.links();
+        let before = rows.len();
+        rows.retain(|(owner, provider, _), link| {
+            !(*owner == tenant && *provider == provider_id && link.user_id == user_id)
+        });
+        Ok(u32::try_from(before - rows.len()).unwrap_or(u32::MAX))
+    }
+}
+
+#[async_trait::async_trait]
+impl MappedMembershipStore for InMemoryFederation {
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        membership: &MappedMembership,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        if !self
+            .providers()
+            .contains_key(&(tenant, membership.provider_id))
+        {
+            return Err(DomainError::not_found(
+                "federation.provider_not_found",
+                "there is no such identity provider",
+            ));
+        }
+        self.memberships()
+            .entry((
+                tenant,
+                membership.provider_id,
+                membership.user_id,
+                membership.group_id,
+            ))
+            .or_insert(membership.given_at);
+        Ok(())
+    }
+
+    async fn of_person(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Vec<MappedMembership>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .memberships()
+            .iter()
+            .filter(|((owner, _, user, _), _)| *owner == tenant && *user == user_id)
+            .map(
+                |((_, provider_id, user_id, group_id), given_at)| MappedMembership {
+                    provider_id: *provider_id,
+                    user_id: *user_id,
+                    group_id: *group_id,
+                    given_at: *given_at,
+                },
+            )
+            .collect())
+    }
+
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        user_id: UserId,
+        group_id: GroupId,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        Ok(self
+            .memberships()
+            .remove(&(tenant, provider_id, user_id, group_id))
+            .is_some())
+    }
+
+    async fn unbacked(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        limit: u32,
+    ) -> Result<Vec<MappedMembership>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let providers = self.providers().clone();
+        let backed = |provider_id: ProviderId, group_id: GroupId| {
+            providers
+                .get(&(tenant, provider_id))
+                .is_some_and(|provider| {
+                    provider
+                        .settings
+                        .group_mappings
+                        .iter()
+                        .any(|mapping| mapping.group_id == group_id)
+                })
+        };
+        Ok(self
+            .memberships()
+            .iter()
+            .filter(|((owner, provider_id, _, group_id), _)| {
+                *owner == tenant && !backed(*provider_id, *group_id)
+            })
+            .take(limit as usize)
+            .map(
+                |((_, provider_id, user_id, group_id), given_at)| MappedMembership {
+                    provider_id: *provider_id,
+                    user_id: *user_id,
+                    group_id: *group_id,
+                    given_at: *given_at,
+                },
+            )
+            .collect())
     }
 }
 
@@ -468,6 +636,9 @@ fn provider(alias: &str, issuer: &str) -> IdentityProvider {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         SealedSecret::from_stored(vec![0, 159, 146, 150, 255]),
         &[],
@@ -513,6 +684,9 @@ fn apple_provider(alias: &str, key_id: &str) -> IdentityProvider {
             }),
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         SealedSecret::from_stored(vec![1, 2, 3]),
         &[],
@@ -559,6 +733,9 @@ fn microsoft_provider(alias: &str, allowed: &[&str], any_tenant: bool) -> Identi
                 any_tenant,
             }),
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         SealedSecret::from_stored(vec![4, 5, 6]),
         &[],
@@ -586,6 +763,9 @@ fn plain_provider(alias: &str, kind: ProviderKind, issuer: &str) -> IdentityProv
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         SealedSecret::from_stored(vec![7, 8, 9]),
         &[],
@@ -1165,6 +1345,23 @@ pub async fn run_contract(ports: Ports<'_>) {
             .into_iter()
             .map(|(claim, value)| (claim.to_owned(), value.to_owned()))
             .collect(),
+        // The values of the attributes group mappings name, and one that
+        // could not be read, kept as they were.
+        groups: [
+            (
+                "memberOf".to_owned(),
+                crate::api::GroupClaim::Values(vec![
+                    "cn=finance,dc=example".to_owned(),
+                    "Sales | EMEA".to_owned(),
+                ]),
+            ),
+            ("roles".to_owned(), crate::api::GroupClaim::Unknown),
+            (
+                "empty".to_owned(),
+                crate::api::GroupClaim::Values(Vec::new()),
+            ),
+        ]
+        .into(),
     };
     assert!(answer([9; 32], verified.clone()).await);
     assert!(
@@ -1360,4 +1557,274 @@ pub async fn run_pending_link_contract(
             .expect("take"))
         .is_none()
     );
+}
+
+/// Runs every rule of a provider's lifecycle the stores must obey: its
+/// precedence, group mappings, disable policy and run kept and read back;
+/// the people linked to a provider, a batch at a time; their links removed
+/// together; and the groups a provider gave, found, removed and found when
+/// no mapping backs them, each within its tenant. Each run uses tenants of
+/// its own, so runs can share one database.
+///
+/// # Panics
+///
+/// Panics if an implementation breaks a rule.
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
+pub async fn run_lifecycle_contract(
+    units_of_work: &dyn UnitOfWorkFactory,
+    providers: &dyn ProviderStore,
+    links: &dyn LinkStore,
+    memberships: &dyn MappedMembershipStore,
+) {
+    struct Within<'a> {
+        units_of_work: &'a dyn UnitOfWorkFactory,
+    }
+    let ports = Within { units_of_work };
+    let tenant = TenantContext::assume(TenantId::generate());
+    let elsewhere = TenantContext::assume(TenantId::generate());
+    let later = Timestamp::UNIX_EPOCH + std::time::Duration::from_secs(600);
+    let finance = GroupId::generate();
+    let sales = GroupId::generate();
+
+    // The settings of a lifecycle are kept and read back, with a run.
+    let mut corporate = provider("corporate", "https://login.corporate.example");
+    within!(ports, &tenant, |uow| providers
+        .insert(uow, &corporate)
+        .await
+        .expect("insert"));
+    let mut settings = corporate.snapshot().settings.clone();
+    settings.custom_attributes = [("department".to_owned(), "dept".to_owned())].into();
+    settings.precedence = [
+        ("given_name".to_owned(), Precedence::Provider),
+        (
+            "custom_attributes.department".to_owned(),
+            Precedence::Person,
+        ),
+    ]
+    .into();
+    settings.group_mappings = vec![
+        GroupMapping {
+            claim: "groups".to_owned(),
+            value: "Finance | Staff".to_owned(),
+            group_id: finance,
+        },
+        GroupMapping {
+            claim: "groups".to_owned(),
+            value: "sales".to_owned(),
+            group_id: sales,
+        },
+    ];
+    settings.on_disable = DisablePolicy::Unlink;
+    corporate.change(settings, &[], later).expect("change");
+    assert!(corporate.disable(DisablePolicy::EndSessions, later));
+    let ana = UserId::generate();
+    corporate.advance_run(ana, 7);
+    within!(ports, &tenant, |uow| providers
+        .update(uow, &corporate)
+        .await
+        .expect("update"));
+    let read = within!(ports, &tenant, |uow| providers
+        .get(uow, corporate.id())
+        .await
+        .expect("get"))
+    .expect("the provider");
+    assert_eq!(read.snapshot().settings, corporate.snapshot().settings);
+    assert_eq!(read.snapshot().policy_run, corporate.snapshot().policy_run);
+    assert_eq!(read.snapshot().status, ProviderStatus::Disabled);
+    // Taken for a run in its tenant, and in no other.
+    assert_eq!(
+        within!(ports, &tenant, |uow| providers
+            .take_for_run(uow, corporate.id())
+            .await
+            .expect("take"))
+        .map(|provider| provider.id()),
+        Some(corporate.id())
+    );
+    assert!(
+        within!(ports, &elsewhere, |uow| providers
+            .take_for_run(uow, corporate.id())
+            .await
+            .expect("take"))
+        .is_none()
+    );
+    // The run removed, read back as none.
+    let mut corporate = read;
+    corporate.finish_run();
+    within!(ports, &tenant, |uow| providers
+        .update(uow, &corporate)
+        .await
+        .expect("update"));
+    let corporate = within!(ports, &tenant, |uow| providers
+        .get(uow, corporate.id())
+        .await
+        .expect("get"))
+    .expect("the provider");
+    assert_eq!(corporate.snapshot().policy_run, None);
+
+    // The people linked to it, each once, by identifier, a batch at a time.
+    let mut people: Vec<UserId> = (0..5).map(|_| UserId::generate()).collect();
+    people.sort();
+    within!(ports, &tenant, |uow| {
+        for (place, person) in people.iter().enumerate() {
+            links
+                .insert(
+                    uow,
+                    &link(&corporate, &format!("subject-{place}"), *person, later),
+                )
+                .await
+                .expect("link");
+        }
+        // A second identity of the first person, at the same provider.
+        links
+            .insert(uow, &link(&corporate, "another", people[0], later))
+            .await
+            .expect("link");
+    });
+    let first = within!(ports, &tenant, |uow| links
+        .people_of(uow, corporate.id(), None, 3)
+        .await
+        .expect("people"));
+    assert_eq!(first, people[..3]);
+    let rest = within!(ports, &tenant, |uow| links
+        .people_of(uow, corporate.id(), Some(people[2]), 3)
+        .await
+        .expect("people"));
+    assert_eq!(rest, people[3..]);
+    assert!(
+        within!(ports, &elsewhere, |uow| links
+            .people_of(uow, corporate.id(), None, 100)
+            .await
+            .expect("people"))
+        .is_empty()
+    );
+    // Every link of a person to it removed together, and none of another
+    // tenant.
+    assert_eq!(
+        within!(ports, &elsewhere, |uow| links
+            .remove_of_person(uow, corporate.id(), people[0])
+            .await
+            .expect("remove")),
+        0
+    );
+    assert_eq!(
+        within!(ports, &tenant, |uow| links
+            .remove_of_person(uow, corporate.id(), people[0])
+            .await
+            .expect("remove")),
+        2
+    );
+    assert_eq!(
+        within!(ports, &tenant, |uow| links
+            .people_of(uow, corporate.id(), None, 100)
+            .await
+            .expect("people")),
+        people[1..]
+    );
+
+    // The groups a provider gave: recorded once, found by person.
+    let other = provider("other", "https://login.other.example");
+    within!(ports, &tenant, |uow| providers
+        .insert(uow, &other)
+        .await
+        .expect("insert"));
+    let given = |provider: &IdentityProvider, group: GroupId| MappedMembership {
+        provider_id: provider.id(),
+        user_id: ana,
+        group_id: group,
+        given_at: later,
+    };
+    within!(ports, &tenant, |uow| {
+        for membership in [
+            given(&corporate, finance),
+            given(&corporate, finance),
+            given(&corporate, sales),
+            given(&other, finance),
+        ] {
+            memberships.insert(uow, &membership).await.expect("insert");
+        }
+    });
+    let mut expected = vec![
+        given(&corporate, finance),
+        given(&corporate, sales),
+        given(&other, finance),
+    ];
+    expected.sort();
+    let mut found = within!(ports, &tenant, |uow| memberships
+        .of_person(uow, ana)
+        .await
+        .expect("of person"));
+    found.sort();
+    assert_eq!(found, expected);
+    // Another tenant sees none of them, removes none, and cannot record one
+    // for a provider it does not have.
+    assert!(
+        within!(ports, &elsewhere, |uow| memberships
+            .of_person(uow, ana)
+            .await
+            .expect("of person"))
+        .is_empty()
+    );
+    assert!(!within!(ports, &elsewhere, |uow| memberships
+        .remove(uow, corporate.id(), ana, finance)
+        .await
+        .expect("remove")));
+    let mut unit = ports.units_of_work.begin(&elsewhere).await.expect("begin");
+    let error = memberships
+        .insert(unit.as_mut(), &given(&corporate, finance))
+        .await
+        .expect_err("a provider of another tenant");
+    assert_eq!(error.code(), "federation.provider_not_found");
+    drop(unit);
+
+    // The records no mapping backs: those of `other`, which maps nothing,
+    // and, once a mapping goes, those of its group.
+    assert_eq!(
+        within!(ports, &tenant, |uow| memberships
+            .unbacked(uow, 100)
+            .await
+            .expect("unbacked")),
+        vec![given(&other, finance)]
+    );
+    let mut corporate = corporate;
+    let mut settings = corporate.snapshot().settings.clone();
+    settings
+        .group_mappings
+        .retain(|mapping| mapping.group_id != sales);
+    corporate.change(settings, &[], later).expect("change");
+    within!(ports, &tenant, |uow| providers
+        .update(uow, &corporate)
+        .await
+        .expect("update"));
+    let mut unbacked = within!(ports, &tenant, |uow| memberships
+        .unbacked(uow, 100)
+        .await
+        .expect("unbacked"));
+    unbacked.sort();
+    let mut expected = vec![given(&corporate, sales), given(&other, finance)];
+    expected.sort();
+    assert_eq!(unbacked, expected);
+    assert_eq!(
+        within!(ports, &tenant, |uow| memberships
+            .unbacked(uow, 1)
+            .await
+            .expect("unbacked"))
+        .len(),
+        1
+    );
+    assert!(
+        within!(ports, &elsewhere, |uow| memberships
+            .unbacked(uow, 100)
+            .await
+            .expect("unbacked"))
+        .is_empty()
+    );
+    // Removed once.
+    assert!(within!(ports, &tenant, |uow| memberships
+        .remove(uow, corporate.id(), ana, sales)
+        .await
+        .expect("remove")));
+    assert!(!within!(ports, &tenant, |uow| memberships
+        .remove(uow, corporate.id(), ana, sales)
+        .await
+        .expect("remove")));
 }

@@ -94,7 +94,8 @@ pub use decision_log::{
 };
 pub use erasure::{ERASED_TABLES, KEPT_TABLES, PgPersonalDataEraser};
 pub use federation::{
-    PgLinkStore, PgPendingAuthorizationStore, PgPendingLinkStore, PgProviderStore,
+    PgLinkStore, PgMappedMembershipStore, PgPendingAuthorizationStore, PgPendingLinkStore,
+    PgProviderStore, ProviderLifecycleWork,
 };
 pub use group::{PgGroupPolicy, PgGroupRepository};
 pub use identity::{PgUserRepository, PgWorkloadRepository};

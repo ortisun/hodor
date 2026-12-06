@@ -1,0 +1,34 @@
+# How a provider's disable policy is applied: an administrator disables the
+# provider with end_sessions or unlink; the server stores the status and the
+# run of the policy in one unit of work; the worker takes the provider's
+# people a batch at a time, ends their sessions and grants, removes their
+# links and the groups the provider gave for unlink, and records the end of
+# the run. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/architecture/contexts/federation.md, section "Disabling a
+# provider", and docs/guide/identity-providers/disable-a-provider.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+administrator: Administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+}
+
+tenant: The tenant {
+  class: tenant-area
+  provider: The provider and its run {class: actor; icon: ../../site/diagrams/icons/identity-provider.svg}
+  people: Its links and the groups it gave {class: actor; icon: ../../site/diagrams/icons/people.svg}
+  sessions: Sessions and grants {class: actor; icon: ../../site/diagrams/icons/token.svg}
+  audit: Audit log {class: actor; icon: ../../site/diagrams/icons/audit.svg}
+}
+
+administrator -> hodor.server: ① {class: step}
+hodor.server -> tenant.provider: ② {class: step}
+hodor.worker -> tenant.provider: ③ {class: step}
+hodor.worker -> tenant.people: ④ {class: step}
+hodor.worker -> tenant.sessions: ⑤ {class: step}
+hodor.worker -> tenant.audit: ⑥ {class: step}

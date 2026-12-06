@@ -264,6 +264,8 @@ impl FacebookClient {
             custom: custom_values_from(&settings.custom_attributes, |field| {
                 person.get(field).cloned()
             }),
+            // Facebook vouches for no group.
+            groups: crate::domain::lifecycle::GroupClaims::new(),
         })
     }
 }

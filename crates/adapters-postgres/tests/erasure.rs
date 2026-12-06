@@ -83,7 +83,7 @@ const BIA: &str = "bia@example.com";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 41] = [
+const ROWS: [(&str, &str); 42] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -140,6 +140,11 @@ const ROWS: [(&str, &str); 41] = [
              nonce, code_verifier, redirect_uri, expires_at, link_user_id)
          VALUES ($1, gen_random_uuid(), $1, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
              'nonce', '\\x03', 'https://id.example.com/callback', now() + interval '10 minutes', $2)",
+    ),
+    (
+        "federation.mapped_membership",
+        "INSERT INTO federation.mapped_membership (tenant_id, provider_id, user_id, group_id, given_at)
+         VALUES ($1, $1, $2, gen_random_uuid(), now())",
     ),
     (
         "federation.pending_link",

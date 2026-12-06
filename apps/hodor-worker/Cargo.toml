@@ -20,6 +20,7 @@ hodor-adapters-postgres.workspace = true
 hodor-adapters-smtp.workspace = true
 hodor-audit.workspace = true
 hodor-authorization-opa.workspace = true
+hodor-federation.workspace = true
 hodor-identity.workspace = true
 hodor-kernel.workspace = true
 hodor-keys.workspace = true

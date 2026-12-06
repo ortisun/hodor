@@ -8,16 +8,17 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_authentication::api::TransactionId;
 use hodor_federation::api::{
-    Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, ExternalIdentity,
-    HeldKey, HeldKeyId, IdentityProvider, KeptAnswer, LinkId, LinkStore, MicrosoftSettings,
-    PendingAuthorization, PendingAuthorizationStore, PendingLink, PendingLinkStore, ProviderId,
-    ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore, SamlSettings,
-    Subject,
+    Alias, AppleSettings, ClaimAttributes, CustomAttributes, DirectorySettings, DisablePolicy,
+    ExternalIdentity, GroupClaim, GroupClaims, GroupMapping, HeldKey, HeldKeyId, IdentityProvider,
+    KeptAnswer, LinkId, LinkStore, MappedMembership, MappedMembershipStore, MicrosoftSettings,
+    PendingAuthorization, PendingAuthorizationStore, PendingLink, PendingLinkStore, PolicyRun,
+    ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot, ProviderStatus, ProviderStore,
+    SamlSettings, Subject, precedences_from,
 };
 use hodor_kernel::Page;
 use hodor_kernel::list::ListQuery;
-use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp, UnitOfWork, UserId};
-use serde_json::{Value, json};
+use hodor_kernel::{DomainError, GroupId, PublicKey, SealedSecret, Timestamp, UnitOfWork, UserId};
+use serde_json::{Map, Value, json};
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -49,6 +50,33 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
         .try_get::<Json<CustomAttributes>, _>("custom_attributes")
         .map_err(get)?
         .0;
+    let on_disable: String = row.try_get("on_disable").map_err(get)?;
+    let precedence = precedences_from(
+        &row.try_get::<Json<BTreeMap<String, String>>, _>("precedence")
+            .map_err(get)?
+            .0,
+    )
+    .map_err(|_| corrupted("precedence"))?;
+    let group_mappings: Vec<GroupMapping> = row
+        .try_get::<Json<Vec<GroupMapping>>, _>("group_mappings")
+        .map_err(get)?
+        .0;
+    let policy_run = match row
+        .try_get::<Option<String>, _>("policy_run")
+        .map_err(get)?
+    {
+        Some(policy) => Some(PolicyRun {
+            policy: DisablePolicy::parse(&policy).map_err(|_| corrupted("policy run"))?,
+            after: row
+                .try_get::<Option<sqlx::types::Uuid>, _>("policy_run_after")
+                .map_err(get)?
+                .map(UserId::from_uuid),
+            people: u32::try_from(row.try_get::<i32, _>("policy_run_people").map_err(get)?)
+                .map_err(|_| corrupted("policy run's people"))?,
+            started_at: row.try_get("policy_run_started_at").map_err(get)?,
+        }),
+        None => None,
+    };
     Ok(IdentityProvider::from_snapshot(ProviderSnapshot {
         id: ProviderId::from_uuid(row.try_get("id").map_err(get)?),
         alias: Alias::parse(&alias).map_err(|_| corrupted("alias"))?,
@@ -109,6 +137,9 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
                 None => None,
             },
             custom_attributes,
+            precedence,
+            group_mappings,
+            on_disable: DisablePolicy::parse(&on_disable).map_err(|_| corrupted("on_disable"))?,
         },
         client_secret: SealedSecret::from_stored(row.try_get("client_secret").map_err(get)?),
         held_key: match row
@@ -132,6 +163,7 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
         created_at: row.try_get("created_at").map_err(get)?,
         updated_at: row.try_get("updated_at").map_err(get)?,
         version: u32::try_from(version).map_err(|_| corrupted("negative version"))?,
+        policy_run,
     }))
 }
 
@@ -216,6 +248,90 @@ fn saml_part(state: &ProviderSnapshot, part: fn(&SamlSettings) -> &String) -> Op
     state.settings.saml.as_ref().map(|saml| part(saml).clone())
 }
 
+/// The columns of a provider's lifecycle: its precedence as names, and the
+/// run of a disable policy, absent when none is in progress.
+struct LifecycleColumns {
+    precedence: Json<BTreeMap<String, &'static str>>,
+    run_policy: Option<&'static str>,
+    run_after: Option<sqlx::types::Uuid>,
+    run_people: Option<i32>,
+    run_started_at: Option<Timestamp>,
+}
+
+fn lifecycle_columns(state: &ProviderSnapshot) -> LifecycleColumns {
+    let run = state.policy_run.as_ref();
+    LifecycleColumns {
+        precedence: Json(
+            state
+                .settings
+                .precedence
+                .iter()
+                .map(|(field, precedence)| (field.clone(), precedence.as_str()))
+                .collect(),
+        ),
+        run_policy: run.map(|run| run.policy.as_str()),
+        run_after: run.and_then(|run| run.after).map(|user| user.as_uuid()),
+        run_people: run.map(|run| i32::try_from(run.people).unwrap_or(i32::MAX)),
+        run_started_at: run.map(|run| run.started_at),
+    }
+}
+
+/// The members of `answer_claims` that hold what a SAML answer said for
+/// group mappings: `group_claims.<attribute>`, a list of texts, or null
+/// when it could not be read.
+const GROUP_CLAIMS: &str = "group_claims.";
+
+/// The standard and custom claims of a kept answer and the attributes its
+/// group mappings name, as one object.
+fn answer_claims_of(
+    claims: &BTreeMap<String, String>,
+    groups: &GroupClaims,
+) -> Json<Map<String, Value>> {
+    let mut stored: Map<String, Value> = claims
+        .iter()
+        .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+        .collect();
+    for (attribute, claim) in groups {
+        let value = match claim {
+            GroupClaim::Values(values) => json!(values),
+            GroupClaim::Unknown => Value::Null,
+        };
+        stored.insert(format!("{GROUP_CLAIMS}{attribute}"), value);
+    }
+    Json(stored)
+}
+
+/// The claims and the group claims of a kept answer, read back.
+fn answer_claims_from(
+    stored: Map<String, Value>,
+) -> Result<(BTreeMap<String, String>, GroupClaims), DomainError> {
+    let (mut claims, mut groups) = (BTreeMap::new(), GroupClaims::new());
+    for (name, value) in stored {
+        if let Some(attribute) = name.strip_prefix(GROUP_CLAIMS) {
+            let claim = match value {
+                Value::Null => GroupClaim::Unknown,
+                Value::Array(values) => GroupClaim::Values(
+                    values
+                        .into_iter()
+                        .map(|value| match value {
+                            Value::String(text) => Ok(text),
+                            _ => Err(corrupted("answer's group claims")),
+                        })
+                        .collect::<Result<_, _>>()?,
+                ),
+                _ => return Err(corrupted("answer's group claims")),
+            };
+            groups.insert(attribute.to_owned(), claim);
+        } else {
+            let Value::String(text) = value else {
+                return Err(corrupted("answer's claims"));
+            };
+            claims.insert(name, text);
+        }
+    }
+    Ok((claims, groups))
+}
+
 /// A pending authorization as it is stored.
 fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
     let get = |error: sqlx::Error| database_error(&error);
@@ -224,20 +340,25 @@ fn pending_from(row: &PgRow) -> Result<PendingAuthorization, DomainError> {
     let refusal: Option<String> = row.try_get("answer_refusal").map_err(get)?;
     let kept_answer = match (subject, refusal) {
         (None, None) => None,
-        (Some(subject), None) => Some(KeptAnswer::Verified {
-            subject: Subject::parse(&subject).map_err(|_| corrupted("answer's subject"))?,
-            email: row.try_get("answer_email").map_err(get)?,
-            email_verified: row
-                .try_get::<Option<bool>, _>("answer_email_verified")
-                .map_err(get)?
-                .unwrap_or(false),
-            name: row.try_get("answer_name").map_err(get)?,
-            claims: row
-                .try_get::<Option<Json<BTreeMap<String, String>>>, _>("answer_claims")
-                .map_err(get)?
-                .map(|claims| claims.0)
-                .unwrap_or_default(),
-        }),
+        (Some(subject), None) => {
+            let (claims, groups) = answer_claims_from(
+                row.try_get::<Option<Json<Map<String, Value>>>, _>("answer_claims")
+                    .map_err(get)?
+                    .map(|claims| claims.0)
+                    .unwrap_or_default(),
+            )?;
+            Some(KeptAnswer::Verified {
+                subject: Subject::parse(&subject).map_err(|_| corrupted("answer's subject"))?,
+                email: row.try_get("answer_email").map_err(get)?,
+                email_verified: row
+                    .try_get::<Option<bool>, _>("answer_email_verified")
+                    .map_err(get)?
+                    .unwrap_or(false),
+                name: row.try_get("answer_name").map_err(get)?,
+                claims,
+                groups,
+            })
+        }
         // A name this version does not know is still a refusal: refusing is
         // what fails safe, and an error would stop the sign-in from being
         // taken at all.
@@ -294,6 +415,7 @@ impl ProviderStore for PgProviderStore {
         let tenant = uow.tenant().tenant_id();
         let state = provider.snapshot();
         let kind = kind_columns(state);
+        let lifecycle = lifecycle_columns(state);
         let inserted = sqlx::query(
             "INSERT INTO federation.identity_provider
                  (tenant_id, id, alias, kind, display_name, issuer, client_id, client_secret,
@@ -304,10 +426,13 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant, automatic_linking_domains)
+                    microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
+                    group_mappings, policy_run, policy_run_after, policy_run_people,
+                    policy_run_started_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0,
                      $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
-                     $26, $27, $28, $29, $30, $31, $32, $33, $34)",
+                     $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39,
+                     $40, $41)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -361,6 +486,13 @@ impl ProviderStore for PgProviderStore {
         .bind(kind.allowed_tenants)
         .bind(kind.any_tenant)
         .bind(&state.settings.automatic_linking_domains)
+        .bind(state.settings.on_disable.as_str())
+        .bind(lifecycle.precedence)
+        .bind(Json(&state.settings.group_mappings))
+        .bind(lifecycle.run_policy)
+        .bind(lifecycle.run_after)
+        .bind(lifecycle.run_people)
+        .bind(lifecycle.run_started_at)
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -385,6 +517,7 @@ impl ProviderStore for PgProviderStore {
         let version =
             i32::try_from(state.version).map_err(|_| corrupted("version out of range"))?;
         let kind = kind_columns(state);
+        let lifecycle = lifecycle_columns(state);
         // The alias and the kind never change, so they are not written.
         let updated = sqlx::query(
             "UPDATE federation.identity_provider
@@ -400,7 +533,9 @@ impl ProviderStore for PgProviderStore {
                  apple_team_id = $24, apple_key_id = $25, apple_key_version = $26,
                  apple_key_provider = $27, apple_key_material = $28, apple_key_public = $29,
                  microsoft_allowed_tenants = $30, microsoft_any_tenant = $31,
-                 automatic_linking_domains = $32
+                 automatic_linking_domains = $32, on_disable = $33, precedence = $34,
+                 group_mappings = $35, policy_run = $36, policy_run_after = $37,
+                 policy_run_people = $38, policy_run_started_at = $39
              WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
@@ -453,6 +588,13 @@ impl ProviderStore for PgProviderStore {
         .bind(kind.allowed_tenants)
         .bind(kind.any_tenant)
         .bind(&state.settings.automatic_linking_domains)
+        .bind(state.settings.on_disable.as_str())
+        .bind(lifecycle.precedence)
+        .bind(Json(&state.settings.group_mappings))
+        .bind(lifecycle.run_policy)
+        .bind(lifecycle.run_after)
+        .bind(lifecycle.run_people)
+        .bind(lifecycle.run_started_at)
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -481,7 +623,9 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant, automatic_linking_domains
+                    microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
+                    group_mappings, policy_run, policy_run_after, policy_run_people,
+                    policy_run_started_at
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND id = $2",
         )
@@ -510,7 +654,9 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant, automatic_linking_domains
+                    microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
+                    group_mappings, policy_run, policy_run_after, policy_run_people,
+                    policy_run_started_at
              FROM federation.identity_provider
              WHERE tenant_id = $1 AND alias = $2",
         )
@@ -535,7 +681,9 @@ impl ProviderStore for PgProviderStore {
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
-                    microsoft_any_tenant, automatic_linking_domains
+                    microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
+                    group_mappings, policy_run, policy_run_after, policy_run_people,
+                    policy_run_started_at
              FROM federation.identity_provider
              WHERE tenant_id = $1 ORDER BY alias COLLATE \"C\"",
         )
@@ -546,6 +694,40 @@ impl ProviderStore for PgProviderStore {
         .iter()
         .map(provider_from)
         .collect()
+    }
+
+    async fn take_for_run(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ProviderId,
+    ) -> Result<Option<IdentityProvider>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        // Locked until the unit of work ends; a provider another worker
+        // holds is passed over rather than waited for.
+        sqlx::query(
+            "SELECT id, alias, kind, display_name, issuer, client_id, client_secret,
+                    scopes, creates_users, trusts_email, status, created_at, updated_at, version,
+                    directory_base, directory_filter, directory_subject_attribute,
+                    directory_email_attribute, directory_name_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_email_attribute,
+                    saml_name_attribute, claim_attributes, custom_attributes,
+                    apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
+                    apple_key_material, apple_key_public, microsoft_allowed_tenants,
+                    microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
+                    group_mappings, policy_run, policy_run_after, policy_run_people,
+                    policy_run_started_at
+             FROM federation.identity_provider
+             WHERE tenant_id = $1 AND id = $2
+             FOR UPDATE SKIP LOCKED",
+        )
+        .bind(tenant.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .as_ref()
+        .map(provider_from)
+        .transpose()
     }
 
     async fn find(
@@ -717,6 +899,51 @@ impl LinkStore for PgLinkStore {
         .map_err(|e| database_error(&e))?;
         Ok(removed.map(UserId::from_uuid))
     }
+
+    async fn people_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        after: Option<UserId>,
+        limit: u32,
+    ) -> Result<Vec<UserId>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let people: Vec<sqlx::types::Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT user_id FROM federation.external_identity
+             WHERE tenant_id = $1 AND provider_id = $2
+               AND ($3::uuid IS NULL OR user_id > $3)
+             ORDER BY user_id
+             LIMIT $4",
+        )
+        .bind(tenant.as_uuid())
+        .bind(provider_id.as_uuid())
+        .bind(after.map(|user| user.as_uuid()))
+        .bind(i64::from(limit))
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(people.into_iter().map(UserId::from_uuid).collect())
+    }
+
+    async fn remove_of_person(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        user_id: UserId,
+    ) -> Result<u32, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let removed = sqlx::query(
+            "DELETE FROM federation.external_identity
+             WHERE tenant_id = $1 AND provider_id = $2 AND user_id = $3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(provider_id.as_uuid())
+        .bind(user_id.as_uuid())
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(u32::try_from(removed.rows_affected()).unwrap_or(u32::MAX))
+    }
 }
 
 /// [`PendingAuthorizationStore`] on `federation.pending_authorization`.
@@ -842,12 +1069,13 @@ impl PendingAuthorizationStore for PgPendingAuthorizationStore {
                 email_verified,
                 name,
                 claims,
+                groups,
             } => (
                 Some(subject.expose()),
                 email.as_deref(),
                 Some(*email_verified),
                 name.as_deref(),
-                Some(Json(claims)),
+                Some(answer_claims_of(claims, groups)),
                 None,
             ),
             KeptAnswer::Refused { reason } => (None, None, None, None, None, Some(*reason)),
@@ -1012,6 +1240,135 @@ impl PendingLinkStore for PgPendingLinkStore {
     }
 }
 
+const MAPPED_MEMBERSHIP_PROVIDER_CONSTRAINT: &str = "mapped_membership_provider_fk";
+
+fn mapped_membership_from(row: &PgRow) -> Result<MappedMembership, DomainError> {
+    let get = |error: sqlx::Error| database_error(&error);
+    Ok(MappedMembership {
+        provider_id: ProviderId::from_uuid(row.try_get("provider_id").map_err(get)?),
+        user_id: UserId::from_uuid(row.try_get("user_id").map_err(get)?),
+        group_id: GroupId::from_uuid(row.try_get("group_id").map_err(get)?),
+        given_at: row.try_get("given_at").map_err(get)?,
+    })
+}
+
+/// [`MappedMembershipStore`] on `federation.mapped_membership`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PgMappedMembershipStore;
+
+#[async_trait::async_trait]
+impl MappedMembershipStore for PgMappedMembershipStore {
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        membership: &MappedMembership,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let inserted = sqlx::query(
+            "INSERT INTO federation.mapped_membership
+                 (tenant_id, provider_id, user_id, group_id, given_at)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (tenant_id, provider_id, user_id, group_id) DO NOTHING",
+        )
+        .bind(tenant.as_uuid())
+        .bind(membership.provider_id.as_uuid())
+        .bind(membership.user_id.as_uuid())
+        .bind(membership.group_id.as_uuid())
+        .bind(membership.given_at)
+        .execute(connection(uow)?)
+        .await;
+        match inserted {
+            Ok(_) => Ok(()),
+            // Row-level security hides other tenants' providers from the
+            // foreign key check too.
+            Err(sqlx::Error::Database(error))
+                if error.constraint() == Some(MAPPED_MEMBERSHIP_PROVIDER_CONSTRAINT) =>
+            {
+                Err(DomainError::not_found(
+                    "federation.provider_not_found",
+                    "there is no such identity provider",
+                ))
+            }
+            Err(error) => Err(database_error(&error)),
+        }
+    }
+
+    async fn of_person(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Vec<MappedMembership>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "SELECT provider_id, user_id, group_id, given_at
+             FROM federation.mapped_membership
+             WHERE tenant_id = $1 AND user_id = $2
+             ORDER BY provider_id, group_id",
+        )
+        .bind(tenant.as_uuid())
+        .bind(user_id.as_uuid())
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .iter()
+        .map(mapped_membership_from)
+        .collect()
+    }
+
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        user_id: UserId,
+        group_id: GroupId,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let removed = sqlx::query(
+            "DELETE FROM federation.mapped_membership
+             WHERE tenant_id = $1 AND provider_id = $2 AND user_id = $3 AND group_id = $4",
+        )
+        .bind(tenant.as_uuid())
+        .bind(provider_id.as_uuid())
+        .bind(user_id.as_uuid())
+        .bind(group_id.as_uuid())
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(removed.rows_affected() == 1)
+    }
+
+    async fn unbacked(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        limit: u32,
+    ) -> Result<Vec<MappedMembership>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        sqlx::query(
+            "SELECT membership.provider_id, membership.user_id, membership.group_id,
+                    membership.given_at
+             FROM federation.mapped_membership AS membership
+             JOIN federation.identity_provider AS provider
+               ON provider.tenant_id = membership.tenant_id
+              AND provider.id = membership.provider_id
+             WHERE membership.tenant_id = $1
+               AND NOT EXISTS (
+                   SELECT 1 FROM jsonb_array_elements(provider.group_mappings) AS mapping
+                   WHERE mapping ->> 'group_id' = membership.group_id::text
+               )
+             ORDER BY membership.provider_id, membership.user_id, membership.group_id
+             LIMIT $2",
+        )
+        .bind(tenant.as_uuid())
+        .bind(i64::from(limit))
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?
+        .iter()
+        .map(mapped_membership_from)
+        .collect()
+    }
+}
+
 /// The identity providers, as [the lists](listing) read them.
 const PROVIDERS: Listed = Listed {
     from: "federation.identity_provider AS row",
@@ -1030,3 +1387,94 @@ const PROVIDERS: Listed = Listed {
         "lower(row.alias) COLLATE \"C\" LIKE $value",
     ],
 };
+
+/// How many providers or tenants one pass of the worker's lifecycle jobs
+/// finds, across tenants.
+const LIFECYCLE_WORK_PER_PASS: i64 = 100;
+
+/// Finds, across tenants, the work of the worker's jobs
+/// `provider_policies` and `mapped_groups`: the providers with a run of a
+/// disable policy, and the tenants with a membership no mapping backs any
+/// more. Only finds them: each is then done in its tenant, as the
+/// application role. See `docs/architecture/contexts/federation.md`,
+/// "Disabling a provider" and "Groups from a provider".
+#[derive(Debug, Clone)]
+pub struct ProviderLifecycleWork {
+    platform: sqlx::PgPool,
+}
+
+impl ProviderLifecycleWork {
+    /// `platform` must connect as a member of `hodor_platform`; it is used
+    /// only to find the work, never to do it.
+    #[must_use]
+    pub const fn new(platform: sqlx::PgPool) -> Self {
+        Self { platform }
+    }
+
+    /// The providers with a run of a disable policy in progress, the
+    /// longest running first, at most 100.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be reached.
+    pub async fn policy_runs(
+        &self,
+    ) -> Result<Vec<(hodor_kernel::TenantContext, ProviderId)>, DomainError> {
+        let rows: Vec<(sqlx::types::Uuid, sqlx::types::Uuid)> = sqlx::query_as(
+            "SELECT tenant_id, id FROM federation.identity_provider
+             WHERE policy_run IS NOT NULL
+             ORDER BY policy_run_started_at, tenant_id, id
+             LIMIT $1",
+        )
+        .bind(LIFECYCLE_WORK_PER_PASS)
+        .fetch_all(&self.platform)
+        .await
+        .map_err(|error| database_error(&error))?;
+        Ok(rows
+            .into_iter()
+            .map(|(tenant, id)| {
+                // The tenant comes from a stored row, not from any request:
+                // the worker's job loader is one of the places allowed to
+                // establish a tenant context.
+                (
+                    hodor_kernel::TenantContext::assume(hodor_kernel::TenantId::from_uuid(tenant)),
+                    ProviderId::from_uuid(id),
+                )
+            })
+            .collect())
+    }
+
+    /// The tenants with a membership a provider gave that none of its
+    /// mappings backs any more, at most 100.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be reached.
+    pub async fn tenants_with_unbacked(
+        &self,
+    ) -> Result<Vec<hodor_kernel::TenantContext>, DomainError> {
+        let tenants: Vec<sqlx::types::Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT membership.tenant_id
+             FROM federation.mapped_membership AS membership
+             JOIN federation.identity_provider AS provider
+               ON provider.tenant_id = membership.tenant_id
+              AND provider.id = membership.provider_id
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM jsonb_array_elements(provider.group_mappings) AS mapping
+                 WHERE mapping ->> 'group_id' = membership.group_id::text
+             )
+             ORDER BY membership.tenant_id
+             LIMIT $1",
+        )
+        .bind(LIFECYCLE_WORK_PER_PASS)
+        .fetch_all(&self.platform)
+        .await
+        .map_err(|error| database_error(&error))?;
+        Ok(tenants
+            .into_iter()
+            .map(|tenant| {
+                hodor_kernel::TenantContext::assume(hodor_kernel::TenantId::from_uuid(tenant))
+            })
+            .collect())
+    }
+}

@@ -34,7 +34,9 @@ use hodor_identity::api::{
     AttributeService, AttributeSettings, AttributeType, CreateUser, IdentifierKind,
     IdentityService, Profile, UserKind,
 };
-use hodor_identity::testing::{InMemoryAttributeSchema, InMemoryUsers};
+use hodor_identity::testing::{
+    FixedGroupPolicy, InMemoryAttributeSchema, InMemoryGroups, InMemoryUsers,
+};
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::sealing::testing::FakeSecretBox;
 use hodor_kernel::uow::testing::InMemoryUnitOfWorkFactory;
@@ -236,6 +238,7 @@ struct World {
     federation: FederationService,
     identity: IdentityService,
     attributes: AttributeService,
+    groups: hodor_identity::api::GroupService,
     credentials: CredentialService,
     acme: TenantContext,
     /// The provider `example` of the tenant acme.
@@ -271,6 +274,9 @@ fn settings(creates_users: bool) -> ProviderSettings {
         .into_iter()
         .map(|(name, claim)| (name.to_owned(), claim.to_owned()))
         .collect(),
+        precedence: Default::default(),
+        group_mappings: Vec::new(),
+        on_disable: Default::default(),
     }
 }
 
@@ -300,8 +306,15 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
     let attributes = AttributeService::new(
         units(),
         Arc::new(InMemoryAttributeSchema::default()),
-        users,
+        users.clone(),
         identity.clone(),
+        clock.clone(),
+    );
+    let groups = hodor_identity::api::GroupService::new(
+        units(),
+        Arc::new(InMemoryGroups::default()),
+        users,
+        Arc::new(FixedGroupPolicy(5)),
         clock.clone(),
     );
     let credentials = CredentialService::new(
@@ -359,7 +372,8 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
     )
     .allowing_development_hosts(&hosts)
     .allowing_directory_hosts(&hosts)
-    .with_held_keys(Arc::new(held_keys_support::Held::new()));
+    .with_held_keys(Arc::new(held_keys_support::Held::new()))
+    .with_mapped_groups(Arc::new(stores.clone()), groups.clone());
     let openid = OpenIdClient::new(
         Arc::new(Providers {
             elsewhere: provider.clone(),
@@ -537,6 +551,7 @@ async fn world_with(directory: Option<(String, Arc<dyn DirectoryClient>)>) -> Wo
         federation,
         identity,
         attributes,
+        groups,
         credentials,
         acme,
         example,
@@ -716,6 +731,19 @@ impl World {
         subject: &str,
         email: Option<(&str, bool)>,
     ) {
+        self.provider_says(code, leaving, subject, email, &json!({}));
+    }
+
+    /// As [`World::provider_vouches`], with these claims laid over the
+    /// usual ones; a claim given as `null` is left out.
+    fn provider_says(
+        &self,
+        code: &str,
+        leaving: &Departure,
+        subject: &str,
+        email: Option<(&str, bool)>,
+        said: &serde_json::Value,
+    ) {
         let mut claims = json!({
             "iss": ISSUER,
             "aud": CLIENT_ID,
@@ -740,10 +768,66 @@ impl World {
             claims["email"] = json!(address);
             claims["email_verified"] = json!(verified);
         }
+        for (name, value) in said.as_object().into_iter().flatten() {
+            match value {
+                serde_json::Value::Null => {
+                    claims.as_object_mut().expect("an object").remove(name);
+                }
+                value => claims[name] = value.clone(),
+            }
+        }
         let token = self
             .key
             .token(&json!({ "alg": "ES256", "kid": "key-1" }), &claims);
         self.provider.answer_code(code, &token);
+    }
+
+    /// One whole sign-in through `example`, the provider saying `said`
+    /// beside the usual claims.
+    async fn sign_in_saying(&self, subject: &str, said: serde_json::Value) -> Reply {
+        let mut browser = Browser::default();
+        let leaving = browser.leave_for(self, "acme", "example").await;
+        self.provider_says(
+            "code",
+            &leaving,
+            subject,
+            Some(("bia@example.com", true)),
+            &said,
+        );
+        browser
+            .come_back(self, "acme", "example", "code", &leaving.state)
+            .await
+    }
+
+    /// Replaces the settings of `example` through `change`.
+    async fn change_example(&self, change: impl FnOnce(&mut ProviderSettings)) {
+        let provider = self
+            .federation
+            .provider(&self.acme, self.example)
+            .await
+            .expect("example");
+        let mut settings = provider.snapshot().settings.clone();
+        change(&mut settings);
+        self.federation
+            .change_provider(
+                &self.acme,
+                hodor_federation::api::ChangeProvider {
+                    id: self.example,
+                    settings,
+                },
+                Caller::system(),
+            )
+            .await
+            .expect("changed");
+    }
+
+    fn payloads(&self, event_type: &str) -> Vec<serde_json::Value> {
+        self.units_of_work
+            .committed_events()
+            .into_iter()
+            .filter(|event| event.event_type == event_type)
+            .map(|event| event.payload)
+            .collect()
     }
 
     /// One whole sign-in through the provider `example` of acme.
@@ -989,6 +1073,185 @@ async fn a_person_created_by_a_provider_gets_the_custom_attributes_it_maps_that_
     assert_eq!(world.count("identity.attributes_changed"), 1);
     let published = format!("{:?}", world.units_of_work.committed_events());
     assert!(!published.contains("Sales") && !published.contains("4512"));
+}
+
+#[tokio::test]
+async fn a_later_sign_in_brings_up_to_date_what_the_precedence_names_and_nothing_else() {
+    use hodor_federation::api::Precedence;
+    let world = world().await;
+    world.with_schema().await;
+    let reply = world.sign_in_saying("subject-of-bia", json!({})).await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    let bia = world.user_with("bia@example.com").await.expect("created");
+
+    // Without a precedence, every field is set once.
+    let changed = json!({
+        "name": "Beatriz Example", "given_name": "Beatriz", "family_name": "Other",
+        "nickname": "Bea", "dept": "Support", "locale": "en",
+    });
+    world
+        .sign_in_saying("subject-of-bia", changed.clone())
+        .await;
+    let read = world.identity.get(&world.acme, bia).await.expect("bia");
+    assert_eq!(read.snapshot().claims.given_name.as_deref(), Some("Bia"));
+    assert_eq!(world.count("federation.profile_synchronized"), 0);
+
+    world
+        .change_example(|settings| {
+            settings.precedence = [
+                ("name", Precedence::Provider),
+                ("given_name", Precedence::Provider),
+                ("family_name", Precedence::Person),
+                ("nickname", Precedence::Person),
+                ("locale", Precedence::Once),
+                ("custom_attributes.department", Precedence::Provider),
+            ]
+            .into_iter()
+            .map(|(field, precedence)| (field.to_owned(), precedence))
+            .collect();
+        })
+        .await;
+    let reply = world
+        .sign_in_saying("subject-of-bia", changed.clone())
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    let read = world.identity.get(&world.acme, bia).await.expect("bia");
+    let state = read.snapshot();
+    // The provider wins its fields; the person keeps theirs, an empty one
+    // filled; `once` is left as it was.
+    assert_eq!(
+        state.profile.display_name.as_deref(),
+        Some("Beatriz Example")
+    );
+    assert_eq!(state.claims.given_name.as_deref(), Some("Beatriz"));
+    assert_eq!(state.claims.family_name.as_deref(), Some("Example"));
+    assert_eq!(state.claims.nickname.as_deref(), Some("Bea"));
+    assert_eq!(state.profile.locale.as_deref(), Some("pt-BR"));
+    assert_eq!(state.attributes.get("department"), Some(&json!("Support")));
+    let synchronized = world.payloads("federation.profile_synchronized");
+    assert_eq!(synchronized.len(), 1);
+    assert_eq!(synchronized[0]["user_id"], bia.to_string());
+    // No value is said in any event.
+    let published = format!("{:?}", world.units_of_work.committed_events());
+    assert!(!published.contains("Beatriz") && !published.contains("Support"));
+
+    // The same again changes nothing and says nothing.
+    world.sign_in_saying("subject-of-bia", changed).await;
+    assert_eq!(world.count("federation.profile_synchronized"), 1);
+
+    // A field the provider wins and no longer gives is removed; the email
+    // address is never brought up to date.
+    world
+        .sign_in_saying(
+            "subject-of-bia",
+            json!({ "given_name": null, "email": "elsewhere@example.com" }),
+        )
+        .await;
+    let read = world.identity.get(&world.acme, bia).await.expect("bia");
+    assert_eq!(read.snapshot().claims.given_name, None);
+    assert_eq!(world.user_with("elsewhere@example.com").await, None);
+}
+
+#[tokio::test]
+async fn a_sign_in_gives_and_takes_away_the_groups_its_mappings_name() {
+    use hodor_federation::api::GroupMapping;
+    use hodor_identity::api::GroupMember;
+    let world = world().await;
+    let group = |name: &'static str| {
+        let world = &world;
+        async move {
+            world
+                .groups
+                .create(&world.acme, name, None, Caller::system())
+                .await
+                .expect("a group")
+                .id()
+        }
+    };
+    let (finance, staff, by_hand) = (
+        group("Finance").await,
+        group("Staff").await,
+        group("Hand").await,
+    );
+    world
+        .change_example(|settings| {
+            settings.group_mappings = vec![
+                GroupMapping {
+                    claim: "groups".to_owned(),
+                    value: "finance".to_owned(),
+                    group_id: finance,
+                },
+                GroupMapping {
+                    claim: "groups".to_owned(),
+                    value: "staff".to_owned(),
+                    group_id: staff,
+                },
+                GroupMapping {
+                    claim: "groups".to_owned(),
+                    value: "hand".to_owned(),
+                    group_id: by_hand,
+                },
+            ];
+        })
+        .await;
+    let groups_of = |user: UserId| {
+        let world = &world;
+        async move {
+            world
+                .groups
+                .direct_groups(&world.acme, user)
+                .await
+                .expect("groups")
+        }
+    };
+
+    // Created, and given what the claim says at once.
+    let reply = world
+        .sign_in_saying("subject-of-bia", json!({ "groups": ["finance", "staff"] }))
+        .await;
+    assert_eq!(reply.sign_in_status(), "completed", "{:?}", reply.body);
+    let bia = world.user_with("bia@example.com").await.expect("created");
+    assert_eq!(groups_of(bia).await, [finance, staff].into_iter().collect());
+    // A group an administrator gave stays the administrator's.
+    world
+        .groups
+        .add_member(
+            &world.acme,
+            by_hand,
+            GroupMember::User(bia),
+            Caller::system(),
+        )
+        .await
+        .expect("by hand");
+
+    // Out of `finance` at the provider, out of it here; `hand` named now,
+    // but already held, so not recorded as given.
+    world
+        .sign_in_saying("subject-of-bia", json!({ "groups": ["staff", "hand"] }))
+        .await;
+    assert_eq!(groups_of(bia).await, [staff, by_hand].into_iter().collect());
+    let synchronized = world.payloads("federation.groups_synchronized");
+    assert_eq!(synchronized.len(), 2, "{synchronized:?}");
+    assert_eq!(synchronized[1]["removed"], json!([finance.to_string()]));
+    assert_eq!(synchronized[1]["through"], "sign_in");
+
+    // A claim Hodor cannot read decides nothing.
+    world
+        .sign_in_saying(
+            "subject-of-bia",
+            json!({ "groups": null, "_claim_names": { "groups": "src1" },
+                    "_claim_sources": { "src1": { "endpoint": "https://graph.example.com" } } }),
+        )
+        .await;
+    assert_eq!(groups_of(bia).await, [staff, by_hand].into_iter().collect());
+    // An absent claim means none of its values: `staff` goes, `hand`,
+    // which the provider never gave, stays.
+    world
+        .sign_in_saying("subject-of-bia", json!({ "groups": null }))
+        .await;
+    assert_eq!(groups_of(bia).await, [by_hand].into_iter().collect());
+    let records = world.stores.stored_memberships();
+    assert!(records.is_empty(), "{records:?}");
 }
 
 #[tokio::test]
@@ -1600,6 +1863,9 @@ impl World {
                         apple: None,
                         microsoft: None,
                         custom_attributes: Default::default(),
+                        precedence: Default::default(),
+                        group_mappings: Vec::new(),
+                        on_disable: Default::default(),
                     },
                     client_secret: Secret::from(CLIENT_SECRET.to_owned()),
                 },
@@ -1946,6 +2212,9 @@ async fn directory_world(trusts_email: bool) -> DirectoryWorld {
                     creates_users: true,
                     trusts_email,
                     automatic_linking_domains: Vec::new(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                     directory: Some(DirectorySettings {
                         claim_attributes: [
                             ("family_name", "sn"),
@@ -2227,6 +2496,9 @@ async fn a_directory_that_is_not_on_the_list_cannot_be_added() {
                     apple: None,
                     microsoft: None,
                     custom_attributes: Default::default(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                 },
                 client_secret: Secret::from(BIND_PASSWORD.to_owned()),
             },
@@ -2262,6 +2534,9 @@ async fn saml_world() -> (World, TestIdentityProvider) {
                     creates_users: true,
                     trusts_email: true,
                     automatic_linking_domains: Vec::new(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                     directory: None,
                     saml: Some(SamlSettings {
                         claim_attributes: [
@@ -3917,6 +4192,9 @@ impl World {
                         apple: None,
                         microsoft: None,
                         custom_attributes: Default::default(),
+                        precedence: Default::default(),
+                        group_mappings: Vec::new(),
+                        on_disable: Default::default(),
                     },
                     client_secret: Secret::from(CLIENT_SECRET.to_owned()),
                 },

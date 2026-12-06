@@ -5,6 +5,7 @@
 //! `hodor-saml`; this is what the federation context does around them.
 
 use crate::application::openid::{AuthorizationRequest, VerifiedIdentity};
+use crate::domain::lifecycle::{GroupClaim, mapped_claims};
 use crate::domain::link::Subject;
 use crate::domain::provider::{
     IdentityProvider, LONGEST_CLAIM_VALUE, SamlSettings, claims_from, custom_values_from,
@@ -173,6 +174,19 @@ impl SamlClient {
                 &provider.snapshot().settings.custom_attributes,
                 |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
             ),
+            // Every `AttributeValue` of every attribute of that name.
+            groups: mapped_claims(&provider.snapshot().settings.group_mappings)
+                .into_iter()
+                .map(|claim| {
+                    let values = assertion
+                        .attributes()
+                        .iter()
+                        .filter(|attribute| attribute.name() == claim)
+                        .flat_map(|attribute| attribute.values().iter().cloned())
+                        .collect();
+                    (claim, GroupClaim::of_values(values))
+                })
+                .collect(),
         })
     }
 }

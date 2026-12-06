@@ -12,6 +12,7 @@
 //! `docs/operations/deployment.md`, "The worker".
 
 mod audit_anchor;
+mod provider_lifecycle;
 // What the OAuth context asks of a person, over the session and identity
 // contexts: the server's own code, so that a pushed token says what a
 // polled one does.
@@ -53,10 +54,14 @@ use hodor_adapters_postgres::{
     PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
+use hodor_adapters_postgres::{
+    PgGroupPolicy, PgLinkStore, PgMappedMembershipStore, PgProviderStore, ProviderLifecycleWork,
+};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
-use hodor_identity::api::{IdentityService, PersonAccess};
+use hodor_federation::api::{FederationService, PersonSessions};
+use hodor_identity::api::{GroupService, IdentityService, PersonAccess};
 use hodor_kernel::{
     Clock as _, DomainError, HttpClient, Secret, SystemClock, TenantContext, Timestamp,
 };
@@ -614,6 +619,31 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             None
         }
     };
+    // The jobs of providers' lifecycle: without root keys there are no
+    // providers.
+    let lifecycle = root_keys
+        .as_ref()
+        .map(|root| provider_lifecycle::ProviderLifecycle {
+            work: ProviderLifecycleWork::new(platform.clone()),
+            federation: FederationService::new(
+                Arc::new(database.clone()),
+                Arc::new(PgProviderStore),
+                Arc::new(PgLinkStore),
+                Arc::new(secret_box(&database, root)),
+                Arc::new(SystemClock),
+            )
+            .with_mapped_groups(
+                Arc::new(PgMappedMembershipStore),
+                GroupService::new(
+                    Arc::new(database.clone()),
+                    Arc::new(PgGroupRepository),
+                    Arc::new(PgUserRepository),
+                    Arc::new(PgGroupPolicy),
+                    Arc::new(SystemClock),
+                ),
+            )
+            .with_person_sessions(Arc::new(WorkerPersonAccess::new(&database))),
+        });
     let (rotation, purge) = match root_keys {
         Some(root) => {
             let keys = KeyService::new(
@@ -829,8 +859,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         policy_check_loop(
             policy_checks.as_ref(),
             Duration::from_millis(config.policy_check_interval_ms),
-            stopped,
+            stopped.clone(),
         ),
+        provider_lifecycle::lifecycle_loop(lifecycle.as_ref(), stopped),
     );
 
     ops_server.await??;
@@ -922,29 +953,7 @@ impl AccountDeletions {
     fn new(platform: &PgPool, database: &Database) -> Self {
         let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
         let clock = Arc::new(SystemClock);
-        let access = WorkerPersonAccess {
-            sessions: SessionService::new(
-                units(),
-                Arc::new(PgSessionStore),
-                Arc::new(Sha256Digest),
-                Arc::new(OsRandom),
-                clock.clone(),
-            ),
-            grants: AuthorizationCodeService::new(AuthorizationCodePorts {
-                units_of_work: units(),
-                applications: Arc::new(PgApplicationStore),
-                clients: Arc::new(PgClientStore),
-                resource_servers: Arc::new(PgResourceServerStore),
-                requests: Arc::new(PgAuthorizationRequestStore),
-                grants: Arc::new(PgGrantStore),
-                memberships: Arc::new(ServerMemberships::over(database, clock.clone())),
-                codes: Arc::new(PgAuthorizationCodeStore),
-                verifier: Arc::new(AwsLcVerifier),
-                digest: Arc::new(Sha256Digest),
-                random: Arc::new(OsRandom),
-                clock: clock.clone(),
-            }),
-        };
+        let access = WorkerPersonAccess::new(database);
         Self {
             due: DueAccountDeletions::new(platform.clone()),
             identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock)
@@ -973,11 +982,55 @@ impl AccountDeletions {
 }
 
 /// Ends a person's sessions and grants when the worker removes them, as
-/// the server's revoker does for an administrator's removal.
+/// the server's revoker does for an administrator's removal, and when a
+/// provider's disable policy reaches them.
 #[derive(Clone)]
 struct WorkerPersonAccess {
     sessions: SessionService,
     grants: AuthorizationCodeService,
+}
+
+impl WorkerPersonAccess {
+    fn new(database: &Database) -> Self {
+        let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
+        let clock = Arc::new(SystemClock);
+        Self {
+            sessions: SessionService::new(
+                units(),
+                Arc::new(PgSessionStore),
+                Arc::new(Sha256Digest),
+                Arc::new(OsRandom),
+                clock.clone(),
+            ),
+            grants: AuthorizationCodeService::new(AuthorizationCodePorts {
+                units_of_work: units(),
+                applications: Arc::new(PgApplicationStore),
+                clients: Arc::new(PgClientStore),
+                resource_servers: Arc::new(PgResourceServerStore),
+                requests: Arc::new(PgAuthorizationRequestStore),
+                grants: Arc::new(PgGrantStore),
+                memberships: Arc::new(ServerMemberships::over(database, clock.clone())),
+                codes: Arc::new(PgAuthorizationCodeStore),
+                verifier: Arc::new(AwsLcVerifier),
+                digest: Arc::new(Sha256Digest),
+                random: Arc::new(OsRandom),
+                clock,
+            }),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl PersonSessions for WorkerPersonAccess {
+    async fn end(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        person: hodor_kernel::UserId,
+        reason: &'static str,
+        caller: hodor_kernel::Caller,
+    ) -> Result<(), DomainError> {
+        PersonAccess::revoke_access(self, uow, person, reason, caller).await
+    }
 }
 
 #[async_trait::async_trait]
