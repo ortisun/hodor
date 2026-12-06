@@ -1196,7 +1196,7 @@ Migration 0200, for Issue-191, not built yet.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `flow` | `tenant_id` (primary key), `in_force_version` (`integer`, null for `built-in`), `report_only_version` (`integer`, null when none), `report_only_started_at`, `report_only_until`, `report_only_records` (`integer`), `next_version` (`integer`), `changed_at`, `version` | One row a tenant, made with its first draft. A stale update is refused, which makes two publications at once impossible |
+| `flow` | `tenant_id` (primary key), `in_force_version` (`integer`, null for `built-in`), `report_only_version` (`integer`, null when none), `report_only_started_at`, `report_only_until` (when the run ends, or ended when it was stopped, published or full), `report_only_records` (`integer`, counted apart from `version`, so that a record never refuses a change of the flow), `report_only_ended` (`stopped`, `expired`, `published`, `full` or null), `next_version` (`integer`), `changed_at`, `version` | One row a tenant, made with its first draft. A stale update is refused, which makes two publications at once impossible |
 | `flow_version` | `tenant_id`, `number` (primary key together), `state` (`draft`, `final`), `document` (`jsonb`), `digest` (`bytea`, SHA-256 of the document written in a fixed order), `drafted_from` (`text`: a number, `built-in` or null), `drafted_by`, `drafted_at`, `changed_at`, `final_at`, `version` | A row in `final` is never updated or removed: a trigger refuses it |
 | `flow_publication` | `tenant_id`, `sequence` (primary key together), `version` (`integer`, null for `built-in`), `previous_version`, `rollback` (`boolean`), `published_by` (null for `hodor-cli`), `published_at` | Written once, never changed: the history |
 
@@ -1218,7 +1218,7 @@ Migration 0201, for Issue-191, not built yet.
 | `comparison` | `text` | `same`, `asks_more`, `asks_less`, `asks_otherwise` or `cannot_complete` |
 | `recorded_at` | `timestamptz` | |
 
-All of these are tenant tables under row-level security. The worker removes the rows of `email_sign_in` a day after they expired, those of `text_message_code` likewise, the cleanup kind `text_message_codes`, and those of `flow_report` 30 days after their run ended, the cleanup kind `flow_reports` ([cleanup](../../operations/deployment.md#cleanup)); erasing a person removes their rows of `flow_report`. The versions and publications keep only the identifier of who drafted or published them, as the audit log does.
+All of these are tenant tables under row-level security. The worker removes the rows of `email_sign_in` a day after they expired, those of `text_message_code` likewise, the cleanup kind `text_message_codes`, and those of `flow_report` 30 days after their run ended, the cleanup kind `flow_reports`: a run that is no longer the tenant's latest is taken to have ended when the latest started ([cleanup](../../operations/deployment.md#cleanup)); erasing a person removes their rows of `flow_report`. The versions and publications keep only the identifier of who drafted or published them, as the audit log does.
 
 ## Not built yet
 

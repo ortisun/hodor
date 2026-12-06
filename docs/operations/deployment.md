@@ -188,7 +188,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 |---|---|---|---|
 | `sessions` | It was ended, or it expired, idle or absolute | 7 days, or the tenant's own [retention of ended sessions](../architecture/contexts/tenant.md#retention-policy) | — |
 | `sign_ins` | The sign-in in progress expired | 1 day | — |
-| `flow_reports` | The run of [report-only](../architecture/contexts/authentication.md#report-only) its record belongs to ended (Issue-191, not built yet) | 30 days | — |
+| `flow_reports` | The run of [report-only](../architecture/contexts/authentication.md#report-only) its record belongs to ended; a run that is no longer the tenant's latest ended at the latest when the next one started (Issue-191, not built yet) | 30 days | — |
 | `pending_links` | The [pending link](../architecture/contexts/federation.md#linking-at-a-sign-in) of a sign-in, waiting for the person to prove their account, expired, ten minutes after it was kept | 0 | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
