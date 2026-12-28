@@ -64,8 +64,8 @@ INSIDE = "http://hodor.hodor.svc:8080"
 HODOR_NODE_PORT = 30080
 LEDGER_NODE_PORT = 30443
 
-ISTIO_VERSION = "1.30.8"
-ISTIO_CHARTS = "https://istio-release.storage.googleapis.com/charts"
+ISTIO_VERSION = "1.32.2"
+ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 CERT_MANAGER_VERSION = "v1.21.3"
 CERT_MANAGER_CHART = "oci://quay.io/jetstack/charts/cert-manager"
 LINKERD_VERSION = "2026.10.2"

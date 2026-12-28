@@ -4,7 +4,7 @@
 
 Hodor is an identity, authentication and authorization server for many tenants, written in Rust, with TypeScript browser frontends. The human-maintained overview, flows and documentation map are in [./README.md](./README.md) and `docs/`. This file is the contract index for the code.
 
-The repository is one Cargo workspace (`Cargo.toml`: `members = ["crates/*", "apps/*", "tests/*"]`, edition 2024, toolchain `1.98.0` pinned in `rust-toolchain.toml`, `unsafe_code = "forbid"` in `[workspace.lints.rust]`) plus three npm packages under `frontend/`.
+The repository is one Cargo workspace (`Cargo.toml`: `members = ["crates/*", "apps/*", "tests/*"]`, edition 2024, toolchain `1.101.0` pinned in `rust-toolchain.toml`, `unsafe_code = "forbid"` in `[workspace.lints.rust]`) plus three npm packages under `frontend/`.
 
 At run time there are three processes, all built from `apps/` and wired from `crates/`:
 

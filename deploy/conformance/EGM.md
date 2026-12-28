@@ -18,7 +18,7 @@ The Basic OpenID Provider, Config OpenID Provider, RP-Initiated OpenID Provider 
 - `test/runs.test.mjs` - `node --test deploy/conformance/test/runs.test.mjs`.
 - `test/ciba-approver.test.mjs` - `node --test deploy/conformance/test/ciba-approver.test.mjs`, against a fake administration interface: approving the newest request of the suite's client vouching `multi_factor`, answering for either of two clients, denying, waiting for a request to appear, `502` when none appears, when Hodor refuses or when the key may not list, and nothing asked of Hodor for a malformed call.
 - `test/fapi-resource.test.mjs` - `node --test deploy/conformance/test/fapi-resource.test.mjs`, against a fake introspection endpoint: `200` for a token bound to the certificate presented, introspected with the resource's own Basic credentials; `401` without a token, with a DPoP token, an inactive token, no `cnf`, a `jkt` binding, no certificate or another; `502` when introspection fails; `GET` and `POST` with and without a body, `404` elsewhere, `405` for other methods.
-- `package.json`, `package-lock.json` - Playwright 1.65.1, the version `frontend/auth-ui` uses.
+- `package.json`, `package-lock.json` - Playwright 1.66.1, the version `frontend/auth-ui` uses.
 
 ## Invariants
 

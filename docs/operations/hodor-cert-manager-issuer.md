@@ -192,7 +192,7 @@ The chart installs it with `certManagerIssuer.enabled`, beside Hodor, or alone w
 
 ## For Linkerd and Istio
 
-These follow Linkerd's and Istio's documentation on cert-manager, and [the demonstration of Milestone 12](quick-start.md#the-demonstration-of-milestone-12) runs them on kind, with Linkerd edge-26.10.2 and Istio 1.30.8.
+These follow Linkerd's and Istio's documentation on cert-manager, and [the demonstration of Milestone 12](quick-start.md#the-demonstration-of-milestone-12) runs them on kind, with Linkerd edge-26.10.2 and Istio 1.32.2.
 
 Linkerd's identity issuer, for 2 days and renewed 25 hours before it expires, with the trust anchor in `ca.crt`, which Linkerd reads with `identity.externalCA`:
 

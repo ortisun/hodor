@@ -40,7 +40,7 @@ impl rcgen::PublicKeyData for PublicOnly {
         &self.0
     }
 
-    fn algorithm(&self) -> &rcgen::SignatureAlgorithm {
+    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
         &rcgen::PKCS_RSA_SHA256
     }
 }
@@ -142,7 +142,10 @@ impl TestIdentityProvider {
         } else {
             context
         };
-        context.sign_template(xml).expect("the template signs")
+        context
+            .sign_template(xml)
+            .expect("the template signs")
+            .output
     }
 
     /// Fills the signature template in `xml` with an HMAC keyed with this
@@ -156,6 +159,7 @@ impl TestIdentityProvider {
         SignContext::new(&key)
             .sign_template(xml)
             .expect("the template signs")
+            .output
     }
 
     /// The response a draft describes, signed as the draft says.
@@ -180,17 +184,16 @@ pub fn certificate_with_short_rsa_key() -> String {
         &rcgen::PKCS_RSA_SHA256,
     )
     .expect("the issuer's key");
-    let issuer = rcgen::CertificateParams::new(vec!["issuer.example".to_owned()])
-        .expect("parameters")
-        .self_signed(&issuer_key)
-        .expect("the issuer's certificate");
+    let issuer =
+        rcgen::CertificateParams::new(vec!["issuer.example".to_owned()]).expect("parameters");
+    let issuer = rcgen::Issuer::new(issuer, issuer_key);
     let short = STANDARD
         .decode(SHORT_RSA_PUBLIC_KEY)
         .expect("the short key");
     let short = PublicOnly(short);
     rcgen::CertificateParams::new(vec!["identity-provider.example".to_owned()])
         .expect("parameters")
-        .signed_by(&short, &issuer, &issuer_key)
+        .signed_by(&short, &issuer)
         .expect("the certificate")
         .pem()
 }
