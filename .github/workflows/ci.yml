@@ -298,6 +298,10 @@ jobs:
           version: v4.3.1
       - name: Build the image
         run: docker build --file deploy/docker/Dockerfile --tag hodor:milestone-10 .
+      - name: Install and upgrade the packaged chart on kind
+        run: |
+          helm package deploy/install/helm/hodor --destination "$RUNNER_TEMP/chart"
+          bash deploy/install/helm/test-upgrade.sh "$RUNNER_TEMP"/chart/hodor-*.tgz hodor:milestone-10
       - name: Run the demonstration of Milestone 10
         run: python3 deploy/demo/workload_identity.py
       - name: Show what the cluster logged
