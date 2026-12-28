@@ -53,7 +53,7 @@ SERVER = f"http://localhost:{PORT}"
 INSIDE = "http://hodor.hodor.svc:8080"
 
 ISTIO_VERSION = "1.30.8"
-ISTIO_CHARTS = "https://istio-release.storage.googleapis.com/charts"
+ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 SPIRE_DOMAIN = "workloads.example.org"
 OTHER_DOMAIN = "elsewhere.example.org"
 MESH_DOMAIN = "cluster.local"
@@ -203,7 +203,7 @@ def istio(cluster):
     namespace(cluster, "istio-system")
     released(cluster, "istio-base", "istio-system", f"{ISTIO_CHARTS}/base-{ISTIO_VERSION}.tgz")
     released(cluster, "istiod", "istio-system", f"{ISTIO_CHARTS}/istiod-{ISTIO_VERSION}.tgz",
-             "--values", str(HERE / "istiod-values.yaml"))
+             "--set", "global.hub=docker.io/istio", "--values", str(HERE / "istiod-values.yaml"))
     check(cluster.exists("--namespace", "istio-system", "deployment/istiod"), "Istio's control plane is ready")
 
 

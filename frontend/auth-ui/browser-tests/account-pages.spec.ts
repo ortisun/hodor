@@ -87,6 +87,8 @@ test("a person sees two sessions with their applications, signs one application 
   page,
   browser,
 }) => {
+  // Two isolated browser sessions and two complete authorization flows.
+  test.setTimeout(90_000);
   const tenant = newTenant();
   const address = newAddress();
   const shop = firstPartyClient(tenant, "Shop");

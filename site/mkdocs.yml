@@ -17,9 +17,7 @@ copyright: Hodor documentation, written in <code>docs/</code> of the repository.
 # The pages are the ones in docs/, read where they are.
 docs_dir: ../docs
 site_dir: build
-# Contracts for coding agents, not pages for readers.
 exclude_docs: |
-  EGM.md
   /diagrams/
 
 hooks:

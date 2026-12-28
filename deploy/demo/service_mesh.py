@@ -68,7 +68,7 @@ CLIENT = (HERE / "client.py").read_text()
 INSIDE = "http://hodor.hodor.svc:8080"
 
 ISTIO_VERSION = "1.30.8"
-ISTIO_CHARTS = "https://istio-release.storage.googleapis.com/charts"
+ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 LINKERD_VERSION = "2026.11.1"
 LINKERD_CHARTS = "https://helm.linkerd.io/edge"
 ENVOY_GATEWAY_VERSION = "1.10.0"
@@ -172,7 +172,7 @@ def istio(cluster):
     namespace(cluster, "istio-system")
     released(cluster, "istio-base", "istio-system", f"{ISTIO_CHARTS}/base-{ISTIO_VERSION}.tgz")
     released(cluster, "istiod", "istio-system", f"{ISTIO_CHARTS}/istiod-{ISTIO_VERSION}.tgz",
-             "--values", str(HERE / "istiod-values.yaml"))
+             "--set", "global.hub=docker.io/istio", "--values", str(HERE / "istiod-values.yaml"))
     released(cluster, "istio-ingressgateway", "istio-system", f"{ISTIO_CHARTS}/gateway-{ISTIO_VERSION}.tgz",
              "--values", str(HERE / "istio-gateway-values.yaml"))
     account = cluster.kubectl("get", "deployment", "--namespace", "istio-system", "istio-ingressgateway",
@@ -300,6 +300,9 @@ def the_mesh(cluster, mesh):
     # mesh, and the stand-ins beside them stay out.
     namespace(cluster, "hodor")
     if mesh.istio:
+        # A reused cluster may still expose the previous tenant's route.
+        cluster.kubectl("delete", "--namespace", "shop", "--ignore-not-found",
+                        "virtualservice.networking.istio.io/orders")
         cluster.apply((HERE / "istio-routes.yaml").read_text())
     else:
         step("Envoy Gateway in front of Linkerd, meshed")
@@ -566,11 +569,47 @@ def ext_authz_values(mesh, admin, setup, cluster):
     }}
 
 
+def filters_active(dump, issuer, external):
+    """Ignore registered extensions and warming or draining listeners."""
+    for section in dump.get("configs", []):
+        for listener in section.get("dynamic_listeners", []):
+            active = listener.get("active_state", {}).get("listener", {})
+            if external and active.get("name") != "virtualInbound":
+                continue
+            for chain in active.get("filter_chains", []):
+                for network_filter in chain.get("filters", []):
+                    filters = network_filter.get("typed_config", {}).get("http_filters", [])
+                    by_name = {item.get("name"): item.get("typed_config", {}) for item in filters}
+                    jwt = by_name.get("envoy.filters.http.jwt_authn", {})
+                    if not any(provider.get("issuer") == issuer for provider in jwt.get("providers", {}).values()):
+                        continue
+                    if not external or "envoy.filters.http.ext_authz" in by_name:
+                        return True
+    return False
+
+
+def publish_orders(cluster, issuer):
+    # An unprotected application also returns 200. Check Envoy's active
+    # configuration instead of interpreting a successful GET as readiness.
+    def installed(namespace_name, deployment, external):
+        raw = cluster.kubectl("exec", "--namespace", namespace_name, f"deployment/{deployment}",
+                              "--container", "istio-proxy", "--", "pilot-agent", "request", "GET", "config_dump")
+        return filters_active(json.loads(raw), issuer, external)
+
+    until("Orders' inbound JWT and external authorization filters",
+          lambda: installed("shop", "orders", True), seconds=120)
+    until("the ingress JWT filter for this issuer",
+          lambda: installed("istio-system", "istio-ingressgateway", False), seconds=120)
+    cluster.apply((HERE / "istio-orders-route.yaml").read_text())
+    shown("the gateway and Orders have the tenant's active filters, so Orders can be routed")
+
+
 def protected(cluster, mesh, admin):
     issuer = f"{INSIDE}/t/{admin.tenant}"
     if mesh.istio:
         step("Orders protected by its sidecar: RequestAuthentication, and an AuthorizationPolicy of action CUSTOM")
         cluster.apply(templated("istio-orders.yaml", issuer=issuer))
+        publish_orders(cluster, issuer)
         # A sidecar asks external authorization before it checks a token;
         # hodor-ext-authz checks the token's signature itself, and the
         # gateway checks it first as well.
