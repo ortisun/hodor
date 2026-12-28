@@ -280,7 +280,29 @@ The server checks the schema version at startup and refuses to run against a sch
 | Redis | Not backed up; it is rebuildable |
 | Policy bundles | Rebuildable from `policy_version`; kept in the database |
 | Regional failure | Warm standby region with a replicated database; DNS failover; the same root key reachable from both regions. Active-active across regions is out of scope for v1 |
-| Verification | After restore, `hodor-cli doctor` checks schema version, key availability, audit chain integrity and outbox lag |
+| Verification | Check readiness, tenant discovery and signing keys, run `hodor-cli audit verify --tenant <slug>` for each tenant, and confirm that the worker can process its backlog |
+
+### Rehearse point-in-time recovery
+
+Run these commands from the repository root with Docker, Python 3 and the pinned Rust toolchain. If Cargo uses a different target directory, set `HODOR_BIN_DIR` to its `debug` subdirectory.
+
+```bash
+cargo build --locked -p hodor-cli -p hodor-server
+python3 deploy/demo/rehearse_restore.py
+```
+
+The script starts a disposable PostgreSQL 17 container on loopback ports. It creates two test tenants, verifies a physical base backup, rotates both signing keys, records a named restore point and writes a marker after that point. It waits for the write-ahead log to reach the archive and stops the source. A fresh data directory recovers from the backup and archived log. The check requires the later marker to be absent, both audit chains to match the originals, the restored server to report readiness and both key sets to be available. The container and its temporary storage are removed on exit.
+
+The job fails if the measured gap between the restore point and simulated loss exceeds five minutes or service verification takes longer than thirty minutes. These measurements describe only the generated test data. Rehearse against a representative backup in an isolated environment before relying on the objectives in production. The build job runs this check. The separate weekly workflow runs at 05:23 UTC on Sundays once installed on the default branch.
+
+### Restore a production tenant database
+
+1. Stop writes, workers and outbound deliveries. Preserve the damaged deployment for investigation. Record the last known good timestamp, timeline, backup ID and audit checkpoints for each tenant.
+2. In an isolated network, provision a new database with the same PostgreSQL major version and required extensions. Verify the backup manifest and the availability of archived logs through the selected recovery point. Use the database provider's point-in-time recovery process to restore to a new instance.
+3. Restore the original key provider independently. For local keys, supply every key identifier and byte value still required to unwrap data. For OpenBao, restore the original key versions, trust anchors and access policy. A newly generated key cannot read an older backup.
+4. Check the database timeline, recovery target, expected migration level and tenant inventory. Reapply purges, revocations and access changes that the restore would undo. Keep external delivery blocked until the restored outbox has been reconciled.
+5. Start the matching Hodor release on an isolated endpoint. Check readiness and compare each audit chain to the saved checkpoint. Test sign-in, token issuance, signature validation and one allowed and denied request for a test account. If a check fails, keep traffic off the restored instance and investigate the selected restore point and key versions.
+6. Switch traffic to a single writable deployment, resume workers and monitor errors and backlog. Record the actual data loss window and elapsed recovery time. Keep the former primary fenced to prevent conflicting writes.
 
 ## Observability
 
