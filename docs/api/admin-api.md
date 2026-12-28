@@ -2,11 +2,11 @@
 
 The administration interface is how the people who run a tenant, and the programs they write, manage it: its users, their sessions, its audit log, its identity providers and its keys. It is the first part of the Admin API outlined in the [API specification](api-spec.md#admin-api); this page specifies what is built.
 
-All paths are relative to the tenant: `https://{host}/t/{slug}/api/v1/admin`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
+All paths are relative to the tenant: `https://{host}/tenants/{slug}/api/v1/administration`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
 
 Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`, and so do the changes of [the sign-in flow](#the-sign-in-flow) that replace a draft or change what is in force. The lists of users, groups, organizations, applications, clients, service accounts, agents and identity providers are [filtered, searched and sorted](admin-conventions.md#lists) with `filter[<field>]`, `search` and `sort`, and read a page at a time.
 
-The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/admin/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
+The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/administration/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
 
 ## Who may call it
 
@@ -181,6 +181,12 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `POST /resource-servers` | `applications:write` | Register the resource server of an application |
 | `GET /resource-servers/{resource_server_id}` | `applications:read` | Read one resource server |
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` | Change its name or its scopes |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types` | `applications:read` | List the resource server's [types of authorization details](#authorization-details-types) |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types` | `applications:write` | Register a type, with its schema and its words for the consent page |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:read` | Read one type |
+| `PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` | Replace its schema and its words |
+| `DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` | Remove it, and remove it from every client's allowed types |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check` | `applications:read` | Check a sample detail against it, changing nothing |
 | `GET /scim-deprovisioning` | `users:read` | Read the tenant's SCIM deprovisioning policy |
 | `PUT /scim-deprovisioning` | `users:write` | Set it |
 | `GET /password-policy` | `users:read` | Read the tenant's password policy: lengths and history |
@@ -664,7 +670,7 @@ The tenant's second factor policy does not refuse an administrator's removal, an
 `GET /audit-records` answers the tenant's [audit records](../architecture/contexts/audit.md) in the order of the chain, oldest first unless asked otherwise, narrowed by [filters](../architecture/contexts/audit.md#searching):
 
 ```
-GET /t/acme/api/v1/admin/audit-records?filter[actor]=user:0193f1c2-…&filter[action]=identity.*&filter[since]=2026-11-01T00:00:00Z&sort=-sequence&limit=50
+GET /tenants/acme/api/v1/administration/audit-records?filter[actor]=user:0193f1c2-…&filter[action]=identity.*&filter[since]=2026-11-01T00:00:00Z&sort=-sequence&limit=50
 ```
 
 ```json
@@ -926,7 +932,7 @@ An identity provider:
   "on_disable": "keep",
   "policy_run": null,
   "status": "enabled",
-  "callback_address": "https://auth.example.com/t/acme/account/providers/google/callback",
+  "callback_address": "https://auth.example.com/tenants/acme/account/providers/google/callback",
   "created_at": "2026-11-21T14:03:11Z",
   "updated_at": "2026-11-21T14:03:11Z"
 }
@@ -959,7 +965,7 @@ A provider of the kind `saml`, a [SAML identity provider](../architecture/contex
   "name_attribute": "name",
   "claim_attributes": { "given_name": "firstName", "family_name": "lastName" }
 },
-"metadata_address": "https://auth.example.com/t/acme/interaction/sign-in/providers/corp/saml/metadata"
+"metadata_address": "https://auth.example.com/tenants/acme/interaction/sign-in/providers/corp/saml/metadata"
 ```
 
 For a SAML provider, `issuer` is the identity provider's entity identifier, `client_id` is empty and there is no client secret. `metadata_address` is what to give the identity provider: Hodor's entity identifier and where responses are posted. `callback_address` is `null`.
@@ -970,7 +976,7 @@ A provider of the kind `apple`, [Sign in with Apple](../architecture/contexts/fe
 "apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" }
 ```
 
-For Apple, `issuer` is `https://appleid.apple.com`, `client_id` the Services ID, and `client_secret` the private key Apple gave, the `.p8` file in PEM, which is [handed to the key provider](../architecture/contexts/federation.md#apples-private-key) and never answered. `callback_address` is the provider's form post address, `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post`, the return address to register at Apple. [Add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) has the steps.
+For Apple, `issuer` is `https://appleid.apple.com`, `client_id` the Services ID, and `client_secret` the private key Apple gave, the `.p8` file in PEM, which is [handed to the key provider](../architecture/contexts/federation.md#apples-private-key) and never answered. `callback_address` is the provider's form post address, `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/form-post`, the return address to register at Apple. [Add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) has the steps.
 
 A provider of the kind `microsoft`, [Microsoft accounts of any organization](../architecture/contexts/federation.md#microsoft-accounts-of-any-organization), also has `microsoft`; every other kind has it `null`:
 
@@ -1208,7 +1214,7 @@ The tenant's certificate authority, specified in [the keys context](../architect
   "not_after": "…",
   "certificate_sha256": "9a1e…",
   "chain": [],
-  "bundle_endpoint": "https://id.example.com/t/acme/certificate-authority/bundle",
+  "bundle_endpoint": "https://id.example.com/tenants/acme/certificate-authority/bundle",
   "created_at": "…",
   "activated_at": "…",
   "updated_at": "…"
@@ -1441,6 +1447,8 @@ A client:
 
 `PATCH /clients/{client_id}` takes any of `name`, `authentication_method`, `grant_types`, `response_types`, `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes`, `require_pkce`, `id_token_signed_response_alg`, `userinfo_signed_response_alg`, which `null` removes, `authorization_signed_response_alg`, `introspection_signed_response_alg`, `request_object_signing_alg`, which `null` removes, `id_token_encrypted_response_alg`, `id_token_encrypted_response_enc`, `userinfo_encrypted_response_alg`, `userinfo_encrypted_response_enc`, `request_object_encryption_alg`, `request_object_encryption_enc`, `authorization_encrypted_response_alg`, `authorization_encrypted_response_enc`, `introspection_encrypted_response_alg` and `introspection_encrypted_response_enc`, which `null` removes, an `_alg` removed taking its `_enc` with it, `require_pushed_authorization_requests`, `request_uris`, which replaces the list, `backchannel_logout_uri`, which `null` removes, `backchannel_logout_session_required`, `frontchannel_logout_uri`, which `null` removes, `frontchannel_logout_session_required`, `allowed_origins`, which replaces the list, `subject_type`, `sector_identifier_uri`, which `null` removes, `jwks_uri`, which `null` removes, `default_max_age`, which `null` removes, `default_acr_values`, which replaces the list, `require_auth_time`, `token_policy` (with any of its fields), `principal`, which `null` removes, and `exchange_rules`, which replaces the list, and `spiffe_id` and `linkerd_identity`, which `null` removes, and the five subject members, which `null` removes, and `tls_client_certificate_bound_access_tokens`, and `dpop_bound_access_tokens`, and `security_profile`, which `null` removes, and `browser_access_tokens`, which `null` removes and which keeps who set it and when as long as its scopes are the same, and `backchannel_token_delivery_mode`, `backchannel_client_notification_endpoint` and `backchannel_authentication_request_signing_alg`, which `null` removes; what is left out stays as it is, except that giving one identity removes the other, and giving one subject member removes the others, and the result is checked against every rule at once. Only a request object address the client did not have is checked again. The sector identifier address is fetched again when the change gives the client a new address, new redirect addresses or the pairwise subject type while it has one. **Changing `subject_type`, `sector_identifier_uri` or the host of the redirect addresses of a pairwise client changes the identifier by which it knows every person from then on.** The type and the application never change. Moving away from a secret method drops the client's secrets, and moving to a secret or to `none` from `private_key_jwt`, `self_signed_tls_client_auth` or `tls_client_auth` drops its keys but those of `use` `enc`, and its `jwks_uri` unless the client asks for encrypted answers, and moving away from `tls_client_auth` drops its subject member, and moving away from `spiffe_jwt` needs `spiffe_id` set to a method that does not take the client's `spiffe_id` or `linkerd_identity` drops it. Unless the change names `response_types`, taking `authorization_code` away drops them, and giving it to a client that has none gives it `["code"]`; and removing `browser_access_tokens` drops the types that return an access token, leaving `["code"]` if none other remains. Unless the change names `browser_access_tokens`, taking `authorization_code` away removes it. Unless the change names them, taking the backchannel authentication grant away drops the backchannel token delivery mode, notification endpoint and signing algorithm, and giving it to a client that has no mode gives it `poll`; a change to `poll` that does not name the notification endpoint drops it. Only a notification endpoint the client did not have is checked again. The answer is `200` with the client.
 
+A client also has `authorization_details_types`, empty unless given: the [types of authorization details](#authorization-details-types) it may ask for, at most 20, each the `type` of a type of the tenant, given on `POST` and replaced whole by `PATCH`; otherwise `oauth.client_authorization_details_types_invalid`. A client that [registered itself](#client-registration) is given none, with the same code.
+
 `POST /clients/{client_id}/secrets` with `{ "lifetime_days": 365, "keep_previous_days": 7 }` makes a new secret. Both fields are optional: the new secret lives 365 days and the newest previous one keeps working 7 more days unless given; `keep_previous_days` is 0 to 30, and 0 ends it at once. Every older secret ends at once. The answer is `201` with `{ "id": "…", "client_secret": "hodor_cs_…", "created_at": "…", "expires_at": "…" }`, once. A client without a secret method is refused with `422` and `oauth.client_secret_not_allowed`.
 
 `DELETE /clients/{client_id}/secrets/{secret_id}` ends one secret at once and answers `204`.
@@ -1478,6 +1486,86 @@ A resource server:
 | Someone else changed it at the same moment | `409` | `oauth.application_modified_concurrently`, `oauth.client_modified_concurrently`, `oauth.resource_server_modified_concurrently` |
 
 What an administrator does here is in the audit log, through [the events of the OAuth context](../architecture/contexts/oauth.md#events), which never carry a secret or its hash.
+
+### Authorization details types
+
+The types a detail of `authorization_details` may have at a resource server, for [rich authorization requests](../architecture/contexts/oauth.md#rich-authorization-requests) ([Decision 0136](../decisions/0136-rich-authorization-requests.md)). Reading needs `applications:read`, which the tenant auditor holds, and changing needs `applications:write`. A type:
+
+```json
+{
+  "id": "0193f8a0-…",
+  "resource_server_id": "0193f1e0-…",
+  "type": "payment_initiation",
+  "display": {
+    "en": {
+      "name": "Payment",
+      "summary": "Pay {/instructedAmount/amount} {/instructedAmount/currency} to {/creditorName}"
+    },
+    "pt-BR": {
+      "name": "Pagamento",
+      "summary": "Pagar {/instructedAmount/amount} {/instructedAmount/currency} a {/creditorName}"
+    }
+  },
+  "schema": {
+    "type": "object",
+    "required": ["instructedAmount", "creditorName"],
+    "properties": {
+      "instructedAmount": {
+        "type": "object",
+        "required": ["currency", "amount"],
+        "properties": {
+          "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "maxLength": 3 },
+          "amount": { "type": "string", "pattern": "^[0-9]{1,12}\\.[0-9]{2}$", "maxLength": 15 }
+        }
+      },
+      "creditorName": { "type": "string", "minLength": 1, "maxLength": 70 }
+    }
+  },
+  "created_at": "2026-12-06T10:00:00Z",
+  "updated_at": "2026-12-06T10:00:00Z"
+}
+```
+
+- `type` is what a detail's `type` holds: 1 to 255 printable ASCII characters without spaces, unique in the tenant, never changed.
+- `display` gives, for `en` and optionally `pt-BR`, the `name`, 1 to 100 characters, and the `summary`, 1 to 300 characters with up to 10 placeholders, each a JSON pointer between braces to a member the schema bounds to 100 characters ([types of authorization details](../architecture/contexts/oauth.md#types-of-authorization-details)).
+- `schema` is a JSON Schema of [Hodor's profile of draft 2020-12](../architecture/contexts/oauth.md#the-schema-of-a-type), at most 16 kibibytes: every object closed, `$ref` only within the schema, nothing fetched, and any keyword outside the profile refused.
+
+`POST /resource-servers/{resource_server_id}/authorization-details-types` takes `type`, `display` and `schema`, and answers `201` with the type, recorded as `oauth.authorization_details_type_created`. `PUT …/{type_id}` takes `display` and `schema`, both required, replaces them, and answers `200`, recorded as `oauth.authorization_details_type_changed`; requests are checked against the new schema from then on, and what people already agreed to stays. `DELETE …/{type_id}` answers `204`, removes the type from the `authorization_details_types` of every client, and is recorded as `oauth.authorization_details_type_removed`. `GET` of the list answers `{ "items": [ … ] }`, ordered by `type`.
+
+`POST …/{type_id}:check` takes `{ "detail": { "type": "payment_initiation", … } }`, checks the detail as a request would, its size, its strings and its schema, but not whether a client may ask for the type, and answers `200` with what the consent page would show, the summary as parts in each language of the type:
+
+```json
+{
+  "valid": true,
+  "summaries": {
+    "en": [
+      { "text": "Pay " },
+      { "value": "45.00" },
+      { "text": " " },
+      { "value": "EUR" },
+      { "text": " to " },
+      { "value": "Merchant A" }
+    ]
+  }
+}
+```
+
+or the first failure, with the place it is at and never the value:
+
+```json
+{ "valid": false, "error": { "pointer": "/instructedAmount/currency", "reason": "does not match the pattern" } }
+```
+
+| Situation | Status | Code |
+|---|---|---|
+| A `type` that breaks its rule | `422` | `oauth.authorization_details_type_invalid` |
+| A schema that is not JSON Schema as the profile reads it, or that is too large or too deep; the detail names the place by a JSON pointer | `422` | `oauth.authorization_details_schema_invalid` |
+| A keyword outside the profile, such as `oneOf`, or a remote `$ref`; the detail names it | `422` | `oauth.authorization_details_schema_unsupported` |
+| A name or a summary too long, without English, with a control character, or a placeholder to a member the schema does not bound to 100 characters | `422` | `oauth.authorization_details_display_invalid` |
+| A `type` the tenant already has | `409` | `oauth.authorization_details_type_taken` |
+| A twenty-first type of the resource server, or a two hundred and first of the tenant | `409` | `oauth.too_many_authorization_details_types` |
+| No such resource server or type in this tenant | `404` | `oauth.resource_server_not_found`, `oauth.authorization_details_type_not_found` |
+| Someone else changed it at the same moment | `409` | `oauth.authorization_details_type_modified_concurrently` |
 
 ### Claim mappers
 
@@ -1992,7 +2080,7 @@ From the system tenant, a platform administrator who holds `support-grants:write
 | `scope` | 1 to 21 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `domains:read`, `branding:read` and `flows:read`. Answered sorted, each once |
 | `minutes` | 15 to 480: how long the grant lasts once approved |
 
-The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
+The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/tenants/system/api/v1/administration`, as [the deletion of a tenant](#tenants) is.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -2008,7 +2096,7 @@ The answer is `201` with the grant, `requested`; the grant is written in the ten
 The platform administrator reads at the tenant's own address and paths, with their access token of the system tenant and the grant's identifier:
 
 ```
-GET /t/acme/api/v1/admin/users/0193f1c2-…
+GET /tenants/acme/api/v1/administration/users/0193f1c2-…
 Authorization: Bearer hodor_at_9e41…
 Hodor-Support-Grant: 0193f3a0-…
 ```
@@ -2139,12 +2227,13 @@ What the tenant's [authentication device service](../architecture/contexts/oauth
   "scopes": ["openid", "profile"],
   "binding_message": "Call 4471",
   "acr_values": null,
+  "authorization_details": null,
   "status": "pending",
   "expires_at": "2026-12-03T14:05:00Z"
 }
 ```
 
-`application` is the client's application's name, or a registered client's own name. `binding_message` and `acr_values` are `null` when the request has none. `status` is `pending`, `approved` or `denied`. Nothing answers the hint the client named the person with or `auth_req_id`, which Hodor does not keep.
+`application` is the client's application's name, or a registered client's own name. `binding_message` and `acr_values` are `null` when the request has none; so is `authorization_details` (Issue-197), otherwise the details as the client sent them and as [the consent page reads them](interaction-api.md#what-the-request-asks-for), for the service to show the person in its own application. `status` is `pending`, `approved` or `denied`. Nothing answers the hint the client named the person with or `auth_req_id`, which Hodor does not keep.
 
 `GET /users/{user_id}/backchannel-authentication-requests` answers `{ "items": [ … ] }`: the requests waiting for the person, pending and not expired, newest first. A user who is not of the tenant has none.
 
@@ -2564,7 +2653,7 @@ How the tenant's [hosted pages](../architecture/hosted-pages.md#the-tenants-bran
     "sha256": "4b1c…e09a",
     "width": 256,
     "height": 64,
-    "address": "/t/acme/branding/logos/4b1c…e09a.png",
+    "address": "/tenants/acme/branding/logos/4b1c…e09a.png",
     "changed_at": "2026-12-05T10:00:00Z"
   }
 }
@@ -2630,7 +2719,7 @@ The domains a tenant claims and proves with a DNS `TXT` record, specified in [th
 
 ### The host
 
-The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/t/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)). Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
+The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/tenants/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)). Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
 
 ```json
 {
@@ -2649,7 +2738,7 @@ The tenant's own host: one of its verified domains, on which Hodor answers every
 
 - `host` is `null` while the tenant has none.
 - `target` is the name to point the host at with a DNS `CNAME` record, `HODOR_TENANT_HOST_TARGET` of the installation, or `null` when the installation offers no hosts.
-- `issuer` is the tenant's issuer on the host, with `:{port}` when the operator's web server answers hosts at another port than 443. The issuer at the installation's address, `{HODOR_PUBLIC_URL}/t/{slug}`, does not change.
+- `issuer` is the tenant's issuer on the host, with `:{port}` when the operator's web server answers hosts at another port than 443. The issuer at the installation's address, `{HODOR_PUBLIC_URL}/tenants/{slug}`, does not change.
 
 `PUT /host` takes `{ "domain_id": "0193f4b0-…" }`, a domain of the tenant that is `verified`, and answers `200` with the host as above. It is recorded as `tenant.host_set`. When the tenant has a host already, it is replaced: the old name stops being answered at once, and the event names it. `DELETE /host` answers `204`, and is recorded as `tenant.host_removed` with the reason `removed`. Both change the tenant's issuer for every application that uses the host, so through the console both need [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in). Releasing the domain removes the host too, and so does the domain losing its verification after its grace.
 
@@ -2665,7 +2754,7 @@ The tenant's own host: one of its verified domains, on which Hodor answers every
 
 ### Tenants
 
-The platform's administrators, the administrators of the system tenant, delete other tenants and read what their deletion removed ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), [Decision 0110](../decisions/0110-deleting-a-tenant.md)). These routes are served only under `/t/system/api/v1/admin`. In any other tenant a request is checked like any other, its token first and then its permission, and a request that passes both is answered `404` like a path that does not exist.
+The platform's administrators, the administrators of the system tenant, delete other tenants and read what their deletion removed ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), [Decision 0110](../decisions/0110-deleting-a-tenant.md)). These routes are served only under `/tenants/system/api/v1/administration`. In any other tenant a request is checked like any other, its token first and then its permission, and a request that passes both is answered `404` like a path that does not exist.
 
 `DELETE /tenants/{slug}?grace_days=30` schedules the deletion of the tenant with that slug. `grace_days`, from 1 to 3650, is the time before the tenant is purged, 30 when it is left out. The tenant stops serving requests at once, and the answer is `202`:
 
@@ -2705,7 +2794,7 @@ The deletion is recorded as `tenant.deletion_scheduled` in the tenant's audit lo
 }
 ```
 
-`report` is what `signed_report` signs, shortened above to two tables; [the report](../architecture/contexts/tenant.md#the-report) gives every member. `signed_report` is a JSON Web Signature in compact form, made with the system tenant's ES256 key that its `kid` names: it is checked with the system tenant's key set, `/t/system/.well-known/jwks.json`, or with `hodor-cli tenant purge-report`.
+`report` is what `signed_report` signs, shortened above to two tables; [the report](../architecture/contexts/tenant.md#the-report) gives every member. `signed_report` is a JSON Web Signature in compact form, made with the system tenant's ES256 key that its `kid` names: it is checked with the system tenant's key set, `/tenants/system/.well-known/jwks.json`, or with `hodor-cli tenant purge-report`.
 
 | Situation | Status | Code |
 |---|---|---|

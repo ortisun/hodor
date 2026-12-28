@@ -89,6 +89,7 @@ async fn a_pending_request(
     let code = UserCode::draw(&DistinctRandom);
     let (request, _) = DeviceAuthorization::receive(
         NewDeviceAuthorization {
+            authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
             client_id: client.id(),
             scopes: vec!["openid".to_owned()],
             audiences: Vec::new(),

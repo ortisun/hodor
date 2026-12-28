@@ -6,7 +6,7 @@ import type { Messages } from "../messages";
 export interface PageProps {
   /** What names the tenant until its brand is read: its slug, or its host. */
   tenant: string;
-  /** What every path of the tenant starts with: `/t/{slug}`, or nothing on its own host. */
+  /** What every path of the tenant starts with: `/tenants/{slug}`, or nothing on its own host. */
   base: string;
   client: Client;
   text: Messages;

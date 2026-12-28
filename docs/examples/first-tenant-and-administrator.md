@@ -52,7 +52,7 @@ TOKEN=$(docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entryp
 and ask the administration interface who is in the tenant:
 
 ```bash
-curl -s http://localhost:8080/t/globex/api/v1/admin/users -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:8080/tenants/globex/api/v1/administration/users -H "Authorization: Bearer $TOKEN"
 ```
 
 The answer holds one user, Carla, whose address is not verified yet:
@@ -81,14 +81,14 @@ The answer holds one user, Carla, whose address is not verified yet:
 
 Nobody, administrators included, ever sets or knows another person's password. Carla chooses hers the way anyone recovers a forgotten one, which also proves that the mailbox is hers:
 
-1. Open <http://localhost:8080/t/globex/account/recover> and give `carla@example.com`.
+1. Open <http://localhost:8080/tenants/globex/account/recover> and give `carla@example.com`.
 2. Open the development mail server at <http://localhost:8025> and read the message *Choose a new password for Globex*. Follow its link.
 3. Choose a password of 12 characters or more. The page then asks you to sign in with it.
 
 ## 4. Sign in and open the console
 
-1. Sign in at <http://localhost:8080/t/globex/account/sign-in> with `carla@example.com` and the new password.
-2. Open <http://localhost:8080/t/globex/console>. The console recognizes the session of the hosted pages and opens on the users of the tenant.
+1. Sign in at <http://localhost:8080/tenants/globex/account/sign-in> with `carla@example.com` and the new password.
+2. Open <http://localhost:8080/tenants/globex/console>. The console recognizes the session of the hosted pages and opens on the users of the tenant.
 
 ![The admin console: the users screen, with the users of a tenant, their status, email addresses and whether each address is verified](../images/admin-console.png)
 

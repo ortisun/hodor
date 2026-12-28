@@ -370,7 +370,7 @@ impl Browser {
         identifier: &str,
         password: &str,
     ) -> (StatusCode, serde_json::Value) {
-        let base = format!("/t/{tenant}/interaction/sign-in");
+        let base = format!("/tenants/{tenant}/interaction/sign-in");
         self.send(Method::POST, &base, None).await;
         self.send(
             Method::POST,
@@ -633,12 +633,13 @@ pub(crate) async fn encrypted_to_tenant(
 ) -> String {
     use josekit::jwe::{self, JweHeader};
     use josekit::jwk::Jwk;
-    let set: serde_json::Value = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
-        .await
-        .expect("key set")
-        .json()
-        .await
-        .expect("JSON");
+    let set: serde_json::Value =
+        reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
+            .await
+            .expect("key set")
+            .json()
+            .await
+            .expect("JSON");
     let key = set["keys"]
         .as_array()
         .expect("keys")

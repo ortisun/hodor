@@ -12,7 +12,7 @@ The security posture tells you whether your tenant is configured safely and whet
 In the console, open **Security posture**, the first screen. Through the administration interface:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/posture \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/posture \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -36,7 +36,7 @@ The trend has one score a day, the last computed that day. Hodor computes every 
 ## To read the findings
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/posture/findings \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/posture/findings \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -68,7 +68,7 @@ A finding is gone from the next answer once what it names no longer holds.
 Some findings you know about and choose to keep for a while: a client marked for access tokens through the browser that is retired next month, an administrator who is waiting for their security key. Accept the finding, with the reason and the number of days, from 1 to 90:
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/posture/acceptances \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/posture/acceptances \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"check": "client_marked_for_browser_access_tokens",
        "object_id": "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f",
@@ -83,7 +83,7 @@ An acceptance names one finding. The next client or person the same check finds 
 ## To withdraw an acceptance
 
 ```bash
-curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/posture/acceptances/0193f3aa-1d2e-7f3a-8b4c-5d6e7f8a9b0c \
+curl -s -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/posture/acceptances/0193f3aa-1d2e-7f3a-8b4c-5d6e7f8a9b0c \
   -H "Authorization: Bearer <the token>"
 ```
 

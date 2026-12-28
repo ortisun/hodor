@@ -26,8 +26,8 @@ use hodor_keys::api::{
     RequestedConstraints, ToBeSigned, hexadecimal, intermediate_request_invalid,
 };
 use rcgen::{
-    BasicConstraints, CertificateParams, CustomExtension, DistinguishedName, DnType, IsCa, KeyPair,
-    KeyUsagePurpose, RemoteKeyPair, SerialNumber,
+    BasicConstraints, CertificateParams, CustomExtension, DistinguishedName, DnType, IsCa,
+    KeyUsagePurpose, PublicKeyData, SerialNumber, SigningKey,
 };
 use rustls_pki_types::{CertificateDer, Der, TrustAnchor, UnixTime};
 use sha2::{Digest as _, Sha256};
@@ -416,14 +416,9 @@ struct Remembers {
     asked: Asked,
 }
 
-impl RemoteKeyPair for Remembers {
-    fn public_key(&self) -> &[u8] {
+impl PublicKeyData for Remembers {
+    fn der_bytes(&self) -> &[u8] {
         &self.public_key
-    }
-
-    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
-        *self.asked.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_vec());
-        Ok(vec![0; 8])
     }
 
     fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
@@ -431,8 +426,15 @@ impl RemoteKeyPair for Remembers {
     }
 }
 
+impl SigningKey for Remembers {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+        *self.asked.lock().unwrap_or_else(|e| e.into_inner()) = Some(message.to_vec());
+        Ok(vec![0; 8])
+    }
+}
+
 /// A key that remembers what it signs, and where it is kept.
-pub(crate) fn remembering(public_key: &PublicKey) -> Result<(KeyPair, Asked), DomainError> {
+pub(crate) fn remembering(public_key: &PublicKey) -> Result<(impl SigningKey, Asked), DomainError> {
     let PublicKey::P256 { x, y } = public_key else {
         return Err(DomainError::internal(
             "keys.certificate_not_written",
@@ -443,11 +445,10 @@ pub(crate) fn remembering(public_key: &PublicKey) -> Result<(KeyPair, Asked), Do
     point.extend_from_slice(x);
     point.extend_from_slice(y);
     let asked = Arc::new(Mutex::new(None));
-    let key = KeyPair::from_remote(Box::new(Remembers {
+    let key = Remembers {
         public_key: point,
         asked: asked.clone(),
-    }))
-    .map_err(|error| write_failed(&error))?;
+    };
     Ok((key, asked))
 }
 

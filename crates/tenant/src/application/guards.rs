@@ -425,7 +425,7 @@ mod tests {
         for answer in [
             KeptAnswer {
                 status: 201,
-                location: Some("/t/acme/api/v1/admin/users/1".to_owned()),
+                location: Some("/tenants/acme/api/v1/administration/users/1".to_owned()),
                 body: b"{\"id\":\"1\"}".to_vec(),
             },
             KeptAnswer {

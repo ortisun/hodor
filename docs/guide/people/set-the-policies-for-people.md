@@ -33,7 +33,7 @@ acme password-policy min-length 15 max-length 128 history-depth 10
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/password-policy \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/password-policy \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag read>"' \
   -d '{"min_length": 15, "max_length": 128, "history_depth": 10}'

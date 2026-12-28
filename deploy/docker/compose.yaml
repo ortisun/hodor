@@ -271,6 +271,7 @@ services:
       HODOR_DATABASE_URL: postgres://hodor_server:dev-server@postgres:5432/hodor
       # Where a browser reaches this stack: links in messages and the
       # address identity providers send people back to start with it.
+      HODOR_MCP_ENABLED: ${HODOR_MCP_ENABLED:-false}
       HODOR_PUBLIC_URL: http://localhost:${HODOR_HTTP_PORT:-8080}
       # A placeholder like every credential here: it keeps the secrets of
       # identity providers and the signing keys encrypted in this stack

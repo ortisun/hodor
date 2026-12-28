@@ -677,8 +677,13 @@ impl Browser {
     }
 
     async fn start(&mut self, world: &World) -> Reply {
-        self.send(world, Method::POST, "/t/acme/interaction/sign-in", None)
-            .await
+        self.send(
+            world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
+        .await
     }
 
     async fn identifier(&mut self, world: &World, typed: &str) -> Reply {
@@ -686,7 +691,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(body),
         )
         .await
@@ -697,7 +702,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(body),
         )
         .await
@@ -708,7 +713,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/totp",
+            "/tenants/acme/interaction/sign-in/steps/totp",
             Some(body),
         )
         .await
@@ -719,7 +724,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/recovery_code",
+            "/tenants/acme/interaction/sign-in/steps/recovery_code",
             Some(body),
         )
         .await
@@ -729,7 +734,7 @@ impl Browser {
         self.send(
             world,
             Method::GET,
-            &format!("/t/{tenant}/interaction/session"),
+            &format!("/tenants/{tenant}/interaction/session"),
             None,
         )
         .await
@@ -777,7 +782,7 @@ async fn the_cookies_have_every_attribute_the_specification_gives_them() {
     assert!(sign_in.starts_with("__Secure-hodor_signin="), "{sign_in}");
     assert!(
         sign_in.ends_with(
-            "; Path=/t/acme/interaction; Max-Age=600; HttpOnly; Secure; SameSite=Strict"
+            "; Path=/tenants/acme/interaction; Max-Age=600; HttpOnly; Secure; SameSite=Strict"
         ),
         "{sign_in}"
     );
@@ -788,14 +793,14 @@ async fn the_cookies_have_every_attribute_the_specification_gives_them() {
     assert_eq!(cookies.len(), 2, "{cookies:?}");
     assert_eq!(
         cookies[0],
-        "__Secure-hodor_signin=; Path=/t/acme/interaction; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
+        "__Secure-hodor_signin=; Path=/tenants/acme/interaction; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
         "the sign-in cookie is removed"
     );
     let session = &cookies[1];
     assert!(session.starts_with("__Secure-hodor_session="), "{session}");
     // Twelve hours: the tenant's absolute session timeout.
     assert!(
-        session.ends_with("; Path=/t/acme; Max-Age=43200; HttpOnly; Secure; SameSite=Lax"),
+        session.ends_with("; Path=/tenants/acme; Max-Age=43200; HttpOnly; Secure; SameSite=Lax"),
         "{session}"
     );
     let token = session.split(['=', ';']).nth(1).expect("value");
@@ -872,14 +877,24 @@ async fn a_request_without_the_right_csrf_token_changes_nothing() {
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{forged:?}");
         assert_eq!(refused.code(), "request.csrf_token_invalid");
         let cancel = attacker
-            .send(&world, Method::DELETE, "/t/acme/interaction/sign-in", None)
+            .send(
+                &world,
+                Method::DELETE,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         assert_eq!(cancel.status, StatusCode::FORBIDDEN, "{forged:?}");
     }
 
     // The sign-in is still waiting for its first step.
     let state = browser
-        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(state.body["step"], "identifier");
 }
@@ -916,7 +931,12 @@ async fn a_request_that_names_another_origin_is_refused() {
     );
     browser.origin = Some("https://evil.example");
     let read = browser
-        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(read.status, StatusCode::OK);
 }
@@ -946,7 +966,12 @@ async fn a_sign_in_cannot_be_continued_from_another_browser() {
         // Even with the victim's CSRF token.
         other.csrf_token = victim.csrf_token.clone();
         let read = other
-            .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+            .send(
+                &world,
+                Method::GET,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         assert_eq!(read.status, StatusCode::NOT_FOUND, "{value:?}");
         assert_eq!(read.code(), "authentication.transaction_not_found");
@@ -975,7 +1000,12 @@ async fn the_wrong_step_is_refused_and_a_reload_finds_the_same_place() {
     // The page is reloaded: it lost its token, and asks again.
     browser.csrf_token = None;
     let reloaded = browser
-        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(reloaded.body["status"], "pending");
     assert_eq!(reloaded.body["step"], "password");
@@ -996,14 +1026,24 @@ async fn abandoning_a_sign_in_removes_it() {
     browser.start(&world).await;
 
     let cancelled = browser
-        .send(&world, Method::DELETE, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::DELETE,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(cancelled.status, StatusCode::NO_CONTENT);
     assert!(cancelled.set_cookies()[0].contains("Max-Age=0"));
     assert!(browser.cookies.is_empty());
 
     let gone = browser
-        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
@@ -1083,7 +1123,7 @@ async fn a_body_of_the_wrong_shape_is_refused_before_anything_happens() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(serde_json::json!({ "username": "ana" })),
         )
         .await;
@@ -1092,14 +1132,19 @@ async fn a_body_of_the_wrong_shape_is_refused_before_anything_happens() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             None,
         )
         .await;
     assert_eq!(not_json.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
 
     let state = browser
-        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(state.body["step"], "identifier", "nothing advanced");
 }
@@ -1109,7 +1154,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/acme/interaction/{path}"),
+            &format!("/tenants/acme/interaction/{path}"),
             Some(body),
         )
         .await
@@ -1361,7 +1406,7 @@ async fn a_tenant_that_does_not_accept_registrations_says_so() {
         .send(
             &world,
             Method::POST,
-            "/t/globex/interaction/registration",
+            "/tenants/globex/interaction/registration",
             Some(serde_json::json!({ "email": "bia@example.com" })),
         )
         .await;
@@ -1480,7 +1525,7 @@ impl Browser {
         self.send(
             world,
             Method::DELETE,
-            &format!("/t/acme/interaction/{path}"),
+            &format!("/tenants/acme/interaction/{path}"),
             None,
         )
         .await
@@ -1488,7 +1533,12 @@ impl Browser {
 
     async fn listed(&mut self, world: &World) -> Vec<serde_json::Value> {
         let reply = self
-            .send(world, Method::GET, "/t/acme/interaction/sessions", None)
+            .send(
+                world,
+                Method::GET,
+                "/tenants/acme/interaction/sessions",
+                None,
+            )
             .await;
         assert_eq!(reply.status, StatusCode::OK);
         reply.body["sessions"].as_array().expect("sessions").clone()
@@ -1519,7 +1569,7 @@ async fn signing_out_ends_the_session_on_the_server_and_removes_the_cookie() {
         cleared[0].starts_with("__Secure-hodor_session=;"),
         "{cleared:?}"
     );
-    assert!(cleared[0].contains("Max-Age=0") && cleared[0].contains("Path=/t/acme"));
+    assert!(cleared[0].contains("Max-Age=0") && cleared[0].contains("Path=/tenants/acme"));
     assert!(!browser.cookies.contains_key("__Secure-hodor_session"));
     // The session is over, not merely forgotten: the copy stops working.
     let after = copy.whoami(&world).await;
@@ -1719,7 +1769,12 @@ async fn a_person_reads_and_replaces_their_own_profile() {
     let world = world().await;
     let mut browser = signed_in_browser(&world).await;
     let read = browser
-        .send(&world, Method::GET, "/t/acme/interaction/profile", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/profile",
+            None,
+        )
         .await;
     assert_eq!(read.status, StatusCode::OK);
     assert_eq!(read.body["claims"]["phone_number_verified"], false);
@@ -1728,7 +1783,7 @@ async fn a_person_reads_and_replaces_their_own_profile() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/profile",
+            "/tenants/acme/interaction/profile",
             Some(serde_json::json!({
             "display_name": "Ana Lima",
             "claims": {
@@ -1749,7 +1804,12 @@ async fn a_person_reads_and_replaces_their_own_profile() {
     );
     assert_eq!(replaced.body["claims"]["address"]["locality"], "Lisboa");
     let again = browser
-        .send(&world, Method::GET, "/t/acme/interaction/profile", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/profile",
+            None,
+        )
         .await;
     assert_eq!(again.body, replaced.body);
 
@@ -1757,7 +1817,7 @@ async fn a_person_reads_and_replaces_their_own_profile() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/profile",
+            "/tenants/acme/interaction/profile",
             Some(serde_json::json!({ "claims": { "website": "not an address" } })),
         )
         .await;
@@ -1771,7 +1831,7 @@ async fn a_person_reads_and_replaces_their_own_profile() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/profile",
+            "/tenants/acme/interaction/profile",
             Some(serde_json::json!({ "display_name": "Mallory" })),
         )
         .await;
@@ -1826,7 +1886,12 @@ async fn a_person_changes_only_the_attributes_they_may_edit() {
         .expect("set");
     let mut browser = signed_in_browser(&world).await;
     let read = browser
-        .send(&world, Method::GET, "/t/acme/interaction/attributes", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/attributes",
+            None,
+        )
         .await;
     assert_eq!(read.status, StatusCode::OK, "{}", read.body);
     assert_eq!(
@@ -1847,7 +1912,7 @@ async fn a_person_changes_only_the_attributes_they_may_edit() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/attributes",
+            "/tenants/acme/interaction/attributes",
             Some(serde_json::json!({ "attributes": { "department": "Support", "pronouns": "she/her" } })),
         )
         .await;
@@ -1864,7 +1929,7 @@ async fn a_person_changes_only_the_attributes_they_may_edit() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/attributes",
+            "/tenants/acme/interaction/attributes",
             Some(serde_json::json!({ "attributes": { "badge_number": 0 } })),
         )
         .await;
@@ -1874,7 +1939,7 @@ async fn a_person_changes_only_the_attributes_they_may_edit() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/attributes",
+            "/tenants/acme/interaction/attributes",
             Some(
                 serde_json::json!({ "attributes": { "pronouns": "she/her", "badge_number": 12 } }),
             ),
@@ -1903,7 +1968,7 @@ async fn a_person_changes_only_the_attributes_they_may_edit() {
         .send(
             &world,
             Method::PUT,
-            "/t/acme/interaction/attributes",
+            "/tenants/acme/interaction/attributes",
             Some(serde_json::json!({ "attributes": {} })),
         )
         .await;
@@ -1932,7 +1997,7 @@ async fn the_routes_of_a_signed_in_person_refuse_everyone_else_in_one_way() {
             .send(
                 &world,
                 method.clone(),
-                &format!("/t/acme/interaction/{path}"),
+                &format!("/tenants/acme/interaction/{path}"),
                 None,
             )
             .await;
@@ -2114,15 +2179,20 @@ fn webauthn_service(
 
 impl Browser {
     async fn factors(&mut self, world: &World) -> Reply {
-        self.send(world, Method::GET, "/t/acme/interaction/factors", None)
-            .await
+        self.send(
+            world,
+            Method::GET,
+            "/tenants/acme/interaction/factors",
+            None,
+        )
+        .await
     }
 
     async fn factor(&mut self, world: &World, method: Method, path: &str) -> Reply {
         self.send(
             world,
             method,
-            &format!("/t/acme/interaction/factors/{path}"),
+            &format!("/tenants/acme/interaction/factors/{path}"),
             None,
         )
         .await
@@ -2150,7 +2220,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/factors/authenticator-application/confirmation",
+                "/tenants/acme/interaction/factors/authenticator-application/confirmation",
                 Some(serde_json::json!({ "code": code })),
             )
             .await;
@@ -2228,7 +2298,7 @@ async fn a_wrong_code_confirms_nothing_and_the_enrollment_still_waits() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/factors/authenticator-application/confirmation",
+            "/tenants/acme/interaction/factors/authenticator-application/confirmation",
             Some(serde_json::json!({ "code": "000000" })),
         )
         .await;
@@ -2239,7 +2309,7 @@ async fn a_wrong_code_confirms_nothing_and_the_enrollment_still_waits() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/factors/authenticator-application/confirmation",
+            "/tenants/acme/interaction/factors/authenticator-application/confirmation",
             Some(serde_json::json!({
                 "code": totp_code_at(&FakeHmacSha1, &secret, world.clock.now())
             })),
@@ -2278,7 +2348,7 @@ async fn a_change_needs_a_sign_in_of_the_last_five_minutes() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations",
+            "/tenants/acme/interaction/webauthn/registrations",
             None,
         )
         .await;
@@ -2306,12 +2376,15 @@ async fn changes_need_the_csrf_token_and_a_session() {
     assert_eq!(refused.code(), "request.csrf_token_invalid");
     let mut stranger = Browser::default();
     for (method, path) in [
-        (Method::GET, "/t/acme/interaction/factors"),
+        (Method::GET, "/tenants/acme/interaction/factors"),
         (
             Method::POST,
-            "/t/acme/interaction/factors/authenticator-application",
+            "/tenants/acme/interaction/factors/authenticator-application",
         ),
-        (Method::POST, "/t/acme/interaction/factors/recovery-codes"),
+        (
+            Method::POST,
+            "/tenants/acme/interaction/factors/recovery-codes",
+        ),
     ] {
         let reply = stranger.send(&world, method, path, None).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{path}");
@@ -2402,7 +2475,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/acme/interaction/sign-in/steps/{step}/send"),
+            &format!("/tenants/acme/interaction/sign-in/steps/{step}/send"),
             Some(serde_json::json!({ "email": email, "locale": "pt-BR" })),
         )
         .await
@@ -2412,7 +2485,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/email_code",
+            "/tenants/acme/interaction/sign-in/steps/email_code",
             Some(serde_json::json!({ "code": typed })),
         )
         .await
@@ -2422,7 +2495,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/email_link",
+            "/tenants/acme/interaction/sign-in/steps/email_link",
             Some(serde_json::json!({ "token": token })),
         )
         .await
@@ -2433,7 +2506,7 @@ impl Browser {
             .send(
                 world,
                 Method::GET,
-                "/t/acme/interaction/sign-in/alternatives",
+                "/tenants/acme/interaction/sign-in/alternatives",
                 None,
             )
             .await;
@@ -2478,7 +2551,10 @@ async fn a_person_signs_in_with_a_code_and_then_with_a_link() {
         .await;
     let link = world.newest_to("ana@example.com", "link").expect("a link");
     let (page, token) = link.split_once("#token=").expect("a token");
-    assert_eq!(page, "https://auth.example/t/acme/account/sign-in-link");
+    assert_eq!(
+        page,
+        "https://auth.example/tenants/acme/account/sign-in-link"
+    );
     let signed_in = other.email_link(&world, token).await;
     assert_eq!(signed_in.body["status"], "completed");
     let again = other.email_link(&world, token).await;
@@ -2574,7 +2650,7 @@ async fn asking_by_email_is_refused_where_it_is_not_offered_too_late_or_forged()
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/email_code/send",
+            "/tenants/acme/interaction/sign-in/steps/email_code/send",
             Some(serde_json::json!({ "address": "ana@example.com" })),
         )
         .await;
@@ -2594,7 +2670,7 @@ async fn asking_by_email_is_refused_where_it_is_not_offered_too_late_or_forged()
         .send(
             &world,
             Method::POST,
-            "/t/globex/interaction/sign-in/steps/email_code/send",
+            "/tenants/globex/interaction/sign-in/steps/email_code/send",
             Some(serde_json::json!({ "email": "ana@example.com" })),
         )
         .await;
@@ -2665,7 +2741,7 @@ impl Browser {
         self.send(
             world,
             Method::PUT,
-            &format!("/t/acme/interaction/{path}"),
+            &format!("/tenants/acme/interaction/{path}"),
             Some(body),
         )
         .await
@@ -2841,7 +2917,12 @@ async fn a_person_changes_their_address_through_a_link_sent_to_it() {
             .await
     );
     let profile = browser
-        .send(&world, Method::GET, "/t/acme/interaction/profile", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/profile",
+            None,
+        )
         .await;
     assert_eq!(profile.body["email"], "ana.souza@example.com");
 }
@@ -2886,7 +2967,7 @@ async fn a_link_to_a_new_address_does_nothing_in_another_tenant() {
         .send(
             &world,
             Method::POST,
-            "/t/globex/interaction/email/confirm",
+            "/tenants/globex/interaction/email/confirm",
             Some(serde_json::json!({ "token": token })),
         )
         .await;
@@ -2962,7 +3043,7 @@ async fn a_person_downloads_their_own_data_and_nobody_elses() {
     browser.whoami(&world).await;
 
     let export = browser
-        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .send(&world, Method::GET, "/tenants/acme/interaction/data", None)
         .await;
 
     assert_eq!(export.status, StatusCode::OK, "{}", export.body);
@@ -2991,7 +3072,7 @@ async fn a_person_downloads_their_own_data_and_nobody_elses() {
 async fn the_download_needs_a_session_a_recent_sign_in_and_the_csrf_token() {
     let world = world().await;
     let nobody = Browser::default()
-        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .send(&world, Method::GET, "/tenants/acme/interaction/data", None)
         .await;
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
 
@@ -3001,20 +3082,25 @@ async fn the_download_needs_a_session_a_recent_sign_in_and_the_csrf_token() {
     let mut without_token = browser.clone();
     without_token.csrf_token = None;
     let refused = without_token
-        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .send(&world, Method::GET, "/tenants/acme/interaction/data", None)
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
 
     world.clock.advance(Duration::minutes(6));
     let stale = browser
-        .send(&world, Method::GET, "/t/acme/interaction/data", None)
+        .send(&world, Method::GET, "/tenants/acme/interaction/data", None)
         .await;
     assert_eq!(stale.status, StatusCode::FORBIDDEN);
     assert_eq!(stale.code(), "authentication.recent_sign_in_required");
 
     // Ana's session means nothing at Globex.
     let elsewhere = browser
-        .send(&world, Method::GET, "/t/globex/interaction/data", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/globex/interaction/data",
+            None,
+        )
         .await;
     assert_eq!(elsewhere.status, StatusCode::UNAUTHORIZED);
 }
@@ -3033,7 +3119,12 @@ async fn asking_for_deletion_signs_the_person_out_everywhere_and_a_sign_in_cance
     browser.whoami(&world).await;
 
     let grace = browser
-        .send(&world, Method::GET, "/t/acme/interaction/deletion", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/deletion",
+            None,
+        )
         .await;
     assert_eq!(grace.status, StatusCode::OK);
     assert_eq!(grace.body["grace_days"], 14);
@@ -3274,7 +3365,7 @@ impl World {
             .authorizations
             .check(
                 &self.acme,
-                "https://auth.example/t/acme",
+                "https://auth.example/tenants/acme",
                 &AuthorizationParameters::from_pairs(pairs),
                 &PushedRequestPolicy::default(),
             )
@@ -3307,7 +3398,7 @@ impl Browser {
         self.send(
             world,
             Method::GET,
-            "/t/acme/interaction/sign-in/route",
+            "/tenants/acme/interaction/sign-in/route",
             None,
         )
         .await
@@ -3317,7 +3408,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/route",
+            "/tenants/acme/interaction/sign-in/route",
             Some(body),
         )
         .await
@@ -3384,14 +3475,19 @@ async fn two_addresses_of_a_routed_domain_get_one_answer_whether_or_not_anyone_h
         assert_eq!(refused.status, StatusCode::FORBIDDEN);
         assert_eq!(refused.code(), "authentication.method_not_offered");
         let described = browser
-            .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+            .send(
+                &world,
+                Method::GET,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         assert_eq!(described.body["step"], "identifier", "the sign-in stays");
         let registration = browser
             .send(
                 &world,
                 Method::POST,
-                "/t/acme/interaction/registration",
+                "/tenants/acme/interaction/registration",
                 Some(serde_json::json!({ "email": address })),
             )
             .await;
@@ -3618,7 +3714,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/acme/interaction/sign-in/steps/{step}"),
+            &format!("/tenants/acme/interaction/sign-in/steps/{step}"),
             body,
         )
         .await
@@ -3631,8 +3727,13 @@ impl Browser {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Reply {
-        self.send(world, method, &format!("/t/acme/interaction/{path}"), body)
-            .await
+        self.send(
+            world,
+            method,
+            &format!("/tenants/acme/interaction/{path}"),
+            body,
+        )
+        .await
     }
 }
 
@@ -3903,7 +4004,7 @@ async fn a_code_by_text_message_signs_in_in_place_of_the_identifier_and_the_pass
         .send(
             &world,
             Method::GET,
-            "/t/acme/interaction/sign-in/alternatives",
+            "/tenants/acme/interaction/sign-in/alternatives",
             None,
         )
         .await;

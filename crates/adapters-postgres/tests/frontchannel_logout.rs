@@ -26,7 +26,7 @@ use hodor_session::api::SessionId;
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://id.example.com/t/acme";
+const ISSUER: &str = "https://id.example.com/tenants/acme";
 
 #[tokio::test]
 async fn the_postgres_store_passes_the_contract() {
@@ -128,6 +128,7 @@ async fn signed_in(
         .insert(
             uow.as_mut(),
             &Grant {
+                authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
                 id: GrantId::generate(),
                 client_id: client.id(),
                 user_id: UserId::generate(),
@@ -208,7 +209,7 @@ async fn a_sign_out_keeps_one_frame_per_client_of_the_session_readable_in_its_te
             .iter()
             .any(|frame| frame
                 == &format!(
-                    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme&sid={session}"
+                    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme&sid={session}"
                 )),
         "{frames:?}"
     );
@@ -231,7 +232,7 @@ async fn a_sign_out_keeps_one_frame_per_client_of_the_session_readable_in_its_te
     // The other tenant's own sign-out of the same session identifier
     // frames its own client only.
     let theirs_handle = service
-        .sign_out(&globex, "https://id.example.com/t/globex", session)
+        .sign_out(&globex, "https://id.example.com/tenants/globex", session)
         .await
         .expect("signed out")
         .expect("a handle");
@@ -240,7 +241,7 @@ async fn a_sign_out_keeps_one_frame_per_client_of_the_session_readable_in_its_te
         .await
         .expect("frames");
     assert_eq!(theirs_frames.len(), 1);
-    assert!(theirs_frames[0].contains("iss=https%3A%2F%2Fid.example.com%2Ft%2Fglobex"));
+    assert!(theirs_frames[0].contains("iss=https%3A%2F%2Fid.example.com%2Ftenants%2Fglobex"));
     assert!(
         service
             .frames(&acme, theirs_handle.expose())

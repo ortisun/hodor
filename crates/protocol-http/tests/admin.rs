@@ -198,6 +198,7 @@ fn applications(
             random: Arc::new(hodor_oauth::testing::DistinctRandom),
             clock,
         })
+        .with_authorization_details_types(Arc::new(stores.authorization_details_types))
         .with_destinations(Arc::new(hodor_oauth::testing::FakeDestinations))
         .with_sector_documents(Arc::new(sector_documents()));
     (
@@ -773,7 +774,7 @@ async fn world_with_keys(with_keys: bool) -> World {
             system: system.clone(),
         }),
         Router::new()
-            .nest("/api/v1/admin", admin_routes(state))
+            .nest("/api/v1/administration", admin_routes(state))
             .nest(
                 "/interaction",
                 tenant_description_routes(BrandingState {
@@ -958,7 +959,7 @@ impl World {
     ) -> Reply {
         self.send(
             method,
-            &format!("/t/acme/api/v1/admin{path}"),
+            &format!("/tenants/acme/api/v1/administration{path}"),
             Some(&format!("Bearer {}", self.administrator_token)),
             body,
         )
@@ -974,14 +975,15 @@ impl World {
     ) -> Reply {
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("/t/acme/api/v1/admin{path}"))
+            .uri(format!("/tenants/acme/api/v1/administration{path}"))
             .header(header::HOST, "auth.example")
             .header(
                 header::AUTHORIZATION,
                 format!("Bearer {}", self.administrator_token),
             );
         for (name, value) in headers {
-            request = request.header(*name, *value);
+            // Send wire bytes so the application also sees non-ASCII idempotency keys.
+            request = request.header(*name, value.as_bytes());
         }
         let request = match body {
             Some(body) => request
@@ -1077,7 +1079,7 @@ impl Operation {
     /// A path that fits the template, naming things that do not exist.
     fn path(&self) -> String {
         format!(
-            "/t/acme/api/v1/admin{}",
+            "/tenants/acme/api/v1/administration{}",
             self.template
                 .replace("{user_id}", &UserId::generate().to_string())
                 .replace("{session_id}", &UserId::generate().to_string())
@@ -1102,6 +1104,7 @@ impl Operation {
                 .replace("{token_id}", &UserId::generate().to_string())
                 .replace("{request_id}", &UserId::generate().to_string())
                 .replace("{grant_id}", &UserId::generate().to_string())
+                .replace("{type_id}", &UserId::generate().to_string())
         )
     }
 }
@@ -1148,7 +1151,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 283);
+    assert_eq!(served.len(), 289);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -1168,7 +1171,12 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
 async fn the_document_is_served_without_a_token() {
     let world = world().await;
     let reply = world
-        .send(Method::GET, "/t/acme/api/v1/admin/openapi.json", None, None)
+        .send(
+            Method::GET,
+            "/tenants/acme/api/v1/administration/openapi.json",
+            None,
+            None,
+        )
         .await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(
@@ -1182,7 +1190,12 @@ async fn with_the_authority_off_the_document_does_not_name_it() {
     // Without keys there is no authority.
     let world = world_with_keys(false).await;
     let reply = world
-        .send(Method::GET, "/t/acme/api/v1/admin/openapi.json", None, None)
+        .send(
+            Method::GET,
+            "/tenants/acme/api/v1/administration/openapi.json",
+            None,
+            None,
+        )
         .await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body["openapi"], "3.1.0");
@@ -1265,7 +1278,7 @@ async fn with_the_authority_off_its_operations_are_not_routed() {
         let reply = world
             .send(
                 method.clone(),
-                &format!("/t/acme/api/v1/admin{path}"),
+                &format!("/tenants/acme/api/v1/administration{path}"),
                 Some(&bearer),
                 Some(serde_json::json!({ "kind": "root", "trust_domains": ["a.example"] })),
             )
@@ -1434,7 +1447,14 @@ async fn every_operation_is_refused_to_a_user_without_the_permission() {
         if Role::TenantAuditor.allows(operation.permission) {
             assert_ne!(reply.status, StatusCode::FORBIDDEN, "{label}");
             assert_ne!(reply.status, StatusCode::UNAUTHORIZED, "{label}");
-            assert_eq!(operation.method, Method::GET, "{label}");
+            // The one `POST` a reader sends is the check of a sample detail
+            // against a type of authorization details, which changes
+            // nothing.
+            let check = operation.method == Method::POST
+                && operation
+                    .template
+                    .ends_with("/authorization-details-types/{type_id}:check");
+            assert!(operation.method == Method::GET || check, "{label}");
         } else {
             assert_eq!(reply.status, StatusCode::FORBIDDEN, "{label}");
             // The reads an auditor may not make: the requests waiting for
@@ -1920,7 +1940,7 @@ async fn one_tenants_custom_attributes_are_out_of_reach_of_another() {
         .await;
     let bearer = format!("Bearer {globex}");
     let as_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
-        let path = format!("/t/globex/api/v1/admin{path}");
+        let path = format!("/tenants/globex/api/v1/administration{path}");
         let bearer = bearer.clone();
         let world = &world;
         async move { world.send(method, &path, Some(&bearer), body).await }
@@ -2280,7 +2300,7 @@ async fn an_administrator_adds_changes_and_disables_an_identity_provider() {
     );
     assert_eq!(
         provider["callback_address"],
-        "https://auth.example/t/acme/account/providers/example/callback",
+        "https://auth.example/tenants/acme/account/providers/example/callback",
         "the address to register at the provider"
     );
     let id = provider["id"].as_str().expect("id").to_owned();
@@ -2611,7 +2631,7 @@ async fn giving_group_mappings_needs_the_permission_to_give_groups() {
     let refused = world
         .send(
             Method::POST,
-            "/t/acme/api/v1/admin/identity-providers",
+            "/tenants/acme/api/v1/administration/identity-providers",
             Some(&bearer),
             Some(mapped("corporate")),
         )
@@ -2623,14 +2643,14 @@ async fn giving_group_mappings_needs_the_permission_to_give_groups() {
     let created = world
         .send(
             Method::POST,
-            "/t/acme/api/v1/admin/identity-providers",
+            "/tenants/acme/api/v1/administration/identity-providers",
             Some(&bearer),
             Some(new_provider("corporate")),
         )
         .await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let path = format!(
-        "/t/acme/api/v1/admin/identity-providers/{}",
+        "/tenants/acme/api/v1/administration/identity-providers/{}",
         created.body["id"].as_str().expect("id")
     );
     let refused = world
@@ -2840,7 +2860,7 @@ async fn the_identity_providers_of_one_tenant_do_not_exist_for_another() {
     let listed = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/identity-providers",
+            "/tenants/globex/api/v1/administration/identity-providers",
             Some(&authorization),
             None,
         )
@@ -2855,7 +2875,7 @@ async fn the_identity_providers_of_one_tenant_do_not_exist_for_another() {
         let reply = world
             .send(
                 method.clone(),
-                &format!("/t/globex/api/v1/admin/identity-providers/{id}{suffix}"),
+                &format!("/tenants/globex/api/v1/administration/identity-providers/{id}{suffix}"),
                 Some(&authorization),
                 Some(serde_json::json!({})),
             )
@@ -2867,7 +2887,7 @@ async fn the_identity_providers_of_one_tenant_do_not_exist_for_another() {
     let own = world
         .send(
             Method::POST,
-            "/t/globex/api/v1/admin/identity-providers",
+            "/tenants/globex/api/v1/administration/identity-providers",
             Some(&authorization),
             Some(new_provider("example")),
         )
@@ -2875,7 +2895,7 @@ async fn the_identity_providers_of_one_tenant_do_not_exist_for_another() {
     assert_eq!(own.status, StatusCode::CREATED);
     assert_eq!(
         own.body["callback_address"],
-        "https://auth.example/t/globex/account/providers/example/callback"
+        "https://auth.example/tenants/globex/account/providers/example/callback"
     );
     let still = world
         .as_administrator(Method::GET, &format!("/identity-providers/{id}"), None)
@@ -3097,7 +3117,7 @@ async fn an_administrator_adds_and_changes_a_saml_provider() {
     assert_eq!(created.body["saml"]["name_attribute"], "name");
     assert_eq!(
         created.body["metadata_address"],
-        "https://auth.example/t/acme/interaction/sign-in/providers/corp/saml/metadata",
+        "https://auth.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
         "what to give the identity provider"
     );
     assert_eq!(
@@ -3466,7 +3486,7 @@ async fn the_keys_of_one_tenant_do_not_exist_for_another() {
     let listed = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/keys/sig",
+            "/tenants/globex/api/v1/administration/keys/sig",
             Some(&authorization),
             None,
         )
@@ -3476,7 +3496,7 @@ async fn the_keys_of_one_tenant_do_not_exist_for_another() {
     let revoked = world
         .send(
             Method::POST,
-            &format!("/t/globex/api/v1/admin/keys/sig/versions/{id}:revoke"),
+            &format!("/tenants/globex/api/v1/administration/keys/sig/versions/{id}:revoke"),
             Some(&authorization),
             Some(serde_json::json!({ "reason": "not ours" })),
         )
@@ -3487,7 +3507,7 @@ async fn the_keys_of_one_tenant_do_not_exist_for_another() {
     let elsewhere = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/keys/sig",
+            "/tenants/acme/api/v1/administration/keys/sig",
             Some(&authorization),
             None,
         )
@@ -5202,7 +5222,7 @@ async fn the_applications_of_one_tenant_do_not_exist_for_another() {
             world
                 .send(
                     method,
-                    &format!("/t/globex/api/v1/admin{path}"),
+                    &format!("/tenants/globex/api/v1/administration{path}"),
                     Some(&token),
                     body,
                 )
@@ -5308,7 +5328,7 @@ async fn an_administrator_reads_and_replaces_the_assurance_levels_of_their_tenan
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/assurance-levels",
+            "/tenants/globex/api/v1/administration/assurance-levels",
             Some(&format!("Bearer {globex}")),
             None,
         )
@@ -5362,7 +5382,7 @@ async fn levels_that_break_a_rule_are_refused_and_an_auditor_only_reads_them() {
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/assurance-levels",
+            "/tenants/acme/api/v1/administration/assurance-levels",
             Some(&authorization),
             None,
         )
@@ -5371,7 +5391,7 @@ async fn levels_that_break_a_rule_are_refused_and_an_auditor_only_reads_them() {
     let written = world
         .send(
             Method::PUT,
-            "/t/acme/api/v1/admin/assurance-levels",
+            "/tenants/acme/api/v1/administration/assurance-levels",
             Some(&authorization),
             Some(serde_json::json!({ "levels": [{ "acr": "x", "requirement": "single_factor" }] })),
         )
@@ -5533,15 +5553,15 @@ async fn the_factors_of_a_person_do_not_exist_for_another_tenants_administrator(
     for (method, path) in [
         (
             Method::GET,
-            format!("/t/globex/api/v1/admin/users/{ana}/factors"),
+            format!("/tenants/globex/api/v1/administration/users/{ana}/factors"),
         ),
         (
             Method::DELETE,
-            format!("/t/globex/api/v1/admin/users/{ana}/factors/keys/{key}"),
+            format!("/tenants/globex/api/v1/administration/users/{ana}/factors/keys/{key}"),
         ),
         (
             Method::DELETE,
-            format!("/t/globex/api/v1/admin/users/{ana}/factors/recovery-codes"),
+            format!("/tenants/globex/api/v1/administration/users/{ana}/factors/recovery-codes"),
         ),
     ] {
         let reply = world.send(method.clone(), &path, Some(&bearer), None).await;
@@ -5558,6 +5578,7 @@ async fn the_factors_of_a_person_do_not_exist_for_another_tenants_administrator(
 /// Ana agrees, as the consent page would, to what `client` asks for.
 async fn agreed(world: &World, user: UserId, client: &str) {
     let request = hodor_oauth::api::AuthorizationRequest {
+        authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
         client_id: client.parse().expect("client"),
         redirect_uri: "https://billing.example.com/callback".to_owned(),
         scopes: vec!["openid".to_owned(), "email".to_owned()],
@@ -5791,7 +5812,7 @@ async fn an_administrator_sets_and_reads_the_record_of_decisions_of_their_tenant
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/decisions",
+            "/tenants/globex/api/v1/administration/decisions",
             Some(&format!("Bearer {globex}")),
             None,
         )
@@ -5800,7 +5821,7 @@ async fn an_administrator_sets_and_reads_the_record_of_decisions_of_their_tenant
     let their_settings = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/decision-log",
+            "/tenants/globex/api/v1/administration/decision-log",
             Some(&format!("Bearer {globex}")),
             None,
         )
@@ -5816,7 +5837,7 @@ async fn an_administrator_sets_and_reads_the_record_of_decisions_of_their_tenant
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/decisions",
+            "/tenants/acme/api/v1/administration/decisions",
             Some(&authorization),
             None,
         )
@@ -5825,7 +5846,7 @@ async fn an_administrator_sets_and_reads_the_record_of_decisions_of_their_tenant
     let refused = world
         .send(
             Method::PUT,
-            "/t/acme/api/v1/admin/decision-log",
+            "/tenants/acme/api/v1/administration/decision-log",
             Some(&authorization),
             Some(settings),
         )
@@ -7473,7 +7494,7 @@ async fn deliveries_are_listed_and_a_set_aside_one_is_delivered_again_in_its_ten
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/webhook-deliveries",
+            "/tenants/globex/api/v1/administration/webhook-deliveries",
             Some(&format!("Bearer {globex_token}")),
             None,
         )
@@ -7482,7 +7503,7 @@ async fn deliveries_are_listed_and_a_set_aside_one_is_delivered_again_in_its_ten
     let refused = world
         .send(
             Method::POST,
-            &format!("/t/globex/api/v1/admin/webhook-deliveries/{id}:redeliver"),
+            &format!("/tenants/globex/api/v1/administration/webhook-deliveries/{id}:redeliver"),
             Some(&format!("Bearer {globex_token}")),
             None,
         )
@@ -7632,7 +7653,7 @@ async fn a_workloads_api_key_is_shown_once_and_does_no_more_than_its_scopes_and_
     // what its scopes say.
     let bearer = format!("Bearer {secret}");
     let with_key = |method: Method, path: &str| {
-        let path = format!("/t/acme/api/v1/admin{path}");
+        let path = format!("/tenants/acme/api/v1/administration{path}");
         let bearer = bearer.clone();
         let world = &world;
         async move {
@@ -7667,7 +7688,7 @@ async fn a_workloads_api_key_is_shown_once_and_does_no_more_than_its_scopes_and_
     let elsewhere = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/users",
+            "/tenants/globex/api/v1/administration/users",
             Some(&format!("Bearer {secret}")),
             None,
         )
@@ -7693,7 +7714,7 @@ async fn a_workloads_api_key_is_shown_once_and_does_no_more_than_its_scopes_and_
     let reply = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             Some(&format!("Bearer {next}")),
             None,
         )
@@ -7788,7 +7809,7 @@ async fn a_workloads_api_key_is_shown_once_and_does_no_more_than_its_scopes_and_
     let reply = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             Some(&format!("Bearer {next}")),
             None,
         )
@@ -8098,7 +8119,7 @@ async fn an_administrator_grants_lists_and_removes_entries_of_access_control_lis
         let theirs = world
             .send(
                 method.clone(),
-                &format!("/t/globex/api/v1/admin/access-entries/{entry}"),
+                &format!("/tenants/globex/api/v1/administration/access-entries/{entry}"),
                 Some(&format!("Bearer {globex_token}")),
                 None,
             )
@@ -8120,7 +8141,7 @@ async fn an_administrator_grants_lists_and_removes_entries_of_access_control_lis
     let read = world
         .send(
             Method::GET,
-            &format!("/t/acme/api/v1/admin/access-entries/{entry}"),
+            &format!("/tenants/acme/api/v1/administration/access-entries/{entry}"),
             Some(&as_auditor),
             None,
         )
@@ -8129,7 +8150,7 @@ async fn an_administrator_grants_lists_and_removes_entries_of_access_control_lis
     let refused = world
         .send(
             Method::DELETE,
-            &format!("/t/acme/api/v1/admin/access-entries/{entry}"),
+            &format!("/tenants/acme/api/v1/administration/access-entries/{entry}"),
             Some(&as_auditor),
             None,
         )
@@ -8372,7 +8393,7 @@ async fn an_administrator_manages_the_claim_mappers_of_a_client() {
         let reply = world
             .send(
                 method.clone(),
-                &format!("/t/globex/api/v1/admin{path}"),
+                &format!("/tenants/globex/api/v1/administration{path}"),
                 Some(&format!("Bearer {globex_token}")),
                 None,
             )
@@ -8449,7 +8470,7 @@ async fn an_administrator_names_changes_and_removes_issuers_of_assertions() {
     for (case, body, status, code) in [
         (
             "the tenant's own issuer",
-            issuer("https://auth.example/t/acme"),
+            issuer("https://auth.example/tenants/acme"),
             StatusCode::UNPROCESSABLE_ENTITY,
             "oauth.assertion_issuer_invalid",
         ),
@@ -8566,7 +8587,7 @@ async fn an_administrator_names_changes_and_removes_issuers_of_assertions() {
         let reply = world
             .send(
                 method.clone(),
-                &format!("/t/globex/api/v1/admin{path}"),
+                &format!("/tenants/globex/api/v1/administration{path}"),
                 Some(&format!("Bearer {globex_token}")),
                 None,
             )
@@ -8577,7 +8598,7 @@ async fn an_administrator_names_changes_and_removes_issuers_of_assertions() {
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/assertion-issuers",
+            "/tenants/globex/api/v1/administration/assertion-issuers",
             Some(&format!("Bearer {globex_token}")),
             None,
         )
@@ -8601,6 +8622,395 @@ async fn an_administrator_names_changes_and_removes_issuers_of_assertions() {
         "oauth.assertion_issuer_removed",
     ] {
         assert_eq!(said.matches(action).count(), 1, "{action}");
+    }
+}
+
+/// A resource server of a new application of Acme: its identifier.
+async fn payments_server(world: &World, audience: &str) -> String {
+    let application = new_application(world, "Payments", false).await;
+    let created = world
+        .as_administrator(
+            Method::POST,
+            "/resource-servers",
+            Some(serde_json::json!({
+                "application_id": application,
+                "audience": audience,
+                "name": "Payments interface",
+            })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    created.body["id"].as_str().expect("id").to_owned()
+}
+
+fn payment_type(type_name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": type_name,
+        "display": {
+            "en": {
+                "name": "Payment",
+                "summary": "Pay {/instructedAmount/amount} {/instructedAmount/currency} to {/creditorName}"
+            },
+            "pt-BR": {
+                "name": "Pagamento",
+                "summary": "Pagar {/instructedAmount/amount} {/instructedAmount/currency} a {/creditorName}"
+            }
+        },
+        "schema": {
+            "type": "object",
+            "required": ["instructedAmount", "creditorName"],
+            "properties": {
+                "instructedAmount": {
+                    "type": "object",
+                    "required": ["currency", "amount"],
+                    "properties": {
+                        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "maxLength": 3 },
+                        "amount": { "type": "string", "pattern": "^[0-9]{1,12}\\.[0-9]{2}$", "maxLength": 15 }
+                    }
+                },
+                "creditorName": { "type": "string", "minLength": 1, "maxLength": 70 }
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn an_administrator_registers_checks_changes_and_removes_types_of_authorization_details() {
+    let world = world().await;
+    let server = payments_server(&world, "https://payments.example.com").await;
+    let types = format!("/resource-servers/{server}/authorization-details-types");
+    let registered = world
+        .as_administrator(
+            Method::POST,
+            &types,
+            Some(payment_type("payment_initiation")),
+        )
+        .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    assert_eq!(registered.body["type"], "payment_initiation");
+    assert_eq!(registered.body["resource_server_id"], server.as_str());
+    assert_eq!(registered.body["display"]["pt-BR"]["name"], "Pagamento");
+    assert_eq!(
+        registered.body["schema"],
+        payment_type("payment_initiation")["schema"]
+    );
+    assert!(registered.body.get("version").is_none());
+    let id = registered.body["id"].as_str().expect("id").to_owned();
+    let one = format!("{types}/{id}");
+
+    // Taken in the tenant, and refused when it breaks a rule.
+    for (body, status, code) in [
+        (
+            payment_type("payment_initiation"),
+            StatusCode::CONFLICT,
+            "oauth.authorization_details_type_taken",
+        ),
+        (
+            payment_type("payment initiation"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.authorization_details_type_invalid",
+        ),
+        (
+            {
+                let mut body = payment_type("file_access");
+                body["schema"]["anyOf"] = serde_json::json!([]);
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.authorization_details_schema_unsupported",
+        ),
+        (
+            {
+                let mut body = payment_type("file_access");
+                body["display"]["en"]["summary"] = serde_json::json!("Pay {/remittance}");
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "oauth.authorization_details_display_invalid",
+        ),
+        (
+            {
+                let mut body = payment_type("file_access");
+                body["display"]["en"]["colour"] = serde_json::json!("red");
+                body
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "request.body_invalid",
+        ),
+    ] {
+        let refused = world
+            .as_administrator(Method::POST, &types, Some(body))
+            .await;
+        assert_eq!(refused.status, status, "{code}: {}", refused.body);
+        assert_eq!(refused.code(), code);
+        // The place and the keyword are named, as the console shows them.
+        if code == "oauth.authorization_details_schema_unsupported" {
+            let detail = refused.body["detail"].as_str().expect("a detail");
+            assert!(detail.contains("anyOf"), "{detail}");
+        }
+    }
+
+    let read = world.as_administrator(Method::GET, &one, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body, registered.body);
+    let first = tag(&read);
+    let listed = world.as_administrator(Method::GET, &types, None).await;
+    assert_eq!(listed.body["items"], serde_json::json!([registered.body]));
+
+    // A sample detail, as the consent page would show it.
+    let sample = serde_json::json!({
+        "type": "payment_initiation",
+        "instructedAmount": { "currency": "EUR", "amount": "45.00" },
+        "creditorName": "Merchant A"
+    });
+    let checked = world
+        .as_administrator(
+            Method::POST,
+            &format!("{one}:check"),
+            Some(serde_json::json!({ "detail": sample })),
+        )
+        .await;
+    assert_eq!(checked.status, StatusCode::OK, "{}", checked.body);
+    assert_eq!(
+        checked.body,
+        serde_json::json!({
+            "valid": true,
+            "summaries": {
+                "en": [
+                    { "text": "Pay " },
+                    { "value": "45.00" },
+                    { "text": " " },
+                    { "value": "EUR" },
+                    { "text": " to " },
+                    { "value": "Merchant A" }
+                ],
+                "pt-BR": [
+                    { "text": "Pagar " },
+                    { "value": "45.00" },
+                    { "text": " " },
+                    { "value": "EUR" },
+                    { "text": " a " },
+                    { "value": "Merchant A" }
+                ]
+            }
+        })
+    );
+    let mut wrong = sample.clone();
+    wrong["instructedAmount"]["currency"] = serde_json::json!("euro");
+    let failed = world
+        .as_administrator(
+            Method::POST,
+            &format!("{one}:check"),
+            Some(serde_json::json!({ "detail": wrong })),
+        )
+        .await;
+    assert_eq!(failed.status, StatusCode::OK, "{}", failed.body);
+    assert_eq!(failed.body["valid"], false);
+    assert_eq!(
+        failed.body["error"]["pointer"],
+        "/instructedAmount/currency"
+    );
+    assert!(!failed.body.to_string().contains("euro"), "{}", failed.body);
+    let unknown = world
+        .as_administrator(
+            Method::POST,
+            &format!("{one}:inspect"),
+            Some(serde_json::json!({ "detail": sample })),
+        )
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.code(), "route.not_found");
+
+    // A type of another resource server is not found under this one.
+    let files = payments_server(&world, "https://files.example.com").await;
+    let elsewhere = format!("/resource-servers/{files}/authorization-details-types/{id}");
+    for (method, path, body) in [
+        (Method::GET, elsewhere.clone(), None),
+        (
+            Method::PUT,
+            elsewhere.clone(),
+            Some(serde_json::json!({
+                "display": payment_type("x")["display"],
+                "schema": payment_type("x")["schema"],
+            })),
+        ),
+        (Method::DELETE, elsewhere.clone(), None),
+        (
+            Method::POST,
+            format!("{elsewhere}:check"),
+            Some(serde_json::json!({ "detail": sample })),
+        ),
+    ] {
+        let reply = world.as_administrator(method.clone(), &path, body).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{method} {path}");
+        assert_eq!(
+            reply.code(),
+            "oauth.authorization_details_type_not_found",
+            "{method} {path}"
+        );
+    }
+    let nowhere = world
+        .as_administrator(
+            Method::GET,
+            &format!(
+                "/resource-servers/{}/authorization-details-types",
+                UserId::generate()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(nowhere.status, StatusCode::NOT_FOUND);
+    assert_eq!(nowhere.code(), "oauth.resource_server_not_found");
+
+    // A client asks for the tenant's types only.
+    let application = new_application(&world, "Shop", false).await;
+    let mut client = web_client();
+    client["authorization_details_types"] = serde_json::json!(["file_access"]);
+    let refused = world
+        .as_administrator(
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(client.clone()),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        refused.code(),
+        "oauth.client_authorization_details_types_invalid"
+    );
+    client["authorization_details_types"] = serde_json::json!(["payment_initiation"]);
+    let shop = world
+        .as_administrator(
+            Method::POST,
+            &format!("/applications/{application}/clients"),
+            Some(client),
+        )
+        .await;
+    assert_eq!(shop.status, StatusCode::CREATED, "{}", shop.body);
+    assert_eq!(
+        shop.body["authorization_details_types"],
+        serde_json::json!(["payment_initiation"])
+    );
+    let shop = format!("/clients/{}", shop.body["id"].as_str().expect("id"));
+
+    // A change with the tag it was read with; then a stale tag is refused.
+    let mut narrower = payment_type("payment_initiation");
+    narrower["schema"]["properties"]["creditorName"]["maxLength"] = serde_json::json!(40);
+    let settings = serde_json::json!({
+        "display": narrower["display"],
+        "schema": narrower["schema"],
+    });
+    let changed = world
+        .as_administrator_with(
+            Method::PUT,
+            &one,
+            &[("if-match", first.as_str())],
+            Some(settings.clone()),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["schema"], narrower["schema"]);
+    assert_ne!(tag(&changed), first);
+    let stale = world
+        .as_administrator_with(Method::DELETE, &one, &[("if-match", first.as_str())], None)
+        .await;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let missing_schema = world
+        .as_administrator(
+            Method::PUT,
+            &one,
+            Some(serde_json::json!({ "display": narrower["display"] })),
+        )
+        .await;
+    assert_eq!(missing_schema.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(missing_schema.code(), "request.body_invalid");
+
+    let removed = world.as_administrator(Method::DELETE, &one, None).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let gone = world.as_administrator(Method::GET, &one, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert_eq!(gone.code(), "oauth.authorization_details_type_not_found");
+    let client = world.as_administrator(Method::GET, &shop, None).await;
+    assert_eq!(
+        client.body["authorization_details_types"],
+        serde_json::json!([])
+    );
+
+    world.record_audit().await;
+    let records = world
+        .as_administrator(Method::GET, "/audit-records?limit=200", None)
+        .await;
+    let said = records.body.to_string();
+    for action in [
+        "oauth.authorization_details_type_created",
+        "oauth.authorization_details_type_changed",
+        "oauth.authorization_details_type_removed",
+    ] {
+        assert_eq!(said.matches(action).count(), 1, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn an_auditor_reads_and_checks_types_of_authorization_details_and_changes_none() {
+    let world = world().await;
+    let acme = world.acme.clone();
+    let (_, auditor) = world
+        .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let server = payments_server(&world, "https://payments.example.com").await;
+    let types = format!("/resource-servers/{server}/authorization-details-types");
+    let registered = world
+        .as_administrator(
+            Method::POST,
+            &types,
+            Some(payment_type("payment_initiation")),
+        )
+        .await;
+    assert_eq!(
+        registered.status,
+        StatusCode::CREATED,
+        "{}",
+        registered.body
+    );
+    let one = format!("{types}/{}", registered.body["id"].as_str().expect("id"));
+    let bearer = format!("Bearer {auditor}");
+    let path = |path: &str| format!("/tenants/acme/api/v1/administration{path}");
+    for (method, at, body) in [
+        (Method::GET, types.clone(), None),
+        (Method::GET, one.clone(), None),
+        (
+            Method::POST,
+            format!("{one}:check"),
+            Some(serde_json::json!({ "detail": { "type": "payment_initiation" } })),
+        ),
+    ] {
+        let reply = world
+            .send(method.clone(), &path(&at), Some(&bearer), body)
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::OK,
+            "{method} {at}: {}",
+            reply.body
+        );
+    }
+    for (method, at, body) in [
+        (
+            Method::POST,
+            types.clone(),
+            Some(payment_type("file_access")),
+        ),
+        (Method::DELETE, one.clone(), None),
+    ] {
+        let reply = world
+            .send(method.clone(), &path(&at), Some(&bearer), body)
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {at}");
     }
 }
 
@@ -8838,7 +9248,7 @@ async fn each_refusal_of_a_trust_domain_has_its_code() {
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/trust-domains",
+            "/tenants/acme/api/v1/administration/trust-domains",
             Some(&format!("Bearer {auditor}")),
             None,
         )
@@ -8847,7 +9257,7 @@ async fn each_refusal_of_a_trust_domain_has_its_code() {
     let write = world
         .send(
             Method::POST,
-            "/t/acme/api/v1/admin/trust-domains",
+            "/tenants/acme/api/v1/administration/trust-domains",
             Some(&format!("Bearer {auditor}")),
             Some(serde_json::json!({ "name": "x", "source": "mesh" })),
         )
@@ -9116,7 +9526,7 @@ async fn an_administrator_turns_client_registration_on_and_hands_out_initial_acc
     let globex = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/client-registration",
+            "/tenants/globex/api/v1/administration/client-registration",
             Some(&format!("Bearer {}", world.administrator_token)),
             None,
         )
@@ -9319,7 +9729,7 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/posture/findings",
+            "/tenants/acme/api/v1/administration/posture/findings",
             Some(&format!("Bearer {auditor}")),
             None,
         )
@@ -9434,7 +9844,7 @@ async fn an_administrator_marks_a_client_for_access_tokens_through_the_browser_a
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/posture/findings",
+            "/tenants/globex/api/v1/administration/posture/findings",
             Some(&format!("Bearer {globex_administrator}")),
             None,
         )
@@ -9540,7 +9950,7 @@ async fn the_posture_names_every_administrator_without_a_security_key_or_a_passk
     let reply = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/posture/findings",
+            "/tenants/globex/api/v1/administration/posture/findings",
             Some(&format!("Bearer {globex_administrator}")),
             None,
         )
@@ -10322,7 +10732,7 @@ async fn a_creation_repeated_with_one_key_answers_the_first_and_makes_one() {
     let later = world
         .send_with(
             Method::POST,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             &token,
             &key,
             ana,
@@ -10365,7 +10775,7 @@ async fn a_key_belongs_to_its_caller_and_tenant_and_a_secret_is_shown_again_only
     let theirs = world
         .send_with(
             Method::POST,
-            &format!("/t/acme/api/v1/admin{path}"),
+            &format!("/tenants/acme/api/v1/administration{path}"),
             &other,
             &key,
             web_client(),
@@ -10395,7 +10805,7 @@ async fn a_key_belongs_to_its_caller_and_tenant_and_a_secret_is_shown_again_only
     let globex_user = world
         .send_with(
             Method::POST,
-            "/t/globex/api/v1/admin/users",
+            "/tenants/globex/api/v1/administration/users",
             &globex,
             &users,
             serde_json::json!({ "email": "x@example.com" }),
@@ -10440,7 +10850,9 @@ async fn every_operation_is_tried_with_and_without_the_headers() {
             let reply = world
                 .as_administrator_with(
                     operation.method.clone(),
-                    &operation.path().replace("/t/acme/api/v1/admin", ""),
+                    &operation
+                        .path()
+                        .replace("/tenants/acme/api/v1/administration", ""),
                     sent,
                     Some(serde_json::json!({ "email": "new@example.com", "reason": "test" })),
                 )
@@ -10889,7 +11301,7 @@ async fn a_platform_administrator_deletes_a_tenant_from_the_system_tenant_only()
         .person(&system, "auditor@platform.example", &[Role::TenantAuditor])
         .await;
     let bearer = format!("Bearer {token}");
-    let delete = |path: &str| format!("/t/system/api/v1/admin/tenants/{path}");
+    let delete = |path: &str| format!("/tenants/system/api/v1/administration/tenants/{path}");
 
     // From Acme, even its administrator finds no such route.
     let reply = world
@@ -11018,7 +11430,7 @@ async fn removing_a_person_erases_them_and_ends_their_sessions_and_tokens() {
     let with_their_token = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             Some(&format!("Bearer {ana_token}")),
             None,
         )
@@ -11331,7 +11743,7 @@ async fn another_tenants_administrator_cannot_manage_acmes_people() {
             world
                 .send(
                     method,
-                    &format!("/t/globex/api/v1/admin{path}"),
+                    &format!("/tenants/globex/api/v1/administration{path}"),
                     Some(&token),
                     body,
                 )
@@ -11600,7 +12012,7 @@ async fn the_audit_log_is_searched_with_the_grammar_of_lists() {
 async fn raw(world: &World, path: &str) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
         .method(Method::GET)
-        .uri(format!("/t/acme/api/v1/admin{path}"))
+        .uri(format!("/tenants/acme/api/v1/administration{path}"))
         .header(header::HOST, "auth.example")
         .header(
             header::AUTHORIZATION,
@@ -11746,7 +12158,7 @@ async fn every_export_is_recorded_in_its_own_tenant_with_who_exported_and_never_
         world
             .send(
                 Method::GET,
-                &format!("/t/globex/api/v1/admin{path}"),
+                &format!("/tenants/globex/api/v1/administration{path}"),
                 Some(&bearer),
                 None,
             )
@@ -11869,7 +12281,7 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/retention",
+            "/tenants/acme/api/v1/administration/retention",
             Some(&authorization),
             None,
         )
@@ -11879,7 +12291,7 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
     let written = world
         .send(
             Method::PUT,
-            "/t/acme/api/v1/admin/retention",
+            "/tenants/acme/api/v1/administration/retention",
             Some(&authorization),
             Some(serde_json::json!({ "audit_records_days": null, "sessions_days": null })),
         )
@@ -11919,7 +12331,7 @@ impl World {
     ) -> Reply {
         self.send(
             method,
-            &format!("/t/system/api/v1/admin{path}"),
+            &format!("/tenants/system/api/v1/administration{path}"),
             Some(&format!("Bearer {token}")),
             body,
         )
@@ -11963,7 +12375,7 @@ impl World {
     async fn through(&self, tenant: &str, path: &str, token: &str, grant: &str) -> Reply {
         self.send_with(
             Method::GET,
-            &format!("/t/{tenant}/api/v1/admin{path}"),
+            &format!("/tenants/{tenant}/api/v1/administration{path}"),
             token,
             &[("hodor-support-grant", grant)],
             serde_json::Value::Null,
@@ -12148,7 +12560,7 @@ async fn a_break_glass_mark_breaks_no_rule_and_stays_in_its_tenant() {
         .await;
     let at_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
         let token = globex_token.clone();
-        let path = format!("/t/globex/api/v1/admin{path}");
+        let path = format!("/tenants/globex/api/v1/administration{path}");
         let world = &world;
         async move {
             world
@@ -12171,7 +12583,7 @@ async fn a_break_glass_mark_breaks_no_rule_and_stays_in_its_tenant() {
     let refused = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/break-glass-accounts",
+            "/tenants/globex/api/v1/administration/break-glass-accounts",
             Some(&format!("Bearer {}", world.administrator_token)),
             None,
         )
@@ -12232,7 +12644,7 @@ async fn a_platform_administrator_asks_from_the_system_tenant_and_the_tenant_ans
         let refused = world
             .send(
                 method,
-                &format!("/t/globex/api/v1/admin{path}"),
+                &format!("/tenants/globex/api/v1/administration{path}"),
                 Some(&format!("Bearer {globex_token}")),
                 None,
             )
@@ -12517,7 +12929,7 @@ async fn a_grant_reads_nothing_it_does_not_allow_and_changes_nothing() {
         let refused = world
             .send_with(
                 method.clone(),
-                &format!("/t/acme/api/v1/admin{path}"),
+                &format!("/tenants/acme/api/v1/administration{path}"),
                 &token,
                 &[("hodor-support-grant", &grant)],
                 body,
@@ -12628,7 +13040,7 @@ async fn a_grant_is_good_only_for_its_person_in_its_tenant_while_in_force() {
     let expired = world
         .send(
             Method::GET,
-            &format!("/t/acme/api/v1/admin/support-grants/{expiring}"),
+            &format!("/tenants/acme/api/v1/administration/support-grants/{expiring}"),
             Some(&format!("Bearer {acme_token}")),
             None,
         )
@@ -12662,7 +13074,12 @@ async fn reading_through_a_grant_needs_a_platform_administrators_token() {
         assert_eq!(refused.code(), "admin.not_authenticated", "{bad}");
     }
     let missing = world
-        .send(Method::GET, "/t/acme/api/v1/admin/users", None, None)
+        .send(
+            Method::GET,
+            "/tenants/acme/api/v1/administration/users",
+            None,
+            None,
+        )
         .await;
     assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
     // A person of the system tenant without `support-grants:write`.
@@ -12726,7 +13143,7 @@ impl World {
             .await;
         self.send(
             method,
-            &format!("/t/acme/api/v1/admin{path}"),
+            &format!("/tenants/acme/api/v1/administration{path}"),
             Some(&format!("Bearer {token}")),
             body,
         )
@@ -12888,7 +13305,7 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/posture",
+            "/tenants/acme/api/v1/administration/posture",
             Some(&format!("Bearer {auditor}")),
             None,
         )
@@ -12898,7 +13315,7 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
     let refused = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/posture",
+            "/tenants/acme/api/v1/administration/posture",
             Some(&format!("Bearer {nobody}")),
             None,
         )
@@ -12917,7 +13334,7 @@ async fn a_new_tenant_scores_60_and_its_trend_keeps_the_last_score_of_each_day()
     let read = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/posture",
+            "/tenants/globex/api/v1/administration/posture",
             Some(&format!("Bearer {theirs}")),
             None,
         )
@@ -13200,7 +13617,7 @@ async fn each_check_of_the_tenants_objects_finds_the_case_it_names_and_nothing_e
     let read = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/posture/findings",
+            "/tenants/globex/api/v1/administration/posture/findings",
             Some(&format!("Bearer {theirs}")),
             None,
         )
@@ -13611,7 +14028,7 @@ async fn an_acceptance_names_a_finding_of_the_posture_and_breaks_no_rule() {
     let refused = world
         .send(
             Method::POST,
-            "/t/acme/api/v1/admin/posture/acceptances",
+            "/tenants/acme/api/v1/administration/posture/acceptances",
             Some(&format!("Bearer {auditor}")),
             Some(serde_json::json!({
                 "check": "fewer_than_two_break_glass_accounts",
@@ -13625,7 +14042,7 @@ async fn an_acceptance_names_a_finding_of_the_posture_and_breaks_no_rule() {
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/posture/acceptances",
+            "/tenants/acme/api/v1/administration/posture/acceptances",
             Some(&format!("Bearer {auditor}")),
             None,
         )
@@ -13653,7 +14070,7 @@ async fn an_acceptance_names_a_finding_of_the_posture_and_breaks_no_rule() {
     let as_globex = |method: Method, path: &str, body: Option<serde_json::Value>| {
         let world = &world;
         let theirs = theirs.clone();
-        let path = format!("/t/globex/api/v1/admin{path}");
+        let path = format!("/tenants/globex/api/v1/administration{path}");
         async move {
             world
                 .send(method, &path, Some(&format!("Bearer {theirs}")), body)
@@ -13849,7 +14266,7 @@ async fn the_live_signals_count_the_last_24_hours_and_the_changes_are_administra
     let read = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/posture/signals",
+            "/tenants/globex/api/v1/administration/posture/signals",
             Some(&format!("Bearer {theirs}")),
             None,
         )
@@ -13864,7 +14281,7 @@ async fn the_live_signals_count_the_last_24_hours_and_the_changes_are_administra
     let read = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/posture/changes",
+            "/tenants/globex/api/v1/administration/posture/changes",
             Some(&format!("Bearer {theirs}")),
             None,
         )
@@ -14062,7 +14479,7 @@ async fn only_an_administrator_of_the_persons_tenant_exports_their_data() {
             &[Role::TenantAdministrator],
         )
         .await;
-    let path = format!("/t/acme/api/v1/admin/users/{ana}/export");
+    let path = format!("/tenants/acme/api/v1/administration/users/{ana}/export");
 
     let refused = world
         .send(Method::GET, &path, Some(&format!("Bearer {auditor}")), None)
@@ -14089,7 +14506,7 @@ async fn only_an_administrator_of_the_persons_tenant_exports_their_data() {
     let across = world
         .send(
             Method::GET,
-            &format!("/t/globex/api/v1/admin/users/{stranger}/export"),
+            &format!("/tenants/globex/api/v1/administration/users/{stranger}/export"),
             Some(&format!("Bearer {}", world.administrator_token)),
             None,
         )
@@ -14219,7 +14636,7 @@ async fn an_administrator_names_the_security_contacts_and_turns_alerts_off_in_th
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/alerts",
+            "/tenants/globex/api/v1/administration/alerts",
             Some(&format!("Bearer {globex_token}")),
             None,
         )
@@ -14422,7 +14839,7 @@ async fn an_administrator_makes_retries_rotates_and_removes_audit_streams_kept_b
     let theirs = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/audit-streams",
+            "/tenants/globex/api/v1/administration/audit-streams",
             Some(&globex),
             None,
         )
@@ -14431,19 +14848,21 @@ async fn an_administrator_makes_retries_rotates_and_removes_audit_streams_kept_b
     for (method, path) in [
         (
             Method::GET,
-            format!("/t/globex/api/v1/admin/audit-streams/{syslog}"),
+            format!("/tenants/globex/api/v1/administration/audit-streams/{syslog}"),
         ),
         (
             Method::DELETE,
-            format!("/t/globex/api/v1/admin/audit-streams/{syslog}"),
+            format!("/tenants/globex/api/v1/administration/audit-streams/{syslog}"),
         ),
         (
             Method::POST,
-            format!("/t/globex/api/v1/admin/audit-streams/{syslog}:retry"),
+            format!("/tenants/globex/api/v1/administration/audit-streams/{syslog}:retry"),
         ),
         (
             Method::POST,
-            format!("/t/globex/api/v1/admin/audit-streams/{json_lines}:rotate-secret"),
+            format!(
+                "/tenants/globex/api/v1/administration/audit-streams/{json_lines}:rotate-secret"
+            ),
         ),
     ] {
         let reply = world.send(method, &path, Some(&globex), None).await;
@@ -14781,7 +15200,7 @@ async fn a_name_another_tenant_holds_is_refused_without_naming_it() {
     let globex_claim = world
         .send(
             Method::POST,
-            "/t/globex/api/v1/admin/domains",
+            "/tenants/globex/api/v1/administration/domains",
             Some(&format!("Bearer {token}")),
             Some(serde_json::json!({ "name": "example.com" })),
         )
@@ -14797,7 +15216,7 @@ async fn a_name_another_tenant_holds_is_refused_without_naming_it() {
     let proved = world
         .send(
             Method::POST,
-            &format!("/t/globex/api/v1/admin/domains/{globex_id}:verify"),
+            &format!("/tenants/globex/api/v1/administration/domains/{globex_id}:verify"),
             Some(&format!("Bearer {token}")),
             None,
         )
@@ -14839,7 +15258,7 @@ async fn an_auditor_reads_domains_and_changes_none() {
         .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
         .await;
     let bearer = format!("Bearer {token}");
-    let base = "/t/acme/api/v1/admin";
+    let base = "/tenants/acme/api/v1/administration";
     for path in ["/domains".to_owned(), format!("/domains/{id}")] {
         let reply = world
             .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
@@ -14971,7 +15390,7 @@ async fn an_administrator_adds_apple_whose_key_is_never_written_out() {
     assert_eq!(created.body["microsoft"], serde_json::Value::Null);
     assert_eq!(
         created.body["callback_address"],
-        "https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post",
+        "https://auth.example/tenants/acme/interaction/sign-in/providers/apple/form-post",
         "Apple posts its answer to the form post address"
     );
     let written = created.body.to_string();
@@ -15101,7 +15520,7 @@ async fn an_administrator_adds_microsoft_with_the_organizations_it_lets_in() {
     );
     assert_eq!(
         created.body["callback_address"],
-        "https://auth.example/t/acme/account/providers/microsoft/callback"
+        "https://auth.example/tenants/acme/account/providers/microsoft/callback"
     );
     let path = format!(
         "/identity-providers/{}",
@@ -15390,7 +15809,7 @@ async fn an_auditor_reads_routing_rules_and_changes_none() {
         .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
         .await;
     let bearer = format!("Bearer {token}");
-    let base = "/t/acme/api/v1/admin";
+    let base = "/tenants/acme/api/v1/administration";
     for path in ["/routing-rules".to_owned(), format!("/routing-rules/{id}")] {
         let reply = world
             .send(Method::GET, &format!("{base}{path}"), Some(&bearer), None)
@@ -15454,7 +15873,7 @@ async fn an_administrator_adds_facebook_and_linkedin_and_neither_vouches_beyond_
     assert_eq!(facebook.body["trusts_email"], false);
     assert_eq!(
         facebook.body["callback_address"],
-        "https://auth.example/t/acme/account/providers/facebook/callback"
+        "https://auth.example/tenants/acme/account/providers/facebook/callback"
     );
     let path = format!(
         "/identity-providers/{}",
@@ -15782,13 +16201,13 @@ async fn a_theme_never_carries_a_style_or_a_script_and_each_broken_rule_has_its_
     // The sheet Hodor serves holds the five properties and nothing else.
     world.replace("/branding", Some(a_brand())).await;
     let described = world
-        .send(Method::GET, "/t/acme/interaction/tenant", None, None)
+        .send(Method::GET, "/tenants/acme/interaction/tenant", None, None)
         .await;
     let theme = described.body["theme"]
         .as_str()
         .expect("a theme")
         .to_owned();
-    assert!(theme.starts_with("/t/acme/branding/theme/") && theme.ends_with(".css"));
+    assert!(theme.starts_with("/tenants/acme/branding/theme/") && theme.ends_with(".css"));
     let (status, headers, sheet) = fetch(&world, &theme).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
@@ -15814,7 +16233,7 @@ async fn a_theme_never_carries_a_style_or_a_script_and_each_broken_rule_has_its_
         assert!(!sheet.contains(absent), "{absent}");
     }
     // Another tenant has no such sheet.
-    let (status, _, _) = fetch(&world, &theme.replace("/t/acme/", "/t/globex/")).await;
+    let (status, _, _) = fetch(&world, &theme.replace("/tenants/acme/", "/tenants/globex/")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -15825,7 +16244,7 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
     let set = send_file(
         &world,
         Method::PUT,
-        "/t/acme/api/v1/admin/branding/logo",
+        "/tenants/acme/api/v1/administration/branding/logo",
         &token,
         "image/png",
         hodor_tenant::testing::png_file_with_text("<script>alert(document.domain)</script>"),
@@ -15838,7 +16257,7 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
         (set.body["width"].as_u64(), set.body["height"].as_u64()),
         (Some(2), Some(2))
     );
-    let address = format!("/t/acme/branding/logos/{sha256}.png");
+    let address = format!("/tenants/acme/branding/logos/{sha256}.png");
     assert_eq!(set.body["address"], address.as_str());
     let read = world.as_administrator(Method::GET, "/branding", None).await;
     assert_eq!(read.body["logo"], set.body);
@@ -15861,10 +16280,10 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
 
     // Another tenant, a name of another form, or another file: not found.
     for path in [
-        format!("/t/globex/branding/logos/{sha256}.png"),
-        format!("/t/acme/branding/logos/{sha256}.svg"),
-        format!("/t/acme/branding/logos/{}.png", "0".repeat(64)),
-        "/t/acme/branding/logos/..%2F..%2Fsecrets.png".to_owned(),
+        format!("/tenants/globex/branding/logos/{sha256}.png"),
+        format!("/tenants/acme/branding/logos/{sha256}.svg"),
+        format!("/tenants/acme/branding/logos/{}.png", "0".repeat(64)),
+        "/tenants/acme/branding/logos/..%2F..%2Fsecrets.png".to_owned(),
     ] {
         let (status, _, _) = fetch(&world, &path).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -15884,7 +16303,7 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
         let refused = send_file(
             &world,
             Method::PUT,
-            "/t/acme/api/v1/admin/branding/logo",
+            "/tenants/acme/api/v1/administration/branding/logo",
             &token,
             "image/png",
             file,
@@ -15901,7 +16320,7 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
     let taken = send_file(
         &world,
         Method::PUT,
-        "/t/acme/api/v1/admin/branding/logo",
+        "/tenants/acme/api/v1/administration/branding/logo",
         &token,
         "image/png",
         large,
@@ -15913,7 +16332,7 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
     let too_large = send_file(
         &world,
         Method::PUT,
-        "/t/acme/api/v1/admin/branding/logo",
+        "/tenants/acme/api/v1/administration/branding/logo",
         &token,
         "image/png",
         larger,
@@ -15925,7 +16344,7 @@ async fn a_logo_is_written_again_and_served_only_as_an_image_of_its_tenant() {
     let elsewhere = send_file(
         &world,
         Method::PUT,
-        "/t/acme/api/v1/admin/branding",
+        "/tenants/acme/api/v1/administration/branding",
         &token,
         "application/json",
         vec![b' '; 100 * 1024],
@@ -15981,7 +16400,7 @@ async fn an_auditor_reads_the_brand_and_changes_none_of_it() {
     let (_, auditor) = world
         .person(&acme, "auditor@example.com", &[Role::TenantAuditor])
         .await;
-    let base = "/t/acme/api/v1/admin";
+    let base = "/tenants/acme/api/v1/administration";
     let read = world
         .send(
             Method::GET,
@@ -16053,7 +16472,7 @@ async fn an_organization_has_a_logo_of_its_own_shown_in_its_read() {
     let set = send_file(
         &world,
         Method::PUT,
-        &format!("/t/acme/api/v1/admin/organizations/{organization}/logo"),
+        &format!("/tenants/acme/api/v1/administration/organizations/{organization}/logo"),
         &token,
         "image/png",
         hodor_tenant::testing::png_file(4, 2, 7),
@@ -16074,7 +16493,7 @@ async fn an_organization_has_a_logo_of_its_own_shown_in_its_read() {
         &world,
         Method::PUT,
         &format!(
-            "/t/acme/api/v1/admin/organizations/{}/logo",
+            "/tenants/acme/api/v1/administration/organizations/{}/logo",
             UserId::generate()
         ),
         &token,
@@ -16103,7 +16522,7 @@ async fn an_organization_has_a_logo_of_its_own_shown_in_its_read() {
 async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_closed() {
     let world = world().await;
     let described = world
-        .send(Method::GET, "/t/acme/interaction/tenant", None, None)
+        .send(Method::GET, "/tenants/acme/interaction/tenant", None, None)
         .await;
     assert_eq!(described.status, StatusCode::OK, "{}", described.body);
     assert_eq!(described.headers[header::CACHE_CONTROL], "no-cache");
@@ -16123,7 +16542,7 @@ async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_c
     let set = send_file(
         &world,
         Method::PUT,
-        "/t/acme/api/v1/admin/branding/logo",
+        "/tenants/acme/api/v1/administration/branding/logo",
         &world.administrator_token,
         "image/png",
         hodor_tenant::testing::png_file(3, 3, 1),
@@ -16137,7 +16556,7 @@ async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_c
         .await;
     assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
     let described = world
-        .send(Method::GET, "/t/acme/interaction/tenant", None, None)
+        .send(Method::GET, "/tenants/acme/interaction/tenant", None, None)
         .await;
     assert_eq!(described.body["name"], "Acme Corporation");
     assert_eq!(described.body["registration"], "open");
@@ -16169,7 +16588,12 @@ async fn the_description_tells_the_pages_the_brand_and_whether_registration_is_c
 
     // Globex's description is its own.
     let other = world
-        .send(Method::GET, "/t/globex/interaction/tenant", None, None)
+        .send(
+            Method::GET,
+            "/tenants/globex/interaction/tenant",
+            None,
+            None,
+        )
         .await;
     assert_eq!(other.body["name"], "GLOBEX");
     assert_eq!(other.body["logo"], serde_json::Value::Null);
@@ -16245,7 +16669,7 @@ async fn an_administrator_makes_replaces_and_removes_the_tenants_host() {
     );
     assert_eq!(
         provider.body["callback_address"],
-        "https://auth.example/t/acme/account/providers/example/callback"
+        "https://auth.example/tenants/acme/account/providers/example/callback"
     );
 
     // Replaced by another verified domain: the event names the one before.
@@ -16991,7 +17415,7 @@ async fn the_auditor_reads_the_flow_and_another_tenant_sees_none_of_it() {
     let read = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/flow/versions/1",
+            "/tenants/acme/api/v1/administration/flow/versions/1",
             Some(&bearer),
             None,
         )
@@ -17000,7 +17424,7 @@ async fn the_auditor_reads_the_flow_and_another_tenant_sees_none_of_it() {
     let drafting = world
         .send(
             Method::POST,
-            "/t/acme/api/v1/admin/flow/versions",
+            "/tenants/acme/api/v1/administration/flow/versions",
             Some(&bearer),
             Some(serde_json::json!({ "from": "built-in" })),
         )
@@ -17015,7 +17439,7 @@ async fn the_auditor_reads_the_flow_and_another_tenant_sees_none_of_it() {
     let elsewhere = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/flow/versions/1",
+            "/tenants/globex/api/v1/administration/flow/versions/1",
             Some(&bearer),
             None,
         )
@@ -17024,7 +17448,7 @@ async fn the_auditor_reads_the_flow_and_another_tenant_sees_none_of_it() {
     let flow = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/flow",
+            "/tenants/globex/api/v1/administration/flow",
             Some(&bearer),
             None,
         )
@@ -17033,7 +17457,7 @@ async fn the_auditor_reads_the_flow_and_another_tenant_sees_none_of_it() {
     let versions = world
         .send(
             Method::GET,
-            "/t/globex/api/v1/admin/flow/versions",
+            "/tenants/globex/api/v1/administration/flow/versions",
             Some(&bearer),
             None,
         )

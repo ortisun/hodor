@@ -42,7 +42,7 @@ pub struct ConsentState {
     /// For the CSRF token derived from the session token.
     pub digest: Arc<dyn Digest>,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
     /// The tenant's organizations, for the name of the one a request
     /// names.
@@ -189,6 +189,10 @@ struct QuestionBody {
     /// The organization the request names, when it names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     organization: Option<OrganizationBody>,
+    /// The request's authorization details, as the page shows them; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_details: Vec<hodor_oauth::api::ShownDetail>,
     csrf_token: String,
 }
 
@@ -287,6 +291,7 @@ async fn describe(
                 policy_uri: described.policy_uri,
                 tos_uri: described.tos_uri,
                 organization,
+                authorization_details: question.authorization_details,
                 csrf_token: person.csrf_token,
             })
             .into_response()
@@ -530,16 +535,16 @@ mod tests {
         assert_eq!(
             sign_in_uri(
                 "https://portal.partner.example/start",
-                "https://id.example.com/t/acme"
+                "https://id.example.com/tenants/acme"
             ),
-            "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+            "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
         );
         assert_eq!(
             sign_in_uri(
                 "https://portal.partner.example/start?from=hodor",
-                "https://id.example.com/t/acme"
+                "https://id.example.com/tenants/acme"
             ),
-            "https://portal.partner.example/start?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+            "https://portal.partner.example/start?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
         );
     }
 }

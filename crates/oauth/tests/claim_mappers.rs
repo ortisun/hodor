@@ -36,8 +36,8 @@ use time::Duration;
 
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 
 const ISSUER_OF: Issuer<'static> = Issuer {
@@ -312,7 +312,7 @@ async fn signed_in(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )

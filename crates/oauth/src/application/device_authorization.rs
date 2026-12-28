@@ -6,10 +6,12 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "The device
 //! authorization grant", and Decision 0128.
 
+use crate::application::authorization_details::DetailsTypes;
 use crate::application::consent::{AskedScope, asked_scopes, shown_name};
 use crate::application::ports::{ApplicationStore, ClientStore, ResourceServerStore};
 use crate::application::token::{IssuedTokens, Issuer, TokenService};
 use crate::domain::authorization::{SignedInPerson, requested_scopes, requested_targets};
+use crate::domain::authorization_details::ShownDetail;
 use crate::domain::binding::Binding;
 use crate::domain::client::{Client, GrantType};
 use crate::domain::device_authorization::{
@@ -170,13 +172,21 @@ impl TokenService {
         let mut uow = self.ports.units_of_work.begin(tenant).await?;
         let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
         drop(uow);
-        let audiences: Vec<String> = match requested_targets(&parameters, &servers, &scopes) {
-            Ok(targets) => targets
-                .iter()
-                .map(|server| server.snapshot().audience.as_str().to_owned())
-                .collect(),
+        let mut targets = match requested_targets(&parameters, &servers, &scopes) {
+            Ok(targets) => targets,
             Err((error, why)) => return Ok(Err(TokenError::refused(error, why))),
         };
+        let authorization_details = match self
+            .requested_details(tenant, &parameters, &client, &servers, &mut targets)
+            .await?
+        {
+            Ok(details) => details,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let audiences: Vec<String> = targets
+            .iter()
+            .map(|server| server.snapshot().audience.as_str().to_owned())
+            .collect();
 
         let now = self.ports.clock.now();
         // A user code the tenant holds already is drawn again; each try in
@@ -188,6 +198,7 @@ impl TokenService {
                     client_id: client.id(),
                     scopes: scopes.clone(),
                     audiences: audiences.clone(),
+                    authorization_details: authorization_details.clone(),
                 },
                 &user_code,
                 now,
@@ -291,7 +302,7 @@ impl TokenService {
                     client,
                     &code,
                     &grant,
-                    bound,
+                    (bound, None),
                     correlation_id,
                     None,
                 )
@@ -340,6 +351,8 @@ pub struct WaitingDevice {
     pub offline_access: bool,
     /// When the request expires.
     pub expires_at: Timestamp,
+    /// The request's authorization details, as the page shows them.
+    pub authorization_details: Vec<ShownDetail>,
 }
 
 /// The person's answer on the device page.
@@ -357,13 +370,29 @@ pub enum DeviceDecision {
 #[derive(Debug, Clone)]
 pub struct DeviceAnswers {
     ports: DeviceAnswerPorts,
+    details_types: DetailsTypes,
 }
 
 impl DeviceAnswers {
     /// Wires the use cases to their ports.
     #[must_use]
-    pub const fn new(ports: DeviceAnswerPorts) -> Self {
-        Self { ports }
+    pub fn new(ports: DeviceAnswerPorts) -> Self {
+        Self {
+            ports,
+            details_types: DetailsTypes::default(),
+        }
+    }
+
+    /// Shows the authorization details of a request with the words of the
+    /// tenant's types in `types`. Without them, a request's details are
+    /// not shown.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        types: Arc<dyn crate::application::ports::AuthorizationDetailsTypeStore>,
+    ) -> Self {
+        self.details_types = DetailsTypes::of(types);
+        self
     }
 
     fn hash_of(&self, typed: &str) -> Result<(UserCode, UserCodeHash), DomainError> {
@@ -413,12 +442,17 @@ impl DeviceAnswers {
                 |application| shown_name(&client, application.name()),
             );
         let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
+        let authorization_details = self
+            .details_types
+            .shown(uow.as_mut(), &servers, &snapshot.authorization_details)
+            .await?;
         Ok(WaitingDevice {
             user_code: code.shown(),
             application,
             scopes: asked_scopes(&snapshot.scopes, &snapshot.audiences, &servers),
             offline_access: snapshot.scopes.iter().any(|scope| scope == OFFLINE_ACCESS),
             expires_at: snapshot.expires_at,
+            authorization_details,
         })
     }
 

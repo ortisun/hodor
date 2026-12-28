@@ -272,7 +272,7 @@ fn form(pairs: &[(&str, &str)]) -> String {
 
 async fn post(server: &Server, endpoint: &str, app: &App, pairs: &[(&str, &str)]) -> Value {
     let response = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/{endpoint}", server.base))
+        .post(format!("{}/tenants/acme/oauth2/{endpoint}", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .header(
             "authorization",
@@ -298,7 +298,7 @@ async fn tokens(browser: &mut Browser, server: &Server, app: &App) -> Value {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 form(&[
                     ("response_type", "code"),
                     ("client_id", &app.id),
@@ -430,7 +430,7 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
         let access = text(&issued[name], "access_token");
         assert_eq!(claims_of(access)["sub"], sub(name), "{name}");
         let userinfo: Value = reqwest::Client::new()
-            .get(format!("{}/t/acme/oauth2/userinfo", server.base))
+            .get(format!("{}/tenants/acme/oauth2/userinfo", server.base))
             .bearer_auth(access)
             .send()
             .await
@@ -545,7 +545,7 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
     let response = browser
         .client
         .get(format!(
-            "{}/t/acme/oauth2/logout?{}",
+            "{}/tenants/acme/oauth2/logout?{}",
             server.base,
             form(&[
                 ("id_token_hint", text(&issued["payroll"], "id_token")),
@@ -567,7 +567,7 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
     assert_eq!(response.status(), StatusCode::FOUND);
     assert_eq!(response.headers()["location"], OUT, "ended without asking");
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_ne!(status, StatusCode::OK, "the session ended");
 
@@ -633,7 +633,7 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
         sender.send(lease).await.expect("sent");
     }
     let set: jsonwebtoken::jwk::JwkSet =
-        reqwest::get(format!("{}/t/acme/oauth2/jwks", server.base))
+        reqwest::get(format!("{}/tenants/acme/oauth2/jwks", server.base))
             .await
             .expect("key set")
             .json()
@@ -663,7 +663,7 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
 
     // Discovery says both subject types.
     let discovery: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await

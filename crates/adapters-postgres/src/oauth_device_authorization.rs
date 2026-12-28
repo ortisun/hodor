@@ -7,7 +7,7 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    ApprovingSignIn, ClientId, DeviceAuthorization, DeviceAuthorizationId,
+    ApprovingSignIn, AuthorizationDetails, ClientId, DeviceAuthorization, DeviceAuthorizationId,
     DeviceAuthorizationSnapshot, DeviceAuthorizationStatus, DeviceAuthorizationStore,
     DeviceCodeHash, GrantId, UserCodeHash, user_code_taken,
 };
@@ -22,7 +22,7 @@ const USER_CODE_CONSTRAINT: &str = "device_authorization_user_code_unique";
 
 const COLUMNS: &str = "id, device_code_hash, user_code_hash, client_id, scopes, audiences, \
      status, interval_seconds, last_polled_at, received_at, expires_at, user_id, answered_at, \
-     session_id, signed_in_at, methods, acr, grant_id, redeemed_at";
+     session_id, signed_in_at, methods, acr, grant_id, redeemed_at, authorization_details";
 
 fn corrupted(what: &str) -> DomainError {
     DomainError::internal(
@@ -67,6 +67,9 @@ fn request_from(row: &PgRow) -> Result<DeviceAuthorization, DomainError> {
             client_id: ClientId::from_uuid(row.try_get("client_id").map_err(get)?),
             scopes: row.try_get("scopes").map_err(get)?,
             audiences: row.try_get("audiences").map_err(get)?,
+            authorization_details: AuthorizationDetails::from_optional_value(
+                row.try_get("authorization_details").map_err(get)?,
+            ),
             status,
             interval: Duration::seconds(i64::from(interval)),
             last_polled_at: row.try_get("last_polled_at").map_err(get)?,
@@ -108,8 +111,8 @@ impl DeviceAuthorizationStore for PgDeviceAuthorizationStore {
         sqlx::query(
             "INSERT INTO oauth.device_authorization
                  (tenant_id, id, device_code_hash, user_code_hash, client_id, scopes, audiences,
-                  status, interval_seconds, received_at, expires_at, host)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                  status, interval_seconds, received_at, expires_at, host, authorization_details)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -123,6 +126,7 @@ impl DeviceAuthorizationStore for PgDeviceAuthorizationStore {
         .bind(state.received_at)
         .bind(state.expires_at)
         .bind(uow.tenant().host().map(str::to_owned))
+        .bind(state.authorization_details.to_optional_value())
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {

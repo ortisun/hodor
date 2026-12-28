@@ -33,7 +33,7 @@ break-glass 0193f1c2-7a4b-7c2d-9e1f-3b5a6c7d8e9f marked 2026-12-04T10:00:00Z
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-7a4b-7c2d-9e1f-3b5a6c7d8e9f/break-glass \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-7a4b-7c2d-9e1f-3b5a6c7d8e9f/break-glass \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"reason": "Sealed in the safe of the security office"}'
 ```
@@ -64,7 +64,7 @@ Every sign-in of a marked account, wherever it starts, every step-up of it, and 
 - makes the security posture report the account, with the check `break_glass_account_used`, of severity `high`:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/posture/findings \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/posture/findings \
   -H "Authorization: Bearer <the token>"
 ```
 

@@ -141,6 +141,9 @@ mod tests {
             "oauth.assertion_issuer_added",
             "oauth.assertion_issuer_changed",
             "oauth.assertion_issuer_removed",
+            "oauth.authorization_details_type_created",
+            "oauth.authorization_details_type_changed",
+            "oauth.authorization_details_type_removed",
             "identity.user_created ",
             "",
         ] {

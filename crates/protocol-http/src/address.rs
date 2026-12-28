@@ -1,5 +1,5 @@
 //! The address a request reached: the installation's, where a tenant is
-//! named by `/t/{slug}`, or a tenant's own host, where it is named by the
+//! named by `/tenants/{slug}`, or a tenant's own host, where it is named by the
 //! host alone.
 //!
 //! The resolution of the tenant leaves it beside the `TenantContext`, and
@@ -79,22 +79,22 @@ impl RequestAddress {
     }
 
     /// What every path of the tenant starts with at this address:
-    /// `/t/{slug}` on the installation's, nothing on a tenant's host.
+    /// `/tenants/{slug}` on the installation's, nothing on a tenant's host.
     #[must_use]
     pub fn base(&self) -> Cow<'_, str> {
         match &self.host {
             Some(_) => Cow::Borrowed(""),
-            None => Cow::Owned(format!("/t/{}", self.slug)),
+            None => Cow::Owned(format!("/tenants/{}", self.slug)),
         }
     }
 
-    /// The issuer of the request: `{public_url}/t/{slug}` on the
+    /// The issuer of the request: `{public_url}/tenants/{slug}` on the
     /// installation's address, the host's origin on a tenant's host.
     #[must_use]
     pub fn issuer(&self, public_url: &str) -> String {
         match &self.host {
             Some(host) => host.origin.clone(),
-            None => format!("{}/t/{}", public_url.trim_end_matches('/'), self.slug),
+            None => format!("{}/tenants/{}", public_url.trim_end_matches('/'), self.slug),
         }
     }
 
@@ -116,12 +116,12 @@ impl RequestAddress {
     }
 
     /// The address the request reached, from the path the router saw,
-    /// which starts with `/t/{slug}` at both addresses: on a tenant's host
+    /// which starts with `/tenants/{slug}` at both addresses: on a tenant's host
     /// the router is given the path under the tenant's slug.
     #[must_use]
     pub fn reached(&self, public_url: &str, routed_path: &str) -> String {
         let within = routed_path
-            .strip_prefix(&format!("/t/{}", self.slug))
+            .strip_prefix(&format!("/tenants/{}", self.slug))
             .unwrap_or(routed_path);
         self.url(public_url, within)
     }
@@ -154,14 +154,14 @@ impl RequestAddress {
     }
 
     /// The path of the tenant's cookies, followed by `within`, such as
-    /// `/interaction`: under `/t/{slug}` on the installation's address. A
+    /// `/interaction`: under `/tenants/{slug}` on the installation's address. A
     /// `__Host-` cookie has `Path=/` alone, so on a tenant's host it is
     /// always `/`.
     #[must_use]
     pub fn cookie_path(&self, within: &str) -> String {
         match &self.host {
             Some(_) => "/".to_owned(),
-            None => format!("/t/{}{within}", self.slug),
+            None => format!("/tenants/{}{within}", self.slug),
         }
     }
 }
@@ -185,24 +185,30 @@ mod tests {
         let address = RequestAddress::installation("acme");
         assert_eq!(address.host(), None);
         assert!(!address.is_tenant_host());
-        assert_eq!(address.base(), "/t/acme");
-        assert_eq!(format!("{address}/account"), "/t/acme/account");
-        assert_eq!(address.issuer(PUBLIC), "https://hodor.example.net/t/acme");
+        assert_eq!(address.base(), "/tenants/acme");
+        assert_eq!(format!("{address}/account"), "/tenants/acme/account");
+        assert_eq!(
+            address.issuer(PUBLIC),
+            "https://hodor.example.net/tenants/acme"
+        );
         assert_eq!(address.origin(PUBLIC), "https://hodor.example.net");
         assert_eq!(
             address.url(PUBLIC, "/oauth2/token"),
-            "https://hodor.example.net/t/acme/oauth2/token"
+            "https://hodor.example.net/tenants/acme/oauth2/token"
         );
         assert_eq!(
-            address.reached(PUBLIC, "/t/acme/oauth2/userinfo"),
-            "https://hodor.example.net/t/acme/oauth2/userinfo"
+            address.reached(PUBLIC, "/tenants/acme/oauth2/userinfo"),
+            "https://hodor.example.net/tenants/acme/oauth2/userinfo"
         );
         assert_eq!(
             address.cookie_name("__Secure-hodor_session"),
             "__Secure-hodor_session"
         );
-        assert_eq!(address.cookie_path(""), "/t/acme");
-        assert_eq!(address.cookie_path("/interaction"), "/t/acme/interaction");
+        assert_eq!(address.cookie_path(""), "/tenants/acme");
+        assert_eq!(
+            address.cookie_path("/interaction"),
+            "/tenants/acme/interaction"
+        );
     }
 
     #[test]
@@ -220,7 +226,7 @@ mod tests {
             "https://login.example.com/oauth2/token"
         );
         assert_eq!(
-            address.reached(PUBLIC, "/t/acme/oauth2/userinfo"),
+            address.reached(PUBLIC, "/tenants/acme/oauth2/userinfo"),
             "https://login.example.com/oauth2/userinfo"
         );
         assert_eq!(

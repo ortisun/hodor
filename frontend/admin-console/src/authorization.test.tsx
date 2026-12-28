@@ -81,13 +81,14 @@ function page(permissions: string[], more: Record<string, Response[]> = {}) {
     "GET /console/api/roles": [json(200, { items: [approver, otherRole] })],
     [`GET ${BASE}/binding`]: [tagged(200, bindingBody, "binding-1")],
     [`GET ${BASE}/access-entries?limit=50`]: [json(200, { items: [entryBody] })],
+    [`GET ${BASE}/authorization-details-types`]: [json(200, { items: [] })],
     ...more,
   };
 }
 
 describe("the page of a resource server", () => {
   it("shows its permissions, its roles, its engine and its access control list, and an auditor changes nothing", async () => {
-    show(`/t/acme/console/resource-servers/${SERVER}`, page(READS));
+    show(`/tenants/acme/console/resource-servers/${SERVER}`, page(READS));
     expect(await screen.findByRole("heading", { name: "Payroll" })).toBeTruthy();
     expect(await screen.findByText("Approve an invoice")).toBeTruthy();
     expect(await screen.findByText("approver")).toBeTruthy();
@@ -102,7 +103,7 @@ describe("the page of a resource server", () => {
 
   it("declares a permission, and removes one only with its name typed", async () => {
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`PUT ${BASE}/permissions/invoice%3Apay`]: [
           problem(422, "authorization.permission_invalid"),
@@ -142,7 +143,7 @@ describe("the page of a resource server", () => {
 
   it("changes a role from what it reads when the form opens, with that read's tag, and defines a new one", async () => {
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`GET ${BASE}/roles/approver`]: [tagged(200, approver, "approver-1")],
         [`PUT ${BASE}/roles/approver`]: [problem(412, "request.precondition_failed"), json(200, approver)],
@@ -184,7 +185,7 @@ describe("the page of a resource server", () => {
 
   it("removes a role only with its name typed", async () => {
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`DELETE ${BASE}/roles/approver`]: [problem(409, "authorization.role_in_use"), empty(204)],
         "GET /console/api/roles": [json(200, { items: [approver] }), json(200, { items: [] })],
@@ -204,7 +205,7 @@ describe("the page of a resource server", () => {
   it("binds to an engine, warning of actions that fail open, and removes the binding with the audience typed", async () => {
     const opa = { ...bindingBody, engine: "open_policy_agent", time_limit_milliseconds: 300, fail_open_actions: ["read"] };
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`PUT ${BASE}/binding`]: [tagged(200, opa, "binding-2")],
         [`DELETE ${BASE}/binding`]: [empty(204)],
@@ -249,7 +250,7 @@ describe("the page of a resource server", () => {
 
   it("says a resource server is not bound, and binds it", async () => {
     const { user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`GET ${BASE}/binding`]: [problem(404, "authorization.binding_not_found")],
         [`PUT ${BASE}/binding`]: [tagged(200, bindingBody, "binding-1")],
@@ -267,7 +268,7 @@ describe("the page of a resource server", () => {
   it("grants access to one resource, filters the list, loads more, and removes an entry after reading it", async () => {
     const granted = { ...entryBody, id: "0193f3a1-0000-7000-8000-000000000072", resource_id: "i-43" };
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`GET ${BASE}/access-entries?limit=50`]: [
           json(200, { items: [entryBody], next_cursor: "1" }),
@@ -320,7 +321,7 @@ describe("the page of a resource server", () => {
 
 describe("giving a role", () => {
   it("is offered on the roles screen, with each resource server a link to its page", async () => {
-    const { go, sent, user } = show("/t/acme/console/authorization", {
+    const { go, sent, user } = show("/tenants/acme/console/authorization", {
       "GET /console/api/me": [json(200, meBody([...WRITES, "applications:read"]))],
       "GET /console/api/roles": [json(200, { items: [approver] }), json(200, { items: [approver] })],
       "GET /console/api/resource-servers": [json(200, { items: [serverBody] })],
@@ -332,7 +333,7 @@ describe("giving a role", () => {
       ],
     });
     const link = await screen.findByRole("link", { name: PAYROLL });
-    expect(link.getAttribute("href")).toBe(`/t/acme/console/resource-servers/${SERVER}`);
+    expect(link.getAttribute("href")).toBe(`/tenants/acme/console/resource-servers/${SERVER}`);
     await user.click(link);
     expect(go).toHaveBeenCalledWith({ name: "resourceServer", id: SERVER });
 
@@ -370,7 +371,7 @@ describe("giving a role", () => {
 
   it("warns that a role of hodor:admin makes an administrator", async () => {
     const admin = { ...approver, namespace: "hodor:admin", name: "tenant_auditor", includes: [] };
-    const { user } = show("/t/acme/console/authorization", {
+    const { user } = show("/tenants/acme/console/authorization", {
       "GET /console/api/me": [json(200, meBody(WRITES))],
       "GET /console/api/roles": [json(200, { items: [approver] }), json(200, { items: [approver, admin] })],
       "GET /console/api/resource-servers": [json(200, { items: [serverBody] })],
@@ -386,7 +387,7 @@ describe("giving a role", () => {
 
   it("is offered on a group's page, for the group, and its roles show where they apply", async () => {
     const held = { ...assignment, principal: { kind: "group", id: FINANCE } };
-    const { sent, user } = show(`/t/acme/console/groups/${FINANCE}`, {
+    const { sent, user } = show(`/tenants/acme/console/groups/${FINANCE}`, {
       "GET /console/api/me": [json(200, meBody(["groups:read", "roles:read", "roles:write"]))],
       [`GET /console/api/groups/${FINANCE}`]: [json(200, namedBody(FINANCE, "finance"))],
       [`GET /console/api/groups/${FINANCE}/members?limit=50`]: [json(200, { items: [] })],
@@ -415,7 +416,7 @@ describe("giving a role", () => {
 
 describe("the page of an application", () => {
   it("links its resource server to the page of its permissions and roles, for those who may read them", async () => {
-    const { go, user } = show(`/t/acme/console/applications/${BILLING}`, {
+    const { go, user } = show(`/tenants/acme/console/applications/${BILLING}`, {
       "GET /console/api/me": [json(200, meBody(READS))],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
@@ -426,7 +427,7 @@ describe("the page of an application", () => {
   });
 
   it("shows no link to someone who may not read roles", async () => {
-    show(`/t/acme/console/applications/${BILLING}`, {
+    show(`/tenants/acme/console/applications/${BILLING}`, {
       "GET /console/api/me": [json(200, meBody(["applications:read"]))],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],

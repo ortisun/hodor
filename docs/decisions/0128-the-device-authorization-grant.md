@@ -29,7 +29,7 @@ Hodor already polls for backchannel authentication ([Decision 0095](0095-backcha
 
 ### The device authorization endpoint
 
-- **`POST /t/{slug}/oauth2/device-authorization`**, a form, the client proving who it is as at the token endpoint. `scope` is required and checked as at the authorization endpoint, against the client's allowed scopes and the tenant's resource servers; `resource` names up to ten. `openid` is not required: a device may want an access token only, and gets an ID token when it asks for `openid`.
+- **`POST /tenants/{slug}/oauth2/device-authorization`**, a form, the client proving who it is as at the token endpoint. `scope` is required and checked as at the authorization endpoint, against the client's allowed scopes and the tenant's resource servers; `resource` names up to ten. `openid` is not required: a device may want an access token only, and gets an ID token when it asks for `openid`.
 - **The answer** is RFC 8628's: `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in` and `interval`.
 - **The device code** is 32 random bytes as base64url, as an `auth_req_id` is; Hodor keeps only its SHA-256.
 - **The endpoint is a limited endpoint of its own**, `device_authorization`, counted per address, client and tenant before any work, with the bounds of the backchannel authentication endpoint: 6,000, 600 and 120 a minute.
@@ -43,7 +43,7 @@ Hodor already polls for backchannel authentication ([Decision 0095](0095-backcha
 
 ### The page where the person types it
 
-- **A page of the hosted pages, `/t/{slug}/account/device`**, which is the `verification_uri`; `verification_uri_complete` is the same address with `?user_code=…`, which fills the field in and approves nothing.
+- **A page of the hosted pages, `/tenants/{slug}/account/device`**, which is the `verification_uri`; `verification_uri_complete` is the same address with `?user_code=…`, which fills the field in and approves nothing.
 - **The person signs in first.** A browser without a session goes to the sign-in page and comes back to the device page, the code it carried kept for that tab only. An approval is the sign-in of that session, as on the account page for backchannel authentication: its methods, the time of the latest, and the tenant's strongest level they reach. Nothing asks for a level: a device request has no `acr_values`.
 - **Typing the code shows what it is for, and asks again.** The page names the application, the scopes it asks for, worded as the consent page words them, and whether it asks for access while the person is not there, and says to go on only if the code is the one their own device shows. Only "Allow" or "Deny", pressed on that page, answers the request. This is RFC 8628's answer to a code an attacker started and sent to the person (section 5.4).
 - **The approval is the person's consent to those scopes for that request only**, as a backchannel approval is: no consent is recorded for a later request.

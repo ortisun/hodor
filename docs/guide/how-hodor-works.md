@@ -2,7 +2,7 @@
 
 This page explains, in one pass, the ideas every guide uses: tenants and their addresses, applications and clients, people and their accounts, sessions, tokens, keys and policies. After it, you can place any feature of Hodor among them. Each section ends with the page that specifies the subject in full.
 
-![How Hodor's main concepts relate, all inside one tenant at https://<host>/t/<slug>: an application has clients and exposes a resource server; a person signs in and starts a session; a client asks for tokens, which the session lets it get and the signing keys sign; tokens are presented to the resource server; roles and policies decide for the resource server](../images/diagrams/hodor-concepts.svg)
+![How Hodor's main concepts relate, all inside one tenant at https://<host>/tenants/<slug>: an application has clients and exposes a resource server; a person signs in and starts a session; a client asks for tokens, which the session lets it get and the signing keys sign; tokens are presented to the resource server; roles and policies decide for the resource server](../images/diagrams/hodor-concepts.svg)
 
 Everything in the picture belongs to one tenant. Nothing of one tenant is anything in another: a client, a person, a session, a token and a key of one tenant are unknown to every other.
 
@@ -14,11 +14,11 @@ A tenant is named by its **slug**, such as `acme`: 2 to 63 lowercase letters, di
 
 | Address | What is there |
 |---|---|
-| `https://<host>/t/<slug>` | The tenant's **issuer**: the name every token of the tenant carries, and the start of its OAuth and OpenID Connect endpoints |
-| `https://<host>/t/<slug>/.well-known/openid-configuration` | The tenant's discovery document, which lists those endpoints |
-| `https://<host>/t/<slug>/account` | The hosted pages where people register, sign in and manage their account |
-| `https://<host>/t/<slug>/console` | The administration console |
-| `https://<host>/t/<slug>/api/v1/admin` | The administration interface |
+| `https://<host>/tenants/<slug>` | The tenant's **issuer**: the name every token of the tenant carries, and the start of its OAuth and OpenID Connect endpoints |
+| `https://<host>/tenants/<slug>/.well-known/openid-configuration` | The tenant's discovery document, which lists those endpoints |
+| `https://<host>/tenants/<slug>/account` | The hosted pages where people register, sign in and manage their account |
+| `https://<host>/tenants/<slug>/console` | The administration console |
+| `https://<host>/tenants/<slug>/api/v1/administration` | The administration interface |
 
 Since the slug is in every address, the tenant of a request is known before anything else is read. A token or a session cookie of one tenant presented at another tenant's address is refused.
 
@@ -73,7 +73,7 @@ See [how applications work](applications/how-it-works.md) and [token formats, De
 
 ## Keys
 
-Each tenant signs its tokens with **signing keys** of its own: access tokens with `ES256`, and a client's ID tokens with `ES256` unless an administrator chose `RS256`, `PS256` or `EdDSA` for that client. The tenant publishes the public part of each key at `https://<host>/t/<slug>/oauth2/jwks`, so that applications and resource servers can check every token it signs.
+Each tenant signs its tokens with **signing keys** of its own: access tokens with `ES256`, and a client's ID tokens with `ES256` unless an administrator chose `RS256`, `PS256` or `EdDSA` for that client. The tenant publishes the public part of each key at `https://<host>/tenants/<slug>/oauth2/jwks`, so that applications and resource servers can check every token it signs.
 
 Keys **rotate** on their own: by default a key signs for 90 days, a new key is published a day before it starts signing, and an old key stays published for a day after it stops, so that no token is ever signed by a key a checker does not know. Keys are made and kept by a key provider: Hodor itself, or OpenBao when the operator chooses it, where the private part never leaves OpenBao.
 

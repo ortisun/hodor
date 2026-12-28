@@ -10,8 +10,8 @@ them, the tenant's verified domains, applications and every setting of
 their clients, the tenant's OAuth settings and client registration, roles,
 permissions, access control lists and policies, and to read the record of
 decisions and the audit log. It is
-served under `/t/{tenant}/console` and talks only to the console interface
-under `/t/{tenant}/console/api` (and to `/t/{tenant}/interaction/session` to
+served under `/tenants/{tenant}/console` and talks only to the console interface
+under `/tenants/{tenant}/console/api` (and to `/tenants/{tenant}/interaction/session` to
 sign out). This directory holds its build, lint and type configuration; the
 application is in [src](./src/EGM.md).
 
@@ -26,9 +26,9 @@ application is in [src](./src/EGM.md).
   keeps one copy of `react`, `react-dom`, `@astryxdesign/core`,
   `@astryxdesign/theme-neutral` and `@stylexjs/stylex`.
 - `vite.config.ts` development server - port 4175; proxies
-  `^/t/[^/]+/(console/api|interaction|account)` and `^/auth-ui/` to
+  `^/tenants/[^/]+/(console/api|interaction|account)` and `^/auth-ui/` to
   `HODOR_URL` (default `http://localhost:8080`); the `hodor-console-addresses`
-  middleware serves `/admin-console/index.html` for any `/t/{tenant}/console`
+  middleware serves `/admin-console/index.html` for any `/tenants/{tenant}/console`
   address outside `/console/api`.
 - `vite.config.ts` plugin `hodor-layer-rules` - appends Astryx's
   `slideRulesCss()` to `src/layer-rules.css` whenever Vite transforms that

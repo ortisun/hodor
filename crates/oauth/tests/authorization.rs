@@ -185,7 +185,7 @@ async fn a_request_waits_for_its_browser_and_is_resumed_once() {
         .service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters(&client_id),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -257,7 +257,7 @@ async fn the_application_of_a_waiting_request_is_read_without_taking_it() {
         .service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters(&client_id),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -336,7 +336,7 @@ async fn a_request_keeps_its_response_mode_while_it_waits() {
         .service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &AuthorizationParameters::from_pairs(pairs),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -361,7 +361,7 @@ async fn a_request_keeps_its_response_mode_while_it_waits() {
         .service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &AuthorizationParameters::from_pairs(pairs),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -388,7 +388,7 @@ async fn a_client_of_another_tenant_is_unknown() {
             .service
             .check(
                 &elsewhere,
-                "https://hodor.example.com/t/acme",
+                "https://hodor.example.com/tenants/acme",
                 &parameters(&client_id),
                 &hodor_oauth::api::PushedRequestPolicy::default(),
             )
@@ -409,7 +409,7 @@ async fn a_code_is_redeemed_once_and_a_second_redemption_revokes_the_grant() {
         .service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters(&client_id),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -498,7 +498,7 @@ async fn a_code_lives_sixty_seconds() {
         .service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters(&client_id),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )

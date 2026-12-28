@@ -9,6 +9,7 @@ mod authority;
 mod branding;
 mod client_certificate_authorities;
 mod decisions;
+mod details_types;
 mod domains;
 mod flows;
 mod held_keys;
@@ -1363,7 +1364,7 @@ enum DeprovisioningArg {
 enum TenantCommand {
     /// Create and activate a tenant.
     Create {
-        /// The name used in addresses: `/t/<slug>`.
+        /// The name used in addresses: `/tenants/<slug>`.
         #[arg(long)]
         slug: String,
         /// A human-readable name.
@@ -4278,7 +4279,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             command,
         } => {
             let database = connect(database_url).await?;
-            print(applications::run_resource_server(&database, command).await)?;
+            let failed = |error: DomainError| format!("{}: {}", error.code(), error.message());
+            let output = applications::run_resource_server(&database, command)
+                .await
+                .map_err(failed)??;
+            print(Ok(output))?;
         }
         Command::Mesh {
             database_url,

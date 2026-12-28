@@ -210,7 +210,7 @@ impl DueLogoutDeliveries for InMemoryLogoutDeliveries {
     }
 }
 
-/// The issuer of every tenant, `https://login.example.com/t/` and the
+/// The issuer of every tenant, `https://login.example.com/tenants/` and the
 /// tenant's identifier.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FixedIssuer;
@@ -219,7 +219,7 @@ impl FixedIssuer {
     /// The issuer this names `tenant` by.
     #[must_use]
     pub fn of(tenant: &TenantContext) -> String {
-        format!("https://login.example.com/t/{}", tenant.tenant_id())
+        format!("https://login.example.com/tenants/{}", tenant.tenant_id())
     }
 }
 
@@ -434,6 +434,7 @@ async fn a_grant(
         audiences: Vec::new(),
         organization: None,
         claims: crate::api::GrantClaims::default(),
+        authorization_details: crate::api::AuthorizationDetails::none(),
         status: GrantStatus::Active,
         created_at: moment(),
         revoked_at: None,

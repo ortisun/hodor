@@ -65,7 +65,7 @@ A value left out takes its default. `hodor-cli client-registration show --tenant
 `PUT /client-registration` requires `If-Match` with the tag of the settings you read; without it the answer is `428` with `request.precondition_required`.
 
 ```bash
-curl -si http://localhost:8080/t/acme/api/v1/admin/client-registration -H "Authorization: Bearer <the token>" | grep -i '^etag'
+curl -si http://localhost:8080/tenants/acme/api/v1/administration/client-registration -H "Authorization: Bearer <the token>" | grep -i '^etag'
 ```
 
 ```text
@@ -73,7 +73,7 @@ etag: "c0Jk2mQe9yVb4XnHs7Lt1pRw6oZa3uFi8dGvNx5EqWc"
 ```
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/client-registration -H "Authorization: Bearer <the token>" -H 'If-Match: "c0Jk2mQe9yVb4XnHs7Lt1pRw6oZa3uFi8dGvNx5EqWc"' -H 'Content-Type: application/json' -d '{"enabled": true, "application_id": "01a23b90-41e7-7c4b-9f0e-6e1c5a2b8d17", "ways": ["initial_access_token"], "max_clients": 50, "policy": {"grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_methods": ["private_key_jwt"], "hosts": ["partner.example.com"]}}' | python3 -c 'import json, sys; settings = json.load(sys.stdin); print(settings["enabled"], settings["ways"], settings["policy"]["hosts"])'
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/client-registration -H "Authorization: Bearer <the token>" -H 'If-Match: "c0Jk2mQe9yVb4XnHs7Lt1pRw6oZa3uFi8dGvNx5EqWc"' -H 'Content-Type: application/json' -d '{"enabled": true, "application_id": "01a23b90-41e7-7c4b-9f0e-6e1c5a2b8d17", "ways": ["initial_access_token"], "max_clients": 50, "policy": {"grant_types": ["authorization_code", "refresh_token"], "token_endpoint_auth_methods": ["private_key_jwt"], "hosts": ["partner.example.com"]}}' | python3 -c 'import json, sys; settings = json.load(sys.stdin); print(settings["enabled"], settings["ways"], settings["policy"]["hosts"])'
 ```
 
 ```text
@@ -113,7 +113,7 @@ expires 2026-12-11T10:20:05.441870Z
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/client-registration/initial-access-tokens -H "Authorization: Bearer <the token>" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' -d '{"name": "Partner portal team", "lifetime_hours": 168, "max_registrations": 1}' | python3 -c 'import json, sys; token = json.load(sys.stdin); print(token["initial_access_token"], token["status"], token["expires_at"])'
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/client-registration/initial-access-tokens -H "Authorization: Bearer <the token>" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' -d '{"name": "Partner portal team", "lifetime_hours": 168, "max_registrations": 1}' | python3 -c 'import json, sys; token = json.load(sys.stdin); print(token["initial_access_token"], token["status"], token["expires_at"])'
 ```
 
 ```text
@@ -160,7 +160,7 @@ issuer 01a23bb7-90d2-7f15-a3e8-4b6c1d0e9f52
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/client-registration/software-statement-issuers -H "Authorization: Bearer <the token>" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' -d '{"issuer": "https://directory.ecosystem.example", "name": "Ecosystem directory", "jwks_uri": "https://directory.ecosystem.example/jwks"}' | python3 -m json.tool
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/client-registration/software-statement-issuers -H "Authorization: Bearer <the token>" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' -d '{"issuer": "https://directory.ecosystem.example", "name": "Ecosystem directory", "jwks_uri": "https://directory.ecosystem.example/jwks"}' | python3 -m json.tool
 ```
 
 ```json

@@ -3,6 +3,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useEffect, useState } from "react";
 import type { BackchannelRequest, ConsentHistoryEntry, Failure, GivenConsent, Session } from "../client";
 import { describe } from "../messages";
+import { Details } from "../parts/Details";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
 import { Action } from "../parts/Submit";
@@ -324,12 +325,15 @@ function BackchannelRequests({ requests, answered, busy, text, answer }: Backcha
                   {text.backchannelBindingMessage} <strong>{request.bindingMessage}</strong>
                 </Words>
               )}
-              <ul>
-                {request.scopes.map((scope) => (
-                  <li key={scope.scope}>{wordsFor(scope, text)}</li>
-                ))}
-                {request.offlineAccess ? <li>{text.consentOffline}</li> : null}
-              </ul>
+              {request.scopes.length === 0 && !request.offlineAccess ? null : (
+                <ul>
+                  {request.scopes.map((scope) => (
+                    <li key={scope.scope}>{wordsFor(scope, text)}</li>
+                  ))}
+                  {request.offlineAccess ? <li>{text.consentOffline}</li> : null}
+                </ul>
+              )}
+              <Details details={request.authorizationDetails} text={text} />
               <Action
                 label={text.backchannelApprove(request.application)}
                 busy={busy}

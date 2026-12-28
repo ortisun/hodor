@@ -4,7 +4,7 @@
 
 Hodor is an identity, authentication and authorization server for many tenants, written in Rust, with TypeScript browser frontends. The human-maintained overview, flows and documentation map are in [./README.md](./README.md) and `docs/`. This file is the contract index for the code.
 
-The repository is one Cargo workspace (`Cargo.toml`: `members = ["crates/*", "apps/*", "tests/*"]`, edition 2024, toolchain `1.98.0` pinned in `rust-toolchain.toml`, `unsafe_code = "forbid"` in `[workspace.lints.rust]`) plus three npm packages under `frontend/`.
+The repository is one Cargo workspace (`Cargo.toml`: `members = ["crates/*", "apps/*", "tests/*"]`, edition 2024, toolchain `1.101.0` pinned in `rust-toolchain.toml`, `unsafe_code = "forbid"` in `[workspace.lints.rust]`) plus three npm packages under `frontend/`.
 
 At run time there are three processes, all built from `apps/` and wired from `crates/`:
 
@@ -29,7 +29,7 @@ The root holds no source code of its own, only the manifests `Cargo.toml`, `Carg
 ## Global Invariants
 
 - Tenants are kept apart in the database: every tenant table except `platform.tenant_directory` has row-level security enabled and forced, with the policy `tenant_isolation` on `tenant_id = platform.current_tenant_id()` (`migrations/0001_platform_foundation.sql`, `platform.enable_tenant_rls`). `Database::begin` (`crates/adapters-postgres/src/database.rs`) binds the tenant for one transaction with `set_config('app.tenant_id', $1, true)`.
-- On the HTTP side, the tenant comes only from the `/t/{slug}` path prefix. A malformed, unknown or absent slug gives 404 `tenant.not_found` and a suspended tenant gives 403 `tenant.suspended` (`crates/protocol-http/src/tenant.rs`).
+- On the HTTP side, the tenant comes only from the `/tenants/{slug}` path prefix. A malformed, unknown or absent slug gives 404 `tenant.not_found` and a suspended tenant gives 403 `tenant.suspended` (`crates/protocol-http/src/tenant.rs`).
 - Only `hodor-cli migrate` applies migrations, connected as the schema owner. The server and the worker never run them (`apps/hodor-cli/src/main.rs`, `Command::Migrate`; `crates/adapters-postgres/src/migrate.rs`).
 - The crate dependency rules hold: domain and application crates stay free of infrastructure libraries, an adapter never depends on another adapter, `hodor-ext-authz` and `hodor-cert-manager-issuer` depend on `hodor-observability` alone, and only `hodor-saml` may depend on an XML library (`tests/architecture/src/lib.rs`: `RULES`, `INFRASTRUCTURE`, `XML_CRATE`).
 - `audit.record` is append-only: UPDATE and DELETE are refused, and each event is recorded once (`migrations/0012_audit.sql`). The records are hash-chained per tenant (`crates/audit/src/domain/record.rs`, `AuditRecord::computed_hash`).

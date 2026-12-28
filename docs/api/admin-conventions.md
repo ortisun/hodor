@@ -42,7 +42,7 @@ These reads answer `ETag`, and so does every successful change of what they read
 | Client registration, an initial access token, an issuer of software statements | `GET /client-registration`, `GET /client-registration/initial-access-tokens/{token_id}`, `GET /client-registration/software-statement-issuers/{issuer_id}` |
 | An authority for client certificates | `GET /client-certificate-authorities/{authority_id}` |
 | An issuer of assertions | `GET /assertion-issuers/{issuer_id}` |
-| A resource server, one of its roles, its binding | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding` |
+| A resource server, one of its roles, its binding, one of its types of authorization details | `GET /resource-servers/{resource_server_id}`, `GET /resource-servers/{resource_server_id}/roles/{role}`, `GET /resource-servers/{resource_server_id}/binding`, `GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` |
 | An entry of an access control list | `GET /access-entries/{entry_id}` |
 | A policy version | `GET /policy-versions/{number}` |
 | The sign-in flow, one of its versions | `GET /flow`, `GET /flow/versions/{number}` (Issue-191) |
@@ -68,7 +68,7 @@ A change sent with `If-Match` and the tag of the version the caller read is made
 5. Otherwise Hodor makes the change, and its answer carries the resource's new `ETag`, except when the change removed the resource.
 
 ```
-PATCH /t/acme/api/v1/admin/clients/0193f1c2-…
+PATCH /tenants/acme/api/v1/administration/clients/0193f1c2-…
 If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"
 
 { "name": "Shop" }
@@ -107,6 +107,7 @@ Every change of a resource in the table above takes `If-Match`, and its successf
 | `PATCH /resource-servers/{resource_server_id}` | The resource server |
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/roles/{role}` | The role |
 | `PUT` and `DELETE /resource-servers/{resource_server_id}/binding` | The binding |
+| `PUT` and `DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}`, `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check` | The type |
 | `DELETE /access-entries/{entry_id}` | The entry |
 | `POST /policy-versions/{number}:validate`, `POST /policy-versions/{number}:test` | The policy version |
 | `PUT /flow/versions/{number}` | The version of the flow. **Required** |
@@ -136,7 +137,7 @@ The lock covers changes through this interface and the console. A change made at
 A program that sends a `POST` and loses the answer, to a timeout or a dropped connection, cannot tell whether the request was made. With `Idempotency-Key`, it sends the same request again with the same key, and Hodor answers what it answered the first time, making nothing twice.
 
 ```
-POST /t/acme/api/v1/admin/users
+POST /tenants/acme/api/v1/administration/users
 Idempotency-Key: 6f1c2d4e-9a87-4b1e-8f2a-3c9d0e5b7a10
 
 { "email": "ana@example.com" }
@@ -173,7 +174,7 @@ A request is checked in this order, so that a request that is refused learns not
 Nine lists are read with one grammar: users, groups, organizations, applications, the clients of an application, service accounts, agents, identity providers and the custom attributes of the tenant's schema. A caller narrows a list with filters and a search, orders it, and reads it a page at a time.
 
 ```
-GET /t/acme/api/v1/admin/users?filter[status]=active&search=ana&sort=-created_at&limit=20
+GET /tenants/acme/api/v1/administration/users?filter[status]=active&search=ana&sort=-created_at&limit=20
 ```
 
 | Parameter | What it does |

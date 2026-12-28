@@ -158,7 +158,7 @@ Symbols:
   `HODOR_BACKCHANNEL_LOGOUT_*` settings into `LogoutDeliverySettings`; a
   value out of bounds stops the worker.
 - `TenantIssuers` implements the OAuth context's `TenantIssuer`:
-  `{HODOR_PUBLIC_URL}/t/{slug}`, the slug read through `TenantService::get`,
+  `{HODOR_PUBLIC_URL}/tenants/{slug}`, the slug read through `TenantService::get`,
   or, for a delivery whose tenant context carries the host it was made on,
   `hodor_tenant::api::origin_of(host, port)`, the host's issuer with
   `HODOR_TENANT_HOST_PORT` (`--tenant-host-port`, default 443) when it is

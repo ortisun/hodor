@@ -19,7 +19,7 @@ A tenant proves that it controls a domain, such as `example.com`, by publishing 
 ## To claim the domain
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/domains \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/domains \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"name": "example.com"}'
 ```
@@ -55,7 +55,7 @@ A provider may take some minutes to publish a change.
 ## To verify the domain
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/domains/<domain id>:verify \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/domains/<domain id>:verify \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -88,7 +88,7 @@ When Hodor's resolver does not answer, or answers with an error, the check is `l
 ## To release the domain
 
 ```bash
-curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/domains/<domain id> \
+curl -s -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/domains/<domain id> \
   -H "Authorization: Bearer <the token>"
 ```
 

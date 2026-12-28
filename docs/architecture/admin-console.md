@@ -6,9 +6,9 @@ It is an application of static files, `admin-console`, served by `hodor-server` 
 
 ![What the administrator's browser asks hodor-server for, at the tenant's address. The admin-console application in the browser loads the console's page and files, sends the person to the hosted pages to sign in, and calls the console interface. The console interface runs the handlers and permissions of the administration interface, which use the identity, session, authorization and audit contexts](../images/diagrams/admin-console-requests.svg)
 
-1. The browser loads the console's page, `GET /t/acme/console/…`, and its files, `GET /admin-console/assets/…`.
-2. With no session, the console sends the browser to the hosted pages to sign in, `/t/acme/account/sign-in`.
-3. The console calls the console interface, `/t/acme/console/api/…`, with the session cookie and the CSRF token.
+1. The browser loads the console's page, `GET /tenants/acme/console/…`, and its files, `GET /admin-console/assets/…`.
+2. With no session, the console sends the browser to the hosted pages to sign in, `/tenants/acme/account/sign-in`.
+3. The console calls the console interface, `/tenants/acme/console/api/…`, with the session cookie and the CSRF token.
 4. The console interface runs the handlers and permissions of the administration interface.
 5. Those handlers use the identity, session, authorization and audit contexts.
 
@@ -17,7 +17,7 @@ It is an application of static files, `admin-console`, served by `hodor-server` 
 The console has no sign-in of its own. A person signs in on the [hosted pages](hosted-pages.md) of the tenant; the session that leaves is what the console interface recognizes, and the console keeps an [administrator session](#administrator-sessions) of its own beside it.
 
 1. The console opens and asks `GET /me`.
-2. With no session, the answer is `401` and the console sends the browser to `/t/{slug}/account/sign-in`. After signing in, the person opens the console again.
+2. With no session, the answer is `401` and the console sends the browser to `/tenants/{slug}/account/sign-in`. After signing in, the person opens the console again.
 3. With a session whose user holds no role, the console says that this account has no access to the console of this tenant, and offers the way back to the account page.
 4. With a session that has no administrator session in force and cannot start one, `/me` says so, and the console asks the person to prove who they are again in a dialog of its own ([a step-up inside the console](#a-step-up-inside-the-console)), or, under [the tenant's rule](#the-rule-of-a-security-key-or-a-passkey) for an administrator with no security key or passkey, shows only the way to add one.
 5. Otherwise the console shows what the person's permissions allow.
@@ -86,7 +86,7 @@ A **support grant** is how a platform administrator, an administrator of the sys
 1. A platform administrator asks for a grant from the system tenant, `POST /tenants/acme/support-grants`, with a reason, the permissions and the minutes.
 2. The grant is written in tenant acme, and the asking is recorded in acme's audit log.
 3. Acme's administrator sees the grant waiting and approves it, after a recent sign-in.
-4. The platform administrator reads at acme's own administration interface, `GET /t/acme/api/v1/admin/users/…`, with their access token of the system tenant and `Hodor-Support-Grant` naming the grant.
+4. The platform administrator reads at acme's own administration interface, `GET /tenants/acme/api/v1/administration/users/…`, with their access token of the system tenant and `Hodor-Support-Grant` naming the grant.
 5. The server checks the token in the system tenant, then the grant in acme: in force, asked by this person, and holding the permission of the read. It records the read in acme's audit log, and answers.
 6. Acme's administrator ends the grant whenever they choose; the next read is refused.
 
@@ -159,7 +159,7 @@ A person whose step-up cannot be started, who signs in only through an identity 
 A tenant may require that its administrators sign in with a security key or a passkey, the rule `phishing_resistant_required` of its [administrator session policy](contexts/tenant.md#administrator-session-policy) (Requirement-Console-05). An administrator is a person who holds a role in the tenant, as the console counts them. Under the rule, an administrator session starts only on a session whose assurance is phishing-resistant:
 
 - An administrator who has a security key or a passkey and signed in without it is asked for it: the step-up demands a phishing-resistant sign-in, and asks the password and then the key.
-- An administrator who has none is answered `403` with `console.enrollment_required` on every route but `GET /me` and the start of a step-up. The console shows only a page that says the tenant requires one, with a link to the account's security page, `/t/{slug}/account/security`, where the person adds it, and a link back to the console.
+- An administrator who has none is answered `403` with `console.enrollment_required` on every route but `GET /me` and the start of a step-up. The console shows only a page that says the tenant requires one, with a link to the account's security page, `/tenants/{slug}/account/security`, where the person adds it, and a link back to the console.
 
 Whether the rule is on or not, [the security posture](../api/admin-api.md#the-security-posture) reports every administrator who may sign in and has neither, with the check `administrator_without_phishing_resistant_factor`.
 
@@ -175,7 +175,7 @@ The console opens in the dark mode and remembers the person's choice in the brow
 
 ## Screens
 
-| Address under `/t/{slug}/console` | Screen | Needs |
+| Address under `/tenants/{slug}/console` | Screen | Needs |
 |---|---|---|
 | `/` | Sends to the first screen the person may open | — |
 | `/posture` | Security posture: the score with its trend over 30 days, the findings by severity with their objects and how to fix each, the accepted ones dimmed with their reason and end; accept a finding as a known risk, withdraw an acceptance; the live signals of the last 24 hours as tiles with a line of their hours; the latest administrative changes, each opening its audit record | `audit:read`; `posture:write` to accept and withdraw |
@@ -219,7 +219,7 @@ The console opens in the dark mode and remembers the person's choice in the brow
 | `/oauth-settings` | The tenant's OAuth settings, each a card with its own form: pushed authorization requests, how long a pushed request waits and whether every client must push; DPoP, whether every proof must carry a nonce Hodor gave; session management, whether it is offered to clients' pages; backchannel authentication, whether it is offered, the life of a request, the interval between polls, the least an approval must reach, whether the person is sent an email, and the most an authentication device service may vouch for | `applications:read`; `applications:write` for every change |
 | `/client-registration` | Client registration: whether clients may register themselves, the application they belong to, the ways a registration is allowed, how many clients it may hold, and the policy of what they may become; the initial access tokens, newest first, each with its name, its last four characters, its status, how many registrations it allowed of how many, when it expires and when it was last used; the issuers of software statements the tenant trusts, each with its keys counted or its key set address. Change the settings; make an initial access token, shown once; revoke one; name an issuer with its keys or its key set address; remove one | `applications:read`; `applications:write` for every change |
 | `/authorization` | Roles and permissions: the tenant's roles across its resource servers, each under its resource server with a link to the resource server's page, with its permissions, conditions and inclusions, each of which can be changed, its conditions written as text and checked by the server; the engine of each resource server and what it does when the engine fails; give a role to a user, a client or a group, for the whole tenant, one application or one organization, from and until a time | `roles:read`; `roles:write` to change or give a role; `bindings:read` for the engines |
-| `/resource-servers/{resource_server_id}` | One resource server: its audience, name and scopes, and the application it belongs to; the permissions it declares; its roles; its binding to an engine; its access control list, filtered by resource and by principal and loaded a page at a time. Change the name and scopes; declare a permission, remove one; define a role, change it, remove it; bind it to an engine or change its binding, remove the binding; grant an entry, remove one | `applications:read`; `roles:read` and `roles:write` for permissions and roles; `bindings:read` and `bindings:write`; `access-entries:read` and `access-entries:write` |
+| `/resource-servers/{resource_server_id}` | One resource server: its audience, name and scopes, and the application it belongs to; the permissions it declares; its roles; its binding to an engine; its access control list, filtered by resource and by principal and loaded a page at a time; from Issue-197, its [types of authorization details](contexts/oauth.md#types-of-authorization-details), each with its name, its summary in each language and its schema. Change the name and scopes; register a type, change it, check a sample detail against it, remove it; declare a permission, remove one; define a role, change it, remove it; bind it to an engine or change its binding, remove the binding; grant an entry, remove one | `applications:read`; `roles:read` and `roles:write` for permissions and roles; `bindings:read` and `bindings:write`; `access-entries:read` and `access-entries:write` |
 | `/policies` | Policies: what is published for Open Policy Agent and whether every instance runs it; the tenant's policy versions, newest first, each with its state, whether the tenant or the operator wrote it, and when; draft a version in the [editor](#the-policy-editor) | `policies:read`; `policies:write` to draft |
 | `/policies/{number}` | One policy version: its files, its state, the report of its checks and tests; have it checked, have it tested, simulate it against a resource server with inputs and read each simulation's results beside what is published; draft a new version from it; for a tested version, the command that publishes it | `policies:read`; `policies:write` for every action |
 | `/decisions` | The record of decisions: newest first, a page at a time, filtered by effect, resource server, subject and time; a record whole, with its input and the paths that were masked; the settings of the record, what it keeps, the share of allows sampled, the masks and how long it keeps records, changed with a form | `decisions:read`; `decision-log:write` to change the settings |
@@ -283,6 +283,8 @@ A role is given from the roles screen, from the page of a user, of a client or o
 A binding is set with its engine, native or Open Policy Agent, its time limit, 1 to 5000 milliseconds and 200 unless changed, whether the resource server is sensitive, whether its decisions may trust attributes the caller asserts, and the actions allowed when the engine fails, one a line. When any action fails open, the form says, before its button, that each such action is allowed while the engine is failing, and recorded each time.
 
 An entry of the access control list is granted with a permission chosen among those the resource server declares, the identifier of one resource, and a principal by its kind and identifier. The list is filtered by kind and identifier of the resource and by principal.
+
+**Types of authorization details** (Issue-197). The page lists the resource server's types of [authorization details](contexts/oauth.md#rich-authorization-requests). A type is registered with its type, its name and summary in English and, optionally, in Brazilian Portuguese, and its schema written as JSON in a text area; the server checks the schema and the placeholders, and the console shows its refusal, with the JSON pointer it names, in the form. **Check a detail** takes a sample detail as JSON and shows the summary as the consent page would, or the first failure. Removing a type asks for confirmation and says that every client allowed it loses it. The client's form gains **Authorization details types it may ask for**, chosen among the tenant's types.
 
 ### The policy editor
 
@@ -602,7 +604,7 @@ Every screen of the console is built the same way, so that a new resource takes 
 
 | Piece | Where | What it holds |
 |---|---|---|
-| Addresses | `src/address.ts` | The table of the console's addresses: for each collection its segment under `/t/{slug}/console`, the name of its list screen and the name of the screen of one of it. Parsing an address and writing one read the same table |
+| Addresses | `src/address.ts` | The table of the console's addresses: for each collection its segment under `/tenants/{slug}/console`, the name of its list screen and the name of the screen of one of it. Parsing an address and writing one read the same table |
 | Screens | `src/screens/registry.tsx` | For each screen: the permission it needs, or the permissions any one of which opens it, as for the tenant's settings, the entry of the navigation it belongs to, and the component that draws it. The frame draws the navigation, chooses the screen and says that a screen the person may not open does not exist, all from this table |
 | Navigation | `src/App.tsx`, `SECTIONS` | The groups of the navigation and their entries, in the order of [the control plane](../design/control-plane.md#2-information-architecture) |
 | Actions | `src/actions.ts` | Every action that changes something: its level, its permission and the operations of the interface it sends, as `METHOD /path` written as the OpenAPI document writes them |
@@ -624,7 +626,7 @@ English and Brazilian Portuguese, chosen as on the hosted pages. All copy lives 
 
 As the hosted pages are: one `index.html` answers for every screen of every tenant, with the same Content Security Policy, and the other files are served outside any tenant, at `/admin-console/assets`, with names that carry a hash of their content.
 
-The server answers with `index.html` only at the addresses of the console's screens, its list `CONSOLE_PATHS` in `crates/protocol-http/src/pages.rs`; any other address under `/t/{slug}/console` is not found. A test of the server holds that list to the console's own, `src/address.ts`, so a new screen is the console when reloaded or opened from a link.
+The server answers with `index.html` only at the addresses of the console's screens, its list `CONSOLE_PATHS` in `crates/protocol-http/src/pages.rs`; any other address under `/tenants/{slug}/console` is not found. A test of the server holds that list to the console's own, `src/address.ts`, so a new screen is the console when reloaded or opened from a link.
 
 One thing differs from the hosted pages. Astryx places a menu, a tooltip or a toast with rules it writes into the page as a style element, which the policy refuses. The build writes those rules into the console's compiled style sheet instead (`src/layer-rules.css`, filled by `vite.config.ts`), and `index.html` carries the mark that tells Astryx they are in place. A change of Astryx's version is followed by a look at the browser's console for a refused style.
 
@@ -669,7 +671,7 @@ The browser tests drive Chromium with Playwright against the console as the imag
 
 Every test fails when the page breaks the Content Security Policy, throws an error or writes one to the browser's console; and on each screen it opens, an automatic accessibility check, axe, finds no violation of the Web Content Accessibility Guidelines 2.2 at level AA it can test. Long values are pasted into a field, never typed key by key. How to run them is in [local setup](../development/local-setup.md#the-consoles-browser-tests); continuous integration runs them against the image, after the hosted pages' browser tests.
 
-`npm run dev` serves the console at `http://localhost:4175/t/acme/console/` and passes `/t/…/console/api`, `/t/…/interaction` and `/t/…/account` on to a server at `http://localhost:8080`, so that the console in development works against the [development stack](../development/local-setup.md#running-the-development-stack).
+`npm run dev` serves the console at `http://localhost:4175/tenants/acme/console/` and passes `/tenants/…/console/api`, `/tenants/…/interaction` and `/tenants/…/account` on to a server at `http://localhost:8080`, so that the console in development works against the [development stack](../development/local-setup.md#running-the-development-stack).
 
 ## What is not built yet
 

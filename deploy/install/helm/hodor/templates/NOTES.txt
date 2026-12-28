@@ -26,3 +26,12 @@ What to do next: docs/operations/install-on-kubernetes.md in the repository.
 hodor-cert-manager-issuer signs, for the tenant "{{ .Values.certManagerIssuer.tenant }}", the approved requests for an
 authority of the HodorIssuer and HodorClusterIssuer of this cluster: docs/operations/hodor-cert-manager-issuer.md.
 {{- end }}
+{{- if .Values.extAuthz.enabled }}
+
+Envoy gRPC v3 authorization endpoint for tenant {{ .Values.extAuthz.tenant }}:
+  {{ include "hodor.fullname" . }}-ext-authz.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.extAuthz.service.port }}
+{{- if eq .Values.mesh.provider "istio" }}
+Register this endpoint with istiod as extension provider "{{ .Values.extAuthz.istioProvider }}" with failOpen: false.
+{{- end }}
+Check the workload proxy configuration and verify both an allowed and a denied request before routing traffic.
+{{- end }}

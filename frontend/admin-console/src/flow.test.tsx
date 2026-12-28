@@ -183,7 +183,7 @@ describe("the sign-in flow", () => {
       ],
       next_cursor: null,
     };
-    const { sent, user } = show("/t/acme/console/flow", {
+    const { sent, user } = show("/tenants/acme/console/flow", {
       "GET /console/api/me": [json(200, meBody(READER, ["tenant_auditor"]))],
       "GET /console/api/flow": [
         tagged(
@@ -204,7 +204,7 @@ describe("the sign-in flow", () => {
       ],
     });
     expect(await screen.findByText(en.flowStepTitle(3, en.flowAuthenticatorNames["webauthn"] ?? ""))).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.flowNavigation }).getAttribute("href")).toBe("/t/acme/console/flow");
+    expect(screen.getByRole("link", { name: en.flowNavigation }).getAttribute("href")).toBe("/tenants/acme/console/flow");
     expect(screen.getByText(en.access)).toBeTruthy();
     expect(screen.getByText(en.flowWhen(en.flowFactSentences["stronger_assurance_needed"] ?? ""))).toBeTruthy();
     expect(screen.getByText(en.flowSubstitutesSentence([en.flowAuthenticatorNames["recovery_code"] ?? ""]))).toBeTruthy();
@@ -223,14 +223,14 @@ describe("the sign-in flow", () => {
     // A reader changes nothing.
     // Version 5 is linked from report-only and from the versions.
     const links = screen.getAllByRole("link", { name: en.flowVersionName(5) });
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/t/acme/console/flow/versions/5", "/t/acme/console/flow/versions/5"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/tenants/acme/console/flow/versions/5", "/tenants/acme/console/flow/versions/5"]);
     expect(screen.queryByRole("button", { name: en.flowDraftFromBuiltIn })).toBeNull();
     expect(screen.queryByRole("button", { name: en.flowRollBack })).toBeNull();
     expect(screen.queryByRole("button", { name: en.flowDraftFromVersion(5) })).toBeNull();
   });
 
   it("is not in the navigation of whoever may not read it", async () => {
-    show("/t/acme/console/users", {
+    show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, meBody(["users:read"]))],
       "GET /console/api/users?limit=50": [json(200, { items: [] })],
     });
@@ -239,7 +239,7 @@ describe("the sign-in flow", () => {
   });
 
   it("drafts a version from the built-in flow and opens it", async () => {
-    const { sent, go, user } = show("/t/acme/console/flow", {
+    const { sent, go, user } = show("/tenants/acme/console/flow", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow": [tagged(200, flowBody({ in_force: "built-in" }), "flow-1")],
       "GET /console/api/flow/built-in": [json(200, BUILT_IN)],
@@ -261,7 +261,7 @@ describe("the sign-in flow", () => {
       in_force: 2,
       latest_publication: { ...PUBLISHED_FOUR, sequence: 4, version: 2, previous_version: 4, rollback: true },
     });
-    const { sent, user } = show("/t/acme/console/flow", {
+    const { sent, user } = show("/tenants/acme/console/flow", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow": [tagged(200, flowBody({ latest_publication: PUBLISHED_FOUR }), "flow-1")],
       "GET /console/api/flow/versions/4": [tagged(200, versionBody(4, { state: "final", in_force: true }), "v4-1")],
@@ -291,7 +291,7 @@ describe("the sign-in flow", () => {
   });
 
   it("rolls back to the built-in flow when it is chosen, and names it", async () => {
-    const { sent, user } = show("/t/acme/console/flow", {
+    const { sent, user } = show("/tenants/acme/console/flow", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow": [tagged(200, flowBody({ latest_publication: PUBLISHED_FOUR }), "flow-1")],
       "GET /console/api/flow/versions/4": [tagged(200, versionBody(4, { state: "final", in_force: true }), "v4-1")],
@@ -312,7 +312,7 @@ describe("the sign-in flow", () => {
 
 describe("a version of the sign-in flow", () => {
   it("is shown in words to a reader, each problem on its step's card and the version's above, with no action", async () => {
-    show("/t/acme/console/flow/versions/5", {
+    show("/tenants/acme/console/flow/versions/5", {
       "GET /console/api/me": [json(200, meBody(READER, ["tenant_auditor"]))],
       "GET /console/api/flow/versions/5": [tagged(200, versionBody(5), "v5-1")],
       "GET /console/api/flow/versions/5/report": [
@@ -357,7 +357,7 @@ describe("a version of the sign-in flow", () => {
       ],
       alternatives: [{ authenticator: "passkey" }],
     };
-    const { sent, user } = show("/t/acme/console/flow/versions/5", {
+    const { sent, user } = show("/tenants/acme/console/flow/versions/5", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow/versions/5": [tagged(200, versionBody(5), "v5-1")],
       "GET /console/api/flow/versions/5/report": [
@@ -445,7 +445,7 @@ describe("a version of the sign-in flow", () => {
   });
 
   it("removes a step and an alternative, and adds one the tenant offers", async () => {
-    const { sent, user } = show("/t/acme/console/flow/versions/5", {
+    const { sent, user } = show("/tenants/acme/console/flow/versions/5", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow/versions/5": [tagged(200, versionBody(5), "v5-1")],
       "GET /console/api/flow/versions/5/report": [json(200, reportBody(5)), json(200, reportBody(5))],
@@ -478,7 +478,7 @@ describe("a version of the sign-in flow", () => {
 
   it("is published at level 3: the warnings and the administrators who could not sign in are shown before the slug", async () => {
     const final = versionBody(5, { state: "final", document: DRAFT });
-    const { sent, user } = show("/t/acme/console/flow/versions/5", {
+    const { sent, user } = show("/tenants/acme/console/flow/versions/5", {
       "GET /console/api/me": [json(200, meBody([...WRITER, "users:read"]))],
       "GET /console/api/flow/versions/5": [tagged(200, final, "v5-1"), tagged(200, { ...final, in_force: true }, "v5-2")],
       "GET /console/api/flow/versions/5/report": [
@@ -510,7 +510,7 @@ describe("a version of the sign-in flow", () => {
 
   it("is put in report-only at level 1 for 1 to 30 days, 7 unless changed, with the tag of the flow", async () => {
     const final = versionBody(5, { state: "final" });
-    const { sent, user } = show("/t/acme/console/flow/versions/5", {
+    const { sent, user } = show("/tenants/acme/console/flow/versions/5", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow/versions/5": [tagged(200, final, "v5-1"), tagged(200, { ...final, in_report_only: true }, "v5-2")],
       "GET /console/api/flow/versions/5/report": [json(200, reportBody(5))],
@@ -553,7 +553,7 @@ describe("a version of the sign-in flow", () => {
       assurance: methods.length > 1 ? "phishing_resistant" : "single_factor",
       acr,
     });
-    const { sent, user } = show("/t/acme/console/flow/versions/5", {
+    const { sent, user } = show("/tenants/acme/console/flow/versions/5", {
       "GET /console/api/me": [json(200, meBody(WRITER))],
       "GET /console/api/flow/versions/5": [tagged(200, versionBody(5, { state: "final" }), "v5-1")],
       "GET /console/api/flow/versions/5/report": [json(200, reportBody(5))],

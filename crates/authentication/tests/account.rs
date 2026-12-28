@@ -294,7 +294,7 @@ async fn asking_to_register_sends_a_link_and_creates_nobody() {
     let (page, token) = link.split_once("#token=").expect("token in the fragment");
     assert_eq!(
         page,
-        "https://login.example.com/t/acme/account/complete-registration"
+        "https://login.example.com/tenants/acme/account/complete-registration"
     );
     assert_eq!(token.len(), 64);
     // Asking announces nothing: no event could say anything without
@@ -553,7 +553,7 @@ async fn asking_to_recover_sends_a_link_only_to_a_user_who_may_sign_in() {
     );
     assert!(
         message.variables["link"]
-            .starts_with("https://login.example.com/t/acme/account/reset-password#token=")
+            .starts_with("https://login.example.com/tenants/acme/account/reset-password#token=")
     );
     assert!(world.verifies(ana, PASSWORD).await);
     let requested = world
@@ -854,7 +854,7 @@ async fn asking_to_change_an_address_sends_a_link_and_changes_nothing_yet() {
     assert_eq!(message.snapshot().recipient, "Ana.Souza@Example.com");
     assert!(
         message.snapshot().variables["link"]
-            .starts_with("https://login.example.com/t/acme/account/confirm-email#token=")
+            .starts_with("https://login.example.com/tenants/acme/account/confirm-email#token=")
     );
     assert_eq!(
         message.snapshot().expires_at,
@@ -1333,7 +1333,7 @@ async fn a_link_asked_for_on_the_tenants_host_points_to_the_host() {
         .expect("asked");
     assert!(
         world.last_message().snapshot().variables["link"]
-            .starts_with("https://login.example.com/t/acme/account/reset-password#token=")
+            .starts_with("https://login.example.com/tenants/acme/account/reset-password#token=")
     );
 }
 
@@ -1348,7 +1348,7 @@ async fn a_link_an_administrator_asked_for_points_to_the_tenants_host() {
         .expect("asked");
     assert!(
         world.last_message().snapshot().variables["link"]
-            .starts_with("https://login.example.com/t/acme/account/confirm-email#token="),
+            .starts_with("https://login.example.com/tenants/acme/account/confirm-email#token="),
         "no host yet: the installation's address"
     );
     world.make_host("login.acme.test").await;

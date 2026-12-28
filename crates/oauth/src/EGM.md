@@ -258,6 +258,13 @@ follows is `docs/architecture/contexts/oauth.md`.
     `AddressAnswer` (`Content`, `Redirect`, `Failure` by the guarded
     client's code), an outbound client that serves request objects at
     clients' addresses and keeps every request made (`asked`, `fetched`).
+  - `testing/authorization_details.rs`: `InMemoryAuthorizationDetailsTypes`,
+    which knows the resource servers and clients of `InMemoryStores`, and
+    `AuthorizationDetailsTypeStorePorts` with
+    `run_authorization_details_type_contract(ports)`: a type stored whole,
+    named once per tenant on a resource server of it, changed only at the
+    version it was read, removed from every client of its tenant, listed by
+    type byte for byte, and out of reach of another tenant (Issue-197).
 - Subdirectories:
   - [application](./application/EGM.md): the ports and the use cases.
   - [domain](./domain/EGM.md): the aggregates and their rules.

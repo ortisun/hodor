@@ -25,8 +25,6 @@ use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use envoy_types::ext_authz::v3::pb::{CheckRequest, CheckResponse};
-use envoy_types::pb::envoy::service::auth::v3::AttributeContext;
-use envoy_types::pb::envoy::service::auth::v3::attribute_context::{HttpRequest, Peer, Request};
 use envoy_types::pb::envoy::service::auth::v3::authorization_client::AuthorizationClient;
 use hodor_adapters_crypto::{LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest};
 use hodor_adapters_postgres::testing::TestDatabase;
@@ -102,6 +100,9 @@ struct World {
     bob: String,
     /// The adapter's clients, of Orders and of Invoices.
     orders_client: String,
+    orders_server: String,
+    orders_app: String,
+    adapter_account: String,
     invoices_client: String,
 }
 
@@ -266,7 +267,10 @@ impl World {
         let mut request = Client::new()
             .request(
                 method,
-                format!("{}/t/acme/api/v1/admin{path}", self.server.base),
+                format!(
+                    "{}/tenants/acme/api/v1/administration{path}",
+                    self.server.base
+                ),
             )
             .bearer_auth(&self.administrator);
         if let Some(body) = body {
@@ -308,7 +312,7 @@ impl World {
     }
 
     fn issuer(&self) -> String {
-        format!("{}/t/acme", self.server.base)
+        format!("{}/tenants/acme", self.server.base)
     }
 
     /// A token of `claims` signed with the tenant's own key.
@@ -424,6 +428,14 @@ fn adapter_http() -> Client {
 async fn world() -> World {
     let database = TestDatabase::start().await;
     let acme = tenant(&database, "acme").await;
+    configured_world(database, acme, &[]).await
+}
+
+async fn configured_world(
+    database: TestDatabase,
+    acme: TenantContext,
+    extra: &[(&str, &str)],
+) -> World {
     let globex = tenant(&database, "globex").await;
     keys(&database)
         .rotate_now(
@@ -463,16 +475,14 @@ async fn world() -> World {
     .expect("token");
     let ana = person(&database, &acme, "ana@example.com").await;
     let bob = person(&database, &acme, "bob@example.com").await;
-    let server = start_server_with(
-        &database,
-        &[
-            ("HODOR_SECRET_KEYS", ROOT_KEY),
-            ("HODOR_TRUSTED_PROXIES", "127.0.0.1"),
-            ("HODOR_FORWARDED_HEADER", "none"),
-            ("HODOR_CLIENT_IDENTITY_HEADER", "x-forwarded-client-cert"),
-        ],
-    )
-    .await;
+    let mut environment = vec![
+        ("HODOR_SECRET_KEYS", ROOT_KEY),
+        ("HODOR_TRUSTED_PROXIES", "127.0.0.1"),
+        ("HODOR_FORWARDED_HEADER", "none"),
+        ("HODOR_CLIENT_IDENTITY_HEADER", "x-forwarded-client-cert"),
+    ];
+    environment.extend_from_slice(extra);
+    let server = start_server_with(&database, &environment).await;
     let mut world = World {
         server,
         acme: acme.clone(),
@@ -481,6 +491,9 @@ async fn world() -> World {
         ana,
         bob,
         orders_client: String::new(),
+        orders_server: String::new(),
+        orders_app: String::new(),
+        adapter_account: String::new(),
         invoices_client: String::new(),
         _database: database,
     };
@@ -532,7 +545,7 @@ async fn world() -> World {
                 json!({ "name": name, "first_party": true }),
             )
             .await;
-        world
+        let resource_server = world
             .admin(
                 Method::POST,
                 "/resource-servers",
@@ -542,6 +555,13 @@ async fn world() -> World {
                 })),
             )
             .await;
+        if audience == ORDERS_AUDIENCE {
+            world.orders_server = resource_server["id"]
+                .as_str()
+                .expect("resource server")
+                .to_owned();
+            world.orders_app.clone_from(&application);
+        }
         applications.push(application);
     }
     let adapter = world
@@ -550,6 +570,7 @@ async fn world() -> World {
             json!({ "name": "hodor-ext-authz", "owners": [root] }),
         )
         .await;
+    world.adapter_account.clone_from(&adapter);
     // One client per application, all of one service account, all bound
     // to the adapter's one identity (Decision 0058).
     world.orders_client = world
@@ -621,28 +642,19 @@ fn check(
     let headers = token
         .map(|token| HashMap::from([("authorization".to_owned(), format!("Bearer {token}"))]))
         .unwrap_or_default();
-    CheckRequest {
-        attributes: Some(AttributeContext {
-            source: Some(Peer {
-                principal: source.to_owned(),
-                ..Peer::default()
-            }),
-            destination: Some(Peer {
-                principal: destination.to_owned(),
-                ..Peer::default()
-            }),
-            request: Some(Request {
-                http: Some(HttpRequest {
-                    method: method.to_owned(),
-                    path: path.to_owned(),
-                    headers,
-                    ..HttpRequest::default()
-                }),
-                ..Request::default()
-            }),
-            ..AttributeContext::default()
-        }),
-    }
+    let mut check = CheckRequest::default();
+    let attributes = check.attributes.get_or_insert_default();
+    attributes.source.get_or_insert_default().principal = source.to_owned();
+    attributes.destination.get_or_insert_default().principal = destination.to_owned();
+    let http = attributes
+        .request
+        .get_or_insert_default()
+        .http
+        .get_or_insert_default();
+    http.method = method.to_owned();
+    http.path = path.to_owned();
+    http.headers = headers;
+    check
 }
 
 /// Whether the adapter allowed: `OK` with an OK response, or
@@ -820,6 +832,36 @@ async fn every_failure_is_a_denial() {
         "allowed when nothing fails"
     );
 
+    let before = world.decisions().await;
+    for constraints in [
+        json!({}),
+        json!({"exp": later(), "nbf": later()}),
+        json!({"exp": later(), "nbf": "later"}),
+        json!({"exp": later(), "cnf": {"x5t#S256": "bound"}}),
+    ] {
+        let mut claims = json!({"iss": world.issuer(), "aud": ORDERS_AUDIENCE, "sub": world.ana});
+        claims
+            .as_object_mut()
+            .expect("valid test fixture")
+            .extend(constraints.as_object().expect("valid test fixture").clone());
+        let token = world.token(&claims).await;
+        assert!(
+            !ask(
+                &mut adapter,
+                check(WEB, ORDERS, "GET", "/orders/1", Some(&token))
+            )
+            .await
+        );
+    }
+    assert!(
+        !ask(
+            &mut adapter,
+            check(WEB, ORDERS, "GET", "/orders/1", Some(""))
+        )
+        .await
+    );
+    assert_eq!(world.decisions().await, before);
+
     // A destination with no client.
     assert!(
         !ask(
@@ -853,7 +895,7 @@ async fn every_failure_is_a_denial() {
     // with that tenant's key, which this tenant's set does not hold; the
     // same claims signed with this tenant's key, whose issuer is not this
     // tenant's; and a token that expired.
-    let globex_claims = json!({ "iss": format!("{}/t/globex", world.server.base), "aud": ORDERS_AUDIENCE, "sub": world.ana, "exp": later() });
+    let globex_claims = json!({ "iss": format!("{}/tenants/globex", world.server.base), "aud": ORDERS_AUDIENCE, "sub": world.ana, "exp": later() });
     let globex = signed(&world._database, &world.globex, &globex_claims).await;
     assert!(
         !ask(
@@ -1173,4 +1215,134 @@ async fn latency() {
         percentile(&mut direct, 0.50),
         percentile(&mut direct, 0.99)
     );
+}
+
+/// A real OPA decision behind the gRPC adapter. Ana is allowed by native
+/// roles, so a mistaken fallback to native would allow the other orders too.
+#[tokio::test]
+async fn envoy_checks_use_the_bound_opa_engine_and_fail_closed() {
+    use testcontainers::core::{IntoContainerPort as _, WaitFor};
+    use testcontainers::{GenericImage, ImageExt as _};
+
+    let database = TestDatabase::start().await;
+    let acme = tenant(&database, "acme").await;
+    let package = hodor_authorization_opa::api::decision_package(
+        &acme,
+        &Namespace::parse(ORDERS_AUDIENCE).expect("namespace"),
+        &Sha256Digest,
+    );
+    let policy = format!(
+        r#"package {package}
+
+decision := {{"allow": true}} if {{
+    input.namespace == "{ORDERS_AUDIENCE}"
+    input.subject.kind == "user"
+    input.resource.kind == "order"
+    input.resource.id == "42"
+    input.action == "read"
+}}
+decision := {{"allow": false}} if input.resource.id == "43"
+decision := "ALLOW" if input.resource.id == "44"
+"#
+    );
+    let agent = hodor_test_containers::start(
+        "Open Policy Agent",
+        || {
+            GenericImage::new("openpolicyagent/opa", "1.10.1")
+                .with_exposed_port(8181.tcp())
+                .with_wait_for(WaitFor::message_on_either_std("Initializing server"))
+                .with_copy_to("/policies/orders.rego", policy.clone().into_bytes())
+                .with_copy_to(
+                    "/policies/authz.rego",
+                    b"package system.authz\nallow if input.identity == \"test-instance\"\n"
+                        .to_vec(),
+                )
+                .with_cmd([
+                    "run",
+                    "--server",
+                    "--addr=0.0.0.0:8181",
+                    "--authentication=token",
+                    "--authorization=basic",
+                    "/policies",
+                ])
+        },
+        &[8181.tcp()],
+    )
+    .await;
+    let origin = format!(
+        "http://{}:{}",
+        hodor_test_containers::HOST,
+        agent.port(8181)
+    );
+    let world = configured_world(
+        database,
+        acme,
+        &[
+            ("HODOR_OPEN_POLICY_AGENT_ADDRESS", &origin),
+            ("HODOR_OPEN_POLICY_AGENT_TOKEN", "test-instance"),
+        ],
+    )
+    .await;
+    world
+        .admin(
+            Method::PUT,
+            &format!("/resource-servers/{}/binding", world.orders_server),
+            Some(json!({"engine": "open_policy_agent", "time_limit_milliseconds": 1000})),
+        )
+        .await;
+    let mut settings = world.settings(&world.server.base);
+    settings.applications[0].require_token = true;
+    let (address, _stop) = start_adapter(settings, adapter_http()).await;
+    let mut adapter = connect(address).await;
+    let ana = world.token_for(&world.ana, ORDERS_AUDIENCE).await;
+    let read = |path| check(WEB, ORDERS, "GET", path, Some(&ana));
+    assert!(!ask(&mut adapter, check(WEB, ORDERS, "GET", "/orders/42", None)).await);
+    assert!(ask(&mut adapter, read("/orders/42")).await);
+    for path in ["/orders/43", "/orders/44", "/orders/45"] {
+        assert!(!ask(&mut adapter, read(path)).await, "{path}");
+    }
+    agent.container().stop().await.expect("stop OPA");
+    assert!(!ask(&mut adapter, read("/orders/42")).await);
+}
+
+#[tokio::test]
+async fn a_mounted_application_key_can_replace_the_forwarded_identity() {
+    let world = world().await;
+    let made = world.admin(Method::POST, &format!("/service-accounts/{}/api-keys", world.adapter_account),
+        Some(json!({"name":"Orders proxy","application_id":world.orders_app,"scopes":["authz:evaluate"]}))).await;
+    let value = made["api_key"].as_str().expect("key");
+    let path = std::env::temp_dir().join(format!(
+        "hodor-ext-authz-{}",
+        made["id"].as_str().expect("id")
+    ));
+    let mut file = std::fs::File::create_new(&path).expect("temporary file");
+    std::io::Write::write_all(&mut file, value.as_bytes()).expect("key file");
+    let mut settings = Settings::from_json(&json!({
+        "hodor":{"url":"https://hodor.example","tenant":"acme","issuer":world.issuer()},
+        "token":"bearer",
+        "applications":[{"destination":ORDERS,"api_key_file":path,"audience":ORDERS_AUDIENCE,
+            "routes":[{"methods":["GET"],"path":"/orders/{id}","resource_type":"order","action":"read"}]}]
+    }).to_string()).expect("settings");
+    std::fs::remove_file(path).expect("remove key file");
+    assert!(!format!("{settings:?}").contains(value));
+    // The test server listens on plain HTTP loopback. Configuration files
+    // can only select HTTPS for a mounted key.
+    settings.hodor_url.clone_from(&world.server.base);
+    let (address, _stop) = start_adapter(settings, Client::new()).await;
+    let mut adapter = connect(address).await;
+    let ana = world.token_for(&world.ana, ORDERS_AUDIENCE).await;
+    let read = || check("", ORDERS, "GET", "/orders/1", Some(&ana));
+    assert!(ask(&mut adapter, read()).await);
+    world
+        .admin(
+            Method::DELETE,
+            &format!(
+                "/service-accounts/{}/api-keys/{}",
+                world.adapter_account,
+                made["id"].as_str().expect("valid test fixture")
+            ),
+            None,
+        )
+        .await;
+    assert!(!ask(&mut adapter, read()).await);
 }

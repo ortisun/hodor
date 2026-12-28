@@ -32,9 +32,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/device-authorization";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/device-authorization";
 const ISSUER_OF: Issuer<'static> = Issuer {
     issuer: ISSUER,
     token_endpoint: TOKEN_ENDPOINT,
@@ -58,7 +58,7 @@ impl DeviceAuthorizationStore for TakenFirst {
     ) -> Result<(), DomainError> {
         if self
             .refusals
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .is_ok()

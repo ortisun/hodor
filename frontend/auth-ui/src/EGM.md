@@ -97,13 +97,13 @@ its header); the pages see plain values.
     `identity-linked`, `identity-already-linked`, `link-refused`.
   - `Place` - `{ tenant, base, page: PageName | "provider-callback" | null,
     provider? }`: `base` is what every path of the tenant starts with at
-    this address, `/t/{tenant}` on the installation's, `""` on the
+    this address, `/tenants/{tenant}` on the installation's, `""` on the
     tenant's own host, where `tenant` is the host's name until the brand is
     read (Decision 0131).
   - `placeOf(pathname, hostname = ""): Place | null` - understands
-    `/t/{tenant}/account[/{page}]` and
-    `/t/{tenant}/account/providers/{alias}/callback`, and the same paths
-    without `/t/{tenant}` on a tenant's own host `hostname`; a tenant is
+    `/tenants/{tenant}/account[/{page}]` and
+    `/tenants/{tenant}/account/providers/{alias}/callback`, and the same paths
+    without `/tenants/{tenant}` on a tenant's own host `hostname`; a tenant is
     `[a-z0-9][a-z0-9-]{1,62}`, a provider alias `[a-z0-9][a-z0-9-]{1,31}`.
   - `pathOf(base, page, notice?)` - `{base}/account` or
     `{base}/account/{page}`, with `?notice={notice}` when given.
@@ -150,6 +150,14 @@ its header); the pages see plain values.
     (`routed`, `providers`, `ownWays` unless `own_ways` is `false`, and
     `byAddress` only when `by_address` is `true`), `Session`
     (`userId`, `sessionId`, `signedInAt`, `expiresAt`).
+  - The types of a request's authorization details (Issue-197):
+    `AskedDetail` (`type`, `resourceServer`, `display` by language tag, each
+    a `DetailDisplay` of `name` and `summary`, and `members`, each a JSON
+    `pointer` and its `value`), `SummaryPart` (`text`, `value` or
+    `missing`) and `DetailValue` (a string, number, boolean, `null` or a
+    list of those). A detail without a type, a resource server or an
+    English name is left out, and so is a part or a member that is not one
+    of these.
   - The types of the account pages:
     - `ListedSession` - one of the person's sessions: `sessionId`,
       `current` (the session of this browser), `startedAt`,
@@ -211,14 +219,14 @@ its header); the pages see plain values.
     | `webAuthnOptions()` | `POST /sign-in/steps/webauthn/options` (answers `public_key`) |
     | `submitWebAuthn(answer)` | `POST /sign-in/steps/webauthn` |
     | `submitRecoveryCode(code)` | `POST /sign-in/steps/recovery_code` |
-    | `consentQuestion()` | `GET /consent` (404 gives `null`; answers a `ConsentQuestion` of `AskedScope`s, with `registered`, the `SelfDescription` of a client that registered itself, each address kept only when it is HTTPS, and `organization`, a `ConsentOrganization` `{ name, logo }` or `null`, its logo kept only when it is an address of this tenant's branding) |
-    | `tenantDescription()` | `GET /tenant` (Decision 0129; answers a `TenantDescription` `{ name, registrationOpen, defaultLanguage, signInMessage, logo, theme }`: `registrationOpen` unless `registration` is `closed`, only the non-empty string messages, and `logo` and `theme` only when they are paths under `/t/{tenant}/branding/` of letters, digits, `/`, `.`, `_` and `-`, without `//` or `..`; a missing or empty name is a `Failure`) |
+    | `consentQuestion()` | `GET /consent` (404 gives `null`; answers a `ConsentQuestion` of `AskedScope`s, with `registered`, the `SelfDescription` of a client that registered itself, each address kept only when it is HTTPS, and `organization`, a `ConsentOrganization` `{ name, logo }` or `null`, its logo kept only when it is an address of this tenant's branding, and `authorizationDetails`, the `AskedDetail`s of `authorization_details`, empty without) |
+    | `tenantDescription()` | `GET /tenant` (Decision 0129; answers a `TenantDescription` `{ name, registrationOpen, defaultLanguage, signInMessage, logo, theme }`: `registrationOpen` unless `registration` is `closed`, only the non-empty string messages, and `logo` and `theme` only when they are paths under `/tenants/{tenant}/branding/` of letters, digits, `/`, `.`, `_` and `-`, without `//` or `..`; a missing or empty name is a `Failure`) |
     | `answerConsent("allow" or "deny")` | `POST /consent` (answers `continue`, refused unless it is an address of the tenant's authorization endpoint) |
     | `consents()` | `GET /consents` (answers `GivenConsent`s, each with `signInUri`, the address that starts a sign-in at the application, kept only when it is HTTPS) |
     | `withdrawConsent(clientId)` | `DELETE /consents/{clientId}` (404 is not an error) |
-    | `backchannelRequests()` | `GET /backchannel-requests` (answers `BackchannelRequest`s: `id`, `application`, `scopes` as `AskedScope`s, `offlineAccess`, `bindingMessage`, `expiresAt`) |
-    | `answerBackchannelRequest(id, "allow" or "deny")` | `POST /backchannel-requests/{id}` (answers `BackchannelAnswer`: `approved`, `denied`, or `step_up` with `continueTo`, refused unless it is `/t/{tenant}/account/sign-in?continue=account`) |
-    | `lookUpDevice(userCode)` | `POST /device` `{ user_code }` (answers a `WaitingDevice`: `userCode` as the device shows it, `application`, `scopes` as `AskedScope`s, `offlineAccess`, `expiresAt`) |
+    | `backchannelRequests()` | `GET /backchannel-requests` (answers `BackchannelRequest`s: `id`, `application`, `scopes` as `AskedScope`s, `authorizationDetails`, `offlineAccess`, `bindingMessage`, `expiresAt`) |
+    | `answerBackchannelRequest(id, "allow" or "deny")` | `POST /backchannel-requests/{id}` (answers `BackchannelAnswer`: `approved`, `denied`, or `step_up` with `continueTo`, refused unless it is `/tenants/{tenant}/account/sign-in?continue=account`) |
+    | `lookUpDevice(userCode)` | `POST /device` `{ user_code }` (answers a `WaitingDevice`: `userCode` as the device shows it, `application`, `scopes` as `AskedScope`s, `authorizationDetails`, `offlineAccess`, `expiresAt`) |
     | `answerDevice(userCode, "allow" or "deny")` | `POST /device/answer` `{ user_code, decision }` (answers `approved` or `denied`) |
     | `profile()` | `GET /profile` (answers a `Profile`, with the read-only `email`, `null` when there is none) |
     | `saveProfile(displayName, claims)` | `PUT /profile` `{ display_name?, claims }` (answers the `Profile` kept) |
@@ -366,7 +374,7 @@ its header); the pages see plain values.
 
 ## Side Effects
 
-- HTTP requests to `/t/{tenant}/interaction/...` on the page's own origin
+- HTTP requests to `/tenants/{tenant}/interaction/...` on the page's own origin
   (`client.ts`), with the browser's cookies (`credentials: "same-origin"`).
 - `main.tsx` writes `document.documentElement.lang`, rewrites the address
   with `history.replaceState`, and navigates with `window.location.assign`.

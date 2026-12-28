@@ -209,6 +209,8 @@ mod tests {
             "identity.user_suspended",
             "oauth.client_created",
             "oauth.assertion_issuer_added",
+            "oauth.authorization_details_type_created",
+            "oauth.authorization_details_type_removed",
             "oauth.consent_withdrawn",
             "credential.totp_removed",
             "tenant.posture_finding_accepted",

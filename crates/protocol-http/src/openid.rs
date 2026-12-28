@@ -19,9 +19,10 @@ use axum::routing::get;
 use axum::{Extension, Json, Router};
 use hodor_kernel::TenantContext;
 use hodor_oauth::api::{
-    BearerRefusal, ClientRegistrationService, DpopPresentation, ForwardedIdentity, OPENID_SCOPE,
-    UserInfoAnswer, UserInfoService, advertise_certificate_bound_tokens,
-    advertise_forwarded_methods, advertise_mtls_endpoint_aliases, discovery_document,
+    AuthorizationDetailsTypeNames, BearerRefusal, ClientRegistrationService, DpopPresentation,
+    ForwardedIdentity, OPENID_SCOPE, UserInfoAnswer, UserInfoService,
+    advertise_certificate_bound_tokens, advertise_forwarded_methods,
+    advertise_mtls_endpoint_aliases, discovery_document, with_authorization_details_types,
     with_backchannel_authentication, with_check_session_iframe, with_registration,
     with_registration_endpoint,
 };
@@ -71,6 +72,9 @@ pub struct DiscoveryState {
     /// document names the registration endpoint. Without them it never
     /// does.
     pub client_registration: Option<ClientRegistrationService>,
+    /// The names of the tenant's types of authorization details, which the
+    /// document gives. Without them it gives none.
+    pub authorization_details_types: Option<AuthorizationDetailsTypeNames>,
 }
 
 impl std::fmt::Debug for DiscoveryState {
@@ -118,8 +122,15 @@ async fn discovery(
         },
         None => false,
     };
+    let details_types = match &state.authorization_details_types {
+        Some(types) => match types.names(&tenant).await {
+            Ok(names) => names,
+            Err(error) => return crate::problem::Problem::from(error).into_response(),
+        },
+        None => Vec::new(),
+    };
     let issuer = address.issuer(&state.public_url);
-    let mut document = with_backchannel_authentication(
+    let document = with_backchannel_authentication(
         with_check_session_iframe(
             with_registration_endpoint(
                 with_registration(
@@ -135,6 +146,7 @@ async fn discovery(
         &issuer,
         backchannel,
     );
+    let mut document = with_authorization_details_types(document, &details_types);
     if let Some(header) = state.identity_header {
         advertise_forwarded_methods(&mut document, header.methods());
         if header.forwards_certificates() {

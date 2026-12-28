@@ -458,6 +458,10 @@ fn request_for(client_id: ClientId) -> AuthorizationRequest {
         response_type: crate::api::ResponseType::CodeIdToken,
         response_mode: crate::api::ResponseMode::FormPost,
         dpop_key: None,
+        // Kept and read back, member for member.
+        authorization_details: crate::api::AuthorizationDetails::from_checked(vec![
+            serde_json::json!({"type": "payment_initiation", "amount": "123.50", "creditor": {"name": "Ana"}}),
+        ]),
     }
 }
 

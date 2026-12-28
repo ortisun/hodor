@@ -20,7 +20,7 @@ When a person cannot recover their password by email, because their mail does no
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/password \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/password \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"password": "plum orbit tundra seventy"}'
 ```

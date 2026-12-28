@@ -30,9 +30,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const PUSH_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/par";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const PUSH_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/par";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const ISSUER_OF: Issuer<'static> = Issuer {
@@ -658,7 +658,7 @@ async fn an_assertion_may_name_the_pushed_request_endpoint_as_its_audience() {
     let signed = assertion(
         client,
         &key,
-        "https://hodor.example.com/t/acme/oauth2/introspect",
+        "https://hodor.example.com/tenants/acme/oauth2/introspect",
         "four",
         world.clock.now(),
     );

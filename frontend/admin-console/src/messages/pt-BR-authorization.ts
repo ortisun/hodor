@@ -90,6 +90,55 @@ export const ptBRAuthorization: typeof enAuthorization = {
   removeEntryConsequenceValue: "Negado a partir da próxima decisão, a não ser que um papel o permita",
   principalShown: (kind: string, id: string) => `${kind} ${id}`,
 
+  // Tipos de detalhes de autorização de um servidor de recursos
+  detailsTypesTitle: "Tipos de detalhes de autorização",
+  noDetailsTypes: "Nenhum tipo ainda",
+  noDetailsTypesHint:
+    "Um tipo diz o que um cliente pode pedir em authorization_details, e como a página de consentimento o descreve.",
+  registerDetailsType: "Registrar um tipo",
+  registerDetailsTypeTitle: (audience: string) => `Registrar um tipo de ${audience}`,
+  changeDetailsTypeTitle: (type: string) => `Alterar o tipo ${type}`,
+  detailsTypeLabel: "Tipo",
+  detailsTypeHint: "O que o type de um detalhe contém, como payment_initiation: de 1 a 255 caracteres imprimíveis, sem espaços.",
+  detailsTypeFixed: "O tipo nunca muda: os tokens o nomeiam.",
+  detailsLanguages: {
+    en: "inglês",
+    "pt-BR": "português do Brasil",
+  } as Record<string, string>,
+  detailsNameLabel: (language: string) => `Nome em ${language}`,
+  detailsNameHint: "Até 100 caracteres, como Pagamento.",
+  detailsSummaryLabel: (language: string) => `Resumo em ${language}`,
+  detailsSummaryHint:
+    "Até 300 caracteres. {/creditorName} põe no lugar o valor desse membro do detalhe; {{ e }} escrevem uma chave.",
+  detailsOptionalHint: "Opcional. Sem ele, quem lê português do Brasil vê as palavras em inglês.",
+  detailsHalfGiven: "Informe o nome e o resumo em português do Brasil, ou nenhum dos dois.",
+  detailsSchemaLabel: "Esquema",
+  detailsSchemaHint: "Um JSON Schema do perfil do Hodor do draft 2020-12, de até 16 kibibytes. Todo objeto é fechado.",
+  detailsNotJson: "Isto não é JSON.",
+  detailsSchemaNotObject: "O esquema é um objeto JSON.",
+  saveDetailsType: "Salvar o tipo",
+  detailsTypeSaved: (type: string) => `${type} foi salvo.`,
+  detailsColumnWords: "Nome e resumo",
+  detailsShowSchema: "Esquema",
+  detailsWordsIn: (language: string, name: string) => `${language}: ${name}`,
+  checkDetail: "Verificar um detalhe",
+  checkDetailTitle: (type: string) => `Verificar um detalhe de ${type}`,
+  checkDetailLabel: "Detalhe de exemplo, em JSON",
+  checkDetailHint:
+    "Um detalhe como um cliente o enviaria em authorization_details, com o seu type. Ele é verificado como um pedido seria; nada é alterado.",
+  checkTheDetail: "Verificar",
+  detailNotObject: "Um detalhe é um objeto JSON.",
+  detailValid: "O detalhe é válido. A página de consentimento mostraria:",
+  detailRefused: (place: string, reason: string) => `O detalhe é recusado em ${place}: ${reason}.`,
+  detailTop: "o topo do detalhe",
+  detailNotGiven: "não informado",
+  removeDetailsTypeTitle: (type: string) => `Remover o tipo ${type}?`,
+  removeTheDetailsType: "Remover o tipo",
+  detailsTypeRemoved: (type: string) => `${type} foi removido.`,
+  removeDetailsTypeConsequence: "Todo cliente que pode pedi-lo",
+  removeDetailsTypeConsequenceValue: "Perde-o: um pedido que o nomeia é recusado",
+  removeDetailsTypeTokens: "Os tokens já emitidos mantêm os seus detalhes; uma renovação posterior os deixa de fora.",
+
   // Giving a role
   giveRoleTitle: "Dar um papel",
   roleChoiceLabel: "Papel",
@@ -132,4 +181,16 @@ export const ptBRAuthorizationInvalid: Record<string, string> = {
   "authorization.organization_invalid": "Esta organização não existe neste tenant.",
   "authorization.assignment_not_found": "Este papel não é mais tido.",
   "oauth.resource_server_not_found": "Este servidor de recursos não existe neste tenant.",
+  "oauth.authorization_details_type_invalid":
+    "O tipo deve ter de 1 a 255 caracteres imprimíveis, sem espaços, como payment_initiation.",
+  "oauth.authorization_details_schema_invalid": "O esquema não é um que o Hodor lê.",
+  "oauth.authorization_details_schema_unsupported": "O esquema usa uma palavra-chave fora do perfil do Hodor.",
+  "oauth.authorization_details_display_invalid":
+    "Um nome ou um resumo quebra a sua regra: o inglês é obrigatório, um nome tem até 100 caracteres, um resumo até 300 com até 10 marcadores, cada um para um membro que o esquema limita a 100 caracteres.",
+  "oauth.authorization_details_type_taken": "O tenant já tem um tipo com este nome.",
+  "oauth.too_many_authorization_details_types":
+    "Um servidor de recursos tem no máximo 20 tipos, e um tenant no máximo 200.",
+  "oauth.authorization_details_type_not_found": "Este tipo não existe neste tenant.",
+  "oauth.authorization_details_type_modified_concurrently":
+    "Outra pessoa alterou este tipo no mesmo momento. Tente de novo.",
 };

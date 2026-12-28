@@ -65,20 +65,20 @@ const session = {
 
 describe("who may use the console", () => {
   it("sends a person who is not signed in to the sign-in page", async () => {
-    const { leave } = show("/t/acme/console/users", {
+    const { leave } = show("/tenants/acme/console/users", {
       "GET /console/api/me": [problem(401, "console.not_authenticated")],
     });
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/account/sign-in"));
   });
 
   it("tells a person without a role that they have no access, and asks for nothing else", async () => {
-    show("/t/acme/console/users", { "GET /console/api/me": [json(200, meBody([], []))] });
+    show("/tenants/acme/console/users", { "GET /console/api/me": [json(200, meBody([], []))] });
     expect(await screen.findByRole("heading", { name: en.noAccessTitle })).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.goToAccount }).getAttribute("href")).toBe("/t/acme/account");
+    expect(screen.getByRole("link", { name: en.goToAccount }).getAttribute("href")).toBe("/tenants/acme/account");
   });
 
   it("shows an auditor the security posture first and nothing of the users", async () => {
-    const { go } = show("/t/acme/console", {
+    const { go } = show("/tenants/acme/console", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
     });
     // The start of the console is the first screen the person may open: the posture, for whoever reads the audit log.
@@ -88,7 +88,7 @@ describe("who may use the console", () => {
   });
 
   it("treats a screen the person may not open as one that does not exist", async () => {
-    show("/t/acme/console/users", {
+    show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
     });
     expect(await screen.findByRole("heading", { name: en.notFoundTitle })).toBeTruthy();
@@ -102,17 +102,17 @@ describe("the console session", () => {
   });
 
   it("shows an administrator without the security key the tenant requires only the way to add one", async () => {
-    const { sent } = show("/t/acme/console/users", {
+    const { sent } = show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, { ...meBody(), console_session: { state: "enrollment_required" } })],
     });
     expect(await screen.findByRole("heading", { name: en.enrollmentTitle })).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.goToSecurity }).getAttribute("href")).toBe("/t/acme/account/security");
+    expect(screen.getByRole("link", { name: en.goToSecurity }).getAttribute("href")).toBe("/tenants/acme/account/security");
     expect(screen.queryByRole("link", { name: en.users })).toBeNull();
     expect(sent.map((request) => request.path)).toEqual(["/console/api/me"]);
   });
 
   it("asks a person whose console session ended to prove who they are, then opens the screen", async () => {
-    const { sent, user } = show("/t/acme/console/users", {
+    const { sent, user } = show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, ended()), json(200, meBody())],
       "POST /console/api/step-up": [json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" })],
       "POST /interaction/sign-in/steps/password": [json(200, { status: "completed" })],
@@ -129,7 +129,7 @@ describe("the console session", () => {
   });
 
   it("says when the tenant requires a security key of administrators", async () => {
-    show("/t/acme/console/users", {
+    show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, ended("phishing_resistant"))],
       "POST /console/api/step-up": [json(200, { status: "pending", step: "webauthn", csrf_token: "token-of-the-step-up" })],
     });
@@ -139,7 +139,7 @@ describe("the console session", () => {
   });
 
   it("offers to sign out to a person who cannot prove who they are in the console", async () => {
-    const { leave, user } = show("/t/acme/console/users", {
+    const { leave, user } = show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, ended())],
       "POST /console/api/step-up": [problem(409, "console.step_up_unreachable")],
       "DELETE /interaction/session": [empty(204)],
@@ -147,13 +147,13 @@ describe("the console session", () => {
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText(en.stepUpUnreachable)).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: en.signOutAndIn }));
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/account/sign-in"));
   });
 
   it("warns two minutes before the idle limit, and keeps the session when asked", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      const { sent, user } = show("/t/acme/console/users", {
+      const { sent, user } = show("/tenants/acme/console/users", {
         "GET /console/api/me": [json(200, meBody()), json(200, meBody())],
         [USERS]: [twoUsers()],
       });
@@ -176,7 +176,7 @@ describe("the console session", () => {
   });
 
   it("shows when the console session ends, and why", async () => {
-    show("/t/acme/console/users", {
+    show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, meBody())],
       [USERS]: [twoUsers()],
     });
@@ -187,19 +187,19 @@ describe("the console session", () => {
 
 describe("the users screen", () => {
   it("lists the users, each a link to its page", async () => {
-    const { go, user } = show("/t/acme/console/users", {
+    const { go, user } = show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, meBody())],
       [USERS]: [twoUsers()],
     });
     const bia = await screen.findByRole("link", { name: "Bia Souza" });
-    expect(bia.getAttribute("href")).toBe(`/t/acme/console/users/${BIA}`);
+    expect(bia.getAttribute("href")).toBe(`/tenants/acme/console/users/${BIA}`);
     expect(screen.getByRole("link", { name: "ana@example.com" })).toBeTruthy();
     await user.click(bia);
     expect(go).toHaveBeenCalledWith({ name: "user", id: BIA });
   });
 
   it("offers to create a user only to those who may", async () => {
-    show("/t/acme/console/users", {
+    show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, meBody(["users:read"], ["tenant_auditor"]))],
       [USERS]: [twoUsers()],
     });
@@ -208,7 +208,7 @@ describe("the users screen", () => {
   });
 
   it("creates a user and opens their page, or says what is wrong with the address", async () => {
-    const { sent, go, user } = show("/t/acme/console/users", {
+    const { sent, go, user } = show("/tenants/acme/console/users", {
       "GET /console/api/me": [json(200, meBody())],
       [USERS]: [twoUsers()],
       "POST /console/api/users": [
@@ -240,7 +240,7 @@ describe("the page of a user", () => {
   });
 
   it("suspends only with a reason and the address typed in full", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...script(),
       [`POST /console/api/users/${BIA}:suspend`]: [
         json(200, userBody(BIA, "bia@example.com", { status: "suspended", status_reason: "left the company" })),
@@ -265,7 +265,7 @@ describe("the page of a user", () => {
   });
 
   it("asks for a recent sign-in when the server refuses without one, then takes the action", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...script(),
       "GET /console/api/me": [json(200, meBody()), json(200, { ...meBody(), csrf_token: "token-after-the-step-up" })],
       [`POST /console/api/users/${BIA}:suspend`]: [
@@ -298,7 +298,7 @@ describe("the page of a user", () => {
   });
 
   it("does not take the action when the person gives up proving who they are", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...script(),
       [`POST /console/api/users/${BIA}:suspend`]: [problem(401, "console.step_up_required")],
       "POST /console/api/step-up": [json(200, { status: "pending", step: "password", csrf_token: "token-of-the-step-up" })],
@@ -319,7 +319,7 @@ describe("the page of a user", () => {
   });
 
   it("shows the standard claims the person has, the telephone number with whether it is verified", async () => {
-    show(`/t/acme/console/users/${BIA}`, {
+    show(`/tenants/acme/console/users/${BIA}`, {
       ...script(),
       [`GET /console/api/users/${BIA}`]: [
         json(
@@ -346,12 +346,12 @@ describe("the page of a user", () => {
   });
 
   it("says when the person has no standard claims", async () => {
-    show(`/t/acme/console/users/${BIA}`, script());
+    show(`/tenants/acme/console/users/${BIA}`, script());
     expect(await screen.findByText(en.noStandardClaims)).toBeTruthy();
   });
 
   it("ends a session after a confirmation that names the consequence", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...script(),
       "DELETE /console/api/sessions/session-1": [new Response(null, { status: 204 })],
     });
@@ -376,7 +376,7 @@ describe("the page of a user", () => {
     const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       named.push(this.download);
     });
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       "GET /console/api/me": [
         json(200, meBody(["users:read", "users:export"])),
         json(200, { ...meBody(["users:read", "users:export"]), csrf_token: "token-after-the-step-up" }),
@@ -403,7 +403,7 @@ describe("the page of a user", () => {
   it("says why the person's data could not be downloaded, and saves nothing that is not an export", async () => {
     const created = vi.fn(() => "blob:x");
     Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
-    const { user } = show(`/t/acme/console/users/${BIA}`, {
+    const { user } = show(`/tenants/acme/console/users/${BIA}`, {
       "GET /console/api/me": [json(200, meBody(["users:read", "users:export"]))],
       [`GET /console/api/users/${BIA}`]: [json(200, userBody(BIA, "bia@example.com"))],
       [`GET /console/api/users/${BIA}/export`]: [problem(403, "admin.forbidden"), json(200, { something: "else" })],
@@ -417,7 +417,7 @@ describe("the page of a user", () => {
   });
 
   it("shows a deletion the person asked for, and offers no download without users:export", async () => {
-    show(`/t/acme/console/users/${BIA}`, {
+    show(`/tenants/acme/console/users/${BIA}`, {
       ...script(),
       [`GET /console/api/users/${BIA}`]: [
         json(200, userBody(BIA, "bia@example.com", { deletion_due_at: "2026-12-18T12:00:00Z" })),
@@ -431,7 +431,7 @@ describe("the page of a user", () => {
   });
 
   it("does not offer a person their own suspension", async () => {
-    show(`/t/acme/console/users/${ANA}`, {
+    show(`/tenants/acme/console/users/${ANA}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/users/${ANA}`]: [json(200, userBody(ANA, "ana@example.com"))],
       [`GET /console/api/users/${ANA}/sessions`]: [json(200, { items: [] })],
@@ -468,7 +468,7 @@ describe("the second factors of a user", () => {
   });
 
   it("are shown to whoever may see them, and offered for removal only to whoever may remove them", async () => {
-    show(`/t/acme/console/users/${BIA}`, script(["users:read", "sessions:read", "credentials:read"], [factors()]));
+    show(`/tenants/acme/console/users/${BIA}`, script(["users:read", "sessions:read", "credentials:read"], [factors()]));
     expect(await screen.findByText("Blue key")).toBeTruthy();
     expect(screen.getByText(en.inUse)).toBeTruthy();
     expect(screen.getByText(en.recoveryCodesLeft(8))).toBeTruthy();
@@ -477,14 +477,14 @@ describe("the second factors of a user", () => {
   });
 
   it("are not asked for without the permission to see them", async () => {
-    const { sent } = show(`/t/acme/console/users/${BIA}`, script(["users:read", "sessions:read"], []));
+    const { sent } = show(`/tenants/acme/console/users/${BIA}`, script(["users:read", "sessions:read"], []));
     expect(await screen.findByRole("heading", { name: en.profile })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: en.factors })).toBeNull();
     expect(sent.some((request) => request.path.endsWith("/factors"))).toBe(false);
   });
 
   it("are removed only with the address typed in full, and the dialog says what follows", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...script(withCredentials, [
         factors({ authenticator_application: { in_use: false } }),
         factors({ authenticator_application: { in_use: false }, keys: [], recovery_codes: { remaining: 0 } }),
@@ -525,7 +525,7 @@ describe("the audit screen", () => {
       previous_hash: "9a41",
       hash: "c07e",
     };
-    const { user } = show("/t/acme/console/audit", {
+    const { user } = show("/tenants/acme/console/audit", {
       "GET /console/api/me": [json(200, meBody())],
       "GET /console/api/audit-chain": [json(200, { head: { sequence: 42, hash: "9a41" }, anchor: null })],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [record] })],
@@ -540,18 +540,18 @@ describe("the audit screen", () => {
 
 describe("the identity providers", () => {
   it("are listed, each a link to its page, and an auditor may not add one", async () => {
-    show("/t/acme/console/identity-providers", {
+    show("/tenants/acme/console/identity-providers", {
       "GET /console/api/me": [json(200, meBody(["identity-providers:read"], ["tenant_auditor"]))],
       "GET /console/api/identity-providers": [json(200, { items: [providerBody()] })],
     });
     const google = await screen.findByRole("link", { name: "Google" });
-    expect(google.getAttribute("href")).toBe(`/t/acme/console/identity-providers/${GOOGLE}`);
+    expect(google.getAttribute("href")).toBe(`/tenants/acme/console/identity-providers/${GOOGLE}`);
     expect(screen.getByText(en.createsUsersYes)).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.addProvider })).toBeNull();
   });
 
   it("are added with a form that says who will be let in before its button", async () => {
-    const { sent, go, user } = show("/t/acme/console/identity-providers", {
+    const { sent, go, user } = show("/tenants/acme/console/identity-providers", {
       "GET /console/api/me": [json(200, meBody())],
       "GET /console/api/identity-providers": [json(200, { items: [] })],
       "POST /console/api/identity-providers": [problem(409, "federation.alias_taken"), json(201, providerBody())],
@@ -579,16 +579,16 @@ describe("the identity providers", () => {
   });
 
   it("show the callback address and never a client secret", async () => {
-    show(`/t/acme/console/identity-providers/${GOOGLE}`, {
+    show(`/tenants/acme/console/identity-providers/${GOOGLE}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${GOOGLE}`]: [json(200, providerBody())],
     });
-    expect(await screen.findByText("https://auth.example/t/acme/account/providers/google/callback")).toBeTruthy();
+    expect(await screen.findByText("https://auth.example/tenants/acme/account/providers/google/callback")).toBeTruthy();
     expect(screen.getByText(en.clientSecretSet)).toBeTruthy();
   });
 
   it("are disabled only with the alias typed in full", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${GOOGLE}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${GOOGLE}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${GOOGLE}`]: [json(200, providerBody())],
       [`POST /console/api/identity-providers/${GOOGLE}:disable`]: [json(200, providerBody({ status: "disabled" }))],
@@ -604,7 +604,7 @@ describe("the identity providers", () => {
   });
 
   it("send only what was changed, and nothing when nothing was", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${GOOGLE}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${GOOGLE}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${GOOGLE}`]: [json(200, providerBody())],
       [`PATCH /console/api/identity-providers/${GOOGLE}`]: [json(200, providerBody({ creates_users: false }))],
@@ -633,7 +633,7 @@ describe("the identity providers", () => {
       callback_address: null,
       directory: { base: "ou=people,dc=example,dc=com", filter: "(uid={identifier})" },
     });
-    const { user, go } = show("/t/acme/console/identity-providers", {
+    const { user, go } = show("/tenants/acme/console/identity-providers", {
       "GET /console/api/me": [json(200, meBody())],
       "GET /console/api/identity-providers": [json(200, { items: [providerBody(), directory] })],
     });
@@ -644,7 +644,7 @@ describe("the identity providers", () => {
     expect(go).toHaveBeenCalledWith({ name: "provider", id: DIRECTORY });
     cleanup();
 
-    show(`/t/acme/console/identity-providers/${DIRECTORY}`, {
+    show(`/tenants/acme/console/identity-providers/${DIRECTORY}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${DIRECTORY}`]: [json(200, directory)],
     });
@@ -662,18 +662,18 @@ describe("the applications", () => {
   const SECRET = "hodor_cs_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
 
   it("are listed, each a link to its page, and an auditor may not register one", async () => {
-    show("/t/acme/console/applications", {
+    show("/tenants/acme/console/applications", {
       "GET /console/api/me": [json(200, meBody(["applications:read"], ["tenant_auditor"]))],
       "GET /console/api/applications?limit=100": [json(200, { items: [applicationBody()] })],
     });
     const billing = await screen.findByRole("link", { name: "Billing" });
-    expect(billing.getAttribute("href")).toBe(`/t/acme/console/applications/${BILLING}`);
+    expect(billing.getAttribute("href")).toBe(`/tenants/acme/console/applications/${BILLING}`);
     expect(screen.getByText(en.firstParty)).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.addApplication })).toBeNull();
   });
 
   it("are registered with a form that says whether people are asked for consent", async () => {
-    const { sent, go, user } = show("/t/acme/console/applications", {
+    const { sent, go, user } = show("/tenants/acme/console/applications", {
       "GET /console/api/me": [json(200, meBody())],
       "GET /console/api/applications?limit=100": [json(200, { items: [] })],
       "POST /console/api/applications": [json(201, applicationBody({ first_party: false }))],
@@ -691,11 +691,11 @@ describe("the applications", () => {
   });
 
   it("show a new client's secret once, and the client's page never shows it", async () => {
-    const { sent, go, user } = show(`/t/acme/console/applications/${BILLING}`, {
+    const { sent, go, user } = show(`/tenants/acme/console/applications/${BILLING}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-      "GET /console/api/resource-servers": [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
       [`POST /console/api/applications/${BILLING}/clients`]: [json(201, { ...clientBody(), client_secret: SECRET })],
     });
     expect(await screen.findByText(en.noClients)).toBeTruthy();
@@ -744,11 +744,11 @@ describe("the applications", () => {
   });
 
   it("offer a public client no secret and no way to act as itself", async () => {
-    const { user } = show(`/t/acme/console/applications/${BILLING}`, {
+    const { user } = show(`/tenants/acme/console/applications/${BILLING}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-      "GET /console/api/resource-servers": [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
     });
     await user.click(await screen.findByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
@@ -774,7 +774,7 @@ describe("the applications", () => {
   });
 
   it("are disabled only with the name typed in full", async () => {
-    const { sent, user } = show(`/t/acme/console/applications/${BILLING}`, {
+    const { sent, user } = show(`/tenants/acme/console/applications/${BILLING}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [clientBody()] })],
@@ -797,7 +797,7 @@ describe("the page of a client", () => {
   const SECRET = "hodor_cs_fedcba9876543210fedcba9876543210fedcba9876543210fedcba98765432";
 
   it("shows its settings and secrets by expiry, never a secret", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody())],
@@ -811,7 +811,7 @@ describe("the page of a client", () => {
   });
 
   it("gives a new secret only with the name typed in full, and shows it once", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody()), json(200, clientBody())],
@@ -842,7 +842,7 @@ describe("the page of a client", () => {
       secrets: [],
       keys: [{ kid: "2026/11", jwk: { kty: "EC", crv: "P-256", kid: "2026/11" }, added_at: "2026-11-22T14:03:11Z" }],
     });
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, keyed), json(200, clientBody({ ...keyed, keys: [] }))],
@@ -863,7 +863,7 @@ describe("the page of a client", () => {
   });
 
   it("shows the identity it is bound to, and whether its access tokens are bound to a certificate", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [
@@ -890,11 +890,11 @@ describe("the page of a client", () => {
 
   it("is created with a workload's identity: its service account, the identity its method takes, and no secret", async () => {
     const SPIFFE_ID = "spiffe://prod.example.com/ns/payroll/sa/nightly-export";
-    const { sent, go, user } = show(`/t/acme/console/applications/${BILLING}`, {
+    const { sent, go, user } = show(`/tenants/acme/console/applications/${BILLING}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/applications/${BILLING}`]: [json(200, applicationBody())],
       [`GET /console/api/applications/${BILLING}/clients`]: [json(200, { items: [] })],
-      "GET /console/api/resource-servers": [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
       [`POST /console/api/applications/${BILLING}/clients`]: [
         problem(409, "oauth.client_spiffe_id_taken"),
         json(
@@ -923,14 +923,16 @@ describe("the page of a client", () => {
     const create = within(dialog).getByRole("button", { name: en.addClient });
     expect(create.getAttribute("aria-disabled")).toBe("true");
     await user.type(within(dialog).getByLabelText(en.principalServiceAccountLabel), "Nightly export");
-    await user.type(within(dialog).getByLabelText(en.spiffeIdLabel), SPIFFE_ID);
+    await user.click(within(dialog).getByLabelText(en.spiffeIdLabel));
+    await user.paste(SPIFFE_ID);
     await user.click(create);
     expect(await within(dialog).findByText(en.principalNotAnIdentifier)).toBeTruthy();
     expect(sent.some((request) => request.method === "POST")).toBe(false);
 
     const principal = within(dialog).getByLabelText(en.principalServiceAccountLabel);
     await user.clear(principal);
-    await user.type(principal, EXPORT);
+    await user.click(principal);
+    await user.paste(EXPORT);
     await user.click(create);
     expect(await within(dialog).findByText(en.spiffeIdTaken)).toBeTruthy();
     await user.click(create);
@@ -957,7 +959,7 @@ describe("the page of a client", () => {
   });
 
   it("shows whether its tokens are bound to a key, whether it pushes, its security profile and its encryption", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [
@@ -985,9 +987,10 @@ describe("the page of a client", () => {
 
   it("is held to a security profile with its tokens bound by DPoP and its ID tokens encrypted, told the rule it breaks", async () => {
     const RULE = "a client held to the FAPI 2.0 Security Profile requires pushed authorization requests";
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ authentication_method: "private_key_jwt", secrets: [] }))],
       [`PATCH /console/api/clients/${WEB}`]: [
         json(422, { code: "oauth.client_security_profile_unkept", detail: RULE, request_id: "request-1" }),
@@ -1054,9 +1057,10 @@ describe("the page of a client", () => {
 
   it("is changed to a forwarded certificate naming a Linkerd identity, and a client of a Linkerd identity binds no token", async () => {
     const LINKERD = "web.shop.serviceaccount.identity.linkerd.cluster.local";
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
+      "GET /console/api/resource-servers": [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [json(200, clientBody())],
       [`PATCH /console/api/clients/${WEB}`]: [
         problem(422, "oauth.client_principal_invalid"),
@@ -1085,8 +1089,10 @@ describe("the page of a client", () => {
     expect(within(dialog).getByLabelText(en.spiffeIdLabel)).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: en.linkerdIdentityLabel }));
     expect(within(dialog).queryByLabelText(en.spiffeIdLabel)).toBeNull();
-    await user.type(within(dialog).getByLabelText(en.linkerdIdentityLabel), LINKERD);
-    await user.type(within(dialog).getByLabelText(en.principalServiceAccountLabel), EXPORT);
+    await user.click(within(dialog).getByLabelText(en.linkerdIdentityLabel));
+    await user.paste(LINKERD);
+    await user.click(within(dialog).getByLabelText(en.principalServiceAccountLabel));
+    await user.paste(EXPORT);
     await user.click(within(dialog).getByRole("switch", { name: en.certificateBoundLabel }));
     const save = within(dialog).getByRole("button", { name: en.saveClient });
     await user.click(save);
@@ -1158,17 +1164,17 @@ describe("authorization", () => {
   });
 
   it("shows resource servers, roles with their conditions and engines, and an auditor changes nothing", async () => {
-    show("/t/acme/console/authorization", answers(READS));
+    show("/tenants/acme/console/authorization", answers(READS));
     expect(await screen.findByText(`${PAYROLL}#approver`)).toBeTruthy();
     expect(screen.getByText(en.conditionShown("resource.attributes.amount <= 1000"), { exact: false })).toBeTruthy();
     expect(screen.getByRole("link", { name: PAYROLL }).getAttribute("href")).toBe(
-      `/t/acme/console/resource-servers/${PAYROLL_SERVER}`,
+      `/tenants/acme/console/resource-servers/${PAYROLL_SERVER}`,
     );
     expect(await screen.findByText(en.engines["open_policy_agent"] ?? "")).toBeTruthy();
     expect(screen.getByText("read")).toBeTruthy();
     // Policies and decisions have screens of their own, in the navigation.
-    expect(screen.getByRole("link", { name: en.policies }).getAttribute("href")).toBe("/t/acme/console/policies");
-    expect(screen.getByRole("link", { name: en.decisions }).getAttribute("href")).toBe("/t/acme/console/decisions");
+    expect(screen.getByRole("link", { name: en.policies }).getAttribute("href")).toBe("/tenants/acme/console/policies");
+    expect(screen.getByRole("link", { name: en.decisions }).getAttribute("href")).toBe("/tenants/acme/console/decisions");
     expect(screen.queryByRole("button", { name: en.editRole })).toBeNull();
     expect(screen.queryByRole("button", { name: en.unbind })).toBeNull();
     expect(screen.queryByRole("button", { name: en.giveRole })).toBeNull();
@@ -1183,7 +1189,7 @@ describe("authorization", () => {
         json(200, roleBody),
       ],
     };
-    const { sent, user } = show("/t/acme/console/authorization", script);
+    const { sent, user } = show("/tenants/acme/console/authorization", script);
     await user.click(await screen.findByRole("button", { name: en.editRole }));
     const dialog = await screen.findByRole("dialog");
     const lines = within(dialog).getByLabelText(en.rolePermissionsLabel);
@@ -1220,25 +1226,25 @@ describe("groups", () => {
   });
 
   it("are in the navigation of whoever may read them, and the console starts there without users", async () => {
-    const { go } = show("/t/acme/console", {
+    const { go } = show("/tenants/acme/console", {
       "GET /console/api/me": [json(200, meBody(["groups:read", "organizations:read"], ["tenant_auditor"]))],
     });
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "groups" }));
-    expect(screen.getByRole("link", { name: en.groups }).getAttribute("href")).toBe("/t/acme/console/groups");
+    expect(screen.getByRole("link", { name: en.groups }).getAttribute("href")).toBe("/tenants/acme/console/groups");
     expect(screen.getByRole("link", { name: en.organizations }).getAttribute("href")).toBe(
-      "/t/acme/console/organizations",
+      "/tenants/acme/console/organizations",
     );
     expect(screen.queryByRole("link", { name: en.users })).toBeNull();
   });
 
   it("are listed a page at a time, each a link to its page, and an auditor may not create one", async () => {
-    const { go, user } = show("/t/acme/console/groups", {
+    const { go, user } = show("/tenants/acme/console/groups", {
       "GET /console/api/me": [json(200, meBody(["groups:read"], ["tenant_auditor"]))],
       "GET /console/api/groups?limit=50": [json(200, { items: [namedBody(FINANCE, "finance")], next_cursor: "1" })],
       "GET /console/api/groups?limit=50&cursor=1": [json(200, { items: [namedBody(PAYABLES, "payables")] })],
     });
     const link = await screen.findByRole("link", { name: "finance" });
-    expect(link.getAttribute("href")).toBe(`/t/acme/console/groups/${FINANCE}`);
+    expect(link.getAttribute("href")).toBe(`/tenants/acme/console/groups/${FINANCE}`);
     expect(screen.getByText(en.noDescription)).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.createGroup })).toBeNull();
     await user.click(screen.getByRole("button", { name: en.loadMore }));
@@ -1249,7 +1255,7 @@ describe("groups", () => {
   });
 
   it("are created with a name and an optional description, and a name taken is said in words", async () => {
-    const { sent, go, user } = show("/t/acme/console/groups", {
+    const { sent, go, user } = show("/tenants/acme/console/groups", {
       "GET /console/api/me": [json(200, meBody(MEMBERSHIPS))],
       "GET /console/api/groups?limit=50": [json(200, { items: [] })],
       "POST /console/api/groups": [problem(409, "identity.group_name_taken"), json(201, namedBody(FINANCE, "finance"))],
@@ -1267,18 +1273,18 @@ describe("groups", () => {
   });
 
   it("show their direct members, users first, by name", async () => {
-    show(`/t/acme/console/groups/${FINANCE}`, page({}));
+    show(`/tenants/acme/console/groups/${FINANCE}`, page({}));
     expect(await screen.findByRole("heading", { name: "finance" })).toBeTruthy();
     const bia = await screen.findByRole("link", { name: "Bia Souza" });
-    expect(bia.getAttribute("href")).toBe(`/t/acme/console/users/${BIA}`);
+    expect(bia.getAttribute("href")).toBe(`/tenants/acme/console/users/${BIA}`);
     const payables = await screen.findByRole("link", { name: "payables" });
-    expect(payables.getAttribute("href")).toBe(`/t/acme/console/groups/${PAYABLES}`);
+    expect(payables.getAttribute("href")).toBe(`/tenants/acme/console/groups/${PAYABLES}`);
     expect(bia.compareDocumentPosition(payables) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("add a member chosen by name, and say in words a group that would be inside itself or too deep", async () => {
     const { sent, user } = show(
-      `/t/acme/console/groups/${FINANCE}`,
+      `/tenants/acme/console/groups/${FINANCE}`,
       page({
         [`POST /console/api/groups/${FINANCE}/members`]: [
           problem(409, "identity.group_cycle"),
@@ -1313,7 +1319,7 @@ describe("groups", () => {
 
   it("take a member out after a dialog that says what follows", async () => {
     const { sent, user } = show(
-      `/t/acme/console/groups/${FINANCE}`,
+      `/tenants/acme/console/groups/${FINANCE}`,
       page({
         [`POST /console/api/groups/${FINANCE}/members:remove`]: [empty(204)],
         [`GET /console/api/groups/${FINANCE}/members?limit=50`]: [
@@ -1334,7 +1340,7 @@ describe("groups", () => {
 
   it("are changed with a form, and deleted only with the name typed in full", async () => {
     const { sent, go, user } = show(
-      `/t/acme/console/groups/${FINANCE}`,
+      `/tenants/acme/console/groups/${FINANCE}`,
       page({
         [`PATCH /console/api/groups/${FINANCE}`]: [json(200, namedBody(FINANCE, "finance"))],
         [`DELETE /console/api/groups/${FINANCE}`]: [empty(204)],
@@ -1361,7 +1367,7 @@ describe("groups", () => {
   });
 
   it("offer an auditor nothing to change, and show members by identifier to whoever may not read users", async () => {
-    const { sent } = show(`/t/acme/console/groups/${FINANCE}`, page({}, ["groups:read"]));
+    const { sent } = show(`/tenants/acme/console/groups/${FINANCE}`, page({}, ["groups:read"]));
     expect(await screen.findByRole("link", { name: "payables" })).toBeTruthy();
     expect(screen.getByTitle(BIA)).toBeTruthy();
     expect(sent.some((request) => request.path === `/console/api/users/${BIA}`)).toBe(false);
@@ -1408,7 +1414,7 @@ describe("organizations", () => {
   });
 
   it("are listed, each a link to its page, and created with a form", async () => {
-    const { sent, go, user } = show("/t/acme/console/organizations", {
+    const { sent, go, user } = show("/tenants/acme/console/organizations", {
       "GET /console/api/me": [json(200, meBody(MEMBERSHIPS))],
       "GET /console/api/organizations?limit=50": [
         json(200, { items: [namedBody(ACME, "Acme", { description: "A customer" })] }),
@@ -1416,7 +1422,7 @@ describe("organizations", () => {
       "POST /console/api/organizations": [json(201, namedBody(ENGINEERING, "Globex"))],
     });
     const acme = await screen.findByRole("link", { name: "Acme" });
-    expect(acme.getAttribute("href")).toBe(`/t/acme/console/organizations/${ACME}`);
+    expect(acme.getAttribute("href")).toBe(`/tenants/acme/console/organizations/${ACME}`);
     expect(screen.getByText("A customer")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: en.createOrganization }));
     const dialog = await screen.findByRole("dialog");
@@ -1428,7 +1434,7 @@ describe("organizations", () => {
   });
 
   it("show the units as a tree, the members with their units, and invitations without any token", async () => {
-    show(`/t/acme/console/organizations/${ACME}`, page({}));
+    show(`/tenants/acme/console/organizations/${ACME}`, page({}));
     expect(await screen.findByRole("heading", { name: "Acme" })).toBeTruthy();
     await screen.findByText("Platform");
     const tree = [...document.querySelectorAll(".console-unit")].map((unit) => [
@@ -1450,7 +1456,7 @@ describe("organizations", () => {
   it("create a unit under a parent, and say in words that a unit with units below is not deleted", async () => {
     const PAYMENTS = "0193f2b1-0000-7000-8000-0000000000f5";
     const { sent, user } = show(
-      `/t/acme/console/organizations/${ACME}`,
+      `/tenants/acme/console/organizations/${ACME}`,
       page({
         [`GET /console/api/organizations/${ACME}/units`]: [
           units(),
@@ -1487,7 +1493,7 @@ describe("organizations", () => {
 
   it("move a unit, never under itself nor a unit below it", async () => {
     const { sent, user } = show(
-      `/t/acme/console/organizations/${ACME}`,
+      `/tenants/acme/console/organizations/${ACME}`,
       page({
         [`GET /console/api/organizations/${ACME}/units`]: [units(), units()],
         [`PUT /console/api/organizations/${ACME}/units/${ENGINEERING}`]: [
@@ -1515,7 +1521,7 @@ describe("organizations", () => {
   it("put a member with units, take one out, invite in the language chosen and withdraw an invitation", async () => {
     const CAIO = "0193f1c2-0000-7000-8000-000000000003";
     const { sent, user } = show(
-      `/t/acme/console/organizations/${ACME}`,
+      `/tenants/acme/console/organizations/${ACME}`,
       page({
         [`PUT /console/api/organizations/${ACME}/members/${CAIO}`]: [
           problem(404, "identity.user_not_found"),
@@ -1589,7 +1595,7 @@ describe("organizations", () => {
 
   it("are deleted only with the name typed in full", async () => {
     const { go, user } = show(
-      `/t/acme/console/organizations/${ACME}`,
+      `/tenants/acme/console/organizations/${ACME}`,
       page({ [`DELETE /console/api/organizations/${ACME}`]: [empty(204)] }),
     );
     await screen.findByText("caio@example.com");
@@ -1607,7 +1613,7 @@ describe("organizations", () => {
   });
 
   it("offer an auditor nothing to change", async () => {
-    show(`/t/acme/console/organizations/${ACME}`, page({}, ["users:read", "organizations:read"]));
+    show(`/tenants/acme/console/organizations/${ACME}`, page({}, ["users:read", "organizations:read"]));
     await screen.findByText("caio@example.com");
     for (const label of [
       en.changeSettings,
@@ -1653,10 +1659,10 @@ describe("the groups and organizations of a user", () => {
   });
 
   it("are shown to whoever may read them, each group direct or through another", async () => {
-    show(`/t/acme/console/users/${BIA}`, script(["users:read", "groups:read", "organizations:read"]));
+    show(`/tenants/acme/console/users/${BIA}`, script(["users:read", "groups:read", "organizations:read"]));
     expect(await screen.findByRole("heading", { name: en.userGroups })).toBeTruthy();
     const finance = await screen.findByRole("link", { name: "finance" });
-    expect(finance.getAttribute("href")).toBe(`/t/acme/console/groups/${FINANCE}`);
+    expect(finance.getAttribute("href")).toBe(`/tenants/acme/console/groups/${FINANCE}`);
     expect(screen.getByText(en.throughAnother)).toBeTruthy();
     expect(screen.getByText(en.direct)).toBeTruthy();
     expect(await screen.findByRole("link", { name: "Acme" })).toBeTruthy();
@@ -1664,7 +1670,7 @@ describe("the groups and organizations of a user", () => {
   });
 
   it("are not asked for without the permission to read them", async () => {
-    const { sent } = show(`/t/acme/console/users/${BIA}`, script(["users:read"]));
+    const { sent } = show(`/tenants/acme/console/users/${BIA}`, script(["users:read"]));
     expect(await screen.findByRole("heading", { name: en.profile })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: en.userGroups })).toBeNull();
     expect(screen.queryByRole("heading", { name: en.userOrganizations })).toBeNull();
@@ -1688,7 +1694,7 @@ describe("service accounts and agents", () => {
   });
 
   it("are under Directory for whoever may read them, a page at a time, and an auditor may not create one", async () => {
-    const { go, user } = show("/t/acme/console/service-accounts", {
+    const { go, user } = show("/tenants/acme/console/service-accounts", {
       "GET /console/api/me": [json(200, meBody(["workloads:read"], ["tenant_auditor"]))],
       "GET /console/api/service-accounts?limit=50": [
         json(200, { items: [workloadBody(EXPORT, "Nightly export")], next_cursor: "1" }),
@@ -1698,8 +1704,8 @@ describe("service accounts and agents", () => {
       ],
     });
     const link = await screen.findByRole("link", { name: "Nightly export" });
-    expect(link.getAttribute("href")).toBe(`/t/acme/console/service-accounts/${EXPORT}`);
-    expect(screen.getByRole("link", { name: en.agents }).getAttribute("href")).toBe("/t/acme/console/agents");
+    expect(link.getAttribute("href")).toBe(`/tenants/acme/console/service-accounts/${EXPORT}`);
+    expect(screen.getByRole("link", { name: en.agents }).getAttribute("href")).toBe("/tenants/acme/console/agents");
     expect(screen.getByText(en.ownerCount(1))).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.createWorkload.service_account })).toBeNull();
     await user.click(screen.getByRole("button", { name: en.loadMore }));
@@ -1709,7 +1715,7 @@ describe("service accounts and agents", () => {
   });
 
   it("are created with a name and owners chosen by name, and a refused owner is said in words", async () => {
-    const { sent, go, user } = show("/t/acme/console/agents", {
+    const { sent, go, user } = show("/tenants/acme/console/agents", {
       "GET /console/api/me": [json(200, meBody(WORKLOADS))],
       "GET /console/api/agents?limit=50": [json(200, { items: [] })],
       "GET /console/api/users?search=ana&limit=10": [
@@ -1739,7 +1745,7 @@ describe("service accounts and agents", () => {
 
   it("show their owners by name, their keys by their last characters only, and the roles they hold", async () => {
     show(
-      `/t/acme/console/service-accounts/${EXPORT}`,
+      `/tenants/acme/console/service-accounts/${EXPORT}`,
       page({ [`GET /console/api/users/${EXPORT}/role-assignments`]: [json(200, { items: [] })] }, [
         ...WORKLOADS,
         "roles:read",
@@ -1747,7 +1753,7 @@ describe("service accounts and agents", () => {
     );
     expect(await screen.findByRole("heading", { name: "Nightly export" })).toBeTruthy();
     const owner = await screen.findByRole("link", { name: "Ana Lima" });
-    expect(owner.getAttribute("href")).toBe(`/t/acme/console/users/${ANA}`);
+    expect(owner.getAttribute("href")).toBe(`/tenants/acme/console/users/${ANA}`);
     expect(await screen.findByText(en.apiKeyHint("…7c1e"))).toBeTruthy();
     expect(screen.getByText("users:read")).toBeTruthy();
     expect(screen.getByText(en.workloadClients)).toBeTruthy();
@@ -1757,7 +1763,7 @@ describe("service accounts and agents", () => {
 
   it("are disabled and deleted only with the name typed in full, and enabled after a dialog", async () => {
     const { sent, go, user } = show(
-      `/t/acme/console/service-accounts/${EXPORT}`,
+      `/tenants/acme/console/service-accounts/${EXPORT}`,
       page({
         [`POST /console/api/service-accounts/${EXPORT}:disable`]: [
           json(200, workloadBody(EXPORT, "Nightly export", { status: "disabled" })),
@@ -1796,7 +1802,7 @@ describe("service accounts and agents", () => {
   it("make a key shown once, rotate one shown once, and revoke one only with its name typed in full", async () => {
     const listed = (items: unknown[]) => json(200, { items });
     const { sent, user } = show(
-      `/t/acme/console/service-accounts/${EXPORT}`,
+      `/tenants/acme/console/service-accounts/${EXPORT}`,
       page({
         [`GET /console/api/service-accounts/${EXPORT}/api-keys`]: [
           listed([apiKeyBody(REPORTS_KEY, "Reports")]),
@@ -1865,7 +1871,7 @@ describe("service accounts and agents", () => {
   });
 
   it("offer an auditor nothing to change", async () => {
-    show(`/t/acme/console/service-accounts/${EXPORT}`, page({}, ["users:read", "workloads:read"]));
+    show(`/tenants/acme/console/service-accounts/${EXPORT}`, page({}, ["users:read", "workloads:read"]));
     expect(await screen.findByText(en.apiKeyHint("…7c1e"))).toBeTruthy();
     for (const label of [en.changeSettings, en.disableWorkload, en.deleteWorkload, en.createApiKey, en.rotateApiKey]) {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
@@ -1873,7 +1879,7 @@ describe("service accounts and agents", () => {
   });
 
   it("are named on the page of a client that acts as one", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody([...WORKLOADS, "applications:read"]))],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       [`GET /console/api/clients/${WEB}`]: [
@@ -1883,7 +1889,7 @@ describe("service accounts and agents", () => {
       [`GET /console/api/agents/${ASSISTANT}`]: [json(200, workloadBody(ASSISTANT, "Assistant", { kind: "agent" }))],
     });
     const agent = await screen.findByRole("link", { name: "Assistant" });
-    expect(agent.getAttribute("href")).toBe(`/t/acme/console/agents/${ASSISTANT}`);
+    expect(agent.getAttribute("href")).toBe(`/tenants/acme/console/agents/${ASSISTANT}`);
   });
 });
 
@@ -1900,25 +1906,25 @@ describe("webhooks", () => {
   });
 
   it("are under Audit for whoever may read them, and an auditor may not register one", async () => {
-    const { go } = show("/t/acme/console", {
+    const { go } = show("/tenants/acme/console", {
       "GET /console/api/me": [json(200, meBody(["webhooks:read"], ["tenant_auditor"]))],
       "GET /console/api/webhook-endpoints?limit=50": [json(200, { items: [endpointBody()] })],
     });
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "webhooks" }));
-    expect(screen.getByRole("link", { name: en.webhooks }).getAttribute("href")).toBe("/t/acme/console/webhooks");
+    expect(screen.getByRole("link", { name: en.webhooks }).getAttribute("href")).toBe("/tenants/acme/console/webhooks");
     cleanup();
-    show("/t/acme/console/webhooks", {
+    show("/tenants/acme/console/webhooks", {
       "GET /console/api/me": [json(200, meBody(["webhooks:read"], ["tenant_auditor"]))],
       "GET /console/api/webhook-endpoints?limit=50": [json(200, { items: [endpointBody()] })],
     });
     const link = await screen.findByRole("link", { name: "https://hooks.example.com/hodor" });
-    expect(link.getAttribute("href")).toBe(`/t/acme/console/webhooks/${HOOK}`);
+    expect(link.getAttribute("href")).toBe(`/tenants/acme/console/webhooks/${HOOK}`);
     expect(screen.getByText(en.eventTypeCount(1))).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.registerEndpoint })).toBeNull();
   });
 
   it("are registered with event types from the catalog, the secret shown once and never on the endpoint's page", async () => {
-    const { sent, go, user } = show("/t/acme/console/webhooks", {
+    const { sent, go, user } = show("/tenants/acme/console/webhooks", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/webhook-endpoints?limit=50": [json(200, { items: [] })],
       "GET /console/api/webhook-event-types": [json(200, { items: CATALOG })],
@@ -1954,7 +1960,7 @@ describe("webhooks", () => {
 
   it("show the deliveries filtered by status, and deliver a set-aside one again after a dialog", async () => {
     const { sent, user } = show(
-      `/t/acme/console/webhooks/${HOOK}`,
+      `/tenants/acme/console/webhooks/${HOOK}`,
       page({
         [`GET /console/api/webhook-deliveries?limit=50&endpoint_id=${HOOK}&status=set_aside`]: [
           json(200, { items: [deliveryBody()] }),
@@ -1982,7 +1988,7 @@ describe("webhooks", () => {
   it("change their event types, rotate the secret shown once and are removed, both only with the address typed", async () => {
     const address = "https://hooks.example.com/hodor";
     const { sent, go, user } = show(
-      `/t/acme/console/webhooks/${HOOK}`,
+      `/tenants/acme/console/webhooks/${HOOK}`,
       page({
         "GET /console/api/webhook-event-types": [json(200, { items: CATALOG })],
         [`PUT /console/api/webhook-endpoints/${HOOK}/subscriptions`]: [
@@ -2035,7 +2041,7 @@ describe("webhooks", () => {
   });
 
   it("offer an auditor nothing to change", async () => {
-    show(`/t/acme/console/webhooks/${HOOK}`, page({}, ["webhooks:read"]));
+    show(`/tenants/acme/console/webhooks/${HOOK}`, page({}, ["webhooks:read"]));
     expect(await screen.findByText(en.answeredWith(503))).toBeTruthy();
     for (const label of [en.changeSubscriptions, en.rotateEndpointSecret, en.removeEndpoint, en.redeliver]) {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
@@ -2063,7 +2069,7 @@ describe("trust domains", () => {
   });
 
   it("are under Security for whoever may read them, a page at a time, and an auditor may not add one", async () => {
-    const { go } = show("/t/acme/console", {
+    const { go } = show("/tenants/acme/console", {
       "GET /console/api/me": [json(200, meBody(["keys:read"], ["tenant_auditor"]))],
       "GET /console/api/keys/sig": [json(200, { items: [] })],
       "GET /console/api/keys/enc": [json(200, { items: [] })],
@@ -2072,10 +2078,10 @@ describe("trust domains", () => {
     // The signing keys come first under Security.
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "keys" }));
     expect(screen.getByText(en.security)).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.trustDomains }).getAttribute("href")).toBe("/t/acme/console/trust-domains");
+    expect(screen.getByRole("link", { name: en.trustDomains }).getAttribute("href")).toBe("/tenants/acme/console/trust-domains");
     cleanup();
 
-    const { user } = show("/t/acme/console/trust-domains", {
+    const { user } = show("/tenants/acme/console/trust-domains", {
       "GET /console/api/me": [json(200, meBody(["keys:read"], ["tenant_auditor"]))],
       "GET /console/api/trust-domains?limit=50": [
         json(200, { items: [trustDomainBody(), meshTrustDomainBody()], next_cursor: "2" }),
@@ -2085,9 +2091,9 @@ describe("trust domains", () => {
       ],
     });
     const prod = await screen.findByRole("link", { name: "prod.example.com" });
-    expect(prod.getAttribute("href")).toBe(`/t/acme/console/trust-domains/${PROD}`);
+    expect(prod.getAttribute("href")).toBe(`/tenants/acme/console/trust-domains/${PROD}`);
     expect(screen.getByRole("link", { name: "cluster.local" }).getAttribute("href")).toBe(
-      `/t/acme/console/trust-domains/${CLUSTER}`,
+      `/tenants/acme/console/trust-domains/${CLUSTER}`,
     );
     expect(screen.getByText(en.bundleInForce)).toBeTruthy();
     expect(screen.getByText(en.noBundle)).toBeTruthy();
@@ -2104,7 +2110,7 @@ describe("trust domains", () => {
   });
 
   it("are added with each of the three sources, and every refusal is said in words", async () => {
-    const { sent, go, user } = show("/t/acme/console/trust-domains", {
+    const { sent, go, user } = show("/tenants/acme/console/trust-domains", {
       "GET /console/api/me": [json(200, meBody(KEYS))],
       "GET /console/api/trust-domains?limit=50": [json(200, { items: [] })],
       "POST /console/api/trust-domains": [
@@ -2172,7 +2178,7 @@ describe("trust domains", () => {
 
   it("show the bundle in force summarized, and the refresh with why it fails in words", async () => {
     show(
-      `/t/acme/console/trust-domains/${STAGING}`,
+      `/tenants/acme/console/trust-domains/${STAGING}`,
       page({
         [`GET /console/api/trust-domains/${STAGING}`]: [
           json(200, { ...failing(), bundle: bundleBody({ spiffe_refresh_hint: undefined }) }),
@@ -2192,7 +2198,7 @@ describe("trust domains", () => {
     expect(screen.queryByText(/x-of-the-key|MIIB/)).toBeNull();
     cleanup();
 
-    show(`/t/acme/console/trust-domains/${CLUSTER}`, {
+    show(`/tenants/acme/console/trust-domains/${CLUSTER}`, {
       "GET /console/api/me": [json(200, meBody(KEYS))],
       [`GET /console/api/trust-domains/${CLUSTER}`]: [json(200, meshTrustDomainBody())],
     });
@@ -2203,7 +2209,7 @@ describe("trust domains", () => {
 
   it("replace their source with a form, and are removed only with the name typed in full", async () => {
     const { sent, go, user } = show(
-      `/t/acme/console/trust-domains/${PROD}`,
+      `/tenants/acme/console/trust-domains/${PROD}`,
       page({
         [`PUT /console/api/trust-domains/${PROD}`]: [
           problem(422, "keys.trust_bundle_invalid"),
@@ -2245,7 +2251,7 @@ describe("trust domains", () => {
   });
 
   it("offer an auditor nothing to change", async () => {
-    show(`/t/acme/console/trust-domains/${PROD}`, page({}, ["keys:read"]));
+    show(`/tenants/acme/console/trust-domains/${PROD}`, page({}, ["keys:read"]));
     expect(await screen.findByRole("heading", { name: "prod.example.com" })).toBeTruthy();
     for (const label of [en.replaceTrustDomain, en.removeTrustDomain]) {
       expect(screen.queryByRole("button", { name: label })).toBeNull();

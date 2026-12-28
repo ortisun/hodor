@@ -163,6 +163,10 @@ struct RequestBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     binding_message: Option<String>,
     expires_at: String,
+    /// The request's authorization details, as the page shows them; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_details: Vec<hodor_oauth::api::ShownDetail>,
 }
 
 impl From<WaitingRequest> for RequestBody {
@@ -175,6 +179,7 @@ impl From<WaitingRequest> for RequestBody {
             offline_access: waiting.offline_access,
             binding_message: snapshot.binding_message.clone(),
             expires_at: snapshot.expires_at.format(&Rfc3339).unwrap_or_default(),
+            authorization_details: waiting.authorization_details,
         }
     }
 }

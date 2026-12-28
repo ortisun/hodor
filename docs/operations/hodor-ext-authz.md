@@ -1,26 +1,26 @@
 # Envoy's external authorization: `hodor-ext-authz`
 
-`hodor-ext-authz` lets the proxies of a service mesh ask Hodor whether a request may go through. It serves [Envoy's external authorization](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_authz_filter) over gRPC, `envoy.service.auth.v3.Authorization`, and turns each check into one call of [the Authorization API](../api/api-spec.md#authorization-api)'s `evaluate`. Istio, Consul, Envoy Gateway and Envoy itself can call it. Linkerd cannot ask an outside decision, and reaches it through a gateway in front ([Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#linkerd-gets-three-paths-since-it-can-ask-no-outside-decision)).
+`hodor-ext-authz` lets the proxies of a service mesh ask Hodor whether a request may go through. It serves [Envoy's external authorization](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_authz_filter) over gRPC, `envoy.service.auth.v3.Authorization`, and turns each valid check into a call of [the Authorization API](../api/api-spec.md#authorization-api)'s `evaluate`. Istio, Consul, Kuma, Envoy Gateway and Envoy itself can call it. Linkerd cannot ask an outside decision, and reaches it through a gateway in front ([Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#linkerd-gets-three-paths-since-it-can-ask-no-outside-decision)).
 
-It is a binary of its own, in an image of its own, and runs in the mesh next to the proxies, not inside `hodor-server`. It holds no decision of its own and keeps none: Hodor decides, records every decision with the client that asked, and `hodor-ext-authz` answers what Hodor said. It checks the signature of a bearer token itself, against the tenant's published key set, so that Hodor is never asked about a token nobody signed. Why it is built this way is in [Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#decisions-are-asked-through-hodor-ext-authz-a-binary-of-its-own), [Decision 0058](../decisions/0058-hodor-ext-authz.md) and [Decision 0082](../decisions/0082-ext-authz-checks-the-signature.md).
+The adapter runs in a separate container. Hodor evaluates the policy and applies its decision logging settings. The adapter never caches decisions. It checks the signature of a bearer token itself, against the tenant's published key set, so that Hodor is never asked about a token nobody signed. Why it is built this way is in [Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#decisions-are-asked-through-hodor-ext-authz-a-binary-of-its-own), [Decision 0058](../decisions/0058-hodor-ext-authz.md) and [Decision 0082](../decisions/0082-ext-authz-checks-the-signature.md).
 
 ![How hodor-ext-authz answers a check: in the service mesh, a caller sends a request to the proxy of the application, the proxy asks hodor-ext-authz, which reads the tenant's published key set from Hodor and asks Hodor's Authorization API to evaluate the request, then answers the proxy, which answers the caller](../images/diagrams/ext-authz-check.svg)
 
 1. The caller sends a request, such as `GET /orders/42`, to the proxy of the application, with a token or a mesh identity.
 2. The proxy sends a check to `hodor-ext-authz`: the bearer token, the source and destination identities, the method and the path.
-3. When it keeps no key set, or the token's key is not in the set it keeps, `hodor-ext-authz` reads the tenant's published key set, `GET /t/acme/oauth2/jwks`, and keeps it five minutes. It then checks the token's signature, and finds the client from the destination, the resource and the action from the route, and the subject from the token's claims or the caller's identity.
-4. `hodor-ext-authz` calls `POST /t/acme/api/v1/authorization/evaluate` as the destination's client. Hodor answers `ALLOW` or `DENY` and records the decision.
+3. When it keeps no key set, or the token's key is not in the set it keeps, `hodor-ext-authz` reads the tenant's published key set, `GET /tenants/acme/oauth2/jwks`, and keeps it five minutes. It then checks the token's signature, and finds the client from the destination, the resource and the action from the route, and the subject from the token's claims or the caller's identity.
+4. `hodor-ext-authz` calls `POST /tenants/acme/api/v1/authorization/evaluate` with the destination application's credential. Only a valid allow response lets the request through.
 5. `hodor-ext-authz` answers the proxy `OK`, or `PERMISSION_DENIED` with `403`.
 6. The proxy answers the caller with the application's answer, or with `403`.
 
 ## What a check becomes
 
-Each check Envoy sends is one `evaluate`. Every part of it comes from the check, read as follows. Anything missing denies the request.
+The adapter rejects invalid checks locally. Every part of it comes from the check, read as follows. Anything missing denies the request.
 
 | Part of `evaluate` | Where it comes from | When it is missing |
 |---|---|---|
 | The client that asks, and so the application and its resource server | `destination.principal`, the identity of the workload the request is for, looked up exactly among the configuration's applications | Denied |
-| `subject` | The bearer token's `sub`, once its signature and its claims hold, as `user`, or as `client` when `sub` equals `client_id`. With no token, `source.principal`, the caller's identity, as `workload_identity`, which Hodor resolves to the service account bound to it | Denied |
+| `subject` | The bearer token's `sub`, once its signature and its claims hold, as `user`, or as `client` when `sub` equals `client_id`. When workload fallback is enabled and the token is absent, `source.principal`, the caller's identity, as `workload_identity`, which Hodor resolves to the service account bound to it | Denied |
 | `resource.type`, `resource.id` and `action` | The first route rule of the application that matches the method and the path; or the proxy's context for the route, `context_extensions` | Denied |
 
 `asserted`, `resource.attributes`, `context` and `organization` are never sent.
@@ -29,10 +29,10 @@ Each check Envoy sends is one `evaluate`. Every part of it comes from the check,
 
 **A bearer token, checked by `hodor-ext-authz` itself.** When `token` in the configuration is set, the token is the bearer token in `Authorization`, and `hodor-ext-authz` checks its signature before anything else, against the tenant's published key set ([Decision 0082](../decisions/0082-ext-authz-checks-the-signature.md)). It does not rely on the proxy having checked it: Istio's sidecar asks external authorization before its own `RequestAuthentication`, and Envoy Gateway does too in its default order of filters, so a workload inside the mesh can reach the check with a token it made. The proxy still checks the tenant's tokens as any resource server does ([Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#the-proxies-check-hodors-tokens-themselves)), and refuses a bad one itself when it checks first.
 
-- **The key set** is the tenant's published one, the set its discovery document names as `jwks_uri`, `<issuer>/oauth2/jwks`. `hodor-ext-authz` reads it at Hodor's own address, `hodor.url` followed by `/t/<slug>/oauth2/jwks`, where it already asks for tokens and calls `evaluate`, since the issuer's public address may not be reachable from inside the mesh.
+- **The key set** is the tenant's published one, the set its discovery document names as `jwks_uri`, `<issuer>/oauth2/jwks`. `hodor-ext-authz` reads it at Hodor's own address, `hodor.url` followed by `/tenants/<slug>/oauth2/jwks`, where it already asks for tokens and calls `evaluate`, since the issuer's public address may not be reachable from inside the mesh.
 - **It is kept in memory for five minutes**, the time Hodor's answer allows, so a key Hodor revokes stops being accepted within five minutes. A token whose `kid` the kept set lacks, or the first one after the five minutes, fetches the set again, at most once every ten seconds, whatever caused it. Checks that arrive while a fetch runs wait for it. A fetch takes at most `hodor.timeout_milliseconds`, reads at most 64 kibibytes and 32 keys, and follows no redirect; one that fails keeps the set that was kept, until its five minutes end, and then every token is denied until a fetch answers.
 - **Only the algorithms Hodor signs with are accepted**: `ES256`, `RS256`, `PS256` and `EdDSA`. The header must name a `kid` of the set, whose key has that same algorithm. `none`, `HS256` and every other algorithm are refused before a key is looked for; so is a header with `crit`.
-- **A token whose signature fails is denied before Hodor is asked anything**, so Hodor records no decision about it. A bearer token that is not a JSON Web Token is denied too; an `Authorization` header of another scheme, such as `Basic`, is no token.
+- **A token whose signature fails is denied before Hodor is asked anything**, so Hodor records no decision about it. In token mode the adapter requires a single, nonempty Bearer credential when the header is present. It rejects duplicated or malformed headers, other schemes and opaque credentials. The signed header must identify an access token with `typ` equal to `at+jwt` or `application/at+jwt`.
 
 The proxy must pass `Authorization` to the check. Istio's sidecar does, since it asks before it checks; a proxy whose JWT filter runs first must forward the token, with `forward: true` in Envoy's JWT filter and `forwardOriginalToken: true` in Istio's `RequestAuthentication`.
 
@@ -45,15 +45,17 @@ The token's claims must then hold:
 
 - `iss`, exactly the tenant's issuer. **A token of another tenant is denied**, even if the proxy accepted it.
 - `aud`, holding the audience of the application's resource server, `audience` in the application's entry: one text equal to it, or a list with it among its values. **A token for another application of the same tenant is denied**, and so is an ID token, whose audience is a client, even if the proxy accepted them.
-- `exp`, if present, in the future.
-- `cnf`, if present, without `jkt`. **A token bound to a key with [DPoP](../architecture/contexts/oauth.md#dpop) is denied**: it is good only with a fresh proof of its key, and `hodor-ext-authz` checks no proof ([Decision 0090](../decisions/0090-dpop-nonces-and-proofs-at-hodor-s-own-resource-servers.md)). A client of an application behind `hodor-ext-authz` asks for its tokens without a proof. `Authorization: DPoP` is another scheme than `Bearer`, and so is no token.
+- `exp` must be a number in the future. When present, `nbf` must be a number at or before the current time. Keep node clocks synchronized.
+- A token containing `cnf` is denied. The adapter cannot verify a [DPoP proof](../architecture/contexts/oauth.md#dpop) or possession of the original client's certificate from this check. Use a resource server that verifies the binding for those flows. A mesh certificate identifying a proxy does not prove possession by the original client.
 - `sub`, the subject: a person, a service account or an agent by their user identifier, or the client itself when `sub` equals `client_id`. The `sub` of a [pairwise client](../architecture/contexts/oauth.md#pairwise-subject-identifiers) names nobody Hodor knows, and its decisions deny.
 
 A token that is present but fails its signature or any of these is denied. The caller's identity is never used in its place.
 
 **Why the audience, when Hodor decides by the roles of each application.** `evaluate` is asked about the resource server of the destination's application, so the roles that count are the ones the subject holds there. They say what Ana may do on Orders; they do not say that the token was given to Orders. Without the check, a token issued for Invoices when Ana signed in there, replayed at Orders by Invoices or by anyone who read it there, would act as Ana on Orders, with every role she holds on Orders, and the scopes she consented to for Invoices would stand for consent she never gave Orders. The audience is what binds a token to the resource server it was issued for ([RFC 9068, section 4](https://www.rfc-editor.org/rfc/rfc9068#section-4), [Threat-OAuth-07](../security/threat-model.md#oauth-2x)), so `hodor-ext-authz` checks it whatever the proxy does ([Decision 0077](../decisions/0077-ext-authz-checks-the-audience.md)). A token Hodor issues names the resource servers of the request as its audiences, and the issuer too when it carries `openid` ([the access token](../architecture/contexts/oauth.md#the-access-token)), so a token issued for several applications is good at each of them.
 
-**No token: the caller's identity.** With no bearer token, the subject is `source.principal`, the identity of the workload that called, a SPIFFE identifier or a Linkerd identity. `hodor-ext-authz` sends it as `{"type": "workload_identity", "id": "…"}`, and Hodor resolves it to the service account whose clients are bound to it ([the Authorization API](../api/api-spec.md#authorization-api)). An identity no client binds is a subject Hodor does not know, and is denied by the native engine. With no token and no identity, the request is denied.
+**Require a token per application.** Set `require_token: true` on a protected application and configure `token: bearer` globally. A missing credential then denies the request even if the proxy supplies a trusted source identity. Signature validation is local. The adapter does not introspect a caller's token for revocation or enforce its scopes. Use short lifetimes and enforce any required scopes at the resource server.
+
+**Workload fallback.** Unless the application requires a token, when the header is absent the subject is `source.principal`, the identity of the workload that called, a SPIFFE identifier or a Linkerd identity. `hodor-ext-authz` sends it as `{"type": "workload_identity", "id": "…"}`, and Hodor resolves it to the service account whose clients are bound to it ([the Authorization API](../api/api-spec.md#authorization-api)). An identity no client binds is a subject Hodor does not know, and is denied by the native engine. With no token and no identity, the request is denied.
 
 ### Route rules
 
@@ -72,10 +74,10 @@ Each application lists its rules. A rule names methods and a path pattern, and g
 
 ## How it proves who it is to Hodor
 
-`hodor-ext-authz` holds no secret. It runs as a workload of the mesh with an identity of its own, given by its Kubernetes service account, and asks Hodor for a token for each application's client with nothing but `client_id`:
+With `client_id`, the adapter needs no stored secret. It runs as a workload of the mesh with an identity of its own, given by its Kubernetes service account, and asks Hodor for a token for each application's client with nothing but `client_id`:
 
 ```http
-POST /t/acme/oauth2/token
+POST /tenants/acme/oauth2/token
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&client_id=…&resource=urn%3Ahodor%3Aauthorization&scope=authz%3Aevaluate
@@ -84,6 +86,10 @@ grant_type=client_credentials&client_id=…&resource=urn%3Ahodor%3Aauthorization
 Its sidecar presents its certificate to Hodor's, and Hodor's proxy forwards the identity, which Hodor reads as [the caller's identity from a proxy](../api/api-spec.md#the-callers-identity-from-a-proxy) says. Every client of the configuration is bound to that one identity, with `tls_client_auth`, `spiffe_x509` or `linkerd_identity`, and acts as the same service account ([Decision 0058](../decisions/0058-hodor-ext-authz.md#an-identity-binds-the-clients-of-one-service-account)).
 
 It keeps each client's access token until 30 seconds before it expires, and asks for a new one when `evaluate` answers `401`, once. It keeps the tenant's key set for five minutes, as [the subject](#the-subject) says. It keeps no decision.
+
+### Using an application API key
+
+Where Hodor cannot authenticate the adapter through a trusted mesh proxy, replace `client_id` with `api_key_file` in that application. Use a dedicated service account with no administrative roles and a key scoped only to `authz:evaluate` for that application. The adapter reads it once at startup, requires HTTPS for `hodor.url`, and presents the key directly to `evaluate`. It never exchanges the caller's token. A refused key denies the check. Rotate the mounted Secret and restart all adapter pods before revoking the previous key.
 
 ### Setting it up in Hodor
 
@@ -114,7 +120,7 @@ The file:
   "hodor": {
     "url": "http://hodor.hodor.svc.cluster.local:8080",
     "tenant": "acme",
-    "issuer": "https://login.example.com/t/acme",
+    "issuer": "https://login.example.com/tenants/acme",
     "timeout_milliseconds": 1000
   },
   "token": "bearer",
@@ -137,11 +143,13 @@ The file:
 |---|---|
 | `hodor.url` | Where `hodor-ext-authz` reaches Hodor, `http` or `https`, with no path. Inside a mesh, the plain address of Hodor's Service: the sidecar adds mutual TLS |
 | `hodor.tenant` | The tenant's slug |
-| `hodor.issuer` | The tenant's issuer, as tokens name it in `iss`: Hodor's public address followed by `/t/<slug>`. Default: `hodor.url` followed by `/t/<slug>`, right only when the two addresses are the same. The key set is read at `hodor.url` whatever the issuer is. Once the tenant has [a host of its own](../architecture/contexts/tenant.md#a-tenants-host), the applications that sign in there are given tokens whose `iss` is `https://<host>`: name that issuer here for them. One issuer is accepted, and the key set is the same at both |
+| `hodor.issuer` | The tenant's issuer, as tokens name it in `iss`: Hodor's public address followed by `/tenants/<slug>`. Default: `hodor.url` followed by `/tenants/<slug>`, right only when the two addresses are the same. The key set is read at `hodor.url` whatever the issuer is. Once the tenant has [a host of its own](../architecture/contexts/tenant.md#a-tenants-host), the applications that sign in there are given tokens whose `iss` is `https://<host>`: name that issuer here for them. One issuer is accepted, and the key set is the same at both |
 | `hodor.timeout_milliseconds` | How long one call to Hodor may take, the fetch of the key set included, from 1 to 60000, default 1000. Keep it under the proxy's own timeout for the check |
 | `token` | `"bearer"`: the bearer token in `Authorization` is read, and its signature checked against the tenant's key set. `{"header": "<name>"}` and `{"metadata": {"namespace": …, "key": …}}`, written before, mean the same with one more rule each ([the subject](#the-subject)). Left out: no token is read, and the subject is always the caller's identity |
 | `applications[].destination` | The protected workload's identity, as Envoy gives it in `destination.principal`. Each one once |
 | `applications[].client_id` | The application's client, bound to the adapter's identity |
+| `applications[].api_key_file` | Mounted key file for this application. Choose exactly one of this and `client_id` |
+| `applications[].require_token` | Defaults to false. True disables workload fallback and requires a token source |
 | `applications[].audience` | The audience of the application's resource server, as tokens for it name it in `aud`. Required, and not empty, even with no `token`, so that reading claims later never skips the check: claims whose `aud` does not hold it are denied |
 | `applications[].routes` | The route rules, in order. May be empty when every route sends context per route |
 
@@ -186,7 +194,7 @@ The chart installs it with `extAuthz.enabled`, beside Hodor or in a release of i
 
 ## In Istio
 
-These examples run in continuous integration, in [the demonstration of Milestone 11](quick-start.md#the-demonstration-of-milestone-11), on kind with Istio 1.30.8, and with Envoy Gateway 1.10.0 in front of Linkerd. [The service mesh guide](service-mesh.md) shows them with the rest of what Istio needs, does the same for ambient mode, Consul and Envoy Gateway, and says what was tried for each.
+These examples run in continuous integration, in [the demonstration of Milestone 11](quick-start.md#the-demonstration-of-milestone-11), on kind with Istio 1.32.2, and with Envoy Gateway 1.10.0 in front of Linkerd. [The service mesh guide](service-mesh.md) shows them with the rest of what Istio needs, does the same for ambient mode, Consul and Envoy Gateway, and says what was tried for each.
 
 The provider, in Istio's mesh configuration:
 
@@ -213,8 +221,8 @@ spec:
     matchLabels:
       app: orders
   jwtRules:
-    - issuer: https://login.example.com/t/acme
-      jwksUri: https://login.example.com/t/acme/oauth2/jwks
+    - issuer: https://login.example.com/tenants/acme
+      jwksUri: https://login.example.com/tenants/acme/oauth2/jwks
       audiences:
         - https://orders.example.com
       forwardOriginalToken: true
@@ -246,6 +254,6 @@ spec:
 | Missing | Until then |
 |---|---|
 | A cache of decisions | Every check is one `evaluate` (Decision 0029) |
-| A JWT-SVID as its credential | It proves who it is with the certificate its sidecar presents, or the identity Linkerd asserts |
+| A JWT-SVID as its credential | Use a forwarded identity or a mounted application key |
 | The request's attributes, such as the address or the headers, as `context` | Policies decide on the subject, the resource and the action |
 | Reloading the configuration without a restart | A change takes a restart |

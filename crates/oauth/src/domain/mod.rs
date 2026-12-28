@@ -2,6 +2,7 @@
 
 pub(crate) mod application;
 pub(crate) mod authorization;
+pub(crate) mod authorization_details;
 pub(crate) mod backchannel;
 pub(crate) mod backchannel_authentication;
 pub(crate) mod backchannel_notification;

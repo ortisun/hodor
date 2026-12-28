@@ -319,7 +319,7 @@ pub(crate) async fn run(
                     bindings: bindings_of(&bindings)?,
                 },
             };
-            let own = format!("{}/t/{slug}", public_url.trim_end_matches('/'));
+            let own = format!("{}/tenants/{slug}", public_url.trim_end_matches('/'));
             let added = service
                 .add(&tenant, &own, &issuer, &settings, caller())
                 .await?;

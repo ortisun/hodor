@@ -10,7 +10,7 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_session::api::SessionId;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)

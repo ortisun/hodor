@@ -43,7 +43,7 @@ async function fakeIntrospection({ answer = {}, status = 200 } = {}) {
       response.end(JSON.stringify(answer));
     });
   });
-  const url = `${await listening(server)}/t/conformance-fapi/oauth2/introspect`;
+  const url = `${await listening(server)}/tenants/conformance-fapi/oauth2/introspect`;
   return { url, seen, close: () => server.close() };
 }
 

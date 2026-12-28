@@ -173,6 +173,7 @@ fn received(client: &Client, code: &UserCode, at: Timestamp) -> DeviceAuthorizat
             client_id: client.id(),
             scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
             audiences: vec!["https://films.example.com".to_owned()],
+            authorization_details: super::authorization_details::a_payment(),
         },
         code,
         at,

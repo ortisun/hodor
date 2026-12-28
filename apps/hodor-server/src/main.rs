@@ -16,6 +16,7 @@ use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_ldap::LdapDirectoryClient;
+use hodor_adapters_postgres::PgAuthorizationDetailsTypeStore;
 use hodor_adapters_postgres::{
     Database, KeyReportSigner, PgAccessListStore, PgAccessTokenRecordStore, PgAccessTokenStore,
     PgAdministratorSessionStore, PgAlertSettingsStore, PgApiKeyStore, PgApplicationStore,
@@ -81,8 +82,8 @@ use hodor_notification::api::Notifier;
 use hodor_oauth::api::{
     AccessTokenRegister, ApplicationPorts, ApplicationService, AssertionIssuerPorts,
     AssertionIssuerService, AuthorizationCodePorts, AuthorizationCodeService,
-    BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts, ClaimMapperPorts,
-    ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
+    AuthorizationDetailsTypeNames, BackchannelAnswerPorts, BackchannelAnswers, BackchannelPorts,
+    ClaimMapperPorts, ClaimMapperService, ClaimMapping, ClientCertificateAuthorityPorts,
     ClientCertificateAuthorityService, ClientKeySets, ClientRegistrationPorts,
     ClientRegistrationService, ConsentPorts, ConsentService, DeviceAnswerPorts, DeviceAnswers,
     DpopNoncePolicy, DpopNonces, DpopProofPorts, DpopProofs, EndpointAliases,
@@ -189,6 +190,10 @@ struct Config {
         default_value = "http://localhost:8080"
     )]
     public_url: String,
+
+    /// Expose the tenant's OAuth-protected MCP endpoint.
+    #[arg(long, env = "HODOR_MCP_ENABLED", default_value_t = false)]
+    mcp_enabled: bool,
 
     /// The second public address, where the web server in front asks for
     /// client certificates: `https://`, a host and a port, no path.
@@ -465,6 +470,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked first, so that a wrong range stops the server before anything
     // else is started.
+    if config.mcp_enabled && config.secret_keys.is_none() {
+        return Err("HODOR_MCP_ENABLED requires HODOR_SECRET_KEYS".into());
+    }
     let proxies = trusted_proxies(&config)?;
     let mtls_public_url = mtls_public_url(&config)?;
     let host_offer = host_offer(&config)?;
@@ -632,7 +640,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             branding: branding(&database),
         }))
         .nest(
-            "/api/v1/admin",
+            "/api/v1/administration",
             admin_routes(administration(
                 &config,
                 &database,
@@ -665,16 +673,12 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         );
     match keys {
         Some(keys) => {
+            let api = authorization_api(&config, &database, keys.clone(), engines);
+            if config.mcp_enabled {
+                tenant_routes = tenant_routes.merge(hodor_protocol_http::mcp_routes(api.clone()));
+            }
             tenant_routes = tenant_routes
-                .nest(
-                    "/api/v1/authorization",
-                    authorization_api_routes(authorization_api(
-                        &config,
-                        &database,
-                        keys.clone(),
-                        engines,
-                    )),
-                )
+                .nest("/api/v1/authorization", authorization_api_routes(api))
                 .nest(
                     "/scim/v2",
                     scim_routes(scim(&config, &database, keys.clone(), revoker)),
@@ -686,6 +690,10 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                     identity_header: proxies.identity_header(),
                     mtls_public_url: mtls_public_url.clone(),
                     client_registration: Some(client_registration(&database)),
+                    authorization_details_types: Some(AuthorizationDetailsTypeNames::new(
+                        Arc::new(database.clone()),
+                        authorization_details_types(),
+                    )),
                 }));
         }
         None => tracing::warn!(
@@ -1451,6 +1459,7 @@ fn consents(database: &Database) -> ConsentService {
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
     })
+    .with_authorization_details_types(authorization_details_types())
 }
 
 /// Builds everything the authorization endpoint needs. Request objects at
@@ -1488,7 +1497,8 @@ fn authorization(
             random: random.clone(),
             clock: clock.clone(),
         })
-        .with_request_object_addresses(Arc::new(guarded()?), Arc::new(guarded()?)),
+        .with_request_object_addresses(Arc::new(guarded()?), Arc::new(guarded()?))
+        .with_authorization_details_types(authorization_details_types()),
         consents: consents(database),
         sessions: SessionService::new(units, Arc::new(PgSessionStore), digest, random, clock),
         authentication,
@@ -1606,6 +1616,9 @@ fn token(
     // DPoP proofs at the token and pushed request endpoints bind what the
     // request is given to the proof's key.
     .with_dpop_proofs(dpop_proofs(config, database))
+    // Details are checked at the token endpoint, and an access token carries
+    // only those of its audiences.
+    .with_authorization_details_types(authorization_details_types())
     .with_retry_window(time::Duration::seconds(config.refresh_retry_seconds))?
     .with_pairwise_subjects(pairwise)
     // JWT-SVIDs, and the certificates and identities trusted proxies
@@ -1781,6 +1794,13 @@ fn claim_mapping(database: &Database, clock: Arc<SystemClock>) -> ClaimMapping {
         Arc::new(ServerMemberships::over(database, clock.clone())),
         Arc::new(standing::ServerClaimSources::over(database, clock)),
     )
+}
+
+/// The types of authorization details of the tenants' resource servers,
+/// which the administration registers and the flows that read
+/// `authorization_details` check requests against.
+fn authorization_details_types() -> Arc<dyn hodor_oauth::api::AuthorizationDetailsTypeStore> {
+    Arc::new(PgAuthorizationDetailsTypeStore)
 }
 
 /// Says whether an origin is one the tenant's enabled clients list, for
@@ -2529,6 +2549,7 @@ fn backchannel_answers(database: &Database) -> BackchannelAnswers {
         resource_servers: Arc::new(PgResourceServerStore),
         clock: Arc::new(SystemClock),
     })
+    .with_authorization_details_types(authorization_details_types())
 }
 
 /// The person's look-up of a device's user code and their answer to it, on
@@ -2543,6 +2564,7 @@ fn device_answers(database: &Database) -> DeviceAnswers {
         digest: Arc::new(Sha256Digest),
         clock: Arc::new(SystemClock),
     })
+    .with_authorization_details_types(authorization_details_types())
 }
 
 fn standing(database: &Database) -> ServerStanding {
@@ -2689,7 +2711,10 @@ fn administration(
     })?))
     // A client is not held to a security profile while the tenant allows
     // open registration.
-    .with_registration_settings(Arc::new(PgClientRegistrationStore));
+    .with_registration_settings(Arc::new(PgClientRegistrationStore))
+    // Types of authorization details are registered on resource servers,
+    // and a client is given only the tenant's.
+    .with_authorization_details_types(authorization_details_types());
     let applications_for_subjects = applications.clone();
     let authority = authority(config, database)?;
     let keys = keys(config, database)?;

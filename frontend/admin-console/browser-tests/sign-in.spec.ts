@@ -21,10 +21,10 @@ test("sends a person nobody signed in to the sign-in page, and opens on the post
   await expectAccessible(page);
 
   await page.getByRole("button", { name: en.signOut }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${administrator.tenant}/account/sign-in`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${administrator.tenant}/account/sign-in`));
   // Signed out, any screen of the console is the sign-in page again.
   await page.goto(consoleAt(administrator.tenant, "users"));
-  await expect(page).toHaveURL(new RegExp(`/t/${administrator.tenant}/account/sign-in`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${administrator.tenant}/account/sign-in`));
 });
 
 test("tells a person who holds no role that this account has no access, and offers the account page", async ({ page }) => {
@@ -39,5 +39,5 @@ test("tells a person who holds no role that this account has no access, and offe
   await expect(page.getByRole("navigation")).toHaveCount(0);
   await expectAccessible(page);
   await page.getByRole("link", { name: en.goToAccount }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${administrator.tenant}/account$`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${administrator.tenant}/account$`));
 });

@@ -9,8 +9,8 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{PublicKey, UserId};
 use hodor_session::api::SessionId;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)
@@ -703,6 +703,7 @@ fn a_token_about_a_client_has_no_auth_time() {
         principal_kind: None,
         act: None,
         amr: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     };
     let claims = super::claims_for(
         ISSUER,
@@ -733,6 +734,7 @@ fn person_subject(
         principal_kind: None,
         act: None,
         amr: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     }
 }
 

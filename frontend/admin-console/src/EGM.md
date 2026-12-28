@@ -3,7 +3,7 @@
 ## Overview
 
 The source of the administration console, a React application served under
-`/t/{tenant}/console`, or under `/console` on a tenant's own host. The
+`/tenants/{tenant}/console`, or under `/console` on a tenant's own host. The
 tenant is part of every address, by its slug or by its host, and a tab never
 changes tenant on its own. `client.ts` is the only place that knows the paths,
 headers and answer shapes of the console interface; `address.ts` maps browser
@@ -55,7 +55,7 @@ component. `App.tsx` decides what a person sees from who they are
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
-  its address under `/t/{tenant}/console`, `{id}` for an identifier and
+  its address under `/tenants/{tenant}/console`, `{id}` for an identifier and
   `{number}` for a whole number of 1 to 19 digits, no leading zero, not
   past 9223372036854775807, the largest signed 64-bit integer
   (`isWholeNumber(text)`, which compares the digits as text): `home` (``), `posture`, `users`, `user`
@@ -78,7 +78,7 @@ component. `App.tsx` decides what a person sees from who they are
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
-  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/t/{tenant}`
+  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/tenants/{tenant}`
   on the installation's address and `""` on a tenant's own host, where
   `tenant` is the host's name), `placeOf(pathname, hostname = "")`
   and `pathOf(base, screen)` read and write the table; `isIdentifier(text)`,
@@ -156,6 +156,11 @@ component. `App.tsx` decides what a person sees from who they are
   /flow/report-only`), `endFlowReportOnly` (1, `DELETE /flow/report-only`),
   `rollBackFlow` (2, `POST /flow:rollback`) and `publishFlowVersion` (3,
   `POST /flow/versions/{number}:publish`), all `flows:write`.
+  Issue-197 adds
+  `registerDetailsType`, `changeDetailsType` and `removeDetailsType` (1,
+  `applications:write`) and `checkDetailsType` (0, `applications:read`,
+  `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check`,
+  which changes nothing).
 - `operations.ts:READS` - the reads the console makes, `GET /path` as the
   document writes them. `operations.ts:READ_OF` - for each change of a
   resource with a read of its own, that read, as the server's
@@ -221,6 +226,10 @@ component. `App.tsx` decides what a person sees from who they are
   | `listResourceServers()`, `getResourceServer(id)` | `GET /resource-servers`, `GET /resource-servers/{id}` |
   | `addResourceServer(applicationId, audience, name, scopes)` | `POST /resource-servers` |
   | `changeResourceServer(id, name, scopes)` | `PATCH /resource-servers/{id}` |
+  | `listDetailsTypes(resourceServerId)`, `getDetailsType(resourceServerId, id)` | `GET /resource-servers/{id}/authorization-details-types`, `GET /resource-servers/{id}/authorization-details-types/{typeId}` |
+  | `registerDetailsType(resourceServerId, type, settings)`, `changeDetailsType(resourceServerId, id, settings)`, `removeDetailsType(resourceServerId, id)` | `POST /resource-servers/{id}/authorization-details-types` with `{ type, display, schema }`, `PUT` of one type with `{ display, schema }`, `DELETE` of one type; a language without a name is not sent |
+  | `checkDetail(resourceServerId, id, detail)` | `POST /resource-servers/{id}/authorization-details-types/{typeId}:check` with `{ detail }`, answering a `DetailCheck`: the summary of each language as `SummaryPart`s, or the failure's `pointer` and `reason` |
+  | `allDetailsTypes()` | `GET /resource-servers`, then the types of each: every type of the tenant as a `DetailsTypeChoice` (`type`, its English `name`, its `resourceServer`'s name), ordered by type; there is no list of the whole tenant |
   | `listAuditRecords(filter = NO_AUDIT_FILTER, cursor)` | `GET /audit-records?limit=50[&cursor=]` with `filter[actor]`, `filter[action]`, `filter[target]`, `filter[client]`, `filter[address]`, `filter[since]` and `filter[until]` for each part of the filter typed, and `sort=-sequence` for newest first |
   | `listRoles()`, `getRole(resourceServerId, name)` | `GET /roles`, `GET /resource-servers/{id}/roles/{name}` |
   | `defineRole(resourceServerId, role)`, `removeRole(resourceServerId, name)` | `PUT` and `DELETE /resource-servers/{id}/roles/{name}` |
@@ -401,6 +410,12 @@ component. `App.tsx` decides what a person sees from who they are
   `FlowSimulationResult`, `FLOW_COMPARISONS`, `FlowReportOnlyRecord`,
   `FlowReportOnlyResults` and `FlowReportOnlyFilter`; `Permission` has
   `flows:read` and `flows:write`.
+  Issue-197 adds
+  `DETAIL_LANGUAGES` (`en`, `pt-BR`), `DetailLanguage`, `DetailWords`,
+  `DetailsType`, `DetailsTypeSettings`, `DetailValue`, `SummaryPart`,
+  `DetailCheck` and `DetailsTypeChoice`; `ApplicationClient` has
+  `authorizationDetailsTypes`, and `ClientSettings` has it too, `null` to
+  send none, which leaves a changed client's as they are.
 - `client.ts:CLAIMS` - the standard claims in the order the console shows
   them: `given_name`, `middle_name`, `family_name`, `nickname`, `gender`,
   `birthdate`, `zoneinfo`, `profile`, `picture`, `website`, `phone_number`,
@@ -529,6 +544,8 @@ component. `App.tsx` decides what a person sees from who they are
   report on the steps, publishing, rolling back, report-only and the
   simulation, Issue-191), `webauthn.test.ts`,
   `messages/messages.test.ts`, `parts/ChooseByName.test.tsx`,
+  `details.test.tsx` (the types of authorization details of a resource
+  server, and those a client may ask for),
   `screens/PostureScreen.test.tsx`; every operation's place is one of the
   three but the export, the one `GET` an action names),
   `npm run typecheck`, `npm run lint`.

@@ -17,7 +17,7 @@ const TENANT = `consent-${randomUUID().slice(0, 8)}`;
 
 /** The path of a page of the tenant of these tests. */
 function at(page: string): string {
-  return page === "" ? `/t/${TENANT}/account` : `/t/${TENANT}/account/${page}`;
+  return page === "" ? `/tenants/${TENANT}/account` : `/tenants/${TENANT}/account/${page}`;
 }
 
 /** Where the application of these tests wants the person back. Nothing answers there: the test reads the request. */
@@ -114,7 +114,7 @@ function authorizeAddress(client: string): string {
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
   });
-  return `/t/${TENANT}/oauth2/authorize?${query.toString()}`;
+  return `/tenants/${TENANT}/oauth2/authorize?${query.toString()}`;
 }
 
 /** Sends the browser to the authorization endpoint as the application would, when it is sent to Hodor's page. */

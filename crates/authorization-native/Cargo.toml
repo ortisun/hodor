@@ -12,7 +12,7 @@ license.workspace = true
 # An exact version: an upgrade may change what parses. Without `chrono`,
 # which is unmaintained (RUSTSEC-2026-0543): the moment is given as text
 # (Decision 0025).
-cel = { version = "=0.16.0", default-features = false, features = ["regex"] }
+cel = { version = "=0.16.1", default-features = false, features = ["regex"] }
 hodor-authorization.workspace = true
 hodor-kernel.workspace = true
 serde.workspace = true

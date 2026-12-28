@@ -50,7 +50,7 @@ type Claims = Map<String, Value>;
 type Breaking = Box<dyn Fn(&mut Claims)>;
 
 fn issuer() -> String {
-    format!("{PUBLIC_URL}/t/acme")
+    format!("{PUBLIC_URL}/tenants/acme")
 }
 
 fn now() -> i64 {
@@ -246,7 +246,10 @@ impl SigningClient {
 impl World {
     /// A request to the administration interface, which must succeed.
     async fn admin(&self, method: Method, path: &str, body: Option<Value>) -> Value {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method.clone(), url)
             .bearer_auth(&self.administrator);
@@ -319,7 +322,10 @@ impl World {
             form.append_pair(name, &value);
         }
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded");
         if let Some(holder) = holder {
             request = request.header(
@@ -505,7 +511,7 @@ async fn a_signed_pushed_request_is_answered_with_jarm_and_its_code_redeemed() {
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -527,7 +533,7 @@ async fn a_signed_pushed_request_is_answered_with_jarm_and_its_code_redeemed() {
     let token = &parameters["response"];
     let header = decode_header(token).expect("a header");
     assert_eq!(header.alg, Algorithm::PS256);
-    let key_set: JwkSet = reqwest::get(format!("{}/t/acme/oauth2/jwks", world.server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/acme/oauth2/jwks", world.server.base))
         .await
         .expect("key set")
         .json()
@@ -579,7 +585,10 @@ async fn a_signed_pushed_request_is_answered_with_jarm_and_its_code_redeemed() {
         form.append_pair(name, &value);
     }
     let answer = Client::new()
-        .post(format!("{}/t/acme/oauth2/introspect", world.server.base))
+        .post(format!(
+            "{}/tenants/acme/oauth2/introspect",
+            world.server.base
+        ))
         .header("content-type", "application/x-www-form-urlencoded")
         .header("accept", "application/token-introspection+jwt")
         .body(form.finish())
@@ -594,7 +603,7 @@ async fn a_signed_pushed_request_is_answered_with_jarm_and_its_code_redeemed() {
     let signed = answer.text().await.expect("the signed answer");
     let header = decode_header(&signed).expect("a header");
     assert_eq!(header.alg, Algorithm::ES256);
-    let key_set: JwkSet = reqwest::get(format!("{}/t/acme/oauth2/jwks", world.server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/acme/oauth2/jwks", world.server.base))
         .await
         .expect("key set")
         .json()

@@ -203,7 +203,7 @@ fn authorize(slug: &str, client_id: ClientId, extra: &[(&str, &str)]) -> String 
     ];
     pairs.extend_from_slice(extra);
     format!(
-        "/t/{slug}/oauth2/authorize?{}",
+        "/tenants/{slug}/oauth2/authorize?{}",
         form_urlencoded::Serializer::new(String::new())
             .extend_pairs(pairs)
             .finish()
@@ -264,7 +264,7 @@ async fn sign_in_and_resume(browser: &mut Browser, slug: &str, email: &str) -> S
 async fn tokens(server: &Server, slug: &str, client_id: ClientId, code: &str) -> Value {
     let id = client_id.to_string();
     let response = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -315,7 +315,7 @@ async fn an_id_token_hint_decides_whose_session_answers_the_request() {
     // ...and a new sign-in otherwise, which answers only as Ana.
     let sign_in = page(go(&mut bruno, &hinted(&[])).await);
     assert!(
-        sign_in.starts_with("/t/acme/account/sign-in?continue=authorization"),
+        sign_in.starts_with("/tenants/acme/account/sign-in?continue=authorization"),
         "{sign_in}"
     );
     let answer = back(sign_in_and_resume(&mut bruno, "acme", BRUNO).await);
@@ -391,7 +391,9 @@ async fn prompt_create_opens_registration_where_the_tenant_accepts_it() {
         let base = server.base.clone();
         async move {
             let document: Value = http
-                .get(format!("{base}/t/{slug}/.well-known/openid-configuration"))
+                .get(format!(
+                    "{base}/tenants/{slug}/.well-known/openid-configuration"
+                ))
                 .send()
                 .await
                 .expect("response")
@@ -447,7 +449,7 @@ async fn prompt_create_opens_registration_where_the_tenant_accepts_it() {
     );
     assert_eq!(
         register,
-        "/t/globex/account/register?continue=authorization&ui_locales=pt-BR"
+        "/tenants/globex/account/register?continue=authorization&ui_locales=pt-BR"
     );
     assert!(ana.cookies.contains_key("__Secure-hodor_authorization"));
     let answer = back(sign_in_and_resume(&mut ana, "globex", ANA).await);
@@ -486,9 +488,12 @@ async fn display_and_a_client_s_default_max_age_are_honored() {
     // again, as `max_age=0` would; its own `max_age` wins.
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let sign_in = page(go(&mut ana, &authorize("acme", strict, &[])).await);
-    assert!(sign_in.starts_with("/t/acme/account/sign-in"), "{sign_in}");
+    assert!(
+        sign_in.starts_with("/tenants/acme/account/sign-in"),
+        "{sign_in}"
+    );
     let (_, waiting) = ana
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(waiting["step"], "password", "{waiting}");
     let answer = back(go(&mut ana, &authorize("acme", strict, &[("max_age", "3600")])).await);
@@ -551,7 +556,7 @@ async fn the_refusals_of_these_parameters_come_in_the_request_s_response_mode() 
         let answer = posted(&mut ana, &form_post(&refused)).await;
         assert_eq!(answer["error"], "invalid_request", "{refused:?}");
         assert_eq!(answer["state"], "the state", "{refused:?}");
-        assert!(answer["iss"].ends_with("/t/acme"), "{answer:?}");
+        assert!(answer["iss"].ends_with("/tenants/acme"), "{answer:?}");
     }
 
     // A session of another person than the hint names, with `prompt=none`.
@@ -588,7 +593,7 @@ async fn userinfo_reads_the_access_token_from_a_form_body() {
     let answer = back(go(&mut ana, &authorize("acme", payroll, &[])).await);
     let issued = tokens(&server, "acme", payroll, &answer["code"]).await;
     let access = issued["access_token"].as_str().expect("access token");
-    let address = format!("{}/t/acme/oauth2/userinfo", server.base);
+    let address = format!("{}/tenants/acme/oauth2/userinfo", server.base);
     let http = reqwest::Client::new();
     let form = |body: String| {
         http.post(&address)

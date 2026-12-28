@@ -88,7 +88,7 @@ class Client:
         return {"Authorization": "Basic " + base64.b64encode(pair.encode()).decode()}
 
     def token(self, secret, server=SERVER):
-        return post_form(f"{server}/t/{self.tenant}/oauth2/token", {"grant_type": "client_credentials"},
+        return post_form(f"{server}/tenants/{self.tenant}/oauth2/token", {"grant_type": "client_credentials"},
                          self.basic(secret))
 
     def guess(self, server=SERVER):
@@ -96,7 +96,7 @@ class Client:
 
     def push(self):
         verifier = encode(secrets.token_bytes(32))
-        return post_form(f"{SERVER}/t/{self.tenant}/oauth2/par", {
+        return post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/par", {
             "response_type": "code", "client_id": self.client_id, "redirect_uri": REDIRECT_URI,
             "scope": "openid", "code_challenge": encode(sha256(verifier.encode())),
             "code_challenge_method": "S256",
@@ -145,14 +145,14 @@ def two_tenants(tenant, other, suffix):
 
 def the_tenants_own_bounds(admin, other_admin):
     step("Each administrator sets the tenant's own bounds, below the installation's")
-    read = request("GET", f"{SERVER}/t/{admin.tenant}/api/v1/admin/request-limits", None, admin.headers)
+    read = request("GET", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/request-limits", None, admin.headers)
     in_force = {(item["endpoint"], item["bound"]): item for item in read.json()["in_force"]}
     token_client = in_force[("token", "client")]
     check(read.status == 200 and read.json()["limits"] == [] and token_client["per_minute"] == token_client["ceiling"],
           f"none set yet: the installation's ceiling is in force, {token_client['ceiling']} a minute per client")
     bounds = {"limits": [{"endpoint": "token", "bound": "client", "per_minute": 5},
                          {"endpoint": "pushed_request", "bound": "client", "per_minute": 3}]}
-    unread = request("PUT", f"{SERVER}/t/{admin.tenant}/api/v1/admin/request-limits", bounds, admin.headers)
+    unread = request("PUT", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/request-limits", bounds, admin.headers)
     check(unread.status == 428 and unread.code == "request.precondition_required",
           "replaced without the ETag of a read, it is refused: 428")
     changed = admin.replace("/request-limits", bounds)
@@ -218,7 +218,7 @@ def two_servers_count_together(other_admin):
     try:
         def answers():
             try:
-                return request("GET", f"{SECOND_SERVER}/t/{other_admin.tenant}/.well-known/openid-configuration").status == 200
+                return request("GET", f"{SECOND_SERVER}/tenants/{other_admin.tenant}/.well-known/openid-configuration").status == 200
             except (Failed, OSError):  # not listening yet, or closing a connection it took while starting
                 return False
 
@@ -254,7 +254,7 @@ def codes_by_email_past_a_bound(admin, ana):
     said = cli("tenant", "email-sign-in", "--slug", admin.tenant, "--code", "on")
     check("email-sign-in code on" in said, f"{admin.tenant} lets people sign in with a code by email")
     before = set(message_ids(ana))
-    base = f"/t/{admin.tenant}/interaction/sign-in"
+    base = f"/tenants/{admin.tenant}/interaction/sign-in"
     accepted = 0
     for _ in range(10):
         browser = Browser()
@@ -276,7 +276,7 @@ def an_application_in_a_browser(admin, application, ana):
     base = {"name": "Billing in the browser", "type": "public", "grant_types": ["authorization_code"],
             "redirect_uris": [REDIRECT_URI], "allowed_scopes": ["openid"]}
     for origin, why in (("https://*.acme.example", "a wildcard"), (f"{SPA}/app", "an origin with a path")):
-        answer = request("POST", f"{SERVER}/t/{admin.tenant}/api/v1/admin/applications/{application}/clients",
+        answer = request("POST", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/applications/{application}/clients",
                          {**base, "allowed_origins": [origin]}, admin.headers)
         check(answer.status == 422 and answer.code == "oauth.client_allowed_origin_invalid",
               f"{why}, {origin}, is refused when the client is saved")
@@ -289,13 +289,13 @@ def an_application_in_a_browser(admin, application, ana):
     parameters = {"response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT_URI,
                   "scope": "openid", "state": encode(secrets.token_bytes(12)),
                   "code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256"}
-    answer = browser.call("GET", f"/t/{admin.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+    answer = browser.call("GET", f"/tenants/{admin.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
     back = query_of(answer.headers.get("Location", ""))
     check(answer.status in (302, 303) and back.get("state") == parameters["state"] and "code" in back,
           "Ana signed in: the page gets a code at its redirect address")
 
-    token_endpoint = f"{SERVER}/t/{admin.tenant}/oauth2/token"
-    userinfo = f"{SERVER}/t/{admin.tenant}/oauth2/userinfo"
+    token_endpoint = f"{SERVER}/tenants/{admin.tenant}/oauth2/token"
+    userinfo = f"{SERVER}/tenants/{admin.tenant}/oauth2/userinfo"
     preflight = request("OPTIONS", token_endpoint, None,
                         {"Origin": SPA, "Access-Control-Request-Method": "POST",
                          "Access-Control-Request-Headers": "content-type"})
@@ -331,7 +331,7 @@ def an_application_in_a_browser(admin, application, ana):
                                          "code_verifier": verifier}, {"Origin": ELSEWHERE})
     check(guessed.headers.get("Access-Control-Allow-Origin") is None, "nor does the token endpoint")
     for path in ("/.well-known/openid-configuration", "/oauth2/jwks"):
-        public = request("GET", f"{SERVER}/t/{admin.tenant}{path}", None, {"Origin": ELSEWHERE})
+        public = request("GET", f"{SERVER}/tenants/{admin.tenant}{path}", None, {"Origin": ELSEWHERE})
         check(public.status == 200 and public.headers.get("Access-Control-Allow-Origin") == "*",
               f"{path}, public, is readable from any origin")
 
@@ -340,10 +340,10 @@ def a_breached_password(admin, carla):
     step("A password found in a breach list")
     policy = admin.call("GET", "/breached-passwords")
     check(policy.get("reject") is True, f"{admin.tenant} refuses breached passwords, as every tenant does unless told")
-    asked = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/registration", {"email": carla})
+    asked = request("POST", f"{SERVER}/tenants/{admin.tenant}/interaction/registration", {"email": carla})
     check(asked.status == 202, f"{carla} asks to register")
     _, token = link_from_message(carla, admin.tenant)
-    refused = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/registration/complete",
+    refused = request("POST", f"{SERVER}/tenants/{admin.tenant}/interaction/registration/complete",
                       {"token": token, "password": BREACHED})
     check(refused.status == 422 and refused.code == "credential.password_breached",
           f"{BREACHED}, which the stack's list holds, is refused: credential.password_breached")

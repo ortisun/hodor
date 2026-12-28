@@ -64,7 +64,7 @@ fn world(sealing: bool) -> World {
 fn created() -> KeptAnswer {
     KeptAnswer {
         status: 201,
-        location: Some("/t/acme/api/v1/admin/clients/1".to_owned()),
+        location: Some("/tenants/acme/api/v1/administration/clients/1".to_owned()),
         body: br#"{"id":"1","client_secret":"shown once"}"#.to_vec(),
     }
 }

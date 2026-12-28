@@ -108,7 +108,7 @@ The service `cli` runs the command-line tool with the installation's settings. C
 docker compose -f deploy/install/docker/compose.yaml run --rm cli tenant create --slug acme --name "Acme"
 ```
 
-Its pages are at `/t/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
+Its pages are at `/tenants/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
 
 ```bash
 docker compose -f deploy/install/docker/compose.yaml run --rm cli admin bootstrap --tenant acme --email you@example.com

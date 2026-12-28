@@ -124,7 +124,7 @@ async fn every_page_is_answered_with_the_application_and_its_policy() {
     let router = built.router();
 
     for path in PAGE_PATHS {
-        let reply = get(&router, &format!("/t/acme{path}")).await;
+        let reply = get(&router, &format!("/tenants/acme{path}")).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
         assert_eq!(reply.body, INDEX, "{path}");
         assert_eq!(
@@ -151,7 +151,7 @@ async fn every_page_is_answered_with_the_application_and_its_policy() {
 async fn the_signed_out_page_is_the_application_and_allows_no_frame_by_itself() {
     let built = Built::new();
     let router = built.router();
-    let reply = get(&router, &format!("/t/acme{SIGNED_OUT_PAGE}")).await;
+    let reply = get(&router, &format!("/tenants/acme{SIGNED_OUT_PAGE}")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body, INDEX);
     assert_eq!(
@@ -174,7 +174,7 @@ async fn the_signed_out_page_is_the_application_and_allows_no_frame_by_itself() 
         Limits::default(),
     );
     assert_eq!(
-        get(&console, &format!("/t/acme{SIGNED_OUT_PAGE}"))
+        get(&console, &format!("/tenants/acme{SIGNED_OUT_PAGE}"))
             .await
             .status,
         StatusCode::NOT_FOUND
@@ -236,9 +236,9 @@ async fn the_page_a_provider_sends_people_back_to_is_the_application_too() {
 
     // Whatever the provider added to the address, the page is the same.
     for path in [
-        "/t/acme/account/providers/example/callback",
-        "/t/acme/account/providers/example/callback?code=abc&state=def",
-        "/t/acme/account/providers/example/callback?error=access_denied",
+        "/tenants/acme/account/providers/example/callback",
+        "/tenants/acme/account/providers/example/callback?code=abc&state=def",
+        "/tenants/acme/account/providers/example/callback?error=access_denied",
     ] {
         let reply = get(&router, path).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
@@ -251,9 +251,9 @@ async fn the_page_a_provider_sends_people_back_to_is_the_application_too() {
         assert_eq!(reply.header(header::REFERRER_POLICY), "no-referrer");
     }
     for path in [
-        "/t/acme/account/providers/example",
-        "/t/acme/account/providers/example/callback/more",
-        "/t/acme/account/providers/a/b/callback",
+        "/tenants/acme/account/providers/example",
+        "/tenants/acme/account/providers/example/callback/more",
+        "/tenants/acme/account/providers/a/b/callback",
     ] {
         let reply = get(&router, path).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
@@ -261,7 +261,7 @@ async fn the_page_a_provider_sends_people_back_to_is_the_application_too() {
     let post = send(
         &router,
         Method::POST,
-        "/t/acme/account/providers/example/callback",
+        "/tenants/acme/account/providers/example/callback",
     )
     .await;
     assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED);
@@ -273,11 +273,11 @@ async fn other_paths_under_account_are_not_found() {
     let router = built.router();
 
     for path in [
-        "/t/acme/account/elsewhere",
-        "/t/acme/account/sign-in/more",
-        "/t/acme/account/index.html",
-        "/t/acme/accounts",
-        "/t/acme/index.html",
+        "/tenants/acme/account/elsewhere",
+        "/tenants/acme/account/sign-in/more",
+        "/tenants/acme/account/index.html",
+        "/tenants/acme/accounts",
+        "/tenants/acme/index.html",
         "/account/sign-in",
         "/index.html",
     ] {
@@ -291,7 +291,7 @@ async fn other_paths_under_account_are_not_found() {
 async fn a_page_is_only_read_never_written_to() {
     let built = Built::new();
     let router = built.router();
-    let reply = send(&router, Method::POST, "/t/acme/account/sign-in").await;
+    let reply = send(&router, Method::POST, "/tenants/acme/account/sign-in").await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
 }
 
@@ -300,12 +300,12 @@ async fn tenants_that_do_not_serve_get_no_page() {
     let built = Built::new();
     let router = built.router();
 
-    let unknown = get(&router, "/t/nobody/account/sign-in").await;
+    let unknown = get(&router, "/tenants/nobody/account/sign-in").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.code(), "tenant.not_found");
     assert!(!unknown.body.contains("the application"));
 
-    let suspended = get(&router, "/t/frozen/account/sign-in").await;
+    let suspended = get(&router, "/tenants/frozen/account/sign-in").await;
     assert_eq!(suspended.status, StatusCode::FORBIDDEN);
     assert_eq!(suspended.code(), "tenant.suspended");
 }
@@ -433,7 +433,7 @@ async fn the_console_is_another_application_at_its_own_addresses() {
             !path.contains('{'),
             "{path} names a part the test does not fill"
         );
-        let reply = get(&router, &format!("/t/acme{path}")).await;
+        let reply = get(&router, &format!("/tenants/acme{path}")).await;
         assert_eq!(reply.status, StatusCode::OK, "{path}");
         assert_eq!(reply.body, "<p>console</p>", "{path}");
         assert_eq!(
@@ -446,9 +446,12 @@ async fn the_console_is_another_application_at_its_own_addresses() {
 
     // A screen the console does not have is not found, and the hosted
     // pages still answer with their own application.
-    let reply = get(&router, "/t/acme/console/nowhere").await;
+    let reply = get(&router, "/tenants/acme/console/nowhere").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
-    assert_eq!(get(&router, "/t/acme/account/sign-in").await.body, INDEX);
+    assert_eq!(
+        get(&router, "/tenants/acme/account/sign-in").await.body,
+        INDEX
+    );
 
     let file = get(&router, &format!("{CONSOLE_ASSETS_PATH}/index-abc123.js")).await;
     assert_eq!(file.status, StatusCode::OK);

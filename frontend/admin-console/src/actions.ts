@@ -98,6 +98,30 @@ export const ACTIONS = {
   changeClient: { level: 1, permission: "applications:write", operations: ["PATCH /clients/{client_id}"] },
   /** Registers or changes the interface that accepts its tokens. */
   changeResourceServer: { level: 1, permission: "applications:write", operations: ["POST /resource-servers", "PATCH /resource-servers/{resource_server_id}"] },
+  /** Clients allowed the type may ask for details of it, checked against its schema. */
+  registerDetailsType: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["POST /resource-servers/{resource_server_id}/authorization-details-types"],
+  },
+  /** Requests are checked against the new schema, and worded by the new words, from then on. */
+  changeDetailsType: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}"],
+  },
+  /** Every client allowed the type loses it, and requests that name it are refused. */
+  removeDetailsType: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}"],
+  },
+  /** Changes nothing: says what the consent page would show of a sample detail. */
+  checkDetailsType: {
+    level: 0,
+    permission: "applications:read",
+    operations: ["POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check"],
+  },
   /** Every older secret but the newest stops at once. */
   rotateSecret: {
     level: 2,

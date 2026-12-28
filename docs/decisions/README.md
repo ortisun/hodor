@@ -1,8 +1,26 @@
-# Architecture Decision Records
+# Architecture decision records
 
-Format: context, decision, consequences, alternatives considered. A decision record is immutable once accepted; a change of mind is a new decision record that supersedes the old one.
+This directory records choices that constrain Hodor's architecture, security model, interfaces, releases or operations. Each record keeps its context, decision, consequences and alternatives together so that later work can recover the reason behind the current design.
 
-All records below are **Proposed** unless marked otherwise: they become Accepted when the design review signs them off.
+## Lifecycle and editing rules
+
+- A new record starts as **Proposed**.
+- Design review may change its status to **Accepted**.
+- An accepted record is historical. A later change gets a new record that names and supersedes the earlier one.
+- Records are never renumbered or reused. Gaps in the sequence are intentional.
+- An implementation may lag a decision. Check the [progress report](../product/progress.md) and the specification pages linked from the record before relying on the behavior.
+
+## Adding a decision
+
+1. Follow the headings and tone of a recent record in the same area.
+2. Use the next unused four-digit number and a short lowercase filename.
+3. Explain the forces behind the choice, the chosen behavior, its consequences and the alternatives considered.
+4. Link the record from this index and from every specification page it constrains.
+5. Add or update tests when the decision describes behavior already implemented.
+
+The [working conventions](../development/conventions.md) define the documentation-first workflow. The `Status` line inside each record is authoritative. Some index entries also show **Accepted** for quick scanning.
+
+## Decision index
 
 | # | Decision |
 |---|---|
@@ -131,3 +149,4 @@ All records below are **Proposed** unless marked otherwise: they become Accepted
 | [0133](0133-the-jwt-bearer-grant.md) | A tenant names the issuers whose assertions it trusts, each with its keys or key set address, its algorithms, the clients that may present its assertions, the scopes it may give and one rule that maps `sub` to a person or a workload; a confidential client trades an assertion that is short-lived, for this tenant and used once, for an access token and nothing more |
 | [0134](0134-hotp-text-messages-and-phone-numbers.md) | HOTP is a second factor whose counter only moves forward, through a look-ahead window of ten and a resynchronization by two codes in a row; a phone number is a login identifier only once a code texted to it was typed back, one per person and unique in the tenant; a code by text message is a step of the flow or an alternative, off by default, never phishing-resistant, sent through a port with a Twilio adapter, a relay of the operator's and a development receiver (Accepted) |
 | [0135](0135-editing-sign-in-flows.md) | A tenant edits its one sign-in flow as numbered versions, a draft changed under its tag and final once it runs; a version is checked by every rule, simulated against a person and a context with nothing happening, and run in report-only beside the flow in force without changing a sign-in; a choice among second factors at one step; publishing never leaves the tenant without an administrator who can sign in, and a rollback publishes the version before |
+| [0136](0136-rich-authorization-requests.md) | Types of `authorization_details` belong to a resource server, unique in the tenant, and are checked by Hodor's own reading of a closed profile of JSON Schema 2020-12 that fetches nothing and matches patterns in linear time; a request with details always asks the person, in the administrator's words with the client's values shown only as values; details are kept on the grant, carried in the access token filtered by audience, in the token response and at introspection, and narrowed by one rule of coverage but never widened |

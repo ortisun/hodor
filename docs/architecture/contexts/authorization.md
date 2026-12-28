@@ -247,7 +247,7 @@ A batch holds at most 100 requests and gives one answer per request, in order; a
 
 ## The Authorization API
 
-Applications ask through [the Authorization API](../../api/api-spec.md#authorization-api): `evaluate`, `batch` and `simulate` under `/t/{slug}/api/v1/authorization`. The context owns what is decided; the API only reads the caller's token, builds the request and writes the answer.
+Applications ask through [the Authorization API](../../api/api-spec.md#authorization-api): `evaluate`, `batch` and `simulate` under `/tenants/{slug}/api/v1/authorization`. The context owns what is decided; the API only reads the caller's token, builds the request and writes the answer.
 
 Every request under that path is the limited endpoint `authorization_api` of [limits on requests](tenant.md#limits-on-requests), counted per address and per tenant before the caller's token is read: past a bound it is answered `429` with the code `request.too_many_requests`, `Retry-After` and the `RateLimit` headers, and nothing is evaluated. The defaults are high, 30,000 a minute from one address, since a proxy such as [`hodor-ext-authz`](../../operations/hodor-ext-authz.md) asks for every request of the applications behind it from a few addresses.
 

@@ -78,7 +78,7 @@ The value types that go with them:
 - `collide` links the identity by itself, with the proof `trusted_domain`, when all six conditions of `links_automatically` hold: the provider names the address's domain, the tenant holds it verified (`VerifiedDomains`), the address is a verified login identifier of the account, the account may sign in, and `links_all_trusted_for`. Otherwise it keeps a `PendingLink` for the sign-in, for `PENDING_LINK_LIFETIME` (ten minutes), and the step is refused with `email_belongs_to_a_user`.
 - `link_waiting(tenant, transaction) -> Option<OfferedProvider>`: the provider whose identity waits, unexpired, for the sign-in.
 - `impl SignInCompletion for ExternalSignIn`: when a sign-in completes, takes its pending link and links it only for the same user, unexpired, with `proof_of_account(methods)` (`password`, `passkey`, or `another_provider` for `external`); otherwise records `LinkRefused` with `expired`, `another_person`, `not_proved` or `already_linked`.
-- `callback_address(public_url, tenant_slug, alias)` returns `{public_url}/t/{tenant_slug}/account/providers/{alias}/callback`.
+- `callback_address(public_url, tenant_slug, alias)` returns `{public_url}/tenants/{tenant_slug}/account/providers/{alias}/callback`.
 
 ### Linking from the account page (`sign_in/link.rs`)
 
@@ -119,7 +119,7 @@ These are more public methods of `ExternalSignIn`:
   - `FACEBOOK_GRAPH_VERSION` = `"v27.0"` is the version of the Graph interface every address names.
 - `SamlClient` (`saml.rs`):
   - `new(random)` sets it up. Its `receipt`, `begin` and `finish` methods are crate-private. `begin` takes a `mark` that the relay state starts with.
-  - The public address helpers are `saml_assertion_consumer_address(public_url, tenant_slug, alias)`, which returns `{public_url}/t/{tenant_slug}/interaction/sign-in/providers/{alias}/saml`, and `saml_metadata_address(...)`, which returns that address followed by `/metadata`. The metadata address is also Hodor's entity identifier.
+  - The public address helpers are `saml_assertion_consumer_address(public_url, tenant_slug, alias)`, which returns `{public_url}/tenants/{tenant_slug}/interaction/sign-in/providers/{alias}/saml`, and `saml_metadata_address(...)`, which returns that address followed by `/metadata`. The metadata address is also Hodor's entity identifier.
   - `saml_service_provider(...)` returns a `hodor_saml::ServiceProvider` built from those two addresses.
   - `MAX_SAML_POSTED_BYTES` equals `hodor_saml::MAX_POSTED_BYTES`.
 - `AuthorizationRequest` (`openid.rs`) has the fields `url`, `state`, `nonce` and `code_verifier: Secret<String>`.

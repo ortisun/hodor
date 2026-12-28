@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const BASE: &str = "https://id.example.com/t/acme/scim/v2";
+const BASE: &str = "https://id.example.com/tenants/acme/scim/v2";
 
 struct World {
     units: InMemoryUnitOfWorkFactory,

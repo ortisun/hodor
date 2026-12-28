@@ -116,10 +116,10 @@ def rejected(answer):
 
 def leave(browser, tenant, alias):
     """Starts a sign-in and chooses a provider: the address to go to."""
-    started = browser.call("POST", f"/t/{tenant}/interaction/sign-in")
+    started = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in")
     if started.status != 201:
         raise Failed(f"a sign-in could not be started in {tenant}: {started.status}")
-    chosen = browser.call("POST", f"/t/{tenant}/interaction/sign-in/providers/{alias}")
+    chosen = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/providers/{alias}")
     if chosen.status != 200:
         raise Failed(f"{alias} could not be chosen in {tenant}: {chosen.status} {chosen.text}")
     return chosen.json()["redirect"]
@@ -146,7 +146,7 @@ def through_openid(browser, tenant, subject, email, vouched=True):
     answer = query_of(back)
     check(decided.status == 303 and back.startswith(sent["redirect_uri"]) and "code" in answer,
           "the provider sends the browser back to Hodor's page with a code")
-    return browser.call("POST", f"/t/{tenant}/interaction/sign-in/providers/development/callback",
+    return browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/providers/development/callback",
                         {"code": answer["code"], "state": answer["state"]})
 
 
@@ -155,7 +155,7 @@ def through_shape(browser, tenant, alias, subject, email, vouched=True, link=Fal
     the development provider answering as GitLab, LinkedIn or Facebook,
     whose provider in the tenant is `alias`."""
     if link:
-        begun = browser.call("POST", f"/t/{tenant}/interaction/links/{alias}")
+        begun = browser.call("POST", f"/tenants/{tenant}/interaction/links/{alias}")
         if begun.status != 200:
             raise Failed(f"{alias} could not be linked in {tenant}: {begun.status} {begun.text}")
         address = begun.json()["redirect"]
@@ -183,8 +183,8 @@ def through_shape(browser, tenant, alias, subject, email, vouched=True, link=Fal
     answer = query_of(back)
     check(decided.status == 303 and back.startswith(sent["redirect_uri"]) and "code" in answer,
           f"{alias} sends the browser back to Hodor's page with a code")
-    path = f"/t/{tenant}/interaction/links/{alias}/callback" if link \
-        else f"/t/{tenant}/interaction/sign-in/providers/{alias}/callback"
+    path = f"/tenants/{tenant}/interaction/links/{alias}/callback" if link \
+        else f"/tenants/{tenant}/interaction/sign-in/providers/{alias}/callback"
     return sent, browser.call("POST", path, {"code": answer["code"], "state": answer["state"]})
 
 
@@ -217,12 +217,12 @@ def through_saml(browser, tenant, subject, email, tamper=None):
     carried = query_of(back)
     check(arrived.status == 303 and carried.get("binding") == "saml" and "receipt" in carried,
           "Hodor keeps the response unread and sends the browser to its page with a receipt")
-    return browser.call("POST", f"/t/{tenant}/interaction/sign-in/providers/corp/callback",
+    return browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/providers/corp/callback",
                         {"state": carried["state"], "receipt": carried["receipt"]})
 
 
 def who(browser, tenant):
-    answer = browser.call("GET", f"/t/{tenant}/interaction/session")
+    answer = browser.call("GET", f"/tenants/{tenant}/interaction/session")
     return answer.json().get("user_id") if answer.status == 200 else None
 
 
@@ -235,7 +235,7 @@ def a_provider(tenant):
                environment=[("HODOR_PROVIDER_CLIENT_SECRET", "development-client-secret")])
     check(said.startswith("created development enabled"), "the command-line tool added the OpenID Connect provider")
     shown(said.splitlines()[-1])
-    offered = request("GET", f"{SERVER}/t/{tenant}/interaction/sign-in/providers").json().get("providers", [])
+    offered = request("GET", f"{SERVER}/tenants/{tenant}/interaction/sign-in/providers").json().get("providers", [])
     check([provider["alias"] for provider in offered] == ["development"],
           "the sign-in page offers it")
 
@@ -261,7 +261,7 @@ def the_second_sign_in(tenant, subject, email, user):
 def no_takeover(tenant):
     step("No takeover")
     address = f"ana-{int(time.time() * 1000):x}@example.com"
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{address} asks to register with a password")
     _, token = link_from_message(address, tenant)
     browser, done = from_the_link(tenant, "registration", token, PASSWORD)
@@ -275,7 +275,7 @@ def no_takeover(tenant):
 def linking_with_proof(tenant):
     step("Linking with proof of control")
     address = f"bia-{int(time.time() * 1000):x}@example.com"
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{address} asks to register with a password")
     _, token = link_from_message(address, tenant)
     registered, done = from_the_link(tenant, "registration", token, PASSWORD)
@@ -289,7 +289,7 @@ def linking_with_proof(tenant):
     check(rejected(answer) and waiting == {"provider": "development", "display_name": "Development provider"},
           "at the provider with her address: refused, and told that a link waits for her account")
     check(who(browser, tenant) is None, "nobody is signed in by the address alone")
-    base = f"/t/{tenant}/interaction/sign-in/steps"
+    base = f"/tenants/{tenant}/interaction/sign-in/steps"
     browser.call("POST", f"{base}/identifier", {"identifier": address})
     proved = browser.call("POST", f"{base}/password", {"password": PASSWORD})
     check(completed(proved) and who(browser, tenant) == user,
@@ -304,11 +304,11 @@ def tenants_apart(tenant, other):
     step("Tenants apart")
     said = cli("tenant", "create", "--slug", other, "--name", "Globex")
     check(said.startswith(f"created {other} "), f"a second tenant, {other}")
-    offered = request("GET", f"{SERVER}/t/{other}/interaction/sign-in/providers").json().get("providers", [])
+    offered = request("GET", f"{SERVER}/tenants/{other}/interaction/sign-in/providers").json().get("providers", [])
     check(offered == [], f"{other} offers no provider")
     browser = Browser()
-    browser.call("POST", f"/t/{other}/interaction/sign-in")
-    chosen = browser.call("POST", f"/t/{other}/interaction/sign-in/providers/development")
+    browser.call("POST", f"/tenants/{other}/interaction/sign-in")
+    chosen = browser.call("POST", f"/tenants/{other}/interaction/sign-in/providers/development")
     check(chosen.status == 404 and chosen.code == "federation.provider_not_found",
           f"the provider of {tenant} does not exist in {other}")
 
@@ -372,11 +372,11 @@ def a_directory(tenant):
                environment=[("HODOR_PROVIDER_CLIENT_SECRET", "readonly-password")])
     check(said.startswith("created directory enabled"), "the command-line tool added the directory")
     browser = Browser()
-    browser.call("POST", f"/t/{tenant}/interaction/sign-in")
-    wrong = browser.call("POST", f"/t/{tenant}/interaction/sign-in/providers/directory/password",
+    browser.call("POST", f"/tenants/{tenant}/interaction/sign-in")
+    wrong = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/providers/directory/password",
                          {"identifier": DORA[0], "password": "not her password"})
     check(rejected(wrong), "a wrong password at the directory is refused")
-    right = browser.call("POST", f"/t/{tenant}/interaction/sign-in/providers/directory/password",
+    right = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/providers/directory/password",
                          {"identifier": DORA[0], "password": DORA[1]})
     check(completed(right), f"{DORA[0]} signs in through the directory")
 
@@ -388,7 +388,7 @@ def a_saml_identity_provider(tenant):
                "--name", "Development SAML provider", "--issuer", SAML_ENTITY_ID,
                "--sign-on-address", f"{SAML_PROVIDER}/sso", "--certificate", certificate, "--trust-email")
     check(said.startswith("created corp enabled"), "the command-line tool added the SAML identity provider")
-    metadata = request("GET", f"{SERVER}/t/{tenant}/interaction/sign-in/providers/corp/saml/metadata")
+    metadata = request("GET", f"{SERVER}/tenants/{tenant}/interaction/sign-in/providers/corp/saml/metadata")
     check(metadata.status == 200 and "entityID=" in metadata.text,
           "Hodor's metadata for it is at its address")
     browser = Browser()
@@ -411,7 +411,7 @@ def a_tampered_response(tenant, administrator_email):
     headers = {"Authorization": f"Bearer {said['token']}"}
 
     def refusal():
-        items = request("GET", f"{SERVER}/t/{tenant}/api/v1/admin/audit-records?limit=200",
+        items = request("GET", f"{SERVER}/tenants/{tenant}/api/v1/administration/audit-records?limit=200",
                         headers=headers).json().get("items", [])
         found = [item for item in items if item["action"] == "federation.sign_in_refused"
                  and item["details"].get("reason") == "digest"]
@@ -439,7 +439,7 @@ def main():
     a_tampered_response(tenant, email)
 
     print("\nThe demonstration passed.\n")
-    print(f"   The sign-in page of the tenant   {SERVER}/t/{tenant}/account/sign-in")
+    print(f"   The sign-in page of the tenant   {SERVER}/tenants/{tenant}/account/sign-in")
     print(f"   The messages that were sent      {MAIL}")
 
 

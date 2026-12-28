@@ -84,7 +84,7 @@ warning	-	administrators_locked_out	2 administrators could not sign in under thi
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://<host>/t/acme/api/v1/admin/flow/versions \
+curl -s -X POST https://<host>/tenants/acme/api/v1/administration/flow/versions \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" -d "{\"document\": $(cat flow.json)}"
 ```
@@ -141,7 +141,7 @@ hodor-cli flow simulate --tenant acme --version 5 --cases cases.json
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://<host>/t/acme/api/v1/admin/flow/versions/5/simulations \
+curl -s -X POST https://<host>/tenants/acme/api/v1/administration/flow/versions/5/simulations \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" -d @cases.json
 ```
@@ -186,7 +186,7 @@ version 5 beside version 4	same 1610	asks_more 190	asks_less 24	asks_otherwise 6
 Read `GET /flow` and keep its `ETag`, then:
 
 ```bash
-curl -s -X PUT https://<host>/t/acme/api/v1/admin/flow/report-only \
+curl -s -X PUT https://<host>/tenants/acme/api/v1/administration/flow/report-only \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag of the flow>"' -d '{"version": 5, "days": 7}'
 ```
@@ -219,7 +219,7 @@ in force	5	previous 4	2026-12-05T18:02:40Z
 #### With the administration interface
 
 ```bash
-curl -s -X POST "https://<host>/t/acme/api/v1/admin/flow/versions/5:publish" \
+curl -s -X POST "https://<host>/tenants/acme/api/v1/administration/flow/versions/5:publish" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag of the flow>"' -H "Idempotency-Key: $(uuidgen)" \
   -d '{"digest": "<the digest of version 5 as read>"}'
@@ -249,7 +249,7 @@ The second form needs no sign-in and no administrator who could sign in: it is h
 #### With the administration interface
 
 ```bash
-curl -s -X POST "https://<host>/t/acme/api/v1/admin/flow:rollback" \
+curl -s -X POST "https://<host>/tenants/acme/api/v1/administration/flow:rollback" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag of the flow>"' -H "Idempotency-Key: $(uuidgen)" -d '{}'
 ```

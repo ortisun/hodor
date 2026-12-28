@@ -170,7 +170,7 @@ async fn an_operator_names_lists_and_removes_issuers_of_assertions() {
     refused(
         &add(
             "acme",
-            "https://auth.example/t/acme",
+            "https://auth.example/tenants/acme",
             &["--key", KEY, "--subject-rule", "user_id"],
         ),
         "oauth.assertion_issuer_invalid",

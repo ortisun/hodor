@@ -241,7 +241,7 @@ async fn groups_and_organizations_are_managed_from_the_command_line() {
     .await
     .expect("the message");
     assert!(
-        link.starts_with("https://login.example.com/t/acme/account/accept-invitation#token="),
+        link.starts_with("https://login.example.com/tenants/acme/account/accept-invitation#token="),
         "{link}"
     );
     let listed = said(&run(

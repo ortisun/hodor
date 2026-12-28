@@ -238,6 +238,7 @@ fn received(client: &Client, user: UserId, at: Timestamp) -> BackchannelRequest 
             user_id: user,
             scopes: vec!["openid".to_owned(), "email".to_owned()],
             audiences: vec!["https://api.payroll.example.com".to_owned()],
+            authorization_details: super::authorization_details::a_payment(),
             acr_values: Some("multi_factor".to_owned()),
             binding_message: Some("Order 4711".to_owned()),
             lifetime: Duration::seconds(120),

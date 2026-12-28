@@ -64,7 +64,7 @@ class Portal(Application):
         back = query_of(location)
         check(back.get("state") == parameters["state"] and "code" in back,
               "the browser was sent back to the application with a code and its state")
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                            {"grant_type": "authorization_code", "code": back["code"],
                             "redirect_uri": REDIRECT_URI, "code_verifier": verifier}, self.basic())
         check(answer.status == 200, f"the code was exchanged for tokens (answered {answer.status})")
@@ -75,7 +75,7 @@ class Portal(Application):
         return tokens, identity, access
 
     def refresh(self, token):
-        return post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        return post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                          {"grant_type": "refresh_token", "refresh_token": token}, self.basic())
 
 
@@ -87,7 +87,7 @@ class Directory:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def call(self, method, path, body=None, tenant=None):
-        return request(method, f"{SERVER}/t/{tenant or self.tenant}/scim/v2{path}", body, self.headers)
+        return request(method, f"{SERVER}/tenants/{tenant or self.tenant}/scim/v2{path}", body, self.headers)
 
 
 def bootstrap(tenant, operator):
@@ -124,7 +124,7 @@ def a_group_inside_another(admin):
     members = admin.call("GET", f"/groups/{staff}/members")["items"]
     check([(member["kind"], member["id"]) for member in members] == [("group", finance)],
           "finance is a member of staff")
-    cycle = request("POST", f"{SERVER}/t/{admin.tenant}/api/v1/admin/groups/{finance}/members",
+    cycle = request("POST", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/groups/{finance}/members",
                     {"kind": "group", "id": staff}, admin.headers)
     refused(cycle, 409, "identity.group_cycle", "putting staff inside finance would make a cycle, and is refused")
     return staff, finance
@@ -143,14 +143,14 @@ def an_organization_and_an_invitation(admin, address):
     check([item["email"] for item in pending] == [address], f"{address} is invited, and the invitation waits")
     link, token = link_from_message(address, tenant)
     shown(f"link: {link[:link.index('#token=') + 15]}…")
-    described = request("POST", f"{SERVER}/t/{tenant}/interaction/invitations/describe", {"token": token})
+    described = request("POST", f"{SERVER}/tenants/{tenant}/interaction/invitations/describe", {"token": token})
     check(described.status == 200 and described.json().get("organization_name") == "Initech"
           and described.json().get("has_account") is False,
           "the link says it is for Initech, and that the address has no account yet")
     accept = {"token": token, "password": PASSWORD, "display_name": "Bia"}
-    accepted = request("POST", f"{SERVER}/t/{tenant}/interaction/invitations/accept", accept)
+    accepted = request("POST", f"{SERVER}/tenants/{tenant}/interaction/invitations/accept", accept)
     check(accepted.status == 204, "accepting with a password made the account and the membership")
-    again = request("POST", f"{SERVER}/t/{tenant}/interaction/invitations/accept", accept)
+    again = request("POST", f"{SERVER}/tenants/{tenant}/interaction/invitations/accept", accept)
     refused(again, 404, "identity.invitation_invalid", "the same link does not work a second time")
     members = admin.call("GET", f"/organizations/{organization}/members")["items"]
     check(len(members) == 1 and members[0]["unit_ids"] == [department["id"]],
@@ -227,7 +227,7 @@ def a_directory(admin):
         "allowed_scopes": ["scim"],
     })
     basic = base64.b64encode(f"{client['id']}:{client['client_secret']}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{tenant}/oauth2/token",
+    answer = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token",
                        {"grant_type": "client_credentials", "resource": SCIM, "scope": "scim"},
                        {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, "the SCIM client gets a token with the scope scim for itself")
@@ -278,7 +278,7 @@ def provisioned(directory, address):
 def deactivated(directory, portal, person, address):
     step("The person deactivated through SCIM, and their session and refresh token ended")
     tenant = directory.tenant
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/recovery", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/recovery", {"email": address})
     check(asked.status == 202, "the provisioned person asks for a link to choose a password")
     _, token = link_from_message(address, tenant)
     browser, done = from_the_link(tenant, "recovery", token, PASSWORD)
@@ -300,7 +300,7 @@ def deactivated(directory, portal, person, address):
         "Operations": [{"op": "replace", "path": "active", "value": False}],
     })
     check(answer.status == 200 and answer.json().get("active") is False, "the directory set active to false")
-    session = browser.call("GET", f"/t/{tenant}/interaction/session")
+    session = browser.call("GET", f"/tenants/{tenant}/interaction/session")
     check(session.status == 401, "the person's session ended at once")
     again = portal.refresh(refresh_token)
     check(again.status == 400 and again.json().get("error") == "invalid_grant",
@@ -313,9 +313,9 @@ def deactivated(directory, portal, person, address):
 def tenants_apart(other_admin, directory, staff, organization):
     step("A group, an organization and a SCIM token of one tenant refused by another")
     other = other_admin.tenant
-    group = request("GET", f"{SERVER}/t/{other}/api/v1/admin/groups/{staff}", headers=other_admin.headers)
+    group = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/groups/{staff}", headers=other_admin.headers)
     refused(group, 404, "identity.group_not_found", f"the administrator of {other} finds no such group")
-    found = request("GET", f"{SERVER}/t/{other}/api/v1/admin/organizations/{organization}",
+    found = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/organizations/{organization}",
                     headers=other_admin.headers)
     refused(found, 404, "identity.organization_not_found", "nor such an organization")
     answer = directory.call("GET", "/Users", tenant=other)

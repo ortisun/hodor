@@ -1,0 +1,9 @@
+# Full Hodor release only. Change the origin and the name of the existing Secret.
+openPolicyAgent:
+  enabled: true
+  address: https://opa.policy.example.com
+  tokenSecretName: hodor-opa
+  tokenSecretKey: token
+  revisionLagSeconds: 300
+  # tenantAddresses:
+  #   0193f1c2-6a1d-7c55-b0c8-6b1f2c9d4e01: https://dedicated.policy.example.com

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use time::Duration;
 
 mod authorization;
+mod authorization_details;
 mod backchannel;
 mod backchannel_authentication;
 mod backchannel_notification;
@@ -35,6 +36,10 @@ mod token;
 pub use authorization::{
     AuthorizationStorePorts, InMemoryAuthorizationCodes, InMemoryAuthorizationRequests,
     InMemoryGrants, run_authorization_contract,
+};
+pub use authorization_details::{
+    AuthorizationDetailsTypeStorePorts, InMemoryAuthorizationDetailsTypes,
+    run_authorization_details_type_contract,
 };
 pub use backchannel::{
     ClientAnswer, FakeDestinations, FixedIssuer, InMemoryLogoutDeliveries, InMemorySessionClients,
@@ -596,14 +601,22 @@ pub struct InMemoryStores {
     pub clients: InMemoryClients,
     /// The resource servers.
     pub resource_servers: InMemoryResourceServers,
+    /// The types of authorization details of the resource servers.
+    pub authorization_details_types: InMemoryAuthorizationDetailsTypes,
 }
 
 impl Default for InMemoryStores {
     fn default() -> Self {
         let applications = InMemoryApplications::default();
+        let clients = InMemoryClients::new(&applications);
+        let resource_servers = InMemoryResourceServers::new(&applications);
         Self {
-            clients: InMemoryClients::new(&applications),
-            resource_servers: InMemoryResourceServers::new(&applications),
+            authorization_details_types: InMemoryAuthorizationDetailsTypes::new(
+                &resource_servers,
+                &clients,
+            ),
+            clients,
+            resource_servers,
             applications,
         }
     }

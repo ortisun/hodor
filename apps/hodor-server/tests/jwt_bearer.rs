@@ -245,7 +245,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -267,7 +270,7 @@ impl World {
     /// The tenant's issuer, the audience of its assertions, at the
     /// address the tests' server says it is reached at.
     const fn tenant_issuer(&self) -> &'static str {
-        "http://localhost:8080/t/acme"
+        "http://localhost:8080/tenants/acme"
     }
 
     /// An assertion of `iss` about `sub`, signed with the partner's key,
@@ -291,7 +294,10 @@ impl World {
     /// Posts a form to an endpoint of the tenant as the partner's client.
     async fn post(&self, endpoint: &str, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .basic_auth(&self.client.0, Some(&self.client.1))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
@@ -450,7 +456,7 @@ async fn discovery_names_the_grant_and_another_client_is_refused() {
     let world = world().await;
     let document: Value = Client::new()
         .get(format!(
-            "{}/t/acme/.well-known/openid-configuration",
+            "{}/tenants/acme/.well-known/openid-configuration",
             world.server.base
         ))
         .send()
@@ -488,7 +494,7 @@ async fn discovery_names_the_grant_and_another_client_is_refused() {
         )
         .await;
     let response = Client::new()
-        .post(format!("{}/t/acme/oauth2/token", world.server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
         .basic_auth(
             other["id"].as_str().expect("id"),
             other["client_secret"].as_str(),

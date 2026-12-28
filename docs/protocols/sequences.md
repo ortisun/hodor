@@ -51,7 +51,7 @@ The client first makes a `code_verifier`, its `code_challenge = S256(verifier)`,
 ![The authorization request, message by message, between the client, the browser, hodor-server, oauth and session: the client makes the code verifier, its challenge and the state, and sends the browser to the authorization endpoint; oauth checks the request, where an invalid client or redirect address gets an error page and never a redirect, and gets the session; in the group "No session, or acr, max_age or prompt not satisfied", the browser goes to the sign-in page and sequence 1 runs; in the group "Consent missing for the requested scopes", the browser goes to the consent screen and grants the scopes; oauth then creates the grant and the authorization code. The numbers are those of the list below](../images/diagrams/sequence-authorization-code-request.svg)
 
 1. The client redirects the browser to `/authorize`.
-2. The browser sends `GET /t/acme/oauth2/authorize?response_type=code&client_id&redirect_uri&scope&state&code_challenge&code_challenge_method=S256`.
+2. The browser sends `GET /tenants/acme/oauth2/authorize?response_type=code&client_id&redirect_uri&scope&state&code_challenge&code_challenge_method=S256`.
 3. `hodor-server` hands the `AuthorizeRequest` to `oauth`, which validates the client, the exact `redirect_uri`, PKCE, the scopes and the resource. An invalid client or `redirect_uri` gets an error page, never a redirect.
 4. `oauth` gets the session from `session`, by the cookie: `GetSession(cookie)`.
 5. When there is no session, or `acr`, `max_age` or `prompt` is not satisfied, `hodor-server` answers `302` to `/account/sign-in?continue=authorization`, with the cookie of the pending request. [Sequence 1](#1-local-authentication-with-conditional-multi-factor-authentication) runs; its answer says continue, and the browser goes to `/oauth2/authorize/resume`.
@@ -80,7 +80,7 @@ In every mode, the client then verifies `state` and `iss`.
 
 ![Redeeming the code, message by message, between the client, hodor-server, oauth and keys: the client redeems the code; oauth authenticates the client, loads the code by its hash and checks the PKCE verifier, the client and the redirect address; in the group "The code was already used", oauth revokes the grant and every token derived from it and the client gets 400 invalid_grant; in the group "Valid", keys signs the access token, oauth creates the refresh token family, storing its hash only, and the client gets the tokens. The numbers are those of the list below](../images/diagrams/sequence-authorization-code-token.svg)
 
-1. The client sends `POST /t/acme/oauth2/token` with `grant_type=authorization_code`, `code`, `code_verifier`, `redirect_uri` and its client authentication.
+1. The client sends `POST /tenants/acme/oauth2/token` with `grant_type=authorization_code`, `code`, `code_verifier`, `redirect_uri` and its client authentication.
 2. `hodor-server` hands the `TokenRequest` to `oauth`, which authenticates the client, loads the code by its hash, and checks that `S256(code_verifier)` equals `code_challenge` and that the client and `redirect_uri` match.
 3. When the code was already used, `oauth` revokes the grant and every token derived from it, and `hodor-server` answers `400 invalid_grant`.
 4. When it is valid, `oauth` has `keys` sign the access token's claims.
@@ -96,9 +96,9 @@ Built by Issue-59, without `sid`, which comes with logout (Issue-60). `acr_value
 
 ![Signing in with OpenID Connect, message by message, between the relying party, the browser, hodor-server, oauth and keys: the relying party reads the discovery document and the key set, and sends the browser to the authorization endpoint; sequence 2 runs, with the session checked against max_age and acr_values, and the browser gets the code; the relying party redeems it; oauth takes the user identifier as the subject, keys signs the ID token, and the relying party gets the ID, access and refresh tokens and validates the ID token. The numbers are those of the list below](../images/diagrams/sequence-openid-sign-in.svg)
 
-1. The relying party reads `GET /t/acme/.well-known/openid-configuration`.
+1. The relying party reads `GET /tenants/acme/.well-known/openid-configuration`.
 2. `hodor-server` answers with the metadata: the issuer, the endpoints, the supported algorithms, the scopes and the claims.
-3. The relying party reads `GET /t/acme/oauth2/jwks`.
+3. The relying party reads `GET /tenants/acme/oauth2/jwks`.
 4. `hodor-server` answers with the JWKS: the active and the retiring keys.
 5. The relying party redirects the browser to `/authorize` with `scope=openid profile email`, `nonce`, `acr_values` and `max_age`.
 6. The browser sends `GET /authorize`. [Sequence 2](#2-oauth-20-authorization-code-with-pkce) runs, with the session's facts checked against `max_age` and `acr_values`.
@@ -111,7 +111,7 @@ Built by Issue-59, without `sid`, which comes with logout (Issue-60). `acr_value
 
 ![Reading UserInfo, message by message, between the relying party, hodor-server, oauth, identity and keys: the relying party calls UserInfo with the bearer token; oauth reads the published keys from keys and the person from identity; the relying party gets the claims of the token's scopes. The numbers are those of the list below](../images/diagrams/sequence-openid-userinfo.svg)
 
-1. The relying party sends `GET /t/acme/oauth2/userinfo` with the bearer token.
+1. The relying party sends `GET /tenants/acme/oauth2/userinfo` with the bearer token.
 2. `oauth` reads the published keys from `keys`, to check the access token.
 3. `oauth` reads the person from `identity`, for the claims of the token's scopes.
 4. `hodor-server` answers with the claims for the token's scopes.
@@ -121,11 +121,11 @@ Built by Issue-59, without `sid`, which comes with logout (Issue-60). `acr_value
 ![Logout, message by message, between the relying party, the browser, hodor-server and oauth: the relying party sends the browser to the logout endpoint; oauth validates the hint and the address; hodor-server revokes the single sign-on session and queues the back-channel logout; in the group "A client of the session has a frontchannel_logout_uri", hodor-server keeps the frames, sends the browser to the signed-out page, the browser loads each front-channel address in a hidden frame and finishes the logout; the browser goes to the post-logout address, and the worker posts the logout token to the relying party. The numbers are those of the list below](../images/diagrams/sequence-openid-logout.svg)
 
 1. The relying party redirects the browser to `/logout?id_token_hint&post_logout_redirect_uri&state`.
-2. The browser sends `GET /t/acme/oauth2/logout`.
+2. The browser sends `GET /tenants/acme/oauth2/logout`.
 3. `hodor-server` has `oauth` validate the hint and the registered `post_logout_redirect_uri`. `hodor-server` then revokes the `SsoSession` and queues the back-channel logout.
-4. When a client of the session has a `frontchannel_logout_uri`, `hodor-server` keeps the frames, each with `iss` and the `sid` that client knows, and answers `302 /t/acme/account/signed-out?continue=logout`.
+4. When a client of the session has a `frontchannel_logout_uri`, `hodor-server` keeps the frames, each with `iss` and the `sid` that client knows, and answers `302 /tenants/acme/account/signed-out?continue=logout`.
 5. The browser loads `GET frontchannel_logout_uri?iss&sid` of the relying party in a hidden frame.
-6. The browser sends `GET /t/acme/oauth2/logout/finish` once the frames have loaded, or after five seconds.
+6. The browser sends `GET /tenants/acme/oauth2/logout/finish` once the frames have loaded, or after five seconds.
 7. `hodor-server` answers `302 post_logout_redirect_uri?state`.
 8. The worker sends `POST backchannel_logout_uri {logout_token}` to the relying party.
 
@@ -135,7 +135,7 @@ A person signed in with a password, and an application asking for a multi-factor
 
 ![Asking for the second factor, message by message, between the browser, hodor-server, oauth and authentication: the browser asks for multi-factor; oauth checks the request; authentication gives the session's assurance and starts a step-up; in the group "The person has no second factor", authentication answers that the level cannot be reached and the browser gets an error; in the group "Otherwise", authentication waits for the security key, oauth keeps the request pending, and the browser goes to the sign-in page. The numbers are those of the list below](../images/diagrams/sequence-step-up-request.svg)
 
-1. The browser sends `GET /t/acme/oauth2/authorize?acr_values=urn:hodor:acr:mfa`, with the session cookie.
+1. The browser sends `GET /tenants/acme/oauth2/authorize?acr_values=urn:hodor:acr:mfa`, with the session cookie.
 2. `hodor-server` has `oauth` check the request; the level asked for is `multi_factor`.
 3. `hodor-server` asks `authentication` for the assurance of the session's methods: single factor.
 4. `hodor-server` asks `authentication` to start a step-up of the session, carrying `password` and demanding `multi_factor`.
@@ -166,7 +166,7 @@ The person then answers with the security key:
 2. `authentication` asks `federation` to begin: `ExternalIdpAuthenticator.begin(transaction, provider)`. `federation` creates a `PendingAuthorization {state, nonce, code_verifier}`, bound to the transaction.
 3. `hodor-server` answers `200` with `redirect`: the identity provider's authorization address, with `state`, `nonce` and `code_challenge`.
 4. The browser sends `GET` to the provider's authorization endpoint.
-5. The provider answers `302 /t/acme/federation/callback/{provider}?code&state`.
+5. The provider answers `302 /tenants/acme/federation/callback/{provider}?code&state`.
 6. The browser sends `GET` to the callback.
 7. `hodor-server` asks `federation` to handle it: `HandleCallback(code, state, browser cookie)`. `federation` loads the `PendingAuthorization` by `state`, checks that it belongs to this browser, and consumes it.
 8. `federation` sends `POST` to the provider's token endpoint with `code`, `code_verifier` and its client authentication.
@@ -248,7 +248,7 @@ Rules:
 
 | Aspect | Rule |
 |---|---|
-| Cookie | Opaque 256-bit value, `Secure; HttpOnly; SameSite=Lax`; only its hash is stored. On a tenant's own domain: `__Host-hodor_sid` with `Path=/`. On the shared host: `__Secure-hodor_sid` with `Path=/t/{slug}` (the `__Host-` prefix requires `Path=/`) |
+| Cookie | Opaque 256-bit value, `Secure; HttpOnly; SameSite=Lax`; only its hash is stored. On a tenant's own domain: `__Host-hodor_sid` with `Path=/`. On the shared host: `__Secure-hodor_sid` with `Path=/tenants/{slug}` (the `__Host-` prefix requires `Path=/`) |
 | Scope | One single sign-on session per browser per tenant. The lookup is tenant-scoped, so a cookie presented to another tenant is not found. Path scoping is not a browser security boundary: tenants on the shared host share an origin, see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat) |
 | Idle timeout | Default 30 min; `last_activity` is written at most once a minute |
 | Absolute timeout | Default 12 h; never extended |

@@ -139,7 +139,7 @@ async fn an_administrator_manages_users_and_reads_the_audit_log_on_the_running_s
     let (_, administrator, token) =
         tenant_with(&database, "acme", &[Role::TenantAdministrator]).await;
     let server = start_server(&database).await;
-    let admin = "/t/acme/api/v1/admin";
+    let admin = "/tenants/acme/api/v1/administration";
 
     let (status, created) = call(
         &server,
@@ -232,7 +232,7 @@ async fn the_running_server_refuses_everyone_who_is_not_an_administrator_of_the_
         let (status, body) = call(
             &server,
             Method::POST,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             token,
             new_user(),
         )
@@ -244,7 +244,7 @@ async fn the_running_server_refuses_everyone_who_is_not_an_administrator_of_the_
     let (status, _) = call(
         &server,
         Method::GET,
-        "/t/globex/api/v1/admin/users",
+        "/tenants/globex/api/v1/administration/users",
         Some(&globex_token),
         None,
     )
@@ -256,7 +256,7 @@ async fn the_running_server_refuses_everyone_who_is_not_an_administrator_of_the_
     let (status, body) = call(
         &server,
         Method::GET,
-        "/t/umbrella/api/v1/admin/users",
+        "/tenants/umbrella/api/v1/administration/users",
         Some(&nobody_token),
         None,
     )
@@ -266,7 +266,7 @@ async fn the_running_server_refuses_everyone_who_is_not_an_administrator_of_the_
     let (status, _) = call(
         &server,
         Method::GET,
-        "/t/initech/api/v1/admin/users",
+        "/tenants/initech/api/v1/administration/users",
         Some(&auditor_token),
         None,
     )
@@ -275,7 +275,7 @@ async fn the_running_server_refuses_everyone_who_is_not_an_administrator_of_the_
     let (status, _) = call(
         &server,
         Method::POST,
-        "/t/initech/api/v1/admin/users",
+        "/tenants/initech/api/v1/administration/users",
         Some(&auditor_token),
         new_user(),
     )
@@ -287,7 +287,7 @@ async fn the_running_server_refuses_everyone_who_is_not_an_administrator_of_the_
     let (_, listed) = call(
         &server,
         Method::GET,
-        "/t/acme/api/v1/admin/users",
+        "/tenants/acme/api/v1/administration/users",
         Some(&acme_token),
         None,
     )

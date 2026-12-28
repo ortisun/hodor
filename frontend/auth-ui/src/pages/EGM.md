@@ -216,7 +216,8 @@ address.
   waiting for the person from `client.backchannelRequests()`, a section
   (`backchannelRequestsTitle`) shown only when one waits or one was just
   answered, each with the application, when it expires, the binding message
-  (`backchannelBindingMessage`), the scopes worded by `wordsFor` and
+  (`backchannelBindingMessage`), the scopes worded by `wordsFor`, the
+  authorization details as on the consent page (`Details`) and
   "Approve" and "Deny" `Action`s calling `client.answerBackchannelRequest`:
   `step_up` `leave`s to the sign-in page, which comes back here, where the
   request is approved again; `approved` and `denied` take it off the list
@@ -241,7 +242,7 @@ address.
   page (`text.identitiesLink`), the
   profile page (`text.profileLink`), the attributes page (`text.attributesLink`), the security page and the data page (`text.dataLink`), in that order, and a sign-out `Action` that calls
   `client.signOut()`, then `client.signedOutFrames()` (a failure counts
-  as none): with frames it `leave`s to `/t/{tenant}/account/signed-out`,
+  as none): with frames it `leave`s to `/tenants/{tenant}/account/signed-out`,
   whose frames tell the session's applications before it goes on to the
   sign-in page; without, it goes straight to `go("sign-in", "signed-out")`.
 - `SessionsPage.tsx:SessionsPage({ ...PageProps, notice })` - the person's
@@ -262,7 +263,7 @@ address.
   `client.signApplicationOut(sessionId, clientId)`. For this browser's
   session it then asks `client.signedOutFrames()` (a failure counts as
   none): with frames it `leave`s to
-  `/t/{tenant}/account/signed-out?continue=sessions`, which loads them and
+  `/tenants/{tenant}/account/signed-out?continue=sessions`, which loads them and
   comes back with the notice `application-signed-out`
   (`noticeApplicationSignedOut`); without, it says
   `applicationSignedOut(application)`. After each change the list is read
@@ -360,7 +361,9 @@ address.
   names the application (`consentTitle`), one line per scope (OpenID
   Connect scopes worded by the page, a resource server's scope by its
   description and name, as text), `consentOffline` when offline access is
-  asked, and the two `Action`s "allow" (primary, first) and "deny". For a
+  asked, the request's authorization details under the scopes
+  (`parts/Details.tsx:Details`; the list of scopes is left out when it is
+  empty), and the two `Action`s "allow" (primary, first) and "deny". For a
   request that names an organization, `ForOrganization` comes first:
   `consentForOrganization(name)` as text, beside its logo
   (`auth-brand-logo`, `alt=""`) when it has one. For a
@@ -376,12 +379,13 @@ address.
   from the other pages' messages. `client.session()`: none means the
   `userCode` from the address is kept in `sessionStorage` under
   `KEPT_CODE_KEY`, for this tab alone, and `leave` goes to
-  `/t/{tenant}/account/sign-in?continue=device`; signed in, the field
+  `/tenants/{tenant}/account/sign-in?continue=device`; signed in, the field
   "Code shown on your device" is filled with `userCode` or the kept code,
   which is then removed. "Continue" calls `client.lookUpDevice(code)` and
   shows `wantsToSignIn(application)`, the warning naming the code in a
   `Banner` of its own, the scopes worded as on the consent page,
-  `consentOffline` when asked, and the `Action`s "Allow" (primary) and
+  `consentOffline` when asked, the authorization details as on the
+  consent page (`Details`), and the `Action`s "Allow" (primary) and
   "Deny"; `client.answerDevice(userCode, decision)` then shows `approved`
   or `denied` above an empty field. `oauth.user_code_unknown` is
   `codeUnknown`, the same whatever the reason, and from the answer goes
@@ -389,10 +393,10 @@ address.
   Tested in `DevicePage.test.tsx`.
 - `SignOutPage.tsx:SignOutPage(PageProps)` - the question an application's
   logout asks. `client.session()`: none means `leave` to
-  `/t/{tenant}/oauth2/logout/finish` at once; else it shows
+  `/tenants/{tenant}/oauth2/logout/finish` at once; else it shows
   `signOutQuestion(tenant)` with a primary `signOut` `Action` (calls
   `client.signOut()`, then `client.signedOutFrames()`: with frames `leave`
-  to `/t/{tenant}/account/signed-out?continue=logout`, which goes on to the
+  to `/tenants/{tenant}/account/signed-out?continue=logout`, which goes on to the
   finish, and without `leave` to the finish at once; a 401 counts as signed out and `leave`s to the finish at once)
   and `staySignedIn` (`go("account")`). It never learns the return
   address: the server keeps it.
@@ -408,7 +412,7 @@ address.
   `tabIndex={-1}`). It goes on once, when every frame has loaded or
   `waitMs` has passed (`FRAMES_WAIT_MS`, 5000, unless a test says
   otherwise), and at once when there is no frame or the request fails:
-  with `continuesLogout`, `leave` to `/t/{tenant}/oauth2/logout/finish`;
+  with `continuesLogout`, `leave` to `/tenants/{tenant}/oauth2/logout/finish`;
   with `continuesSessions`, `go("sessions", "application-signed-out")`;
   otherwise `go("sign-in", "signed-out")`. The addresses come from the
   server, never from the page's own address.

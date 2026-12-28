@@ -3,6 +3,7 @@
 
 use crate::domain::application::ApplicationId;
 use crate::domain::authorization::GrantId;
+use crate::domain::authorization_details::AuthorizationDetailsTypeId;
 use crate::domain::backchannel::LogoutDeliveryId;
 use crate::domain::backchannel_authentication::BackchannelRequestId;
 use crate::domain::backchannel_notification::BackchannelNotificationId;
@@ -160,6 +161,43 @@ pub enum OauthEvent {
         /// Its audience.
         audience: String,
     },
+    /// A type of authorization details was registered on a resource
+    /// server.
+    AuthorizationDetailsTypeCreated {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` holds.
+        #[serde(rename = "type")]
+        type_name: String,
+        /// The SHA-256 of its schema, in hexadecimal.
+        schema_sha256: String,
+    },
+    /// A type of authorization details was given new words or a new
+    /// schema.
+    AuthorizationDetailsTypeChanged {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` holds.
+        #[serde(rename = "type")]
+        type_name: String,
+        /// The SHA-256 of its schema, in hexadecimal.
+        schema_sha256: String,
+    },
+    /// A type of authorization details was removed, and with it from the
+    /// types every client may ask for.
+    AuthorizationDetailsTypeRemoved {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` held.
+        #[serde(rename = "type")]
+        type_name: String,
+    },
     /// An authorization code was issued. Never carries the code or its
     /// hash.
     AuthorizationCodeIssued {
@@ -197,6 +235,10 @@ pub enum OauthEvent {
         user_id: UserId,
         /// The scopes the consent now holds.
         scopes: Vec<String>,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A person refused what a client asked for.
     ConsentRefused {
@@ -204,6 +246,10 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A consent was withdrawn, and the grants made under it revoked.
     ConsentWithdrawn {
@@ -237,6 +283,10 @@ pub enum OauthEvent {
         /// When it expires.
         #[serde(with = "time::serde::rfc3339")]
         expires_at: Timestamp,
+        /// The types of the token's authorization details, when it has
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// An access token was issued through the browser, by the
     /// authorization endpoint, to a marked client. Never carries the token.
@@ -318,6 +368,10 @@ pub enum OauthEvent {
         /// When it expires.
         #[serde(with = "time::serde::rfc3339")]
         expires_at: Timestamp,
+        /// The types of the new token's authorization details, when it
+        /// has any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A claim mapper was created.
     ClaimMapperCreated {
@@ -493,6 +547,10 @@ pub enum OauthEvent {
         user_id: UserId,
         /// Where the answer came from: `account_page` or `device_service`.
         through: &'static str,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// The person denied a backchannel authentication request.
     BackchannelAuthenticationDenied {
@@ -524,6 +582,10 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A person denied a device authorization request on the device page.
     DeviceAuthorizationDenied {
@@ -668,6 +730,15 @@ impl DomainEvent for OauthEvent {
             }
             Self::ResourceServerCreated { .. } => "oauth.resource_server_created",
             Self::ResourceServerChanged { .. } => "oauth.resource_server_changed",
+            Self::AuthorizationDetailsTypeCreated { .. } => {
+                "oauth.authorization_details_type_created"
+            }
+            Self::AuthorizationDetailsTypeChanged { .. } => {
+                "oauth.authorization_details_type_changed"
+            }
+            Self::AuthorizationDetailsTypeRemoved { .. } => {
+                "oauth.authorization_details_type_removed"
+            }
             Self::AuthorizationCodeIssued { .. } => "oauth.authorization_code_issued",
             Self::IdTokenIssued { .. } => "oauth.id_token_issued",
             Self::GrantRevoked { .. } => "oauth.grant_revoked",

@@ -81,7 +81,7 @@ Routers, as assembled in `run`:
   and to the hosted pages (`Pages::with_front_channel`). Without it no
   client is told through the browser, and the signed-out page is sent with
   the pages' own policy, which allows no frame.
-- `/api/v1/admin` nests `hodor_protocol_http::admin_routes` with the
+- `/api/v1/administration` nests `hodor_protocol_http::admin_routes` with the
   `AdminState` built by `administration`; its `trust_domains` is the
   `TrustDomainService` of `trust_domains`, over `PgTrustDomainStore`, whose
   bundle endpoints are checked and fetched by a `GuardedHttpClient` with
@@ -113,7 +113,7 @@ Routers, as assembled in `run`:
   `BackchannelNotices`: the message `backchannel_authentication_request` to
   the person's verified primary email address in the person's language,
   with the tenant's name, the application's name, the expiry and a link to
-  `{public_url}/t/{slug}/account`, never the hint (Issue-155, Decision 0100).
+  `{public_url}/tenants/{slug}/account`, never the hint (Issue-155, Decision 0100).
 - `assertion_subjects` builds `ServerAssertionSubjects`
   (`assertion_subjects.rs`) as `AssertionSubjects`: a person by identifier,
   a deleted user being nobody; a person through the link of an enabled

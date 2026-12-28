@@ -30,12 +30,12 @@ describe("the client for the interaction interface", () => {
 
   it("continues a completed sign-in only to this tenant's authorization endpoint", async () => {
     const answers = [
-      "/t/acme/oauth2/authorize/resume",
-      "https://attacker.example/t/acme/oauth2/authorize/resume",
-      "//attacker.example/t/acme/oauth2/",
-      "/t/globex/oauth2/authorize/resume",
-      "/t/acme/account",
-      "/t/acme/oauth2/authorize/resume?next=https://attacker.example",
+      "/tenants/acme/oauth2/authorize/resume",
+      "https://attacker.example/tenants/acme/oauth2/authorize/resume",
+      "//attacker.example/tenants/acme/oauth2/",
+      "/tenants/globex/oauth2/authorize/resume",
+      "/tenants/acme/account",
+      "/tenants/acme/oauth2/authorize/resume?next=https://attacker.example",
     ].map((next) => json(200, { status: "completed", continue: next }));
     const count = answers.length;
     const { client } = scripted({ "POST /sign-in/steps/password": answers });
@@ -43,13 +43,13 @@ describe("the client for the interaction interface", () => {
     for (let index = 0; index < count; index += 1) {
       followed.push((await client.submitPassword("a password")).continueTo ?? null);
     }
-    expect(followed).toEqual(["/t/acme/oauth2/authorize/resume", null, null, null, null, null]);
+    expect(followed).toEqual(["/tenants/acme/oauth2/authorize/resume", null, null, null, null, null]);
   });
 
   it("continues nowhere from a sign-in that did not complete", async () => {
     const { client } = scripted({
       "POST /sign-in/steps/password": [
-        json(200, { status: "rejected", step: "password", attempts_left: 3, csrf_token: "t", continue: "/t/acme/oauth2/authorize/resume" }),
+        json(200, { status: "rejected", step: "password", attempts_left: 3, csrf_token: "t", continue: "/tenants/acme/oauth2/authorize/resume" }),
       ],
     });
     expect((await client.submitPassword("a password")).continueTo).toBeUndefined();
@@ -183,7 +183,7 @@ describe("the client for the interaction interface", () => {
   });
 
   it("says the server is unreachable when no answer comes", async () => {
-    const client = new Client("/t/acme", () => Promise.reject(new TypeError("network")));
+    const client = new Client("/tenants/acme", () => Promise.reject(new TypeError("network")));
     const failure = await client.startSignIn().catch((thrown: unknown) => thrown);
     expect(failure).toMatchObject({ unreachable: true });
   });
@@ -205,7 +205,7 @@ describe("the client for the interaction interface", () => {
 
   it("reads the end of a registration or a recovery as a sign-in answer", async () => {
     const { client, sent } = scripted({
-      "POST /registration/complete": [json(200, { status: "completed", continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /registration/complete": [json(200, { status: "completed", continue: "/tenants/acme/oauth2/authorize/resume" })],
       "POST /recovery/complete": [
         json(200, { status: "pending", step: "totp", csrf_token: "of-the-sign-in" }),
         json(200, { status: "failed" }),
@@ -216,7 +216,7 @@ describe("the client for the interaction interface", () => {
       status: "completed",
       step: null,
       attemptsLeft: null,
-      continueTo: "/t/acme/oauth2/authorize/resume",
+      continueTo: "/tenants/acme/oauth2/authorize/resume",
     });
     expect(await client.resetPassword("token", "a password")).toEqual({
       status: "pending",
@@ -571,6 +571,7 @@ describe("the client for the interaction interface", () => {
         { kind: "openid", scope: "openid" },
         { kind: "resource", scope: "films:watch", description: "Watch films", resourceServer: "Films" },
       ],
+      authorizationDetails: [],
       offlineAccess: true,
       expiresAt: "2026-12-05T14:10:00Z",
     });
@@ -593,12 +594,12 @@ describe("the client for the interaction interface", () => {
           registration: "closed",
           default_language: "pt-BR",
           sign_in_message: { en: "Use your Acme account.", "pt-BR": "Use a sua conta da Acme.", fr: 3 },
-          logo: "/t/acme/branding/logos/4b1c.png",
-          theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+          logo: "/tenants/acme/branding/logos/4b1c.png",
+          theme: "/tenants/acme/branding/theme/9f2a61c0d4b7e318.css",
         }),
         json(200, { name: "Acme", registration: "open", sign_in_message: {}, logo: null, theme: null }),
-        json(200, { name: "Acme", logo: "https://elsewhere.example/logo.png", theme: "/t/globex/branding/theme/1.css" }),
-        json(200, { name: "Acme", logo: "/t/acme/branding/../interaction/x", theme: "//elsewhere.example/t/acme/branding/x.css" }),
+        json(200, { name: "Acme", logo: "https://elsewhere.example/logo.png", theme: "/tenants/globex/branding/theme/1.css" }),
+        json(200, { name: "Acme", logo: "/tenants/acme/branding/../interaction/x", theme: "//elsewhere.example/tenants/acme/branding/x.css" }),
         json(200, { name: "" }),
       ],
     });
@@ -607,8 +608,8 @@ describe("the client for the interaction interface", () => {
       registrationOpen: false,
       defaultLanguage: "pt-BR",
       signInMessage: { en: "Use your Acme account.", "pt-BR": "Use a sua conta da Acme." },
-      logo: "/t/acme/branding/logos/4b1c.png",
-      theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+      logo: "/tenants/acme/branding/logos/4b1c.png",
+      theme: "/tenants/acme/branding/theme/9f2a61c0d4b7e318.css",
     });
     expect(await client.tenantDescription()).toEqual({
       name: "Acme",
@@ -634,7 +635,7 @@ describe("the client for the interaction interface", () => {
         registration: "closed",
         default_language: "en",
         logo: "/branding/logos/4b1c.png",
-        theme: "/t/acme/branding/theme/9f2a61c0d4b7e318.css",
+        theme: "/tenants/acme/branding/theme/9f2a61c0d4b7e318.css",
       });
     });
     const described = await client.tenantDescription();
@@ -647,18 +648,87 @@ describe("the client for the interaction interface", () => {
     const asked = { application: "Portal", scopes: [{ scope: "openid", words: null }] };
     const { client } = scripted({
       "GET /consent": [
-        json(200, { ...asked, organization: { name: "Acme Corporation", logo: "/t/acme/branding/logos/7d0e.png" } }),
+        json(200, { ...asked, organization: { name: "Acme Corporation", logo: "/tenants/acme/branding/logos/7d0e.png" } }),
         json(200, { ...asked, organization: { name: "Acme Corporation", logo: "https://elsewhere.example/a.png" } }),
         json(200, asked),
       ],
     });
     expect((await client.consentQuestion())?.organization).toEqual({
       name: "Acme Corporation",
-      logo: "/t/acme/branding/logos/7d0e.png",
+      logo: "/tenants/acme/branding/logos/7d0e.png",
     });
     expect((await client.consentQuestion())?.organization).toEqual({ name: "Acme Corporation", logo: null });
     expect((await client.consentQuestion())?.organization).toBeNull();
   });
+
+  it("reads the authorization details of a request as parts, keeping only what the pages can show as text", async () => {
+    const { client } = scripted({
+      "GET /consent": [
+        json(200, {
+          application: "Payments app",
+          scopes: [],
+          authorization_details: [
+            {
+              type: "payment_initiation",
+              resource_server: "Payments",
+              display: {
+                en: {
+                  name: "Payment",
+                  summary: [
+                    { text: "Pay " },
+                    { value: "45.00" },
+                    { text: " to " },
+                    { value: null, missing: true },
+                    { text: " for " },
+                    { value: ["initiate", "status"] },
+                    { value: { nested: "not shown" } },
+                  ],
+                },
+                "pt-BR": { name: "Pagamento", summary: [{ text: "Pagar" }] },
+                fr: { summary: [{ text: "Payer" }] },
+              },
+              members: [
+                { pointer: "/instructedAmount/amount", value: "45.00" },
+                { pointer: "/urgent", value: false },
+                { pointer: "/nested", value: { not: "a scalar" } },
+                { value: "no pointer" },
+              ],
+            },
+            { type: "no_display", resource_server: "Payments", display: {}, members: [] },
+            { resource_server: "Payments", display: { en: { name: "No type", summary: [] } } },
+          ],
+        }),
+        json(200, { application: "Billing", scopes: [] }),
+      ],
+    });
+    expect((await client.consentQuestion())?.authorizationDetails).toEqual([
+      {
+        type: "payment_initiation",
+        resourceServer: "Payments",
+        display: {
+          en: {
+            name: "Payment",
+            summary: [
+              { kind: "text", text: "Pay " },
+              { kind: "value", value: "45.00" },
+              { kind: "text", text: " to " },
+              { kind: "missing" },
+              { kind: "text", text: " for " },
+              { kind: "value", value: ["initiate", "status"] },
+            ],
+          },
+          "pt-BR": { name: "Pagamento", summary: [{ kind: "text", text: "Pagar" }] },
+        },
+        members: [
+          { pointer: "/instructedAmount/amount", value: "45.00" },
+          { pointer: "/urgent", value: false },
+        ],
+      },
+    ]);
+    // A request without details carries none.
+    expect((await client.consentQuestion())?.authorizationDetails).toEqual([]);
+  });
+
   describe("HOTP tokens, text messages and phone numbers", () => {
     it("sends one code of a token, or two in a row to bring it back in step", async () => {
       const { client, sent } = scripted({

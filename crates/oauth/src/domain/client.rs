@@ -1070,6 +1070,11 @@ pub struct ClientSettings {
     pub post_logout_redirect_uris: Vec<String>,
     /// The scopes it may ask for.
     pub allowed_scopes: Vec<String>,
+    /// The types of authorization details it may ask for, its
+    /// `authorization_details_types`: at most 20, each a type of the
+    /// tenant, which the use case checks. None for a client that
+    /// registered itself.
+    pub authorization_details_types: Vec<String>,
     /// Whether it must send a code challenge. Always true for a public
     /// client.
     pub require_pkce: bool,
@@ -1427,6 +1432,7 @@ impl ClientSettings {
             redirect_uris,
             post_logout_redirect_uris: Vec::new(),
             allowed_scopes: Vec::new(),
+            authorization_details_types: Vec::new(),
             require_pkce: true,
             id_token_algorithm: IdTokenAlgorithm::default(),
             userinfo_algorithm: None,
@@ -1496,6 +1502,9 @@ impl ClientSettings {
     /// Returns an `Invalid` error naming the first rule broken.
     pub fn checked(self, client_type: ClientType) -> Result<Self, DomainError> {
         let name = text::name(&self.name, "oauth.client_name_invalid")?;
+        crate::domain::authorization_details::check_client_types(
+            &self.authorization_details_types,
+        )?;
         match (client_type, self.authentication_method) {
             (ClientType::Public, AuthenticationMethod::None) => {}
             (ClientType::Confidential, method) if method != AuthenticationMethod::None => {}
@@ -1864,6 +1873,7 @@ impl ClientSettings {
             redirect_uris,
             post_logout_redirect_uris,
             allowed_scopes,
+            authorization_details_types: self.authorization_details_types,
             require_pkce: self.require_pkce,
             id_token_algorithm: self.id_token_algorithm,
             userinfo_algorithm: self.userinfo_algorithm,
@@ -2426,6 +2436,14 @@ impl Client {
         let settings = settings.checked(self.state.client_type)?;
         if settings == self.state.settings {
             return Ok(Vec::new());
+        }
+        // A client that registered itself asks for no type of
+        // authorization details: an administrator gives it none either.
+        if self.is_registered() && !settings.authorization_details_types.is_empty() {
+            return Err(DomainError::invalid(
+                "oauth.client_authorization_details_types_invalid",
+                "a client that registered itself cannot be given types of authorization details",
+            ));
         }
         // A client's keys are in one place: kept by Hodor, or at its
         // address.

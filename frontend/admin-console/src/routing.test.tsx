@@ -114,20 +114,20 @@ const beside = () => ({
 
 describe("routing rules", () => {
   it("are under Access and domains under Settings, for whoever may read them", async () => {
-    show("/t/acme/console/routing-rules", {
+    show("/tenants/acme/console/routing-rules", {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/routing-rules": [json(200, { items: [] })],
       ...beside(),
     });
     expect(await screen.findByText(en.noRoutingRules)).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.routingRules }).getAttribute("href")).toBe("/t/acme/console/routing-rules");
-    expect(screen.getByRole("link", { name: en.domains }).getAttribute("href")).toBe("/t/acme/console/domains");
+    expect(screen.getByRole("link", { name: en.routingRules }).getAttribute("href")).toBe("/tenants/acme/console/routing-rules");
+    expect(screen.getByRole("link", { name: en.domains }).getAttribute("href")).toBe("/tenants/acme/console/domains");
     expect(screen.getByText(en.access)).toBeTruthy();
     expect(screen.getByText(en.settings)).toBeTruthy();
     cleanup();
 
     // Without the domains' permission, no Settings and no domains.
-    show("/t/acme/console/routing-rules", {
+    show("/tenants/acme/console/routing-rules", {
       "GET /console/api/me": [json(200, meBody(["identity-providers:read"]))],
       "GET /console/api/routing-rules": [json(200, { items: [] })],
       "GET /console/api/identity-providers": [providers()],
@@ -138,7 +138,7 @@ describe("routing rules", () => {
   });
 
   it("are listed in the order they are tried, applications' first, a domain not held marked as routing nothing", async () => {
-    show("/t/acme/console/routing-rules", {
+    show("/tenants/acme/console/routing-rules", {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/routing-rules": [
         json(200, {
@@ -179,12 +179,12 @@ describe("routing rules", () => {
     // The unverified domain and the one not claimed route nothing; the verified one routes.
     expect(within(example).getAllByText(en.routesNothing)).toHaveLength(2);
     expect(within(example).getByRole("link", { name: "Example's people" }).getAttribute("href")).toBe(
-      `/t/acme/console/routing-rules/${EXAMPLE_RULE}`,
+      `/tenants/acme/console/routing-rules/${EXAMPLE_RULE}`,
     );
   });
 
   it("show the identifier of an application to whoever may not read applications, and mark no domain they may not read", async () => {
-    const { sent } = show("/t/acme/console/routing-rules", {
+    const { sent } = show("/tenants/acme/console/routing-rules", {
       "GET /console/api/me": [json(200, meBody(["identity-providers:read"]))],
       "GET /console/api/routing-rules": [json(200, { items: [ruleBody({ application_id: BILLING })] })],
       "GET /console/api/identity-providers": [providers()],
@@ -196,7 +196,7 @@ describe("routing rules", () => {
   });
 
   it("are added with a form that says whom the rule sends where, and that they lose Hodor's own ways", async () => {
-    const { sent, go, user } = show("/t/acme/console/routing-rules", {
+    const { sent, go, user } = show("/tenants/acme/console/routing-rules", {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/routing-rules": [json(200, { items: [] })],
       ...beside(),
@@ -271,7 +271,7 @@ describe("routing rules", () => {
   });
 
   it("show one rule in a sentence and in its parts, each domain with its state and a link to its page", async () => {
-    show(`/t/acme/console/routing-rules/${EXAMPLE_RULE}`, {
+    show(`/tenants/acme/console/routing-rules/${EXAMPLE_RULE}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       [`GET /console/api/routing-rules/${EXAMPLE_RULE}`]: [
         tagged(200, ruleBody({ domains: ["example.com", "partner.example.net"], providers: ["corporate", "google"] }), "rule-1"),
@@ -286,23 +286,23 @@ describe("routing rules", () => {
         "People whose address is at example.com or partner.example.net are sent to Example Corp or Google. They can no longer sign in with a password, a passkey, or a code or a link by email.",
       ),
     ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "example.com" }).getAttribute("href")).toBe(`/t/acme/console/domains/${EXAMPLE}`);
+    expect(screen.getByRole("link", { name: "example.com" }).getAttribute("href")).toBe(`/tenants/acme/console/domains/${EXAMPLE}`);
     expect(screen.getByRole("link", { name: "partner.example.net" }).getAttribute("href")).toBe(
-      `/t/acme/console/domains/${PARTNER}`,
+      `/tenants/acme/console/domains/${PARTNER}`,
     );
     expect(screen.getByText(en.domainStatuses["verified"] ?? "")).toBeTruthy();
     expect(screen.getByText(en.domainStatuses["unverified"] ?? "")).toBeTruthy();
     expect(screen.getAllByText(en.routesNothing)).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Example Corp" }).getAttribute("href")).toBe(
-      `/t/acme/console/identity-providers/${CORPORATE}`,
+      `/tenants/acme/console/identity-providers/${CORPORATE}`,
     );
-    expect(screen.getByRole("link", { name: "Google" }).getAttribute("href")).toBe(`/t/acme/console/identity-providers/${GOOGLE}`);
+    expect(screen.getByRole("link", { name: "Google" }).getAttribute("href")).toBe(`/tenants/acme/console/identity-providers/${GOOGLE}`);
     expect(screen.getByText(en.providerLeftOut)).toBeTruthy();
     expect(screen.getByText(en.routingEverySignIn)).toBeTruthy();
   });
 
   it("change with the tag of the rule shown, show the latest when someone changed it, and are removed with the name typed", async () => {
-    const { sent, go, user } = show(`/t/acme/console/routing-rules/${EXAMPLE_RULE}`, {
+    const { sent, go, user } = show(`/tenants/acme/console/routing-rules/${EXAMPLE_RULE}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       [`GET /console/api/routing-rules/${EXAMPLE_RULE}`]: [
         tagged(200, ruleBody(), "rule-1"),
@@ -362,7 +362,7 @@ describe("routing rules", () => {
   });
 
   it("offer whoever may only read them nothing to change", async () => {
-    show(`/t/acme/console/routing-rules/${EXAMPLE_RULE}`, {
+    show(`/tenants/acme/console/routing-rules/${EXAMPLE_RULE}`, {
       "GET /console/api/me": [json(200, meBody(["identity-providers:read"]))],
       [`GET /console/api/routing-rules/${EXAMPLE_RULE}`]: [json(200, ruleBody())],
       "GET /console/api/identity-providers": [providers()],
@@ -384,7 +384,7 @@ describe("routing rules", () => {
 
 describe("domains", () => {
   it("are listed by name, with each one's state, its last check in words and its next check", async () => {
-    show("/t/acme/console/domains", {
+    show("/tenants/acme/console/domains", {
       "GET /console/api/me": [json(200, meBody(["domains:read"]))],
       "GET /console/api/host": [noHost()],
       "GET /console/api/domains": [
@@ -417,7 +417,7 @@ describe("domains", () => {
   });
 
   it("are claimed with a form, after which the domain's page shows its record; a refusal is said in words", async () => {
-    const { sent, go, user } = show("/t/acme/console/domains", {
+    const { sent, go, user } = show("/tenants/acme/console/domains", {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [noHost()],
       "GET /console/api/domains": [json(200, { items: [] })],
@@ -438,7 +438,7 @@ describe("domains", () => {
   });
 
   it("show the record to publish with buttons that copy it, the state in words, and the rules that name it", async () => {
-    show(`/t/acme/console/domains/${PARTNER}`, {
+    show(`/tenants/acme/console/domains/${PARTNER}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [noHost()],
       [`GET /console/api/domains/${PARTNER}`]: [
@@ -473,13 +473,13 @@ describe("domains", () => {
     expect(screen.queryByText(en.lostAtLabel)).toBeNull();
     expect(screen.getByText(en.checkOutcomes["record_missing"] ?? "")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "Example's people" })).getAttribute("href")).toBe(
-      `/t/acme/console/routing-rules/${EXAMPLE_RULE}`,
+      `/tenants/acme/console/routing-rules/${EXAMPLE_RULE}`,
     );
     expect(screen.queryByRole("link", { name: "Billing from the office" })).toBeNull();
   });
 
   it("are verified now, with the tag of the domain shown, and what the check found is said in words", async () => {
-    const { sent, user } = show(`/t/acme/console/domains/${PARTNER}`, {
+    const { sent, user } = show(`/tenants/acme/console/domains/${PARTNER}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [noHost()],
       [`GET /console/api/domains/${PARTNER}`]: [tagged(200, partner(), "domain-1")],
@@ -513,7 +513,7 @@ describe("domains", () => {
   });
 
   it("are released at level 3, with the name typed in full", async () => {
-    const { sent, go, user } = show(`/t/acme/console/domains/${EXAMPLE}`, {
+    const { sent, go, user } = show(`/tenants/acme/console/domains/${EXAMPLE}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [noHost()],
       [`GET /console/api/domains/${EXAMPLE}`]: [tagged(200, domainBody(), "domain-1")],
@@ -534,7 +534,7 @@ describe("domains", () => {
   });
 
   it("offer whoever may only read them nothing to change, and no rules without the providers' permission", async () => {
-    const { sent } = show(`/t/acme/console/domains/${EXAMPLE}`, {
+    const { sent } = show(`/tenants/acme/console/domains/${EXAMPLE}`, {
       "GET /console/api/me": [json(200, meBody(["domains:read"]))],
       "GET /console/api/host": [noHost()],
       [`GET /console/api/domains/${EXAMPLE}`]: [json(200, domainBody())],
@@ -547,7 +547,7 @@ describe("domains", () => {
   });
 
   it("show the tenant's host above them, its issuer and the name to point it at to copy, and mark it", async () => {
-    show("/t/acme/console/domains", {
+    show("/tenants/acme/console/domains", {
       "GET /console/api/me": [json(200, meBody(["domains:read"]))],
       "GET /console/api/host": [json(200, hostBody())],
       "GET /console/api/domains": [domains()],
@@ -566,7 +566,7 @@ describe("domains", () => {
   });
 
   it("say when the installation offers no host, and offer none to make", async () => {
-    show(`/t/acme/console/domains/${EXAMPLE}`, {
+    show(`/tenants/acme/console/domains/${EXAMPLE}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [json(200, { host: null, target: null })],
       [`GET /console/api/domains/${EXAMPLE}`]: [json(200, domainBody())],
@@ -577,7 +577,7 @@ describe("domains", () => {
   });
 
   it("make a verified domain the tenant's host at level 3, saying it is a second issuer and keys are registered again", async () => {
-    const { sent, user } = show(`/t/acme/console/domains/${EXAMPLE}`, {
+    const { sent, user } = show(`/tenants/acme/console/domains/${EXAMPLE}`, {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [tagged(200, { host: null, target: "tenants.hodor.test" }, "host-1"), json(200, hostBody())],
       [`GET /console/api/domains/${EXAMPLE}`]: [json(200, domainBody())],
@@ -604,7 +604,7 @@ describe("domains", () => {
   });
 
   it("remove the tenant's host at level 3, with its name typed in full", async () => {
-    const { sent, user } = show("/t/acme/console/domains", {
+    const { sent, user } = show("/tenants/acme/console/domains", {
       "GET /console/api/me": [json(200, meBody(ROUTING))],
       "GET /console/api/host": [tagged(200, hostBody(), "host-2"), json(200, { host: null, target: "tenants.hodor.test" })],
       "GET /console/api/domains": [domains()],

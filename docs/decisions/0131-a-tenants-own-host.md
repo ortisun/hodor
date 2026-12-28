@@ -4,14 +4,14 @@ Status: Accepted (by the project owner's coordinator on 2026-12-05: the passkey'
 
 ## Context
 
-Requirement-Tenancy-02 gives each tenant its own issuer: `https://{host}/t/{slug}`, or a verified custom domain. The first half is built: every tenant is served under the installation's public address, `HODOR_PUBLIC_URL`, at `/t/{slug}`, and its issuer is `{HODOR_PUBLIC_URL}/t/{slug}`. The server never reads the host of a request. The tenant comes from the path alone (`crates/protocol-http/src/tenant.rs`), and every handler writes the issuer as `format!("{}/t/{slug}", public_url)`.
+Requirement-Tenancy-02 gives each tenant its own issuer: `https://{host}/tenants/{slug}`, or a verified custom domain. The first half is built: every tenant is served under the installation's public address, `HODOR_PUBLIC_URL`, at `/tenants/{slug}`, and its issuer is `{HODOR_PUBLIC_URL}/tenants/{slug}`. The server never reads the host of a request. The tenant comes from the path alone (`crates/protocol-http/src/tenant.rs`), and every handler writes the issuer as `format!("{}/tenants/{slug}", public_url)`.
 
 A tenant can now prove that it controls a domain ([verified domains](../architecture/contexts/tenant.md#verified-domains)). Decision 0123 left room for a host: a domain is held by one tenant at a time in `platform.verified_domain`, outside row-level security, so that a host can be resolved before any tenant is known. A `failing` domain still counts as verified, and a domain is lost after 72 hours of answers that its record is gone.
 
 Several things are tied to the address a person or a client uses, and each must be decided for a second address:
 
 - **The issuer.** A client checks `iss` in every token and every answer against the issuer it was configured with ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)). Two addresses of one tenant are two issuers, and a client that talks to both must never take one's answers for the other's.
-- **Cookies.** On the installation's address every tenant shares one origin, so Hodor's cookies are `__Secure-` cookies scoped by `Path=/t/{slug}`. A `__Host-` cookie, which the browser binds to one host with no `Domain` and `Path=/`, is possible only where the whole host belongs to one tenant.
+- **Cookies.** On the installation's address every tenant shares one origin, so Hodor's cookies are `__Secure-` cookies scoped by `Path=/tenants/{slug}`. A `__Host-` cookie, which the browser binds to one host with no `Domain` and `Path=/`, is possible only where the whole host belongs to one tenant.
 - **Passkeys.** A WebAuthn credential is made for a relying party, a host name. Today the relying party is the installation's host for every tenant, so a browser may offer a person every passkey it holds for the installation, whichever tenant it was made in ([what keeps tenants apart](../architecture/contexts/credential.md#what-keeps-tenants-apart)).
 - **Certificates.** A browser reaches the host over HTTPS, so someone must hold a certificate for it. The epics leave out Hodor ending TLS itself and Hodor obtaining certificates ([Milestone 25](../product/epics.md#explicitly-not-in-milestone-25)).
 - **A domain that goes away.** A domain can be released by its tenant, or lost after its grace. Its host must not outlive it.
@@ -31,14 +31,14 @@ Several things are tied to the address a person or a client uses, and each must 
 ### How a request finds its tenant
 
 - **The host of a request** is the authority of its target in HTTP/2, or its `Host` header in HTTP/1.1, lowercased, its port and one final dot removed. Hodor never reads `X-Forwarded-Host`, `Forwarded: host=` or any other header for it: the operator's web server passes the host it received unchanged.
-- **A host that is a tenant's** is answered as that tenant, when the installation offers hosts and the name is in `platform.tenant_host` and still in `platform.verified_domain` for the same tenant: one indexed read of both. Every address of the tenant is answered there **without** the path prefix: `https://login.example.com/oauth2/token`, `/.well-known/openid-configuration`, `/account/sign-in`, `/interaction/…`, `/console`, `/api/v1/admin/…`, `/scim/v2/…`. The files of the pages and of the console, which are the same for every tenant, are answered there too. Nothing else of the installation is: not the bundles of Open Policy Agent, not another tenant.
-- **A path that starts with `/t/` on a tenant's host is not found**, `404` with `route.not_found`, whatever slug it names, this tenant's included. A tenant's host never resolves another tenant, and its own addresses have one form there.
-- **Every other host is the installation's**, as today: the host of `HODOR_PUBLIC_URL`, that of `HODOR_MTLS_PUBLIC_URL`, the name a cluster's service is reached by, an address by number, or none. There a tenant is resolved from `/t/{slug}` exactly as before, a tenant that has a host included: **the path prefix is kept** on the installation's address, so nothing that works today stops working when a tenant makes a host.
+- **A host that is a tenant's** is answered as that tenant, when the installation offers hosts and the name is in `platform.tenant_host` and still in `platform.verified_domain` for the same tenant: one indexed read of both. Every address of the tenant is answered there **without** the path prefix: `https://login.example.com/oauth2/token`, `/.well-known/openid-configuration`, `/account/sign-in`, `/interaction/…`, `/console`, `/api/v1/administration/…`, `/scim/v2/…`. The files of the pages and of the console, which are the same for every tenant, are answered there too. Nothing else of the installation is: not the bundles of Open Policy Agent, not another tenant.
+- **A path that starts with `/tenants/` on a tenant's host is not found**, `404` with `route.not_found`, whatever slug it names, this tenant's included. A tenant's host never resolves another tenant, and its own addresses have one form there.
+- **Every other host is the installation's**, as today: the host of `HODOR_PUBLIC_URL`, that of `HODOR_MTLS_PUBLIC_URL`, the name a cluster's service is reached by, an address by number, or none. There a tenant is resolved from `/tenants/{slug}` exactly as before, a tenant that has a host included: **the path prefix is kept** on the installation's address, so nothing that works today stops working when a tenant makes a host.
 - **The tenant's state decides the same way at both addresses**: a suspended tenant is `403` `tenant.suspended`, an unknown one `404` `tenant.not_found`.
 
 ### Two issuers, kept apart
 
-- **The issuer at the host is `https://{host}`**, without a path and without a slash at the end; with `:{port}` after it when `HODOR_TENANT_HOST_PORT`, the port the operator's web server answers hosts at, is not 443. The issuer at the installation's address stays `{HODOR_PUBLIC_URL}/t/{slug}`. Both are the tenant's, with the same keys, clients, people and settings.
+- **The issuer at the host is `https://{host}`**, without a path and without a slash at the end; with `:{port}` after it when `HODOR_TENANT_HOST_PORT`, the port the operator's web server answers hosts at, is not 443. The issuer at the installation's address stays `{HODOR_PUBLIC_URL}/tenants/{slug}`. Both are the tenant's, with the same keys, clients, people and settings.
 - **The issuer of a request is the issuer of the address it reached.** Discovery at each address names that address's issuer and its own endpoints. Every `iss` Hodor writes, in a token, in a redirect ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), in a JARM answer, a logout token or a signed UserInfo answer, is the issuer of the request that made it. Every `aud` Hodor checks, of a client assertion or a request object, must hold the issuer of the address it was sent to, and a DPoP proof's `htu` must be the address the request reached.
 - **What a client or a browser carries is good only at the address it was made at.** Each of these records the host it was made on, or none for the installation's address (migration 0193): the sign-in in progress, the session, the pending and pushed authorization requests, the authorization code, the family of refresh tokens, the device request, the backchannel authentication request and its notification, the back-channel logout delivery, the pending authorization of an identity provider, and the WebAuthn credential and its pending registration. At the other address each is unknown, and answered as an unknown one is: `invalid_grant` for a code, a refresh token, a device code or an `auth_req_id`, `invalid_request_uri` for a pushed request, no session for a session cookie, a rejection for a passkey's answer.
 - **Tokens are checked against the issuer of the address.** UserInfo, introspection, the Authorization API, the SCIM server and the signing of intermediates take only access tokens whose `iss` is the issuer of the address they were presented at; introspection answers `{"active": false}` for the other's. An `id_token_hint` of the other issuer is not one of this tenant's.
@@ -48,7 +48,7 @@ Several things are tied to the address a person or a client uses, and each must 
 ### Cookies and sessions on the host
 
 - **Every cookie Hodor sets on a tenant's host is a `__Host-` cookie**, `Secure`, without `Domain`, with `Path=/`: `__Host-hodor_session`, `__Host-hodor_signin`, `__Host-hodor_authorization`, `__Host-hodor_logout`, `__Host-hodor_signed_out` and `__Host-hodor_browser_state`, each with the `SameSite` and lifetime it has today. A browser sends them to that host alone, and no page of a sibling host can set or shadow them.
-- **On the installation's address the cookies are as today**, `__Secure-` and `Path=/t/{slug}`.
+- **On the installation's address the cookies are as today**, `__Secure-` and `Path=/tenants/{slug}`.
 - **A session belongs to the address it was made at.** A person signed in at the installation's address is not signed in at the host, and the reverse: the browser does not send the cookie, and the session records its host, so a session token presented at the other address is refused. A person's list of sessions shows both kinds, each with the address it is at, and ending one works from either.
 
 ### Passkeys on the host
@@ -60,7 +60,7 @@ Several things are tied to the address a person or a client uses, and each must 
 
 ### Pages, messages and identity providers
 
-- **The pages and the console find their base in their own address**: `/t/{slug}` on the installation's address, nothing on a tenant's host. Every address they call or go to starts with it; `continue` goes only to the base followed by `/oauth2/`.
+- **The pages and the console find their base in their own address**: `/tenants/{slug}` on the installation's address, nothing on a tenant's host. Every address they call or go to starts with it; `continue` goes only to the base followed by `/oauth2/`.
 - **A link in a message names the address of the request that asked for it**: a person who asked for a code, a link or a recovery on the host gets a link to the host. A message no browser asked for, an invitation or a message an administrator sent, links to the tenant's host when it has one.
 - **An identity provider is sent the address of the sign-in.** The address to come back to, the form post address for Apple and the assertion consumer address of SAML are those of the address the sign-in is on, and the pending authorization records which, so that the code is exchanged with the same redirect address. The administration interface shows a provider's `host_callback_address` beside `callback_address`; an administrator registers both at the provider, or the host's alone when people sign in only there. Hodor's SAML entity identifier stays the one at the installation's address, so the identity provider knows one service provider; its metadata names an assertion consumer at each address.
 
@@ -75,10 +75,10 @@ Several things are tied to the address a person or a client uses, and each must 
 
 | | The installation's address | The tenant's host |
 |---|---|---|
-| Addresses of the tenant | `{HODOR_PUBLIC_URL}/t/{slug}/…` | `https://{host}/…` |
-| Issuer | `{HODOR_PUBLIC_URL}/t/{slug}` | `https://{host}` |
-| Other tenants | At `/t/{their slug}` | Never: `/t/…` is not found |
-| Cookies | `__Secure-`, `Path=/t/{slug}` | `__Host-`, `Path=/` |
+| Addresses of the tenant | `{HODOR_PUBLIC_URL}/tenants/{slug}/…` | `https://{host}/…` |
+| Issuer | `{HODOR_PUBLIC_URL}/tenants/{slug}` | `https://{host}` |
+| Other tenants | At `/tenants/{their slug}` | Never: `/tenants/…` is not found |
+| Cookies | `__Secure-`, `Path=/tenants/{slug}` | `__Host-`, `Path=/` |
 | WebAuthn relying party | The installation's host, shared by every tenant | The host, the tenant's alone |
 | Mutual TLS aliases in discovery | `HODOR_MTLS_PUBLIC_URL`, when set | None |
 | Keys, clients, people, consents, settings | The tenant's | The same |
@@ -95,7 +95,7 @@ Several things are tied to the address a person or a client uses, and each must 
 
 ## Alternatives considered
 
-- **The host's addresses under the path prefix too**, `https://login.example.com/t/acme/…`. Set aside: two forms of every address on one host, an issuer with a path a tenant does not want, and a path that could name another tenant on that tenant's host.
+- **The host's addresses under the path prefix too**, `https://login.example.com/tenants/acme/…`. Set aside: two forms of every address on one host, an issuer with a path a tenant does not want, and a path that could name another tenant on that tenant's host.
 - **The host replaces the installation's address**, the tenant answering only on its host once it has one. Set aside: every client and every resource server of the tenant would break the moment the host is made, and the console of the system tenant reaches each tenant through the installation's address. A tenant that wants only its host can be offered that later, as a setting.
 - **One issuer for both addresses**, the host's, written in tokens issued at the installation's address too. Set aside: discovery at the installation's address would name an issuer whose metadata is elsewhere, which OpenID Connect Discovery forbids, and a client could not tell the two addresses' answers apart.
 - **Codes, tokens and sessions good at both addresses.** Set aside: a code or a refresh token redeemed at the other issuer gives tokens with an `iss` its client was not configured with, the mix-up that RFC 9207 exists to stop, and the epics ask for the refusal.

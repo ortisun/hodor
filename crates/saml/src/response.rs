@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 use xml_sec::api::Operation;
-use xml_sec::policy::{PolicyCompileContext, PolicyCompiler, PolicyProfile};
+use xml_sec::policy::{PolicyCompileContext, PolicyCompiler, PolicyProfile, PolicyViolation};
 use xml_sec::provider::RustCryptoProvider;
 use xml_sec::xmldsig::{
     DsigStatus, FailureReason, SignatureAlgorithm, VerificationKey, VerificationRequest,
@@ -272,9 +272,19 @@ fn parse_refusal(error: XmlSecError) -> Refusal {
         XmlSecError::Document(XmlDocumentError::Parse(ParseError::DtdDetected)) => {
             Reason::DocumentType
         }
-        XmlSecError::Document(XmlDocumentError::DocumentTooDeep { .. }) => Reason::Depth,
+        XmlSecError::Document(
+            XmlDocumentError::DocumentTooDeep { .. }
+            | XmlDocumentError::Policy(PolicyViolation::ResourceLimit {
+                resource: "XML element depth",
+                ..
+            }),
+        ) => Reason::Depth,
         XmlSecError::Document(
             XmlDocumentError::DocumentTooLarge { .. }
+            | XmlDocumentError::Policy(PolicyViolation::ResourceLimit {
+                resource: "XML nodes" | "XML namespace bindings",
+                ..
+            })
             | XmlDocumentError::Parse(
                 ParseError::NodesLimitReached | ParseError::NamespaceBindingLimitReached { .. },
             ),

@@ -381,8 +381,13 @@ impl Browser {
     }
 
     async fn start(&mut self, world: &World) -> Reply {
-        self.send(world, Method::POST, "/t/acme/interaction/sign-in", None)
-            .await
+        self.send(
+            world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
+        .await
     }
 
     async fn identifier(&mut self, world: &World, typed: &str) -> Reply {
@@ -390,7 +395,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(body),
         )
         .await
@@ -401,7 +406,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(body),
         )
         .await
@@ -411,7 +416,7 @@ impl Browser {
         self.send(
             world,
             Method::GET,
-            &format!("/t/{tenant}/interaction/session"),
+            &format!("/tenants/{tenant}/interaction/session"),
             None,
         )
         .await
@@ -419,7 +424,7 @@ impl Browser {
 }
 
 const ORIGIN: &str = "https://auth.example";
-const STEPS: &str = "/t/acme/interaction/sign-in/steps";
+const STEPS: &str = "/tenants/acme/interaction/sign-in/steps";
 
 impl Browser {
     async fn signed_in_with_password(world: &World) -> Self {
@@ -438,7 +443,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/webauthn/registrations",
+                "/tenants/acme/interaction/webauthn/registrations",
                 None,
             )
             .await;
@@ -450,7 +455,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/acme/interaction/webauthn/registrations/{id}"),
+            &format!("/tenants/acme/interaction/webauthn/registrations/{id}"),
             Some(body),
         )
         .await
@@ -613,7 +618,7 @@ async fn registering_needs_a_session_and_its_csrf_token() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations",
+            "/tenants/acme/interaction/webauthn/registrations",
             None,
         )
         .await;
@@ -626,7 +631,7 @@ async fn registering_needs_a_session_and_its_csrf_token() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations",
+            "/tenants/acme/interaction/webauthn/registrations",
             None,
         )
         .await;
@@ -637,7 +642,7 @@ async fn registering_needs_a_session_and_its_csrf_token() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations/not-an-identifier",
+            "/tenants/acme/interaction/webauthn/registrations/not-an-identifier",
             Some(serde_json::json!({ "client_data": "e30", "attestation_object": "oA" })),
         )
         .await;
@@ -656,13 +661,18 @@ async fn a_key_registered_in_one_tenant_is_not_offered_in_another() {
     // key's answer is not something its sign-in takes.
     let mut browser = Browser::default();
     browser
-        .send(&world, Method::POST, "/t/globex/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/globex/interaction/sign-in",
+            None,
+        )
         .await;
     let refused = browser
         .send(
             &world,
             Method::POST,
-            "/t/globex/interaction/sign-in/steps/webauthn",
+            "/tenants/globex/interaction/sign-in/steps/webauthn",
             Some(key.answer(&serde_json::json!({ "challenge": "AA", "rpId": "auth.example" }))),
         )
         .await;
@@ -675,7 +685,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/webauthn/registrations",
+                "/tenants/acme/interaction/webauthn/registrations",
                 Some(serde_json::json!({ "passkey": true })),
             )
             .await;
@@ -688,7 +698,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/acme/interaction/webauthn/registrations/{id}"),
+            &format!("/tenants/acme/interaction/webauthn/registrations/{id}"),
             Some(body),
         )
         .await
@@ -698,7 +708,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/{tenant}/interaction/sign-in/steps/passkey/options"),
+            &format!("/tenants/{tenant}/interaction/sign-in/steps/passkey/options"),
             None,
         )
         .await
@@ -713,7 +723,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/{tenant}/interaction/sign-in/steps/passkey"),
+            &format!("/tenants/{tenant}/interaction/sign-in/steps/passkey"),
             Some(body),
         )
         .await
@@ -729,7 +739,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/{tenant}/interaction/sign-in"),
+            &format!("/tenants/{tenant}/interaction/sign-in"),
             None,
         )
         .await;
@@ -771,7 +781,7 @@ async fn a_passkey_is_asked_for_as_discoverable_and_names_the_tenant() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations",
+            "/tenants/acme/interaction/webauthn/registrations",
             Some(serde_json::json!({ "passkey": true })),
         )
         .await;
@@ -789,7 +799,7 @@ async fn a_passkey_is_asked_for_as_discoverable_and_names_the_tenant() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations",
+            "/tenants/acme/interaction/webauthn/registrations",
             Some(serde_json::json!({ "passkey": false })),
         )
         .await;
@@ -802,7 +812,7 @@ async fn a_passkey_is_asked_for_as_discoverable_and_names_the_tenant() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/webauthn/registrations",
+            "/tenants/acme/interaction/webauthn/registrations",
             Some(serde_json::json!({ "passkey": "yes" })),
         )
         .await;
@@ -1059,7 +1069,7 @@ async fn a_person_who_lost_their_key_gives_a_recovery_code_in_its_place() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/recovery_code",
+            "/tenants/acme/interaction/sign-in/steps/recovery_code",
             Some(body),
         )
         .await;
@@ -1090,7 +1100,12 @@ async fn the_first_key_comes_with_recovery_codes_shown_once() {
     assert_eq!(second.status, StatusCode::CREATED);
     assert!(second.body.get("recovery_codes").is_none());
     let factors = browser
-        .send(&world, Method::GET, "/t/acme/interaction/factors", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/factors",
+            None,
+        )
         .await;
     assert_eq!(factors.body["keys"].as_array().map(Vec::len), Some(2));
     assert_eq!(factors.body["recovery_codes"]["remaining"], 10);
@@ -1100,7 +1115,7 @@ async fn the_first_key_comes_with_recovery_codes_shown_once() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/factors/authenticator-application",
+            "/tenants/acme/interaction/factors/authenticator-application",
             None,
         )
         .await;
@@ -1113,7 +1128,12 @@ async fn a_person_renames_and_removes_their_key_and_it_no_longer_answers() {
     let world = world().await;
     let (mut browser, key) = registered_key(&world).await;
     let listed = browser
-        .send(&world, Method::GET, "/t/acme/interaction/factors", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/factors",
+            None,
+        )
         .await;
     let id = listed.body["keys"][0]["id"]
         .as_str()
@@ -1126,7 +1146,7 @@ async fn a_person_renames_and_removes_their_key_and_it_no_longer_answers() {
         .send(
             &world,
             Method::PATCH,
-            &format!("/t/acme/interaction/factors/keys/{id}"),
+            &format!("/tenants/acme/interaction/factors/keys/{id}"),
             Some(serde_json::json!({ "name": "Office key" })),
         )
         .await;
@@ -1136,7 +1156,7 @@ async fn a_person_renames_and_removes_their_key_and_it_no_longer_answers() {
         .send(
             &world,
             Method::PATCH,
-            &format!("/t/acme/interaction/factors/keys/{id}"),
+            &format!("/tenants/acme/interaction/factors/keys/{id}"),
             Some(serde_json::json!({ "name": "   " })),
         )
         .await;
@@ -1147,7 +1167,7 @@ async fn a_person_renames_and_removes_their_key_and_it_no_longer_answers() {
             .send(
                 &world,
                 Method::DELETE,
-                &format!("/t/acme/interaction/factors/keys/{unknown}"),
+                &format!("/tenants/acme/interaction/factors/keys/{unknown}"),
                 None,
             )
             .await;
@@ -1159,7 +1179,7 @@ async fn a_person_renames_and_removes_their_key_and_it_no_longer_answers() {
         .send(
             &world,
             Method::DELETE,
-            &format!("/t/acme/interaction/factors/keys/{id}"),
+            &format!("/tenants/acme/interaction/factors/keys/{id}"),
             None,
         )
         .await;
@@ -1171,7 +1191,12 @@ async fn a_person_renames_and_removes_their_key_and_it_no_longer_answers() {
     let done = again.password(&world, PASSWORD).await;
     assert_eq!(done.body["status"], "completed", "{:?}", done.body);
     let left = browser
-        .send(&world, Method::GET, "/t/acme/interaction/factors", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/factors",
+            None,
+        )
         .await;
     assert_eq!(left.body["keys"], serde_json::json!([]));
     assert_eq!(left.body["recovery_codes"]["remaining"], 0);

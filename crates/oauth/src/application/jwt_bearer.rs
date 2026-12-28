@@ -455,6 +455,8 @@ impl TokenService {
             principal_kind,
             act: None,
             amr: None,
+            authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(
+            ),
         };
         // Nobody signed in at Hodor: no mapper applies.
         let signed = match self
@@ -509,6 +511,8 @@ impl TokenService {
             refresh_token: None,
             id_token: None,
             issued_token_type: None,
+            authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(
+            ),
         }))
     }
 

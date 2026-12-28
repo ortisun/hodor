@@ -250,7 +250,7 @@ Two alternatives prove who the person is through their mailbox, as registration 
 
 | | The code | The link |
 |---|---|---|
-| What it is | Six digits, each chosen uniformly | `{public address}/t/{slug}/account/sign-in-link#token={token}`, the token 32 random bytes written as 64 hexadecimal characters, in the fragment, which a browser never sends to a server |
+| What it is | Six digits, each chosen uniformly | `{public address}/tenants/{slug}/account/sign-in-link#token={token}`, the token 32 random bytes written as 64 hexadecimal characters, in the fragment, which a browser never sends to a server |
 | What is stored | The SHA-256 of the code | The SHA-256 of the token |
 
 What was sent is stored with the identifier of its sign-in, the method, a digest of the address asked about, made as the identifier step makes it, the person it signs in, or nobody, and when it was made, expires and was used. Storing it and putting its message in the [message queue](notification.md) happen in one transaction.
@@ -777,7 +777,7 @@ A verification token is what a link carries. It is 32 random bytes written as 64
 
 A token is good while it is unused, unexpired and not replaced by a newer one of the same purpose for the same address or user.
 
-The link in the message has the form `{public address}/t/{slug}/account/{page}#token={token}`, where the page is `complete-registration`, `reset-password` or `confirm-email`. The token is in the fragment, the part after `#`, which a browser never sends to a server and never includes in a `Referer` header: it does not reach access logs. The page reads it and sends it in the body of the request that finishes. The pages are described in [the hosted pages](../hosted-pages.md).
+The link in the message has the form `{public address}/tenants/{slug}/account/{page}#token={token}`, where the page is `complete-registration`, `reset-password` or `confirm-email`. The token is in the fragment, the part after `#`, which a browser never sends to a server and never includes in a `Referer` header: it does not reach access logs. The page reads it and sends it in the body of the request that finishes. The pages are described in [the hosted pages](../hosted-pages.md).
 
 The public address is the installation's `HODOR_PUBLIC_URL` setting.
 
@@ -967,7 +967,7 @@ An administrator invites a person to an organization by their email address ([in
 
 ### Inviting
 
-The secret of an invitation is made like a [verification token](#verification-tokens): 32 random bytes, written as 64 hexadecimal characters, of which Hodor keeps only the SHA-256. The invitation and the message `organization_invitation` are stored in one transaction. The link has the form `{public address}/t/{slug}/account/accept-invitation#token={token}`.
+The secret of an invitation is made like a [verification token](#verification-tokens): 32 random bytes, written as 64 hexadecimal characters, of which Hodor keeps only the SHA-256. The invitation and the message `organization_invitation` are stored in one transaction. The link has the form `{public address}/tenants/{slug}/account/accept-invitation#token={token}`.
 
 The message names the organization and the tenant, so that the person knows what they are asked to join. Whether the address has an account changes nothing at this point: the same message goes in both cases.
 

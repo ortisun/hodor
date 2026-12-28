@@ -25,10 +25,10 @@ watched page and the steps a person repeats.
   | `SAML_PROVIDER` | `HODOR_SAML_PROVIDER` | `corp` |
 
 - `stack.ts:checkTheStack()` (default export, the global setup) - fails the
-  run unless `{SERVER}/t/{TENANT}/account/sign-in` and `{MAIL}/api/v1/info`
-  answer 200, `GET {SERVER}/t/{TENANT}/interaction/sign-in/providers` lists
+  run unless `{SERVER}/tenants/{TENANT}/account/sign-in` and `{MAIL}/api/v1/info`
+  answer 200, `GET {SERVER}/tenants/{TENANT}/interaction/sign-in/providers` lists
   the aliases `PROVIDER`, `DIRECTORY` and `SAML_PROVIDER`, and a `POST
-  {SERVER}/t/{TENANT}/interaction/recovery` is not answered 429. Each error
+  {SERVER}/tenants/{TENANT}/interaction/recovery` is not answered 429. Each error
   includes the `HELP` text: the `docker compose -f deploy/docker/compose.yaml`
   and `hodor-cli server tenant create` / `server provider add` commands that
   set the stack up.
@@ -358,8 +358,8 @@ watched page and the steps a person repeats.
     `/brand` of the `hodor-cli` container (`docker compose run -v`) and
     removes it after. The sign-in page shows `Organization: Acme Brand`,
     never the slug, in the tab's title too, the message, and the logo
-    loaded from `/t/{slug}/branding/logos/{sha256}.png`; the theme is one
-    `link` element to `/t/{slug}/branding/theme/…`, and the primary button
+    loaded from `/tenants/{slug}/branding/logos/{sha256}.png`; the theme is one
+    `link` element to `/tenants/{slug}/branding/theme/…`, and the primary button
     has the theme's accent, light and then dark; in Brazilian Portuguese the
     message is the Brazilian Portuguese one. Closed with `tenant
     registration --policy closed`, the sign-in page has no link to

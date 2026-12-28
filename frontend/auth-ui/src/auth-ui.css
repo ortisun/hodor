@@ -225,3 +225,74 @@ body {
   font-size: var(--font-size-sm);
   font-weight: 600;
 }
+
+/* The details of a rich authorization request, each a card of its own
+   under the scopes (docs/architecture/hosted-pages.md). */
+.auth-details {
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.auth-detail {
+  display: grid;
+  gap: var(--spacing-2);
+  padding: var(--spacing-4);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  min-inline-size: 0;
+}
+
+.auth-detail-summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A value of the application: never read as the page's own words
+   (Threat-OAuth-25). Quoted, monospaced, on a background of its own,
+   kept apart from the direction of the text around it, and wrapped
+   rather than pushing the rest of the card out of sight. */
+.auth-detail-value {
+  quotes: "\201C" "\201D";
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.95em;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+  padding-inline: 0.25em;
+  border-radius: 4px;
+  background: var(--color-background-surface);
+  outline: 1px solid var(--color-border);
+}
+
+.auth-detail-value::before {
+  content: open-quote;
+}
+
+.auth-detail-value::after {
+  content: close-quote;
+}
+
+/* A value the application did not send, worded by the page. */
+.auth-detail-missing {
+  color: var(--color-text-secondary);
+}
+
+.auth-detail-sent > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.auth-detail-members {
+  display: grid;
+  gap: var(--spacing-2);
+  margin: var(--spacing-2) 0 0;
+}
+
+.auth-detail-members > div {
+  display: grid;
+  gap: var(--spacing-1);
+  min-inline-size: 0;
+}
+
+.auth-detail-members dd {
+  margin: 0;
+}

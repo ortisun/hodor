@@ -157,6 +157,13 @@ export const enClients = {
   removeClaimMapperTitle: (claim: string) => `Remove the claim ${claim}`,
   removeClaimMapperLead: "Tokens issued from then on do not carry the claim.",
   claimMapperRemoved: (claim: string) => `Claim ${claim} removed.`,
+
+  // The types of authorization details a client may ask for, in its form
+  detailsTypesChoiceLabel: "Authorization details types it may ask for",
+  detailsTypesChoiceHint: "Chosen among the tenant's types, which are registered on the page of a resource server.",
+  noDetailsTypesToChoose: "The tenant has no type of authorization details yet. One is registered on the page of a resource server.",
+  detailsTypesNotRead: "The tenant's types of authorization details could not be read: the client's stay as they are.",
+  detailsTypeChoice: (name: string, resourceServer: string) => `${name} · ${resourceServer}`,
 };
 
 /** Why the server refused a value of these screens, by the code it answered. */
@@ -212,4 +219,6 @@ export const enClientsInvalid: Record<string, string> = {
   "oauth.client_backchannel_notification_endpoint_unresolvable": "The notification endpoint's name does not resolve.",
   "oauth.client_certificate_subject_invalid": "Choose one subject member and type its value.",
   "oauth.client_secret_lifetime_invalid": "A secret lives 1 to 730 days, and the previous one keeps working 0 to 30.",
+  "oauth.client_authorization_details_types_invalid":
+    "Each type must be one of the tenant's, at most 20, and a client that registered itself may be given none.",
 };

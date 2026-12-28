@@ -115,13 +115,13 @@ function rowOf(check: string): HTMLElement {
 
 describe("the security posture", () => {
   it("is where the console starts for whoever may read the audit log", async () => {
-    const { go } = show("/t/acme/console", { "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))] });
+    const { go } = show("/tenants/acme/console", { "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))] });
     await waitFor(() => expect(go).toHaveBeenCalledWith({ name: "posture" }));
-    expect(screen.getByRole("link", { name: en.posture }).getAttribute("href")).toBe("/t/acme/console/posture");
+    expect(screen.getByRole("link", { name: en.posture }).getAttribute("href")).toBe("/tenants/acme/console/posture");
   });
 
   it("is not where the console starts for whoever may not read the audit log", async () => {
-    const { go } = show("/t/acme/console", {
+    const { go } = show("/tenants/acme/console", {
       "GET /console/api/me": [json(200, meBody(["users:read"]))],
       "GET /console/api/users?limit=50": [json(200, { items: [] })],
     });
@@ -131,7 +131,7 @@ describe("the security posture", () => {
   });
 
   it("shows the score with its trend, the findings with their objects and acceptances, the signals and the changes", async () => {
-    show("/t/acme/console/posture", opened());
+    show("/tenants/acme/console/posture", opened());
     expect(await screen.findByRole("img", { name: en.postureScoreOf(70) })).toBeTruthy();
     expect(screen.getByText(en.postureTrendSummary(60, "Nov 5, 2026", 70))).toBeTruthy();
     const counts = screen.getByRole("list", { name: en.postureCounts });
@@ -142,7 +142,7 @@ describe("the security posture", () => {
     expect(within(unprotectedRow).getByText(en.severities["high"] ?? "")).toBeTruthy();
     expect(within(unprotectedRow).getByText(unprotected.summary)).toBeTruthy();
     expect(within(unprotectedRow).getByRole("link", { name: "bia@example.com" }).getAttribute("href")).toBe(
-      `/t/acme/console/users/${BIA}`,
+      `/tenants/acme/console/users/${BIA}`,
     );
     expect(unprotectedRow.className).not.toContain("accepted");
 
@@ -152,7 +152,7 @@ describe("the security posture", () => {
     expect(within(markedRow).getByText(/^Accepted until/)).toBeTruthy();
     expect(within(markedRow).getByText(en.actorSystem)).toBeTruthy();
     expect(within(markedRow).getByRole("link", { name: "Billing web site" }).getAttribute("href")).toBe(
-      `/t/acme/console/clients/${WEB}`,
+      `/tenants/acme/console/clients/${WEB}`,
     );
     expect(await within(markedRow).findByRole("link", { name: "Ana Lima" })).toBeTruthy();
 
@@ -167,11 +167,11 @@ describe("the security posture", () => {
     expect(screen.getByRole("img", { name: en.signalHours(31, 31) })).toBeTruthy();
 
     expect(screen.getByText("identity.user_suspended")).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.openRecord }).getAttribute("href")).toBe("/t/acme/console/audit/42");
+    expect(screen.getByRole("link", { name: en.openRecord }).getAttribute("href")).toBe("/tenants/acme/console/audit/42");
   });
 
   it("offers an auditor nothing to accept or withdraw", async () => {
-    show("/t/acme/console/posture", opened(["audit:read"]));
+    show("/tenants/acme/console/posture", opened(["audit:read"]));
     await screen.findByText(unprotected.summary);
     expect(screen.queryByRole("button", { name: en.acceptRisk })).toBeNull();
     expect(screen.queryByRole("button", { name: en.withdrawAcceptance })).toBeNull();
@@ -182,7 +182,7 @@ describe("the security posture", () => {
 
   it("accepts a finding with a reason and a number of days, then reads the posture again", async () => {
     const { sent, user } = show(
-      "/t/acme/console/posture",
+      "/tenants/acme/console/posture",
       opened(ADMINISTRATOR, {
         "POST /console/api/posture/acceptances": [
           json(201, { ...marked.accepted, check: unprotected.check, object_id: BIA, in_force: true }),
@@ -224,7 +224,7 @@ describe("the security posture", () => {
 
   it("asks for a recent sign-in when the server refuses an acceptance without one, then accepts", async () => {
     const { sent, user } = show(
-      "/t/acme/console/posture",
+      "/tenants/acme/console/posture",
       opened(ADMINISTRATOR, {
         "GET /console/api/me": [
           json(200, meBody(ADMINISTRATOR)),
@@ -262,7 +262,7 @@ describe("the security posture", () => {
 
   it("withdraws an acceptance after a dialog that says the finding counts again", async () => {
     const { sent, user } = show(
-      "/t/acme/console/posture",
+      "/tenants/acme/console/posture",
       opened(ADMINISTRATOR, { [`DELETE /console/api/posture/acceptances/${ACCEPTANCE}`]: [empty(204)] }),
     );
     await screen.findByText(marked.summary);
@@ -280,7 +280,7 @@ describe("the security posture", () => {
 
   it("says in words why an acceptance was refused", async () => {
     const { user } = show(
-      "/t/acme/console/posture",
+      "/tenants/acme/console/posture",
       opened(ADMINISTRATOR, {
         "POST /console/api/posture/acceptances": [problem(404, "tenant.posture_finding_not_found")],
       }),
@@ -296,7 +296,7 @@ describe("the security posture", () => {
 
 describe("a record of the audit log opened by its address", () => {
   it("is read by its sequence and shown whole, and closing it goes back to the audit log", async () => {
-    const { go, user } = show("/t/acme/console/audit/42", {
+    const { go, user } = show("/tenants/acme/console/audit/42", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
       "GET /console/api/audit-chain": [json(200, { head: { sequence: 42, hash: "9a41" }, anchor: null })],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [] })],
@@ -310,7 +310,7 @@ describe("a record of the audit log opened by its address", () => {
   });
 
   it("says so when the audit log no longer has it", async () => {
-    show("/t/acme/console/audit/42", {
+    show("/tenants/acme/console/audit/42", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
       "GET /console/api/audit-chain": [json(200, { head: { sequence: 42, hash: "9a41" }, anchor: null })],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [] })],

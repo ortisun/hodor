@@ -4,7 +4,7 @@
 //!
 //! The same `index.html` answers for every page of every tenant; the
 //! application reads the tenant and the page from the address. Its other
-//! files are the same for all tenants and are served outside `/t/{slug}`.
+//! files are the same for all tenants and are served outside `/tenants/{slug}`.
 
 use crate::problem::Problem;
 use crate::signed_out::{FrontChannel, SIGNED_OUT_PAGE, SignedOutPage, signed_out_page};
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower_http::services::ServeDir;
 
-/// The paths, under `/t/{slug}`, that are answered with the application.
+/// The paths, under `/tenants/{slug}`, that are answered with the application.
 /// Each is a page the application has; anything else under `/account` is
 /// not found. The signed-out page, [`SIGNED_OUT_PAGE`], is answered with
 /// the application too, with a policy of its own.
@@ -52,7 +52,7 @@ pub const PROVIDER_CALLBACK_PAGE: &str = "/account/providers/{alias}/callback";
 /// Where the files of the hosted pages are served, outside any tenant.
 pub const PAGE_ASSETS_PATH: &str = "/auth-ui/assets";
 
-/// The paths, under `/t/{slug}`, that are answered with the admin console:
+/// The paths, under `/tenants/{slug}`, that are answered with the admin console:
 /// every screen of `frontend/admin-console/src/address.ts`, so that a
 /// screen reloaded or opened from a link is the console. A test holds the
 /// two lists together.
@@ -235,7 +235,7 @@ impl Pages {
         })
     }
 
-    /// The routes of the pages, to be mounted under `/t/{slug}`.
+    /// The routes of the pages, to be mounted under `/tenants/{slug}`.
     pub fn page_routes(&self) -> Router {
         let mut router = Router::new();
         for path in self.paths.iter().chain(self.varying) {

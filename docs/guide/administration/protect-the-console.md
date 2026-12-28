@@ -30,14 +30,14 @@ acme administrator-sessions idle-minutes 10 phishing-resistant off
 #### With the administration interface
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/administrator-sessions \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/administrator-sessions \
   -H "Authorization: Bearer <the token>" -i
 ```
 
 Then send the document back with the tag you read:
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/administrator-sessions \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/administrator-sessions \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag read>"' \
   -d '{"idle_minutes": 10, "phishing_resistant_required": false}'
@@ -48,11 +48,11 @@ The limit is from 5 to 15 minutes, 15 unless you set less. It applies from the n
 ## To see which administrators have no security key or passkey
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/posture/findings \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/posture/findings \
   -H "Authorization: Bearer <the token>"
 ```
 
-Each administrator who may sign in and has neither is a finding of the check `administrator_without_phishing_resistant_factor`, of severity `high`, named by their address, with their roles and since when they hold one ([the security posture](../../api/admin-api.md#the-security-posture)). An administrator adds a security key or a passkey on their account's security page, `/t/acme/account/security`; the finding is gone from the next answer.
+Each administrator who may sign in and has neither is a finding of the check `administrator_without_phishing_resistant_factor`, of severity `high`, named by their address, with their roles and since when they hold one ([the security posture](../../api/admin-api.md#the-security-posture)). An administrator adds a security key or a passkey on their account's security page, `/tenants/acme/account/security`; the finding is gone from the next answer.
 
 ## To require a security key or a passkey of administrators
 

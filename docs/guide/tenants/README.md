@@ -1,8 +1,36 @@
 # Tenants
 
-A tenant is one customer, product or environment of a Hodor installation: its own address, issuer, people, applications, keys and audit log, kept apart from every other tenant by the database itself. Operators create, suspend and delete tenants; the people who run a tenant configure it from inside. This guide is for operators, for the platform's administrators, the administrators of the system tenant, and for the administrators of a tenant who prove its domains, route its people, brand its pages and serve it on its own host.
+A tenant is the security and administration boundary for one customer, product or environment. It owns its people, applications, providers, policies, keys, hosted pages and audit records. The database enforces tenant separation for every tenant-scoped transaction.
 
-**Topics**
+Platform operators create, suspend, reactivate and delete tenants. Tenant administrators configure everything inside their tenant.
+
+## Tenant addresses
+
+A tenant created with the slug `acme` uses these addresses under the installation's public origin.
+
+| Address | Purpose |
+|---|---|
+| `/tenants/acme` | Issuer and base of the tenant's protocols |
+| `/tenants/acme/.well-known/openid-configuration` | OpenID Connect discovery |
+| `/tenants/acme/account` | Hosted sign-in and account pages |
+| `/tenants/acme/console` | Administration console |
+| `/tenants/acme/api/v1/administration` | Administration interface |
+
+The slug is immutable. It is part of token issuers, redirect addresses, cookies and public links.
+
+A tenant may also use one verified domain as a custom host. The custom host becomes another issuer and origin, so applications, passkeys and certificates must be prepared for it. Read [serve a tenant on its own host](serve-a-tenant-on-its-own-host.md) before enabling one.
+
+## Create and hand over a tenant
+
+1. A platform operator creates the tenant with `hodor-cli tenant create`.
+2. The operator bootstraps the first administrator with `hodor-cli admin bootstrap`.
+3. The administrator recovers a password on the hosted pages and signs in to the console.
+4. The administrator reviews policies, registers applications, configures identity providers and names security contacts.
+5. The operator verifies that signing keys exist and that mail, metrics, traces and backups are healthy.
+
+The [first tenant and administrator](../../examples/first-tenant-and-administrator.md) shows the complete initial workflow.
+
+## Task guides
 
 - [Verify a domain](verify-a-domain.md)
 - [Route people to their organization's provider](route-people-to-their-provider.md)
@@ -10,45 +38,55 @@ A tenant is one customer, product or environment of a Hodor installation: its ow
 - [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
 - [Delete a tenant](delete-a-tenant.md)
 
-The other pages of this guide, how tenants work, their concepts, getting started, creating and suspending a tenant, their settings, security, limits and troubleshooting, are not written yet. Until they are, [the tenant context](../../architecture/contexts/tenant.md) specifies all of it, and [your first tenant and administrator](../../examples/first-tenant-and-administrator.md) creates one.
+Tenant creation, suspension and reactivation are specified in [the tenant lifecycle](../../architecture/contexts/tenant.md#lifecycle).
 
 ## Features of tenants
 
-**Tenants kept apart**
-:   Every tenant has its own address, `https://host/t/{slug}`, its own issuer and keys, and rows the database shows to no other tenant. [Multi-tenancy](../../architecture/multi-tenancy.md)
+**Isolation at every layer**
+:   The path or host resolves the tenant before credentials are read. Database row-level security limits every transaction to that tenant. Keys, sessions and audit chains are separate.
 
-**A lifecycle with a grace period**
-:   A tenant is suspended and reactivated, and its deletion is scheduled with a grace period during which it can be cancelled. [Lifecycle](../../architecture/contexts/tenant.md#lifecycle)
+**Lifecycle controls**
+:   Suspension stops the tenant without erasing it. Reactivation restores service. Deletion has a grace period and can be cancelled before the purge.
 
-**Deletion that can be proved**
-:   After the grace period the worker removes every row of the tenant, its audit log and keys included, and leaves a report signed with the system tenant's key. [Delete a tenant](delete-a-tenant.md)
+**Verifiable deletion**
+:   The worker purges the tenant after the grace period and leaves a signed report that can be read without restoring the deleted data.
 
-**Domains it proves**
-:   A tenant proves it controls a domain with a DNS `TXT` record, which Hodor checks again every day; one tenant holds a domain at a time. [Verify a domain](verify-a-domain.md)
+**Verified domains**
+:   A tenant proves control with a DNS `TXT` record. Hodor rechecks the record and prevents the same domain from belonging to two tenants.
 
-**People sent to their own provider**
-:   Routing rules send the people of a verified domain, of one application or of a network to their organization's identity provider, and can keep them from passwords. [Route people to their provider](route-people-to-their-provider.md)
+**Home-realm routing**
+:   Ordered rules route people by verified email domain, application or network to selected identity providers. A rule can also allow or suppress Hodor's local sign-in methods.
 
-**A brand of its own**
-:   Each tenant's pages show its name, logo, accent colors, a message on the sign-in page and its default language, with colors checked for contrast and a logo Hodor serves itself. [Brand a tenant](brand-a-tenant.md)
+**Tenant branding**
+:   Hosted pages can show the tenant's name, logo, accent colors, message and default language. Hodor validates the accepted image and color constraints.
 
-**A host of its own**
-:   A tenant makes one of its verified domains its host, where every address is answered under the issuer `https://{host}`, with cookies and passkeys of that host alone; the installation's address keeps working. [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
+**Tenant policies**
+:   Passwords, sessions, registration, second factors, account deletion, administrator sessions, audit retention and OAuth behavior are tenant settings with explicit defaults.
 
-**Policies of its own**
-:   Each tenant sets its password, session, second factor, registration and other policies. [Settings](../../architecture/contexts/tenant.md#settings)
+## Operational checklist
+
+- Treat the slug as permanent and choose it before registering applications.
+- Bootstrap more than one administrator, then establish and test break-glass accounts.
+- Review the default tenant policies before inviting people or opening registration.
+- Verify domains before using domain-based routing or a custom host.
+- Test a routing rule with representative users before suppressing local sign-in.
+- Register every issuer and redirect-address change with applications before enabling a custom host.
+- Suspend a tenant before a risky investigation. Schedule deletion only after required exports and legal retention have been handled.
+- Keep the signed deletion report outside the database when deletion evidence is required.
 
 ## Common uses
 
-- Give each of your customers a tenant of its own, with its own sign-in page and people.
-- Keep a test environment in a tenant beside production, on the same installation.
-- Stop a customer who did not pay by suspending their tenant, and bring them back by reactivating it.
-- Show each customer's sign-in page with its own name, logo and colors.
-- Answer each customer on `login.<their domain>`, with an issuer of their own.
-- Prove that a customer's tenant controls `example.com`, so that its people can be sent to its own identity provider.
-- Remove a customer who left, with a signed report that their data is gone.
+- Give each customer an isolated identity boundary in one installation.
+- Keep production, staging and development identities separate.
+- Apply a customer's brand and custom sign-in host.
+- Route employees of a verified domain to their enterprise identity provider.
+- Suspend service during a commercial or security incident and restore it later.
+- Remove an ended customer relationship with a grace period and signed purge report.
 
 ## Related
 
+- [How Hodor works](../how-hodor-works.md)
+- [People and their accounts](../people/README.md)
 - [Applications](../applications/README.md)
-- [The tenant context](../../architecture/contexts/tenant.md)
+- [Tenant context](../../architecture/contexts/tenant.md)
+- [Multi-tenancy](../../architecture/multi-tenancy.md)

@@ -24,7 +24,7 @@ const LINKEDIN_ISSUER: &str = "https://www.linkedin.com/oauth";
 const LINKEDIN_CLIENT: &str = "86abcdefghij12";
 const GITLAB: &str = "https://code.example.com/gitlab";
 const GITLAB_CLIENT: &str = "3f1c0a7e2b9d4e6f8a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071";
-const REDIRECT: &str = "https://hodor.example.com/t/acme/account/providers/linkedin/callback";
+const REDIRECT: &str = "https://hodor.example.com/tenants/acme/account/providers/linkedin/callback";
 const SECRET: &str = "the-secret";
 /// The name of the provider's signing key, as LinkedIn names its keys.
 const KID: &str = "d929668a-bab1-4c69-9598-4373149723ff";
@@ -562,7 +562,7 @@ async fn a_facebook_user_is_known_by_their_application_scoped_identifier_and_nev
         Arc::new(AwsLcHmacSha256),
     );
     let configured = facebook_provider(&[("birthday", "birthday")]);
-    let redirect = "https://hodor.example.com/t/acme/account/providers/facebook/callback";
+    let redirect = "https://hodor.example.com/tenants/acme/account/providers/facebook/callback";
 
     let request = client.begin_marked(&configured, redirect, "");
     let (address, query) = request.url.split_once('?').expect("a query");

@@ -463,4 +463,3 @@ export function FlowEditor({ document, authenticators, problems, naming, applica
     </VStack>
   );
 }
-

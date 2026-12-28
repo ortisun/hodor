@@ -30,8 +30,8 @@ fn now() -> OffsetDateTime {
 
 fn service_provider() -> ServiceProvider {
     ServiceProvider::new(
-        "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml/metadata",
-        "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml",
+        "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
+        "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml",
     )
 }
 

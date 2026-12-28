@@ -103,13 +103,13 @@ mod tests {
     fn the_claims_hold_every_parameter_and_name_the_issuer_the_client_and_five_minutes() {
         let now = Timestamp::from_unix_timestamp(1_800_000_000).expect("a time");
         let claims = signed_answer_claims(
-            "https://id.example.com/t/acme",
+            "https://id.example.com/tenants/acme",
             "0193f1d0-0000-7000-8000-000000000000",
             &[
                 ("code", "a code"),
                 ("expires_in", "300"),
                 ("state", "af0ifjsldkj & more"),
-                ("iss", "https://id.example.com/t/acme"),
+                ("iss", "https://id.example.com/tenants/acme"),
             ],
             now,
         );
@@ -119,7 +119,7 @@ mod tests {
                 "code": "a code",
                 "expires_in": "300",
                 "state": "af0ifjsldkj & more",
-                "iss": "https://id.example.com/t/acme",
+                "iss": "https://id.example.com/tenants/acme",
                 "aud": "0193f1d0-0000-7000-8000-000000000000",
                 "exp": 1_800_000_300,
             })
@@ -130,7 +130,7 @@ mod tests {
     fn a_parameter_never_changes_the_issuer_the_audience_or_the_expiry() {
         let now = Timestamp::from_unix_timestamp(1_800_000_000).expect("a time");
         let claims = signed_answer_claims(
-            "https://id.example.com/t/acme",
+            "https://id.example.com/tenants/acme",
             "the client",
             &[
                 ("iss", "https://evil.example.com"),
@@ -139,7 +139,7 @@ mod tests {
             ],
             now,
         );
-        assert_eq!(claims["iss"], "https://id.example.com/t/acme");
+        assert_eq!(claims["iss"], "https://id.example.com/tenants/acme");
         assert_eq!(claims["aud"], "the client");
         assert_eq!(claims["exp"], 1_800_000_300);
     }
@@ -147,13 +147,13 @@ mod tests {
     #[test]
     fn an_error_is_signed_as_an_answer_is() {
         let claims = signed_answer_claims(
-            "https://id.example.com/t/acme",
+            "https://id.example.com/tenants/acme",
             "the client",
             &[
                 ("error", "access_denied"),
                 ("error_description", "the person refused"),
                 ("state", "xyz"),
-                ("iss", "https://id.example.com/t/acme"),
+                ("iss", "https://id.example.com/tenants/acme"),
             ],
             Timestamp::UNIX_EPOCH,
         );

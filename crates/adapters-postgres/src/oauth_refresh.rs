@@ -6,8 +6,9 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, SealedSecret, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    CertificateThumbprint, ClientId, FamilyStatus, GrantId, KeyThumbprint, RefreshAsk,
-    RefreshFamily, RefreshFamilyId, RefreshTokenHash, RefreshTokenRecord, RefreshTokenStore,
+    AuthorizationDetails, CertificateThumbprint, ClientId, FamilyStatus, GrantId, KeyThumbprint,
+    RefreshAsk, RefreshFamily, RefreshFamilyId, RefreshTokenHash, RefreshTokenRecord,
+    RefreshTokenStore,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -59,6 +60,10 @@ fn family_from(row: &PgRow) -> Result<RefreshFamily, DomainError> {
         moved_for: RefreshAsk {
             scopes: row.try_get("moved_scopes").map_err(get)?,
             resource: row.try_get("moved_resource").map_err(get)?,
+            authorization_details: row
+                .try_get::<Option<serde_json::Value>, _>("moved_authorization_details")
+                .map_err(get)?
+                .map(|stored| AuthorizationDetails::from_optional_value(Some(stored))),
         },
         status: FamilyStatus::from_stored(&status)?,
         created_at: row.try_get("created_at").map_err(get)?,
@@ -129,9 +134,9 @@ impl RefreshTokenStore for PgRefreshTokenStore {
                   offline, signed_in_at, methods, sealed_secret, generation, current_hash,
                   moved_at, moved_scopes, moved_resource, status, created_at, expires_at,
                   idle_seconds, last_used_at, revoked_at, revocation_reason, acr,
-                  certificate_thumbprint, dpop_key_thumbprint, host)
+                  certificate_thumbprint, dpop_key_thumbprint, host, moved_authorization_details)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)",
+                     $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)",
         )
         .bind(tenant.as_uuid())
         .bind(family.id.as_uuid())
@@ -171,6 +176,13 @@ impl RefreshTokenStore for PgRefreshTokenStore {
                 .map(|thumbprint| thumbprint.as_bytes().as_slice()),
         )
         .bind(uow.tenant().host().map(str::to_owned))
+        .bind(
+            family
+                .moved_for
+                .authorization_details
+                .as_ref()
+                .map(AuthorizationDetails::to_value),
+        )
         .execute(connection(uow)?)
         .await
         .map_err(|error| match &error {
@@ -201,7 +213,7 @@ impl RefreshTokenStore for PgRefreshTokenStore {
                     family.moved_resource, family.status, family.created_at, family.expires_at,
                     family.idle_seconds, family.last_used_at, family.revoked_at,
                     family.revocation_reason, family.acr, family.certificate_thumbprint,
-                    family.dpop_key_thumbprint,
+                    family.dpop_key_thumbprint, family.moved_authorization_details,
                     token.generation AS token_generation, token.issued_at AS token_issued_at
              FROM oauth.refresh_token AS token
              JOIN oauth.refresh_token_family AS family
@@ -244,7 +256,8 @@ impl RefreshTokenStore for PgRefreshTokenStore {
         let moved = sqlx::query(
             "UPDATE oauth.refresh_token_family
              SET generation = generation + 1, current_hash = $4, moved_at = $5,
-                 moved_scopes = $6, moved_resource = $7, last_used_at = $5
+                 moved_scopes = $6, moved_resource = $7, last_used_at = $5,
+                 moved_authorization_details = $8
              WHERE tenant_id = $1 AND id = $2 AND generation = $3 AND status = 'active'",
         )
         .bind(tenant.as_uuid())
@@ -254,6 +267,12 @@ impl RefreshTokenStore for PgRefreshTokenStore {
         .bind(at)
         .bind(&asked.scopes)
         .bind(asked.resource.as_deref())
+        .bind(
+            asked
+                .authorization_details
+                .as_ref()
+                .map(AuthorizationDetails::to_value),
+        )
         .execute(connection(uow)?)
         .await
         .map_err(get)?;
@@ -337,7 +356,7 @@ impl RefreshTokenStore for PgRefreshTokenStore {
                     signed_in_at, methods, sealed_secret, generation, current_hash, moved_at,
                     moved_scopes, moved_resource, status, created_at, expires_at, idle_seconds,
                     last_used_at, revoked_at, revocation_reason, acr, certificate_thumbprint,
-                    dpop_key_thumbprint
+                    dpop_key_thumbprint, moved_authorization_details
              FROM oauth.refresh_token_family
              WHERE tenant_id = $1 AND id = $2",
         )

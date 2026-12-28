@@ -59,13 +59,13 @@ mod tests {
     #[test]
     fn metadata_names_the_entity_and_the_assertion_consumer() {
         let service_provider = ServiceProvider::new(
-            "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml/metadata",
-            "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml",
+            "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
+            "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml",
         );
         let written = metadata(&service_provider);
-        assert!(written.contains(r#"entityID="https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml/metadata""#));
+        assert!(written.contains(r#"entityID="https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata""#));
         assert!(written.contains(
-            r#"Location="https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml""#
+            r#"Location="https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml""#
         ));
         assert!(written.contains(HTTP_POST));
         assert!(!written.contains("WantAssertionsSigned"));
@@ -74,14 +74,14 @@ mod tests {
     #[test]
     fn metadata_names_an_assertion_consumer_at_each_address() {
         let written = metadata_naming(
-            "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml/metadata",
+            "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
             &[
-                "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml",
+                "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml",
                 "https://login.acme.example/interaction/sign-in/providers/corp/saml",
             ],
         );
-        assert!(written.contains(r#"entityID="https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml/metadata""#));
-        assert!(written.contains(r#"Location="https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml" index="0" isDefault="true"/>"#));
+        assert!(written.contains(r#"entityID="https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata""#));
+        assert!(written.contains(r#"Location="https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml" index="0" isDefault="true"/>"#));
         assert!(written.contains(r#"Location="https://login.acme.example/interaction/sign-in/providers/corp/saml" index="1"/>"#));
     }
 }

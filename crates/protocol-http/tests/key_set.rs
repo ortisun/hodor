@@ -114,7 +114,7 @@ impl World {
     }
 
     async fn published_of(&self, slug: &str, algorithm: Option<&str>) -> Vec<String> {
-        let reply = self.get(&format!("/t/{slug}/oauth2/jwks")).await;
+        let reply = self.get(&format!("/tenants/{slug}/oauth2/jwks")).await;
         assert_eq!(reply.status, StatusCode::OK);
         reply.body["keys"]
             .as_array()
@@ -129,7 +129,7 @@ impl World {
 #[tokio::test]
 async fn a_tenant_without_keys_gets_one_for_each_token_algorithm_on_the_first_read_of_its_set() {
     let world = world();
-    let reply = world.get("/t/acme/oauth2/jwks").await;
+    let reply = world.get("/tenants/acme/oauth2/jwks").await;
     assert_eq!(reply.status, StatusCode::OK);
     let mut algorithms: Vec<_> = reply.body["keys"]
         .as_array()
@@ -209,7 +209,7 @@ async fn each_key_is_published_with_its_numbers_and_nothing_else() {
         .await
         .expect("EdDSA");
 
-    let reply = world.get("/t/acme/oauth2/jwks").await;
+    let reply = world.get("/tenants/acme/oauth2/jwks").await;
     // The encryption keys the read made, after the signing keys.
     let encryption = world
         .keys
@@ -371,7 +371,7 @@ async fn a_tenant_publishes_only_its_own_keys() {
         "no key of one tenant is in the other's set"
     );
 
-    let unknown = world.get("/t/initech/oauth2/jwks").await;
+    let unknown = world.get("/tenants/initech/oauth2/jwks").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 
@@ -388,7 +388,7 @@ async fn an_encryption_key_is_published_only_while_it_is_active() {
             .map(|key| key["kid"].as_str().expect("kid").to_owned())
             .collect()
     };
-    let first = encryption(&world.get("/t/acme/oauth2/jwks").await.body);
+    let first = encryption(&world.get("/tenants/acme/oauth2/jwks").await.body);
     assert_eq!(first.len(), 2);
 
     // The next keys are made ahead, and not published while pending.
@@ -398,7 +398,7 @@ async fn an_encryption_key_is_published_only_while_it_is_active() {
         .rotate_due(&world.acme, &policy, Caller::system())
         .await
         .expect("prepare");
-    let mut ahead = encryption(&world.get("/t/acme/oauth2/jwks").await.body);
+    let mut ahead = encryption(&world.get("/tenants/acme/oauth2/jwks").await.body);
     let mut expected = first.clone();
     ahead.sort();
     expected.sort();
@@ -411,7 +411,7 @@ async fn an_encryption_key_is_published_only_while_it_is_active() {
         .rotate_due(&world.acme, &policy, Caller::system())
         .await
         .expect("activate");
-    let replaced = encryption(&world.get("/t/acme/oauth2/jwks").await.body);
+    let replaced = encryption(&world.get("/tenants/acme/oauth2/jwks").await.body);
     assert_eq!(replaced.len(), 2);
     assert!(replaced.iter().all(|kid| !first.contains(kid)));
 }

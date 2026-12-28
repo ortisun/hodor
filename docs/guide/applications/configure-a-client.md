@@ -21,7 +21,7 @@ The page of a client shows its settings in sections: **General**, **Sign-in**, *
 With the administration interface, read the client first and keep its `ETag`, then send the change with `If-Match`:
 
 ```bash
-curl -si http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" | grep -i '^etag'
+curl -si http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" | grep -i '^etag'
 ```
 
 ```text
@@ -70,7 +70,7 @@ When the client is created: `--response-type`, once per type, `--browser-access-
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"response_types": ["code", "code id_token"], "require_pkce": true, "default_max_age": 3600, "default_acr_values": ["urn:hodor:acr:mfa"], "require_auth_time": true}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["response_types"], client["default_max_age"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"response_types": ["code", "code id_token"], "require_pkce": true, "default_max_age": 3600, "default_acr_values": ["urn:hodor:acr:mfa"], "require_auth_time": true}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["response_types"], client["default_max_age"])'
 ```
 
 ```text
@@ -103,7 +103,7 @@ When the client is created: `--id-token-algorithm`, `--userinfo-signed-response-
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"id_token_signed_response_alg": "PS256", "userinfo_signed_response_alg": "PS256", "request_object_signing_alg": "PS256", "request_uris": ["https://billing.example.com/requests/"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id_token_signed_response_alg"], client["request_uris"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"id_token_signed_response_alg": "PS256", "userinfo_signed_response_alg": "PS256", "request_object_signing_alg": "PS256", "request_uris": ["https://billing.example.com/requests/"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id_token_signed_response_alg"], client["request_uris"])'
 ```
 
 ```text
@@ -130,7 +130,7 @@ When the client is created: `--backchannel-logout-uri` and `--backchannel-logout
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"backchannel_logout_uri": "https://billing.example.com/backchannel-logout"}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["backchannel_logout_uri"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"backchannel_logout_uri": "https://billing.example.com/backchannel-logout"}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["backchannel_logout_uri"])'
 ```
 
 ```text
@@ -162,7 +162,7 @@ A new lifetime applies to tokens issued from then on; a refresh token family kee
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"token_policy": {"access_token_seconds": 600, "refresh_idle_seconds": 86400}}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["token_policy"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"token_policy": {"access_token_seconds": 600, "refresh_idle_seconds": 86400}}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["token_policy"])'
 ```
 
 ```text
@@ -192,7 +192,7 @@ When the client is created: `--backchannel-delivery-mode`, `--backchannel-notifi
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "https://billing.example.com/backchannel"}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["backchannel_token_delivery_mode"], client["backchannel_client_notification_endpoint"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"backchannel_token_delivery_mode": "ping", "backchannel_client_notification_endpoint": "https://billing.example.com/backchannel"}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["backchannel_token_delivery_mode"], client["backchannel_client_notification_endpoint"])'
 ```
 
 ```text
@@ -220,7 +220,7 @@ When the client is created: `--principal` with the workload's identifier, and `-
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"exchange_rules": [{"subject_audience": "https://billing.example.com", "audience": "https://payments.example.com"}]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["exchange_rules"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"exchange_rules": [{"subject_audience": "https://billing.example.com", "audience": "https://payments.example.com"}]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["exchange_rules"])'
 ```
 
 ```text
@@ -253,7 +253,7 @@ When the client is created: `--method self_signed_tls_client_auth`, or `--method
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"authentication_method": "tls_client_auth", "tls_client_auth_san_dns": "billing.example.com"}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["authentication_method"], client["tls_client_auth_san_dns"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878 -H "Authorization: Bearer <the token>" -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' -H 'Content-Type: application/json' -d '{"authentication_method": "tls_client_auth", "tls_client_auth_san_dns": "billing.example.com"}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["authentication_method"], client["tls_client_auth_san_dns"])'
 ```
 
 ```text

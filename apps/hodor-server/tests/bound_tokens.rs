@@ -202,7 +202,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -291,7 +294,10 @@ impl World {
         let mut form = form_urlencoded::Serializer::new(String::new());
         form.extend_pairs(pairs);
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded");
         match &client.1 {
             Some(secret) => {
@@ -343,7 +349,7 @@ impl World {
         forwarded: &Forwarded,
     ) -> (StatusCode, String) {
         let mut request = Client::new()
-            .request(method, format!("{}/t/acme{path}", self.server.base))
+            .request(method, format!("{}/tenants/acme{path}", self.server.base))
             .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
@@ -390,7 +396,7 @@ impl World {
     /// rather than the `Authorization` header.
     async fn userinfo_in_form(&self, token: &str, forwarded: &Forwarded) -> (StatusCode, String) {
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/userinfo", self.server.base))
+            .post(format!("{}/tenants/acme/oauth2/userinfo", self.server.base))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
                 form_urlencoded::Serializer::new(String::new())
@@ -411,14 +417,20 @@ impl World {
     }
 
     async fn administration(&self, token: &str, forwarded: &Forwarded) -> (StatusCode, String) {
-        self.bearer(Method::GET, "/api/v1/admin/users", token, None, forwarded)
-            .await
+        self.bearer(
+            Method::GET,
+            "/api/v1/administration/users",
+            token,
+            None,
+            forwarded,
+        )
+        .await
     }
 
     async fn discovery(&self) -> Value {
         Client::new()
             .get(format!(
-                "{}/t/acme/.well-known/openid-configuration",
+                "{}/tenants/acme/.well-known/openid-configuration",
                 self.server.base
             ))
             .send()
@@ -447,7 +459,7 @@ impl World {
         let (status, location, body) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/acme/oauth2/authorize?{query}"),
+                &format!("/tenants/acme/oauth2/authorize?{query}"),
                 None,
             )
             .await;
@@ -709,7 +721,7 @@ async fn a_pushed_request_of_a_bound_client_leads_to_tokens_bound_to_its_certifi
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -783,7 +795,10 @@ async fn a_bound_token_gets_no_signed_userinfo_answer_without_its_certificate() 
     // With it, the answer signed with the client's algorithm.
     let (name, value) = client_cert(&mine).expect("a header");
     let response = Client::new()
-        .get(format!("{}/t/acme/oauth2/userinfo", world.server.base))
+        .get(format!(
+            "{}/tenants/acme/oauth2/userinfo",
+            world.server.base
+        ))
         .bearer_auth(&access)
         .header(name, value)
         .send()

@@ -55,7 +55,7 @@ generated `../../astryx-themes.ts`; `frontend/admin-console` and
 - `hodor.css`, `hodor.js`, `hodor.d.ts`, `hodor.variants.d.ts` and
   `hodor.css.d.ts` each start with an `@generated` header ("by `astryx theme
   build` ... do not edit manually") naming `Source: src/themes/hodor/hodorTheme.ts`,
-  `@astryxdesign/cli@0.7.17` and `@astryxdesign/core@0.7.17`. Change
+  `@astryxdesign/cli@0.7.36` and `@astryxdesign/core@0.7.36`. Change
   `hodorTheme.ts` and rebuild; never edit the outputs.
 - `npm run theme-check` (`astryx theme build ... --check`) checks the
   committed outputs against the source; `frontend/auth-ui/eslint.config.js`

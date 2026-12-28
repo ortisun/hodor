@@ -6,7 +6,8 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    ClientId, Consent, ConsentAction, ConsentActor, ConsentHistoryEntry, ConsentStore,
+    AuthorizationDetails, ClientId, Consent, ConsentAction, ConsentActor, ConsentHistoryEntry,
+    ConsentStore,
 };
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
@@ -132,8 +133,9 @@ impl ConsentStore for PgConsentStore {
         let tenant = uow.tenant().tenant_id();
         sqlx::query(
             "INSERT INTO oauth.consent_history
-                 (tenant_id, id, user_id, client_id, action, scopes, audiences, by_whom, at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 (tenant_id, id, user_id, client_id, action, scopes, audiences, by_whom, at,
+                  authorization_details)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(tenant.as_uuid())
         .bind(Uuid::now_v7())
@@ -144,6 +146,7 @@ impl ConsentStore for PgConsentStore {
         .bind(&entry.audiences)
         .bind(entry.by.as_str())
         .bind(entry.at)
+        .bind(entry.authorization_details.to_optional_value())
         .execute(connection(uow)?)
         .await
         .map_err(|e| refused(&e, HISTORY_CLIENT_CONSTRAINT))?;
@@ -160,7 +163,8 @@ impl ConsentStore for PgConsentStore {
         // Identifiers are made in time order: entries of the same moment
         // are read in the order they were written.
         sqlx::query(
-            "SELECT user_id, client_id, action, scopes, audiences, by_whom, at
+            "SELECT user_id, client_id, action, scopes, audiences, by_whom, at,
+                    authorization_details
              FROM oauth.consent_history
              WHERE tenant_id = $1 AND user_id = $2
              ORDER BY at DESC, id DESC
@@ -182,6 +186,9 @@ impl ConsentStore for PgConsentStore {
                 action: ConsentAction::from_stored(&action)?,
                 scopes: row.try_get("scopes").map_err(get)?,
                 audiences: row.try_get("audiences").map_err(get)?,
+                authorization_details: AuthorizationDetails::from_optional_value(
+                    row.try_get("authorization_details").map_err(get)?,
+                ),
                 by: ConsentActor::from_stored(&by)?,
                 at: row.try_get("at").map_err(get)?,
             })

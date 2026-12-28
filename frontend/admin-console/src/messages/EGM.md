@@ -33,8 +33,8 @@ read it from a `Messages` object.
   sections of a client, claim mappers, the new secret's lifetime),
   `en-oauth.ts:enOAuth` (the tenant's OAuth settings and client
   registration), `en-authorization.ts:enAuthorization` (roles and
-  permissions, resource servers, bindings, access control lists, giving a
-  role), `en-policies.ts:enPolicies` (policies, the record of decisions,
+  permissions, resource servers and their types of authorization details,
+  bindings, access control lists, giving a role), `en-policies.ts:enPolicies` (policies, the record of decisions,
   the audit log's filters) and `en-posture.ts:enPosture` (the security
   posture, with its lookup tables `severities`, `postureChecks` and
   `postureFixes` by check, `postureObjects` by object type and

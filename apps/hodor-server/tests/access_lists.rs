@@ -126,7 +126,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -149,7 +152,7 @@ impl World {
     async fn token(&self, client: &(String, String)) -> String {
         let basic = STANDARD.encode(format!("{}:{}", client.0, client.1));
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/token", self.server.base))
+            .post(format!("{}/tenants/acme/oauth2/token", self.server.base))
             .header("authorization", format!("Basic {basic}"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
@@ -173,7 +176,7 @@ impl World {
     async fn reads(&self, token: &str, kind: &str, subject: &str, document: &str) -> Value {
         let response = Client::new()
             .post(format!(
-                "{}/t/acme/api/v1/authorization/evaluate",
+                "{}/tenants/acme/api/v1/authorization/evaluate",
                 self.server.base
             ))
             .bearer_auth(token)
