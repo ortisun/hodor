@@ -93,7 +93,7 @@ The adapters and the apps use the crates of the lower layers. This table is the 
 | `adapters-sms` | `notification` |
 | `adapters-policy-check` | `authorization-opa` |
 | `observability` | `kernel` only |
-| `protocol-http` | `tenant`, `identity`, `credential`, `session`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `keys`, `webhooks` |
+| `protocol-http` | `tenant`, `identity`, `credential`, `session`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `keys`, `webhooks`, `notification`, whose service of a tenant's messages the administration interface serves ([Decision 0132](../decisions/0132-a-tenants-messages.md)) |
 | `hodor-server`, `hodor-worker`, `hodor-cli` | Any crate: they are the composition roots |
 | `hodor-ext-authz`, `hodor-cert-manager-issuer` | `observability` only |
 

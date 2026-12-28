@@ -1,5 +1,8 @@
 //! In-memory queue, a recording sender and the contract every message
-//! queue passes.
+//! queue passes; and, in [`tenant_messages`], the same for a tenant's
+//! versions, previews and sender.
+
+pub mod tenant_messages;
 
 use crate::api::{
     Email, EmailSender, Locale, Message, MessageId, MessageQueue, MessageStatus, PendingMessages,
@@ -368,8 +371,15 @@ async fn a_message_that_is_not_pending_cannot_be_taken(ports: &Ports<'_>) {
     for message in [&sent, &expired, &failed] {
         insert(ports, &tenant, message).await;
     }
-    sent.mark_sent(MOMENT + Duration::seconds(2))
-        .expect("pending");
+    sent.mark_sent(
+        MOMENT + Duration::seconds(2),
+        Some(&crate::api::SentWith {
+            language: crate::api::LanguageTag::english(),
+            source: crate::api::TemplateSource::BuiltIn,
+            sender: crate::api::SenderUsed::Installation,
+        }),
+    )
+    .expect("pending");
     expired.expire().expect("pending");
     failed.fail_for_good("cannot be written").expect("pending");
     assert_eq!(sent.snapshot().status, MessageStatus::Sent);

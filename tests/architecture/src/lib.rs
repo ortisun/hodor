@@ -202,6 +202,8 @@ const RULES: &[Rule] = &[
             "hodor-audit",
             "hodor-keys",
             "hodor-webhooks",
+            // A tenant's messages (Decision 0132).
+            "hodor-notification",
         ],
     ),
     // Layer 5: composition roots.

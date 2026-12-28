@@ -36,6 +36,7 @@ The [first tenant and administrator](../../examples/first-tenant-and-administrat
 - [Route people to their organization's provider](route-people-to-their-provider.md)
 - [Brand a tenant](brand-a-tenant.md)
 - [Serve a tenant on its own host](serve-a-tenant-on-its-own-host.md)
+- [Write a tenant's messages](write-a-tenants-messages.md)
 - [Delete a tenant](delete-a-tenant.md)
 
 Tenant creation, suspension and reactivation are specified in [the tenant lifecycle](../../architecture/contexts/tenant.md#lifecycle).
@@ -62,6 +63,9 @@ Tenant creation, suspension and reactivation are specified in [the tenant lifecy
 
 **Tenant policies**
 :   Passwords, sessions, registration, second factors, account deletion, administrator sessions, audit retention and OAuth behavior are tenant settings with explicit defaults.
+
+**Messages of its own**
+:   Each tenant writes its messages in the languages its people read, sent as HTML with a text alternative in its colors, from an address on its own verified domain. [Write a tenant's messages](write-a-tenants-messages.md)
 
 ## Operational checklist
 

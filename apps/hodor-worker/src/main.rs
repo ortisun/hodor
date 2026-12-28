@@ -56,7 +56,8 @@ use hodor_adapters_postgres::{
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
 use hodor_adapters_postgres::{
-    PgGroupPolicy, PgLinkStore, PgMappedMembershipStore, PgProviderStore, ProviderLifecycleWork,
+    PgGroupPolicy, PgLinkStore, PgMappedMembershipStore, PgMessageBrand, PgMessageSenders,
+    PgMessageTemplates, PgProviderStore, PgSenderDomains, ProviderLifecycleWork,
 };
 use hodor_adapters_sms::{GatewaySettings, text_message_sender};
 use hodor_adapters_smtp::SmtpSender;
@@ -71,7 +72,7 @@ use hodor_keys::api::{
     BundleRefresher, KeyProvider, KeyService, MAX_BUNDLE_BYTES, RotationPolicy, TenantSecretBox,
     TrustDomainPorts, TrustDomainService,
 };
-use hodor_notification::api::DeliveryService;
+use hodor_notification::api::{DeliveryService, TenantMessagePorts};
 use hodor_oauth::api::{
     AuthorizationCodePorts, AuthorizationCodeService, BackChannelLogoutFanOut,
     BackChannelLogoutSender, BackchannelNotificationFanOut, BackchannelNotificationSender,
@@ -149,6 +150,17 @@ struct Config {
     /// `Hodor <no-reply@example.com>`. Required with the mail server.
     #[arg(long, env = "HODOR_MAIL_FROM", requires = "smtp_url")]
     mail_from: Option<String>,
+
+    /// `on` sends a tenant's messages from its own sender while it holds
+    /// the sender's domain verified; `off`, the default, sends every
+    /// message from `HODOR_MAIL_FROM`. Set the server's the same.
+    #[arg(
+        long,
+        env = "HODOR_MAIL_TENANT_SENDERS",
+        default_value = "off",
+        value_parser = ["on", "off"]
+    )]
+    mail_tenant_senders: String,
 
     /// Most messages handled per pass.
     #[arg(long, env = "HODOR_MAIL_BATCH_SIZE", default_value_t = 50)]
@@ -519,6 +531,16 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         )),
         (None, None) => None,
     };
+    // A tenant's versions, brand and sender (Decision 0132).
+    let delivery = delivery.map(|delivery| {
+        delivery.with_tenant_messages(TenantMessagePorts {
+            templates: Arc::new(PgMessageTemplates),
+            senders: Arc::new(PgMessageSenders),
+            brand: Arc::new(PgMessageBrand),
+            domains: Arc::new(PgSenderDomains),
+            senders_allowed: config.mail_tenant_senders == "on",
+        })
+    });
     if mail_sender_missing(delivery.as_ref()) {
         tracing::warn!("HODOR_SMTP_URL is not set: no mail is delivered and messages wait");
     }

@@ -124,6 +124,9 @@ export const READS = [
   "GET /flow/versions/{number}",
   "GET /flow/versions/{number}/report",
   "GET /flow/report-only/results",
+  "GET /message-templates",
+  "GET /message-templates/{template}/{language}",
+  "GET /message-sender",
 ] as const;
 
 /**
@@ -243,6 +246,10 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "POST /flow:rollback": "/flow",
   "PUT /flow/report-only": "/flow",
   "DELETE /flow/report-only": "/flow",
+  "PUT /message-templates/{template}/{language}": "/message-templates/{template}/{language}",
+  "DELETE /message-templates/{template}/{language}": "/message-templates/{template}/{language}",
+  "PUT /message-sender": "/message-sender",
+  "DELETE /message-sender": "/message-sender",
 };
 
 const PLATFORM =

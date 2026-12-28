@@ -56,7 +56,7 @@ Some names are the actual name of a standard, protocol, format or product. Nobod
 
 | Group | Names |
 |---|---|
-| Protocols and standards | OAuth, SAML, SCIM, LDAP, RADIUS, HTTP, HTTPS, TLS, DNS, SMTP, SMS, OTLP, PKCE, DPoP, TOTP, HOTP, WebAuthn, XACML, FAPI, SPIFFE, gRPC, ACME, EST, CMP, SCEP, OCSP, FAPI-CIBA, JARM |
+| Protocols and standards | OAuth, SAML, SCIM, LDAP, RADIUS, HTTP, HTTPS, TLS, DNS, SMTP, SPF, DKIM, DMARC, SMS, OTLP, PKCE, DPoP, TOTP, HOTP, WebAuthn, XACML, FAPI, SPIFFE, gRPC, ACME, EST, CMP, SCEP, OCSP, FAPI-CIBA, JARM |
 | Formats and data | JSON, NDJSON, XML, YAML, HTML, CSS, SVG, PNG, OKLCH, SQL, URL, URI, UUID, JWT, JWK, JWKS, JWS, JOSE, COSE, UTC, UTF-8, X.509, SVID (as in X.509-SVID and JWT-SVID), PEM, ASN.1, DER |
 | Cryptography | RSA, SHA, HMAC, AES, GCM, ECDSA, EdDSA, PKCS, FIPS, and algorithm identifiers such as ES256 |
 | Attack classes | CSRF, SSRF, XSS, XXE |

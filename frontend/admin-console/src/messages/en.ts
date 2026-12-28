@@ -15,6 +15,7 @@ import { enProviders, enProvidersInvalid } from "./en-providers";
 import { enAlerts, enAlertsInvalid } from "./en-alerts";
 import { enRouting, enRoutingInvalid } from "./en-routing";
 import { enFlow, enFlowInvalid } from "./en-flow";
+import { enMessages, enMessagesInvalid } from "./en-messages";
 
 export const en = {
   ...enClients,
@@ -29,6 +30,7 @@ export const en = {
   ...enAlerts,
   ...enRouting,
   ...enFlow,
+  ...enMessages,
   locale: "en",
 
   product: "Hodor",
@@ -1153,6 +1155,7 @@ export const en = {
     ...enAlertsInvalid,
     ...enRoutingInvalid,
     ...enFlowInvalid,
+    ...enMessagesInvalid,
   } as Record<string, string>,
 };
 

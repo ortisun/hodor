@@ -8,9 +8,9 @@
 
 use hodor_kernel::{DomainError, Secret};
 use hodor_notification::api::{Email, EmailSender};
-use lettre::message::Mailbox;
-use lettre::message::header::ContentType;
-use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use lettre::message::header::{Header, HeaderName, HeaderValue};
+use lettre::message::{Mailbox, MultiPart};
+use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use std::time::Duration;
 
 /// How long the mail server is waited for before delivery gives up. The
@@ -44,6 +44,25 @@ impl std::fmt::Display for ConfigurationError {
 
 impl std::error::Error for ConfigurationError {}
 
+/// `Auto-Submitted: auto-generated`: a message no person wrote, which a
+/// mail server answers with no automatic reply.
+#[derive(Debug, Clone, Copy)]
+struct AutoSubmitted;
+
+impl Header for AutoSubmitted {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("Auto-Submitted")
+    }
+
+    fn parse(_: &str) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Self)
+    }
+
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), "auto-generated".to_owned())
+    }
+}
+
 /// [`EmailSender`] over the Simple Mail Transfer Protocol.
 pub struct SmtpSender {
     transport: AsyncSmtpTransport<Tokio1Executor>,
@@ -61,7 +80,7 @@ impl std::fmt::Debug for SmtpSender {
 
 impl SmtpSender {
     /// Sets up delivery to the mail server at `url`, with every message
-    /// sent from `from`.
+    /// sent from `from` unless it names the tenant's own sender.
     ///
     /// The address has the form `scheme://user:password@host:port`:
     /// `smtps` speaks over an encrypted connection from the start, `smtp`
@@ -104,12 +123,30 @@ impl EmailSender for SmtpSender {
                 "the recipient cannot be addressed",
             )
         })?;
+        // The tenant's sender, checked by the notification context when it
+        // was set and at this delivery; its address is also the envelope's
+        // sender. Trying again would not help if it cannot be written.
+        let from = match &email.from {
+            Some(sender) => {
+                let address: Address = sender.address.parse().map_err(|_| {
+                    DomainError::invalid(
+                        "notification.sender_refused",
+                        "the sender's address cannot be written",
+                    )
+                })?;
+                Mailbox::new(Some(sender.display_name.clone()), address)
+            }
+            None => self.from.clone(),
+        };
         let message = Message::builder()
-            .from(self.from.clone())
+            .from(from)
             .to(to)
             .subject(email.subject.as_str())
-            .header(ContentType::TEXT_PLAIN)
-            .body(email.body.clone())
+            .header(AutoSubmitted)
+            .multipart(MultiPart::alternative_plain_html(
+                email.body.clone(),
+                email.html.clone(),
+            ))
             .map_err(|error| failed(format!("the message could not be built: {error}")))?;
         self.transport
             .send(message)

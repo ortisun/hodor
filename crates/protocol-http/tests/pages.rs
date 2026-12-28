@@ -227,6 +227,12 @@ fn the_policy_allows_nothing_inline_and_nothing_from_elsewhere() {
     // The console loads nothing from elsewhere, images included.
     assert_nothing_inline(CONSOLE_CONTENT_SECURITY_POLICY, "'self'");
     assert!(!CONSOLE_CONTENT_SECURITY_POLICY.contains("https:"));
+    // The console frames only the preview of a message, served by this
+    // server; the hosted pages frame nothing.
+    let console = directives(CONSOLE_CONTENT_SECURITY_POLICY);
+    assert_eq!(directive(&console, "frame-src"), Some("'self'"));
+    let pages = directives(PAGES_CONTENT_SECURITY_POLICY);
+    assert_eq!(directive(&pages, "frame-src"), None);
 }
 
 #[tokio::test]

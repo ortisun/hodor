@@ -56,6 +56,10 @@ const NAMES_ITS_REASON = new Set([
   "oauth.authorization_details_schema_invalid",
   "oauth.authorization_details_schema_unsupported",
   "oauth.authorization_details_display_invalid",
+  "notification.template_invalid",
+  "notification.template_variable_unknown",
+  "notification.template_variable_required",
+  "notification.sender_invalid",
 ]);
 
 /** What to tell a person about a failure, in their language. */

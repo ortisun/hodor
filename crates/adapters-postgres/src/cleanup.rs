@@ -168,6 +168,8 @@ pub enum ExpiredKind {
     TextMessageCodes,
     /// Messages that were sent, failed or expired.
     Messages,
+    /// The previews of a message the console showed, once expired.
+    MessagePreviews,
     /// Security key and passkey registrations never finished.
     WebauthnRegistrations,
     /// Authorization requests kept while a person signed in.
@@ -293,7 +295,7 @@ const SESSIONS: (&str, &str) = (
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Sessions,
         Self::SignIns,
         Self::FlowReports,
@@ -302,6 +304,7 @@ impl ExpiredKind {
         Self::EmailSignIns,
         Self::TextMessageCodes,
         Self::Messages,
+        Self::MessagePreviews,
         Self::WebauthnRegistrations,
         Self::AuthorizationRequests,
         Self::AuthorizationCodes,
@@ -335,6 +338,7 @@ impl ExpiredKind {
             Self::EmailSignIns => "email_sign_ins",
             Self::TextMessageCodes => "text_message_codes",
             Self::Messages => "messages",
+            Self::MessagePreviews => "message_previews",
             Self::WebauthnRegistrations => "webauthn_registrations",
             Self::AuthorizationRequests => "authorization_requests",
             Self::AuthorizationCodes => "authorization_codes",
@@ -367,6 +371,7 @@ impl ExpiredKind {
             | Self::AuthorizationRequests
             | Self::ClientAssertions
             | Self::JwtBearerAssertions
+            | Self::MessagePreviews
             | Self::FrontChannelLogouts
             | Self::DpopProofs
             | Self::RequestCounters
@@ -425,6 +430,9 @@ impl ExpiredKind {
                 "notification.message",
                 "status <> 'pending' AND COALESCE(sent_at, expires_at) <= $1"
             ),
+            Self::MessagePreviews => {
+                expired_rows!("notification.message_preview", "expires_at <= $1")
+            }
             Self::WebauthnRegistrations => {
                 expired_rows!("credential.webauthn_registration", "expires_at <= $1")
             }

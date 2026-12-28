@@ -61,6 +61,7 @@ const ADDRESSES = {
   flowVersion: "flow/versions/{number}",
   domains: "domains",
   domain: "domains/{id}",
+  messages: "messages",
 } as const;
 
 type Addresses = typeof ADDRESSES;

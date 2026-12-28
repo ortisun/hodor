@@ -39,6 +39,7 @@ import {
   Link2,
   LogOut,
   type LucideIcon,
+  Mail,
   Moon,
   Network,
   Radio,
@@ -231,6 +232,7 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         needs: SETTINGS_READS,
       },
       { screen: { name: "domains" }, label: (text) => text.domains, icon: Globe, needs: "domains:read" },
+      { screen: { name: "messages" }, label: (text) => text.messagesTitle, icon: Mail, needs: "messages:read" },
     ],
   },
 ];

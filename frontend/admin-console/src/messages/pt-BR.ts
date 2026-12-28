@@ -14,6 +14,7 @@ import { ptBRProviders, ptBRProvidersInvalid } from "./pt-BR-providers";
 import { ptBRAlerts, ptBRAlertsInvalid } from "./pt-BR-alerts";
 import { ptBRRouting, ptBRRoutingInvalid } from "./pt-BR-routing";
 import { ptBRFlow, ptBRFlowInvalid } from "./pt-BR-flow";
+import { ptBRMessages, ptBRMessagesInvalid } from "./pt-BR-messages";
 
 export const ptBR: Messages = {
   ...ptBRClients,
@@ -28,6 +29,7 @@ export const ptBR: Messages = {
   ...ptBRAlerts,
   ...ptBRRouting,
   ...ptBRFlow,
+  ...ptBRMessages,
   locale: "pt-BR",
 
   product: "Hodor",
@@ -1154,5 +1156,6 @@ export const ptBR: Messages = {
     ...ptBRAlertsInvalid,
     ...ptBRRoutingInvalid,
     ...ptBRFlowInvalid,
+    ...ptBRMessagesInvalid,
   },
 };

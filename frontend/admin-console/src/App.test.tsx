@@ -1757,7 +1757,7 @@ describe("service accounts and agents", () => {
     expect(await screen.findByText(en.apiKeyHint("…7c1e"))).toBeTruthy();
     expect(screen.getByText("users:read")).toBeTruthy();
     expect(screen.getByText(en.workloadClients)).toBeTruthy();
-    expect(await screen.findByText(en.noHeldRoles)).toBeTruthy();
+    expect(await screen.findByText(en.noHeldRoles, { ignore: "[data-astryx-live-region]" })).toBeTruthy();
     expect(screen.queryByText(/hodor_ak_[0-9a-f]{8}/)).toBeNull();
   });
 
