@@ -37,20 +37,3 @@ spec:
             host: hodor.hodor.svc.cluster.local
             port:
               number: 8080
----
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
-  name: orders
-  namespace: shop
-spec:
-  hosts:
-    - orders.example.com
-  gateways:
-    - istio-system/edge
-  http:
-    - route:
-        - destination:
-            host: orders.shop.svc.cluster.local
-            port:
-              number: 8080
