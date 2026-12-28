@@ -39,7 +39,7 @@ https://hodor.localhost:8453, https://conformance.example.test:8453, https://con
 # `mtls_endpoint_aliases`: the token, pushed request, revocation,
 # introspection and UserInfo endpoints, where the suite presents the
 # certificates of its clients.
-https://mtls.hodor.localhost:8454, https://conformance-fapi.example.test:8453, https://conformance-ciba.example.test:8453 {
+(certificate_endpoints) {
 	tls internal {
 		protocols tls1.2 tls1.3
 		ciphers TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
@@ -69,6 +69,16 @@ https://mtls.hodor.localhost:8454, https://conformance-fapi.example.test:8453, h
 			header_up -Client-Cert-Chain
 		}
 	}
+}
+
+# Keep each port in its own site block. With mixed ports Caddy can omit
+# the tenant names from the TLS policy and never request a certificate.
+https://mtls.hodor.localhost:8454 {
+	import certificate_endpoints
+}
+
+https://conformance-fapi.example.test:8453, https://conformance-ciba.example.test:8453 {
+	import certificate_endpoints
 }
 
 # Internal helpers must present tokens to the host that issued them. These

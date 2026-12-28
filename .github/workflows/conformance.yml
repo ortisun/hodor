@@ -133,6 +133,11 @@ jobs:
           echo '127.0.0.1 conformance.example.test conformance-dynamic.example.test conformance-fapi.example.test conformance-ciba.example.test' | sudo tee -a /etc/hosts
       - name: Start Hodor and the suite
         run: docker compose -f compose.yaml up --wait
+      - name: Check certificate requests on the tenant listeners
+        if: matrix.address == 'host'
+        run: |
+          docker compose -f compose.yaml exec -T https caddy adapt --config /etc/caddy/Caddyfile |
+            jq -e -f check-listeners.jq
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
