@@ -1470,11 +1470,11 @@ async function main() {
     const results = [];
     for (const name of PLANS.filter((plan) => CHOSEN.includes(plan))) {
       const completed = await plans[name]();
-      const singleEndpoint = ownHosts &&
-        completed.some((r) => r.result === "SKIPPED" && EXPECTED[r.name]?.SKIPPED?.singleEndpointPlans?.includes(name)) &&
-        await verifiedSingleEndpoint(completed);
       for (const result of completed) {
         const outcome = result.status === "FINISHED" ? result.result : result.status;
+        const singleEndpoint = ownHosts && outcome === "SKIPPED" &&
+          EXPECTED[result.name]?.SKIPPED?.singleEndpointPlans?.includes(name) &&
+          await verifiedSingleEndpoint(result.name, completed);
         const allowed = allowedResults(EXPECTED, result.name, name, singleEndpoint).includes(outcome);
         results.push({ run: name, ...result, outcome, allowed });
       }

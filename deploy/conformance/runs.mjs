@@ -19,6 +19,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNonAliasCheck } from "./tenant-hosts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -108,12 +109,12 @@ export function checkExpected(expected, names) {
       if (typeof entry?.why !== "string" || entry.why.trim() === "") {
         problems.push(`${where} says no reason in \`why\``);
       }
-      if (!Array.isArray(entry?.plans) || entry.plans.length === 0) {
+      if (!Array.isArray(entry?.plans) || (entry.plans.length === 0 && !entry.singleEndpointPlans?.length)) {
         problems.push(`${where} names no plan in \`plans\``);
         continue;
       }
       if (entry.singleEndpointPlans !== undefined &&
-          (test !== "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint" ||
+          (!isNonAliasCheck(test) ||
            result !== "SKIPPED" || !Array.isArray(entry.singleEndpointPlans))) {
         problems.push(`${where}: only the non-alias test can be skipped for a single endpoint`);
         continue;
