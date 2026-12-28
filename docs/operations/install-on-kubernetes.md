@@ -109,6 +109,15 @@ A password written into an address must be made of letters and digits, or be per
 
 ## 4. Install the chart
 
+The chart validates merged values against `values.schema.json`. Unknown chart options, invalid ports, malformed application routes and incompatible types stop rendering. A misspelled token requirement could otherwise leave a workload protected only by the caller's mesh identity. Render the file against your target Kubernetes version before applying it.
+
+```bash
+helm lint deploy/install/helm/hodor --strict -f hodor-values.yaml
+helm template hodor deploy/install/helm/hodor --namespace hodor --kube-version 1.37.0 -f hodor-values.yaml
+```
+
+The minimum declared version is Kubernetes 1.27. The automated checks render on 1.27, 1.32, 1.35 and 1.37. On kind 1.37 the installation check runs a migration, changes the replica count, enables MCP and waits for the new pods. On a release tag the workflow uses the signed package and server image from the registry. This tests a values change within one version. Rehearse migrations between different versions in staging with a database backup. Read the [tenant endpoint migration](tenant-endpoints.md) before upgrading from a version that uses the old issuer.
+
 Write your settings in a file, `hodor-values.yaml`. Two have no default: the address people use, and the name of the Secret. With an image you built, also set `image.repository` to where you pushed it.
 
 ```yaml

@@ -8,7 +8,7 @@ def render(profile, *args, refused: false)
   values = File.join(__dir__, "examples", "#{profile}.yaml")
   base = ["--namespace", "hodor", "-f", values, *args]
   if !refused
-    system("helm", "lint", CHART, "--strict", *base, exception: true)
+    system("helm", "lint", CHART, "--strict", *base.reject { |arg| arg == "--is-upgrade" }, exception: true)
   end
   yaml, error, status = Open3.capture3("helm", "template", "hodor", CHART, *base)
   if refused
@@ -83,4 +83,14 @@ settings = resource(objects, "Deployment", "hodor-server").dig("spec", "template
 raise unless settings.include?({"name" => "HODOR_MCP_ENABLED", "value" => "true"})
 render("istio", "--set-string", "mcp.enabled=false", refused: true)
 render("consul", "--set", "mcp.enabled=true", refused: true)
+# Validate before installing, including misspellings that Helm would silently ignore.
+%w[mesh.providre=istio mcp.enabeld=true server.replicas=-1 service.port=65536
+   openPolicyAgent.revisionLagSeconds=-1 extAuthz.applications[0].requireTokens=true
+   extAuthz.applications[0].routes[0].methods[0]=get].each do |invalid|
+  render("istio", "--set", invalid, refused: true)
+end
+%w[1.27.0 1.32.0 1.35.0 1.37.0].each do |version|
+  render("istio", "--kube-version", version, "--is-upgrade")
+end
+render("istio", "--kube-version", "1.26.9", refused: true)
 puts "Mesh and policy chart checks passed"

@@ -4,6 +4,23 @@ Use this chart to install Hodor, attach an authorization adapter to an existing 
 
 Run the commands below from the repository root. Start with Kubernetes 1.27+, Helm 3+, kubectl and the CRDs for your chosen mesh. Install the control plane and enroll the protected workloads first. The release needs permissions in every namespace where it creates a resource.
 
+## Validate an upgrade
+
+Helm validates the merged values against [the chart schema](values.schema.json) before rendering. Correct unknown option names, invalid types, ports outside 1–65535 and application routes with lowercase methods. Keep Kubernetes resource fields and annotations in their native format. Quote annotations and numeric image tags. The templates also enforce dependencies between options, such as requiring a token source when an application requires a token.
+
+```bash
+chart=deploy/install/helm/hodor
+helm lint "$chart" --strict -f my-values.yaml
+helm template hodor "$chart" --namespace hodor --is-upgrade -f my-values.yaml > proposed.yaml
+kubectl diff -f proposed.yaml
+```
+
+Review changes to issuer URLs, selectors, credentials, migration jobs and disruption budgets. Save the current release values in a protected file, take a tested database backup and read the release notes. Use a complete values file for the target version. A Helm rollback alone cannot reverse database changes. Coordinate issuer changes using the migration guide below.
+
+The chart declares Kubernetes 1.27 as its minimum. The rendering tests cover 1.27, 1.32, 1.35 and 1.37. The installation test runs on kind 1.37 with Helm 4. It installs the package, reruns the migration on upgrade, changes the server replica count and enables MCP, then verifies that the server Deployment keeps its identity and both workloads become ready. This checks an upgrade of values within one package. Test the exact source and target versions in staging before a production upgrade.
+
+Run `ruby deploy/install/helm/test-mesh.rb` without a cluster. To run the installation test with a locally built Docker image, use `bash deploy/install/helm/test-upgrade.sh "$chart" hodor:local`. The script creates and deletes its own kind cluster. On a release tag, the workflow verifies the registry signatures, compares the pulled chart to the package just published and runs the same test with the verified server image.
+
 ## Enable MCP access
 
 Set `mcp.enabled: true` on a full release to expose `/tenants/{slug}/mcp`. This feature requires the Hodor server. Follow the [MCP guide](../../../../docs/operations/mcp.md) to register the audience and separate clients for people, systems and agents. Read the [issuer migration](../../../../docs/operations/tenant-endpoints.md) before upgrading.
