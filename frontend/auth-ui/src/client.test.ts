@@ -72,6 +72,29 @@ describe("the client for the interaction interface", () => {
     expect(sent[0]?.body).toEqual({ code: "123456" });
   });
 
+  it("reads the options of a step that is a choice, in their order, and keeps the step's own name", async () => {
+    const { client } = scripted({
+      "POST /sign-in/steps/password": [
+        json(200, { status: "pending", step: "second_factor", options: ["webauthn", "totp", 7], csrf_token: "t" }),
+      ],
+      "POST /sign-in/steps/totp": [
+        json(200, { status: "rejected", step: "second_factor", options: ["webauthn", "totp"], attempts_left: 2 }),
+      ],
+    });
+    expect(await client.submitPassword("a password")).toEqual({
+      status: "pending",
+      step: "second_factor",
+      attemptsLeft: null,
+      options: ["webauthn", "totp"],
+    });
+    expect(await client.submitTotp("123456")).toEqual({
+      status: "rejected",
+      step: "second_factor",
+      attemptsLeft: 2,
+      options: ["webauthn", "totp"],
+    });
+  });
+
   it("sends a recovery code to its own route", async () => {
     const { client, sent } = scripted({
       "POST /sign-in/steps/recovery_code": [json(200, { status: "completed" })],

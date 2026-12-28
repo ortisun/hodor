@@ -89,8 +89,10 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `auth_flow` | `id`, `name`, `kind` (browser, step-up, registration, recovery) | — |
-| `auth_flow_version` | `flow_id`, `version`, `definition jsonb`, `status`, `published_by` | Immutable once published |
+| `flow` | `tenant_id`, `in_force_version`, `report_only_version`, `report_only_until`, `next_version` | One row a tenant: which version of its [sign-in flow](contexts/authentication.md#editing-a-tenants-flow) is in force, null for the built-in one, and which is in report-only (migration 0200, Issue-191) |
+| `flow_version` | `tenant_id`, `number`, `state` (draft, final), `document jsonb`, `digest`, `drafted_by` | A final version is never changed or removed (migration 0200) |
+| `flow_publication` | `tenant_id`, `sequence`, `version`, `previous_version`, `rollback`, `published_by`, `published_at` | The history of what was in force (migration 0200) |
+| `flow_report` | `tenant_id`, `id`, `report_only_version`, `transaction_id`, `user_id`, `asked`, `would_ask`, `comparison` | What a version in report-only would have decided, kept 30 days after its run (migration 0201) |
 | `auth_transaction` | `id`, `flow_id`, `flow_version`, `state jsonb`, `candidate_user_id`, `return_ref`, `expires_at` | Short-lived; unlogged-table candidate |
 | `login_attempt` | `id`, `identifier_hash`, `user_id`, `ip`, `outcome`, `reason`, `occurred_at` | Partitioned by day; drives lockout |
 | `account_lock` | `user_id`, `locked_until`, `failure_count` | — |

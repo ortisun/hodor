@@ -36,6 +36,7 @@ hodor-provisioning.workspace = true
 hodor-session.workspace = true
 hodor-tenant.workspace = true
 hodor-webhooks.workspace = true
+opentelemetry.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true

@@ -3,6 +3,7 @@
 //! Events never carry the identifier that was typed, an email address, a
 //! token, a code, a link or anything about a password.
 
+use crate::domain::flow_version::FlowRef;
 use hodor_kernel::{DomainEvent, Timestamp, UserId};
 use serde::Serialize;
 
@@ -100,6 +101,69 @@ pub enum AuthenticationEvent {
         /// `authenticator_application`, `security_key` or `passkey`.
         kind: &'static str,
     },
+    /// A version of the tenant's flow was drafted.
+    FlowVersionDrafted {
+        /// Its number.
+        flow_version: u32,
+        /// The SHA-256 of its document, in hexadecimal.
+        digest: String,
+        /// What it was drafted from, if from something.
+        drafted_from: Option<FlowRef>,
+    },
+    /// A draft's document was replaced.
+    FlowVersionChanged {
+        /// Its number.
+        flow_version: u32,
+        /// The SHA-256 of its new document, in hexadecimal.
+        digest: String,
+    },
+    /// A draft was removed.
+    FlowVersionRemoved {
+        /// Its number.
+        flow_version: u32,
+    },
+    /// A version, or the built-in flow, was put in force.
+    FlowPublished {
+        /// What was put in force.
+        published: FlowRef,
+        /// The SHA-256 of its document, in hexadecimal; `None` for the
+        /// built-in flow.
+        digest: Option<String>,
+        /// What was in force before.
+        previous: FlowRef,
+        /// Whether it was a rollback.
+        rollback: bool,
+        /// How many administrators could not sign in under it.
+        locked_out: usize,
+    },
+    /// A version was put in report-only.
+    FlowReportOnlyStarted {
+        /// Its number.
+        flow_version: u32,
+        /// The SHA-256 of its document, in hexadecimal.
+        digest: String,
+        /// When the run ends.
+        #[serde(with = "time::serde::rfc3339")]
+        until: Timestamp,
+    },
+    /// Report-only ended.
+    FlowReportOnlyEnded {
+        /// The version that was in report-only.
+        flow_version: u32,
+        /// How many records the run made.
+        records: u32,
+        /// `stopped`, `expired`, `published` or `full`.
+        because: String,
+    },
+    /// A version was simulated against people of the tenant.
+    FlowSimulated {
+        /// Its number.
+        flow_version: u32,
+        /// How many cases.
+        cases: usize,
+        /// The people named.
+        targets: Vec<UserId>,
+    },
 }
 
 impl DomainEvent for AuthenticationEvent {
@@ -119,6 +183,13 @@ impl DomainEvent for AuthenticationEvent {
             Self::EmailSignInSent { .. } => "authentication.email_sign_in_sent",
             Self::TextMessageSent { .. } => "authentication.text_message_sent",
             Self::SecondFactorEnrolled { .. } => "authentication.second_factor_enrolled",
+            Self::FlowVersionDrafted { .. } => "authentication.flow_version_drafted",
+            Self::FlowVersionChanged { .. } => "authentication.flow_version_changed",
+            Self::FlowVersionRemoved { .. } => "authentication.flow_version_removed",
+            Self::FlowPublished { .. } => "authentication.flow_published",
+            Self::FlowReportOnlyStarted { .. } => "authentication.flow_report_only_started",
+            Self::FlowReportOnlyEnded { .. } => "authentication.flow_report_only_ended",
+            Self::FlowSimulated { .. } => "authentication.flow_simulated",
         }
     }
 }

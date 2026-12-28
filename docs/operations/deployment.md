@@ -188,6 +188,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 |---|---|---|---|
 | `sessions` | It was ended, or it expired, idle or absolute | 7 days, or the tenant's own [retention of ended sessions](../architecture/contexts/tenant.md#retention-policy) | — |
 | `sign_ins` | The sign-in in progress expired | 1 day | — |
+| `flow_reports` | The run of [report-only](../architecture/contexts/authentication.md#report-only) its record belongs to ended; a run that is no longer the tenant's latest ended at the latest when the next one started (Issue-191) | 30 days | — |
 | `pending_links` | The [pending link](../architecture/contexts/federation.md#linking-at-a-sign-in) of a sign-in, waiting for the person to prove their account, expired, ten minutes after it was kept | 0 | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
@@ -295,4 +296,5 @@ The server checks the schema version at startup and refuses to run against a sch
 - Workers coordinate through `FOR UPDATE SKIP LOCKED`; there is no leader election. Cleanup jobs lock the rows they remove the same way. Key rotation and policy checks need one worker at a time and take a database advisory lock.
 - The first bottleneck is password hashing CPU, then database connections. Scale servers for the former, the pooler for the latter.
 - Every request of a [limited endpoint](../architecture/contexts/tenant.md#limits-on-requests) costs one more short transaction, which updates the tenant's counter of that endpoint: the requests of one tenant to one endpoint wait on that row in turn. Watch `hodor.http.request_limit.refused` for bounds reached, and raise a ceiling with `HODOR_REQUEST_LIMITS` when people behind one address, such as a company's network, share a bound per address ([Decision 0105](../decisions/0105-limits-on-requests.md)).
+- While a tenant runs a version of its sign-in flow in [report-only](../architecture/contexts/authentication.md#report-only), each of its sign-ins writes one more row after it answers, in a short transaction of its own given 100 milliseconds. Watch `hodor.authentication.flow_report.skipped`, by `reason`, for records dropped because the database was slow or failing; no sign-in waits on them.
 - Open Policy Agent sidecars scale with the server. Bundle downloads are conditional requests, so thousands of instances are cheap.

@@ -2384,6 +2384,7 @@ dependencies = [
  "testcontainers",
  "time",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2650,6 +2651,7 @@ dependencies = [
  "jsonwebtoken",
  "k8s-openapi",
  "kube",
+ "opentelemetry",
  "reqwest",
  "serde_json",
  "sqlx",

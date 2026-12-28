@@ -30,6 +30,7 @@ export const ptBRPosture: typeof enPosture = {
     registration_without_pkce: "O registro de clientes deixa clientes confidenciais sem PKCE",
     identity_provider_trusts_email: "Provedor de identidade em quem se confia para todo endereço",
     domain_verification_failing: "Domínio verificado cujo registro não é mais encontrado ou não pode ser consultado",
+    flow_method_turned_off: "O fluxo de entrada em vigor usa um método que o tenant desligou",
     password_policy_below_baseline: "Política de senhas abaixo da referência",
     client_secret_expiring: "Segredo de cliente que expira em até 14 dias",
     session_lifetime_above_baseline: "Durações de sessão acima da referência",
@@ -57,6 +58,8 @@ export const ptBRPosture: typeof enPosture = {
       "Pare de tomar todo endereço que o provedor dá como garantido, a menos que ele garanta cada um.",
     domain_verification_failing:
       "Publique de novo o registro TXT do domínio e verifique-o, ou libere-o se o tenant não o usa mais. Se a consulta falhou, peça ao operador que verifique o resolvedor: o domínio continua verificado enquanto isso.",
+    flow_method_turned_off:
+      "Ligue o método de novo, ou publique uma versão do fluxo de entrada sem ele.",
     password_policy_below_baseline:
       "Aumente o tamanho mínimo para 12 e recuse senhas encontradas em listas de vazamentos.",
     client_secret_expiring: "Dê um novo segredo ao cliente e coloque-o na aplicação antes que o antigo expire.",
@@ -70,6 +73,7 @@ export const ptBRPosture: typeof enPosture = {
     key: "Chave de assinatura",
     identity_provider: "Provedor de identidade",
     resource_server: "Resource server",
+    flow_version: "Versão do fluxo de entrada",
     tenant: "Tenant",
   } as Record<string, string>,
   findingSince: (when) => `Desde ${when}`,
