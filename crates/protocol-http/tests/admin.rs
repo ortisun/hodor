@@ -917,7 +917,8 @@ impl World {
                 format!("Bearer {}", self.administrator_token),
             );
         for (name, value) in headers {
-            request = request.header(*name, *value);
+            // Send wire bytes so the application also sees non-ASCII idempotency keys.
+            request = request.header(*name, value.as_bytes());
         }
         let request = match body {
             Some(body) => request

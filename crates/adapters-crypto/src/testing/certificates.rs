@@ -96,7 +96,7 @@ impl TestAuthority {
     /// If `rcgen` cannot make it.
     #[must_use]
     pub fn root(name: &str) -> Self {
-        let key = KeyPair::generate().expect("a key");
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
         let certificate =
             rcgen::CertifiedIssuer::self_signed(authority_parameters(name), key).expect("a root");
         Self { certificate }
@@ -109,7 +109,7 @@ impl TestAuthority {
     /// If `rcgen` cannot make it.
     #[must_use]
     pub fn intermediate(&self, name: &str) -> Self {
-        let key = KeyPair::generate().expect("a key");
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
         let certificate =
             rcgen::CertifiedIssuer::signed_by(authority_parameters(name), key, &self.certificate)
                 .expect("an intermediate");
@@ -236,7 +236,7 @@ impl TestAuthority {
 /// If `rcgen` cannot make it.
 #[must_use]
 pub fn not_an_authority_element(name: &str) -> Value {
-    let key = KeyPair::generate().expect("a key");
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
     let mut parameters = CertificateParams::default();
     parameters.distinguished_name.push(DnType::CommonName, name);
     let certificate = parameters.self_signed(&key).expect("a certificate");
@@ -260,7 +260,7 @@ pub fn bundle(elements: &[Value]) -> Value {
 /// What a workload certificate of `leaf` is made of: its parameters and a
 /// new key.
 fn leaf_parameters(leaf: &Leaf) -> (CertificateParams, KeyPair) {
-    let key = KeyPair::generate().expect("a key");
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
     let mut parameters = CertificateParams::default();
     // Not `rcgen`'s own common name, which would come first.
     parameters.distinguished_name = rcgen::DistinguishedName::new();
@@ -479,7 +479,7 @@ fn element(tag: u8, content: &[u8]) -> Vec<u8> {
 
 fn mesh_key(kind: MeshKey) -> KeyPair {
     match kind {
-        MeshKey::P256 => KeyPair::generate(),
+        MeshKey::P256 => KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256),
         MeshKey::P384 => KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384),
         MeshKey::Rsa2048 => {
             KeyPair::generate_rsa_for(&rcgen::PKCS_RSA_SHA256, rcgen::RsaKeySize::_2048)
