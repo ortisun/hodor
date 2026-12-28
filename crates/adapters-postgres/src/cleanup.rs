@@ -154,6 +154,8 @@ pub enum ExpiredKind {
     Sessions,
     /// Sign-ins in progress that expired.
     SignIns,
+    /// Records of report-only whose run ended.
+    FlowReports,
     /// Links that waited at a sign-in for the person to prove their
     /// account, expired.
     PendingLinks,
@@ -291,9 +293,10 @@ const SESSIONS: (&str, &str) = (
 
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Sessions,
         Self::SignIns,
+        Self::FlowReports,
         Self::PendingLinks,
         Self::VerificationTokens,
         Self::EmailSignIns,
@@ -326,6 +329,7 @@ impl ExpiredKind {
         match self {
             Self::Sessions => "sessions",
             Self::SignIns => "sign_ins",
+            Self::FlowReports => "flow_reports",
             Self::PendingLinks => "pending_links",
             Self::VerificationTokens => "verification_tokens",
             Self::EmailSignIns => "email_sign_ins",
@@ -378,6 +382,7 @@ impl ExpiredKind {
             Self::Messages
             | Self::RevokedGrants
             | Self::RefreshTokenFamilies
+            | Self::FlowReports
             | Self::Consents
             | Self::AdministrationAccessTokens
             | Self::WebhookDeliveries
@@ -393,6 +398,16 @@ impl ExpiredKind {
             // of its own, `now` (`$4`) less its days, read from its row.
             Self::Sessions => SESSIONS,
             Self::SignIns => expired_rows!("authentication.transaction", "expires_at <= $1"),
+            // A run ends when its row says, while it is the tenant's
+            // latest; an earlier run ended before the latest started.
+            Self::FlowReports => expired_rows!(
+                "authentication.flow_report",
+                "EXISTS (SELECT 1 FROM authentication.flow AS f \
+                 WHERE f.tenant_id = flow_report.tenant_id AND CASE \
+                 WHEN f.report_only_version = flow_report.report_only_version \
+                 AND f.report_only_started_at = flow_report.report_only_started_at \
+                 THEN f.report_only_until <= $1 ELSE f.report_only_started_at <= $1 END)"
+            ),
             Self::PendingLinks => expired_rows!("federation.pending_link", "expires_at <= $1"),
             // A used one expires ten minutes after it was made at the
             // latest, so its expiry says when it stopped being useful.

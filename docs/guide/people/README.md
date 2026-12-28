@@ -35,6 +35,7 @@ The exact actions are in [manage a person](manage-a-person.md).
 - [Change an email address](change-an-email-address.md)
 - [Give a temporary password](give-a-temporary-password.md)
 - [Set the tenant's policies for people](set-the-policies-for-people.md)
+- [Edit the sign-in flow](edit-the-sign-in-flow.md)
 - [Give people custom attributes](give-people-custom-attributes.md)
 - [Offer codes by text message and HOTP tokens](offer-codes-by-text-message-and-hotp-tokens.md)
 - [Answer a request about a person's data](answer-a-request-about-a-persons-data.md)
@@ -55,6 +56,9 @@ The exact actions are in [manage a person](manage-a-person.md).
 
 **Tenant-wide policies**
 :   Password strength and history, breached-password checks, lockout, session duration, registration, required second factor and account-deletion grace apply consistently at the server.
+
+**A sign-in flow of the tenant's own**
+:   Which steps people are asked, when a second factor is asked, which second factors they choose among, and which other ways in they are offered; checked, tried on people you name and on real sign-ins without changing any, published and rolled back. [Edit the sign-in flow](edit-the-sign-in-flow.md)
 
 **Custom attributes**
 :   A tenant defines typed attributes with edit rules and constraints. Administrators, provisioning and providers can fill them, token claim mappers can expose them, and authorization conditions can read them.

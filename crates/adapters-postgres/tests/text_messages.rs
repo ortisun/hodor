@@ -99,6 +99,7 @@ async fn world() -> World {
                 authenticator: TestSecondFactor::KIND.to_owned(),
                 requirement: Requirement::Required,
                 substitutes: Vec::new(),
+                options: Vec::new(),
             },
         ],
         ..AuthFlow::built_in()

@@ -1,0 +1,23 @@
+# The states of a version of a tenant's sign-in flow, and what moves a
+# version between them: a draft is changed or removed; it becomes final, for
+# good, when it is put in report-only or published; a final version is in
+# force once published, and stays in the history when another is published.
+# Shown in docs/architecture/contexts/authentication.md, section "Versions of
+# a flow", and docs/guide/people/edit-the-sign-in-flow.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+start: "" {class: start}
+draft: Draft {class: box; width: 140}
+final: Final {class: box; width: 140}
+in-force: Final, in force {class: box; width: 160}
+removed: "" {class: end}
+
+start -> draft: "draft" {class: flow}
+draft -> draft: "change\n(If-Match)" {class: flow}
+draft -> removed: "remove" {class: flow}
+draft -> final: "start report-only" {class: flow}
+draft -> in-force: "publish" {class: flow}
+final -> in-force: "publish,\nroll back to" {class: flow}
+in-force -> final: "another version\npublished" {class: flow}

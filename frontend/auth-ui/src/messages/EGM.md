@@ -29,6 +29,9 @@ words (comment on `index.ts:describe`).
   `claimInvalid(label)`. The signed-out page has `signedOutTitle`,
   `signedOutTelling` and `signedOutFrameTitle`, the title of each of its
   frames.
+  A step that is a choice of second factors (Issue-191): `choiceLead`,
+  `choiceSecurityKey`, `choiceApplicationCode`, and `choiceOther(kind)`,
+  which names a kind the pages have no words of their own for.
   Routing, the sentences of docs/architecture/hosted-pages.md:
   `takingYouTo(provider)`, `organizationSignsYouInWith`,
   `continueWithPassword`, `organizationSignInUnavailable` and

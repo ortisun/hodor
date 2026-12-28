@@ -57,7 +57,14 @@ read it from a `Messages` object.
   `routingSends(parts)`, the sentence of whom a rule sends where from its
   `RoutingSentenceParts`, `routingOwnWaysOff` and `routingOwnWaysOn`, and
   the lookup tables `domainStatuses`, `checkOutcomes` and
-  `domainStateLeads`); and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
+  `domainStateLeads`). Issue-191 adds `en-flow.ts:enFlow` (the sign-in
+  flow, its versions, the editor, the report, the simulation, publishing,
+  rolling back and report-only, every key starting with `flow`; its lookup
+  tables include `flowStates`, `flowSeverities`, `flowProblemCodes`,
+  `flowAuthenticatorNames`, `flowRequirements`, `flowConditionKinds`,
+  `flowFacts`, `flowMeans`, `flowComparisons`, `flowCannotCompleteBecause`
+  and `flowPassedOverBecause`) with `enFlowInvalid`, the refusals of a
+  document and of a publication; and in `en.ts` the hints of `ChooseByName` (`chooseUserHint`,
   `chooseGroupHint`, `chooseNothingFound`) and `serverReason`. Issue-190
   adds to `en-tenant.ts` the card of text messages (`textMessagesTitle`,
   `textMessagesLead`, the switches `phoneNumbersLabel`, `textSignInLabel`,
@@ -91,7 +98,8 @@ read it from a `Messages` object.
   as `Messages`, spreading `pt-BR-clients.ts`, `pt-BR-oauth.ts`,
   `pt-BR-authorization.ts`, `pt-BR-policies.ts`, `pt-BR-posture.ts`,
   `pt-BR-directory.ts`, `pt-BR-security.ts`, `pt-BR-tenant.ts`,
-  `pt-BR-providers.ts`, `pt-BR-alerts.ts` and `pt-BR-routing.ts` as `en.ts` spreads its
+  `pt-BR-providers.ts`, `pt-BR-alerts.ts`, `pt-BR-routing.ts` and
+  `pt-BR-flow.ts` as `en.ts` spreads its
   area files; each is typed `typeof` its English one.
 - A new area of screens adds `en-<area>.ts` and `pt-BR-<area>.ts` and spreads
   them in `en.ts` and `pt-BR.ts`, keeping its keys apart from those of other

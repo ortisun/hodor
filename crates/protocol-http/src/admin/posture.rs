@@ -648,6 +648,34 @@ async fn domains(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Found
         .collect())
 }
 
+/// The finding of the version of the sign-in flow in force, when it names
+/// a method the tenant turned off: its sign-ins pass such a step over and
+/// never offer such an alternative.
+async fn flow(state: &AdminState, tenant: &TenantContext) -> Result<Vec<Found>, DomainError> {
+    let Some(flows) = &state.flows else {
+        return Ok(Vec::new());
+    };
+    Ok(flows
+        .turned_off_in_force(tenant)
+        .await?
+        .map(|(number, methods)| {
+            Found::new(
+                PostureCheck::FlowMethodTurnedOff,
+                "The sign-in flow in force names a method the tenant turned off: its steps are \
+                 passed over and its alternatives are not offered, so people who rely on it \
+                 sign in otherwise or not at all",
+                json!({
+                    "type": "flow_version",
+                    "id": number.to_string(),
+                    "name": format!("version {number}"),
+                }),
+                json!({ "methods": methods }),
+            )
+        })
+        .into_iter()
+        .collect())
+}
+
 /// The findings of the tenant's settings: the policies of passwords and
 /// sessions below a new tenant's, and registration without PKCE.
 async fn settings(
@@ -721,6 +749,7 @@ async fn gather(
     found.extend(keys(state, tenant, now).await?);
     found.extend(providers(state, tenant).await?);
     found.extend(domains(state, tenant).await?);
+    found.extend(flow(state, tenant).await?);
     found.extend(settings(state, tenant, slug, &snapshot.settings).await?);
     found.sort_by_key(|finding| {
         let order = PostureCheck::ALL

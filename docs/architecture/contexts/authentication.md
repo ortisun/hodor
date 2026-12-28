@@ -4,16 +4,19 @@ The `authentication` context decides whether someone has proved who they are. It
 
 It owns no users, credentials or sessions. It asks the `identity` context who a login identifier belongs to, asks the `credential` context whether a secret is right, and asks the `session` context to start a session. What it owns is the procedure: which steps, in which order, with which protections.
 
-This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21), and the HOTP step, codes by text message and a person's phone number (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). The same mechanism carries every later method.
+This page specifies signing in with a login identifier and a password (Milestone 1), with an external identity (Milestone 2), the steps a flow may require only sometimes, which carry the second factors of Milestone 4, signing in with a passkey alone, signing in with a code or a link sent by email, enrolling a second factor during a sign-in (Milestone 9), choosing a new password at a sign-in that proved a temporary one, changing one's own password and email address (Milestone 21), and the HOTP step, codes by text message and a person's phone number (Milestone 26, Issue-190, [Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)). It also specifies how a tenant edits its flow (Milestone 26, Issue-191): versions, their checks, simulation, report-only, publication and rollback, and a choice among second factors at one step. The same mechanism carries every later method.
 
 ## Flows
 
-A sign-in is the execution of a **flow**: an ordered list of steps, stored as data and interpreted by one engine. There is no hand-written sign-in procedure anywhere; the built-in flow and every future one run through the same code ([Decision 0013](../../decisions/0013-auth-flow-as-data.md)).
+A sign-in is the execution of a **flow**: an ordered list of steps, stored as data and interpreted by one engine. There is no hand-written sign-in procedure anywhere; the built-in flow and every flow a tenant writes run through the same code ([Decision 0013](../../decisions/0013-auth-flow-as-data.md)).
+
+A tenant has one flow, which every sign-in, step-up and console step-up of the tenant runs. Until the tenant publishes a version of its own, the [built-in flow](#the-built-in-flow) is in force; how a tenant writes, checks, tries and publishes versions is [editing a tenant's flow](#editing-a-tenants-flow) ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)).
 
 | Part of a flow | Meaning |
 |---|---|
-| Name and version | Which flow this is. A published version never changes; a running sign-in finishes on the version it started with |
-| Steps | An ordered list. Each step names the authenticator that performs it and how it is required |
+| Name and version | Which flow this is: `built-in`, or `tenant` and the number of one of the tenant's versions. A version never changes once it can run; a running sign-in finishes on the version it started with |
+| Steps | An ordered list. Each step names the authenticator that performs it, or a [choice](#choosing-among-second-factors) of several, and how it is required |
+| Alternatives | Steps that, satisfied at the very start, take the place of every required step: see [alternatives](#alternatives) |
 | Minimum assurance | How strongly the user must have proved their identity for the flow to complete |
 
 ### Steps and authenticators
@@ -47,13 +50,18 @@ Each step has a requirement:
 
 A step that is performed is satisfied in the same way whatever its requirement: it must be satisfied for the flow to continue, and a rejection counts like any other.
 
-Conditions are a small closed set, not a language ([Decision 0013](../../decisions/0013-auth-flow-as-data.md)):
+Conditions are a small closed set, not a language ([Decision 0013](../../decisions/0013-auth-flow-as-data.md)). The built-in flow uses the first three; a flow a tenant writes may use them all, and combine them ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md), Issue-191):
 
-| Condition | Holds when |
-|---|---|
-| Assurance not reached | The methods satisfied so far do not reach the assurance the sign-in must reach (see [what a sign-in must reach](#what-a-sign-in-must-reach)) |
-| Multi-factor not reached | The methods satisfied so far are not yet multi-factor. A further factor adds nothing to a sign-in that already is |
-| Stronger assurance needed | The methods satisfied so far are not yet multi-factor, or do not reach the assurance the sign-in must reach. This is the condition of a step that can make a sign-in phishing-resistant: it is asked for whenever a second factor is, and also when an application asked for more than multi-factor |
+| Condition | As a flow's document writes it | Holds when |
+|---|---|---|
+| Assurance not reached | `{ "fact": "assurance_not_reached" }` | The methods satisfied so far do not reach the assurance the sign-in must reach (see [what a sign-in must reach](#what-a-sign-in-must-reach)) |
+| Multi-factor not reached | `{ "fact": "multi_factor_not_reached" }` | The methods satisfied so far are not yet multi-factor. A further factor adds nothing to a sign-in that already is |
+| Stronger assurance needed | `{ "fact": "stronger_assurance_needed" }` | The methods satisfied so far are not yet multi-factor, or do not reach the assurance the sign-in must reach. This is the condition of a step that can make a sign-in phishing-resistant: it is asked for whenever a second factor is, and also when an application asked for more than multi-factor |
+| A step-up | `{ "fact": "step_up" }` | The sign-in is a [step-up](#step-up) |
+| The application | `{ "application_in": ["<application identifier>", …] }` | The sign-in's application, the one whose pending authorization request the browser held when it started, is one of these, 1 to 20 of the tenant's. A sign-in without an application matches none |
+| The address | `{ "address_in": ["<range>", …] }` | The address the sign-in came from, [as the server reads it](../../api/api-spec.md#the-client-address), is in one of these ranges, written as CIDR, 1 to 20 |
+| A group | `{ "member_of": ["<group identifier>", …] }` | The person is a member of one of these groups, 1 to 20 of the tenant's, directly or through a group inside it, read when the step is reached |
+| All, any, not | `{ "all": [ … ] }`, `{ "any": [ … ] }`, `{ "not": … }` | Every condition listed holds, at least one holds, the condition does not hold. At most 8 facts and 3 levels in one condition |
 
 Rules for the steps that are not required:
 
@@ -64,7 +72,7 @@ Rules for the steps that are not required:
 | Every step that is not required comes after every required step | A step that may be passed over happens once the person is identified and has proved a first factor, so asking whether they have the means for it reveals nothing to someone who has not |
 | Whether the person has the means for a step is asked of the step's authenticator. An authenticator that has nothing to enroll, such as the password, always has the means | Only the authenticator knows what the person enrolled |
 
-Further conditions, such as risk signals, are added to the same set by later issues.
+Risk signals, a new address, a new device and impossible travel, and a trusted device, are added to the same set by Issue-192.
 
 ### What a sign-in must reach
 
@@ -117,6 +125,30 @@ A flow may also list **alternatives**: steps that, satisfied at the very start o
 
 What a person submits to an alternative is a set of named values that only its authenticator understands, every one of them treated as a secret: the code an identity provider sent back, a password for a directory.
 
+### Choosing among second factors
+
+> [!NOTE]
+> Built in Issue-191 ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). The built-in flow has no choice: a person with a security key is asked for it.
+
+A step of a flow a tenant writes may be a **choice**: instead of one authenticator, it lists two to five, its **options**, and the person answers the one they prefer. This is how a person with both a security key and an authenticator application uses the code when the key is not at hand. The options are the second factors: `webauthn`, `totp`, `hotp` and `text_message`.
+
+```json
+{ "key": "second_factor", "choice": ["webauthn", "totp"], "requirement": "conditional",
+  "condition": { "fact": "stronger_assurance_needed" }, "substitutes": ["recovery_code"] }
+```
+
+| Rule | Why |
+|---|---|
+| A choice is never required, and each option proves a factor and establishes nobody | A choice stands for a second factor. A step-up starts at the first required step whose method is not carried, which a choice among first factors would make ambiguous |
+| The step is performed when its condition holds and the person has the means for at least one option | As for any step that is not required |
+| The options **offered** are those the person has the means for and with which the sign-in can still reach what it must reach: the methods satisfied and carried, the option's, and those of the later steps the person has the means for. They are offered in the flow's order | Under a step-up that asks for a phishing-resistant sign-in, a code is not offered, since it cannot get there; the person is not asked for something that cannot help |
+| The step is keyed by a name the tenant gives it; an option is submitted, and its challenge asked for, under its own kind, as a [substitute](#substitutes) is, while the sign-in waits for the step and offers it | The interaction interface and the pages keep one route and one form per kind of authenticator |
+| The person may change option until the step is satisfied. Asking for the challenge of one option replaces a challenge asked for another | Choosing is not answering; a key that does not answer leaves the code to try |
+| A rejected option is a rejection of the step, counted like any other | The same tolerance applies whichever option is tried |
+| What a satisfied option records is its own method | The session, the audit log and the `amr` of a token say what was used |
+
+The answers of [the interaction interface](../../api/interaction-api.md#what-a-sign-in-response-looks-like) name the step and carry `options`, the kinds offered; the sign-in page offers them. A recovery code stands for the whole step, whichever options it has.
+
 ### Steps that need a challenge
 
 Some authenticators can check an answer only to a question they asked: a WebAuthn authenticator signs a challenge Hodor chose. Such a step takes two requests.
@@ -136,6 +168,8 @@ An authenticator may also keep nothing in the transaction, when what it asked fo
 What a person submits to such a step is a set of named values, like the input of an alternative: only the step's authenticator understands them.
 
 ### The built-in flow
+
+The built-in flow is the one in force for a tenant that has published no version of its own, and the one a tenant always comes back to by [rolling back](#versions-of-a-flow) to `built-in`. The server builds it from what the installation offers, so it shows the steps below only where the installation has their authenticators. `GET /flow/built-in` of [the administration interface](../../api/admin-api.md#the-sign-in-flow) answers it as a document, to start a version from.
 
 | Step | Authenticator | Requirement |
 |---|---|---|
@@ -380,15 +414,203 @@ A tenant's [routing rules](federation.md#routing-and-home-realm-discovery) may s
 A flow is checked before it can be used. It is valid when:
 
 - it has at least one step, and no step key appears twice;
-- every step names an authenticator the engine knows;
+- every step names an authenticator the engine knows, or is a [choice](#choosing-among-second-factors), never required, of two to five that each prove a factor and establish nobody;
+- no authenticator appears twice, as a step, an alternative or an option; only a substitute may stand for several steps;
 - a step that establishes who is signing in comes before every step that proves it;
 - the factors established by its required steps reach its minimum assurance;
 - every step that establishes who is signing in is required;
 - every step that is not required comes after every required step, and proves a factor;
 - every alternative has a key no step or other alternative has, names an authenticator the engine knows that both establishes who is signing in and proves it, and reaches the minimum assurance by itself;
-- every substitute stands for a step that is not required, names an authenticator the engine knows that proves a factor and does not establish who is signing in, and has a key no step and no alternative has.
+- every substitute stands for a step that is not required, names an authenticator the engine knows that proves a factor and does not establish who is signing in, and has a key no step and no alternative has;
+- every conditional step has a [condition](#steps-and-authenticators), and only a conditional step has one.
 
-An invalid flow is rejected as a whole. The engine never runs one.
+An invalid flow is rejected as a whole. The engine never runs one. A version a tenant writes is held to further rules, about what the installation and the tenant offer, steps no sign-in can reach and its size, listed in [checking a version](#checking-a-version).
+
+## Editing a tenant's flow
+
+> [!NOTE]
+> Built in Issue-191 of Milestone 26 ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)). The visual canvas over the same interface is Issue-220.
+
+A tenant changes how its people sign in by writing a **version** of its flow, checking it, trying it, and publishing it. Every version is a JSON document; the [administration interface](../../api/admin-api.md#the-sign-in-flow), the [admin console](../admin-console.md#the-flow-editor) and `hodor-cli flow` all edit the same document. How an administrator does it, step by step, is [edit the sign-in flow](../../guide/people/edit-the-sign-in-flow.md).
+
+```json
+{
+  "description": "A second factor outside the office, and a choice of it",
+  "minimum_assurance": "single_factor",
+  "steps": [
+    { "authenticator": "identifier", "requirement": "required" },
+    { "authenticator": "password", "requirement": "required" },
+    { "key": "second_factor", "choice": ["webauthn", "totp"], "requirement": "conditional",
+      "condition": { "all": [ { "fact": "stronger_assurance_needed" },
+                              { "not": { "address_in": ["203.0.113.0/24"] } } ] },
+      "substitutes": ["recovery_code"] },
+    { "authenticator": "enrollment", "requirement": "conditional",
+      "condition": { "fact": "assurance_not_reached" } }
+  ],
+  "alternatives": [ { "authenticator": "passkey" }, { "authenticator": "email_code" } ]
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `description` | What the version is for, at most 500 characters. Shown in the history |
+| `minimum_assurance` | `single_factor`, `multi_factor` or `phishing_resistant`: what every sign-in must reach, whatever else asks less |
+| `steps` | In order. A step names its `authenticator`, which is also its key, or is a `choice` under the `key` the tenant gives it; its `requirement`, `required`, `optional` or `conditional`; its `condition` when conditional; and its `substitutes` |
+| `alternatives` | Each names its `authenticator`, which is also its key |
+
+A step is keyed by its authenticator's kind, so the [interaction interface](../../api/interaction-api.md#signing-in) and the pages work unchanged for any flow; `GET /flow/authenticators` lists the kinds this installation offers, which the tenant has turned on, what each establishes and proves, and where each may be used.
+
+![How an administrator edits a tenant's sign-in flow, between the administrator, the admin console, the administration interface and the tenant's flow versions and people with their factors: a draft is written in the console and kept with its report; a simulation reads the person's means and answers what the version and the flow in force would decide; a publication is checked against every rule and against locking every administrator out, then made final and in force](../../images/diagrams/authentication-flow-editing.svg)
+
+1. The administrator writes a version in the console's editor: its steps, their conditions, its alternatives.
+2. The console sends it to the administration interface as a draft.
+3. The interface keeps the draft with the tenant's flow versions, and answers it; its report, every error and warning, is worked out whenever the console asks for it.
+4. The administrator asks for a simulation against a person and a context.
+5. The console sends the cases to the interface.
+6. The interface reads the person's means and groups, and answers what the version and the flow in force would each decide. It keeps nothing and sends nothing.
+7. The administrator publishes the version, with the tenant's slug typed after a sign-in of the last five minutes.
+8. The console sends the publication with the tag of the flow it showed and the digest of the draft.
+9. The interface checks every rule again, and that at least one administrator, the person publishing among them, could sign in under the version with the means they have now.
+10. The interface makes the version final and in force, and records the publication. The sign-ins that start from then on run it; those already running finish on theirs.
+
+`hodor-cli flow` does the same through the context, against the database, without the console or the interface.
+
+### Versions of a flow
+
+![The states of a version of a tenant's flow: draft makes a Draft; a Draft is changed under its tag, or removed; starting report-only makes it Final; publishing makes it Final and in force; a Final version is published or rolled back to and becomes in force; another version published makes the one in force Final again](../../images/diagrams/authentication-flow-version-states.svg)
+
+| Rule | Why |
+|---|---|
+| Versions are numbered 1, 2, 3… within the tenant, never reused | A transaction, a publication and an audit record name a version by its number for good |
+| A **draft** is changed only with `If-Match` and the tag of its read, which the change requires. It may be removed. A tenant holds at most 20 drafts | Two administrators editing one draft never overwrite each other ([changing what someone else changed](../../api/admin-conventions.md#changing-what-someone-else-changed)) |
+| A version becomes **final**, for good, the first time it runs: when it is published or put in report-only. A final version is never changed or removed. A tenant holds at most 500 versions | What ran is what the history shows. Editing a final version drafts a new one from it, `{"from": 3}`, as the built-in flow is drafted from with `{"from": "built-in"}` |
+| **The flow** is one resource with its own tag: the version in force, or `built-in`, the version in report-only, and the latest publication. Publishing, rolling back, and starting or stopping report-only require `If-Match` with that tag | Nobody publishes over a publication they did not see |
+| Publishing names the digest of the draft it read; a draft changed since is refused with `authentication.flow_version_changed` | Nobody publishes a draft someone else changed under them |
+| Every publication is recorded, in order: the version, the one before, who published it, when, and whether it was a rollback. That record is the history | The tenant can always tell what ran when |
+| A **rollback** publishes the version in force before the current publication, or an earlier one it names, `built-in` included, as a new publication marked as a rollback. It is [checked](#administrators-are-never-locked-out) like a publication, except a rollback to `built-in`, which is always allowed | The version before is restored; the built-in flow is the floor every recovery comes back to |
+| The version in force is read when a sign-in starts, from one row of the tenant. A version's document is kept in memory by each server, by tenant and number, since it never changes | A publication applies to every server's next sign-in, at the cost of one read |
+| A step of the version in force whose authenticator the installation no longer offers, or the tenant turned off, is treated as one the person has no means for, and such an alternative as one not offered, never listed; an answer brought back from a provider after the tenant disabled its last one is still checked by the [federation context](federation.md), which rejects the sign-in step and records why; the [security posture](../../api/admin-api.md#the-security-posture) reports it, `flow_method_turned_off`. A sign-in never falls back to another flow by itself | A change of the installation does not stop a tenant signing in, completion still checks [what the sign-in must reach](#what-a-sign-in-must-reach), and nobody can set a fallback off to get around a step |
+
+### Checking a version
+
+A version is checked whenever its **report** is asked for, and again when it is published or put in report-only, against the installation and the tenant as they are at that moment. The report lists every problem found, not the first one only. Each problem has a code, the step or alternative it concerns, a message, and whether it is an error or a warning. A version with an error cannot be published or put in report-only.
+
+| Error | When |
+|---|---|
+| `no_step`, `duplicate_key`, `unknown_authenticator`, `proof_before_identification`, `identification_not_required`, `not_identified`, `required_after_optional`, `proves_nothing`, `minimum_not_reached`, `alternative_invalid`, `substitute_invalid` | A rule of [what makes a flow valid](#what-makes-a-flow-valid), one code each |
+| `duplicate_authenticator` | An authenticator appears twice, as steps, alternatives or options |
+| `not_offered` | A step, an option, a substitute or an alternative names an authenticator this installation does not offer, such as `totp` without `HODOR_SECRET_KEYS` or `external` without identity providers, or one the tenant has not turned on: `email_code` or `email_link` while the [email sign-in policy](tenant.md#email-sign-in-policy) has it off, `text_message` or `text_message_code` while the [text message policy](tenant.md#text-message-policy) has it off, `external` while the tenant has no enabled provider |
+| `choice_invalid` | A choice that is required, that has fewer than two or more than five options, or whose option establishes who is signing in or proves nothing |
+| `condition_invalid` | A conditional step without a condition, a condition on a step that is not conditional, a fact or a member that is not in [the table](#steps-and-authenticators), an application or a group the tenant does not have, a range that is not CIDR |
+| `never_performed` | No sign-in can reach the step: its condition is false whatever the facts are. The facts are taken as free, each true or false, except that `multi_factor_not_reached` is false when the required steps and every alternative are multi-factor by themselves, and the three facts about assurance are false when they are all phishing-resistant. Two ranges or two groups are taken as independent, so the check finds what the logic alone makes impossible |
+| `too_large` | A limit of the table below is passed; the message names it |
+
+| Warning | When |
+|---|---|
+| `always_performed` | A condition true whatever the facts are: the step might as well be optional |
+| `administrators_locked_out` | Administrators who could not sign in under the version, each named; see [below](#administrators-are-never-locked-out) |
+| `method_not_in_flow` | The tenant turned on a code or a link by email, which the version does not offer |
+
+| Limit | Value |
+|---|---|
+| Steps | 1 to 12 |
+| Alternatives | 0 to 8 |
+| Options of a choice | 2 to 5 |
+| Substitutes of a step | 0 to 3 |
+| A condition | At most 8 facts and 3 levels of `all`, `any` and `not`, so that checking whether it can hold looks at 256 combinations at most |
+| Entries of `application_in`, `address_in` and `member_of` | 1 to 20 |
+| The description | At most 500 characters |
+| The document | At most 32 kibibytes |
+| Drafts, versions | 20 drafts and 500 versions a tenant |
+
+**A flow cannot loop.** It is an ordered list, read forwards: each step is performed or passed over, and the sign-in moves to the next. Nothing points back to an earlier step, so no version has a loop to find. **A flow cannot end without authenticating**: its required steps, and each alternative alone, establish who is signing in and reach the minimum assurance, which is at least one factor; and whatever the flow says, [completion](#completing-a-sign-in) checks what the sign-in must reach.
+
+### Simulating a version
+
+A **simulation** says what a version, and the flow in force beside it, would decide for a person in a context, without anything happening. `POST /flow/versions/{number}/simulations` takes 1 to 20 cases and answers at once.
+
+| Part of a case | What it is |
+|---|---|
+| The person | A user of the tenant by identifier, whose means are read as they are now: whether they have a password, an authenticator application in use, an HOTP token in use, a verified phone number, security keys, passkeys, recovery codes, identities linked to an enabled provider, and their groups. Or a person described by their means and groups alone, who has no account |
+| The context | The application, the address, the levels asked for in `acr_values`, `max_age`, whether it is a step-up and the methods the session carries, and the alternative the person uses, if any |
+
+For each case, for the version and for the flow in force, the answer gives:
+
+- each step in order, `performed` or `passed_over`, and why it was passed over: `condition_false`, `no_means`, `carried` in a step-up, or `not_offered`;
+- for a choice, the options offered;
+- the alternatives offered;
+- whether the sign-in could complete, with which methods, at which assurance and under which `acr` of the tenant, or why it could not: `assurance_not_reachable` or `may_not_sign_in`;
+- whether the version and the flow in force differ.
+
+It assumes the person answers rightly every step they are asked, and chooses the first option offered.
+
+| Rule | Why |
+|---|---|
+| A simulation runs the engine's own decisions, the conditions, the means, the reachable assurance, without its authenticators: no transaction is stored, no challenge made, no code or link sent, no attempt counted, no session touched | It changes nothing and sends nothing; trying a flow on a real person never reaches that person |
+| A draft can be simulated as it is, errors included; its report says what would stop it being published | An administrator tries a version while writing it |
+| Naming a real person is recorded, once a request, as `authentication.flow_simulated`, with the people named | Their means are read; the audit log shows who looked |
+
+### Report-only
+
+**Report-only** runs a version beside the flow in force on the tenant's real sign-ins, and records what it would have decided, without deciding anything.
+
+![How report-only records what a version would have decided beside what the flow in force did, between the person's browser, the sign-in engine, the administration interface, and the tenant's flow versions and report-only records](../../images/diagrams/authentication-flow-report-only.svg)
+
+1. A person starts a sign-in.
+2. The engine reads the version in force, and starts the sign-in on it.
+3. The person answers the steps of the version in force, and only those.
+4. The sign-in completes or fails, in its own unit of work, and the browser gets its answer.
+5. Only then does the engine work out what the version in report-only would have asked of the same person in the same context, with the means they had, and record it beside what was asked.
+6. The administrator asks for the records and their summary.
+7. The administration interface reads them from the tenant's records.
+
+| Rule | Why |
+|---|---|
+| One version at a time is in report-only, for 1 to 30 days, 7 by default. Starting it makes the version final. It ends when it is stopped, when its days are over, when the version is published, or after 100,000 records | What was recorded is what one version would have done |
+| Every sign-in and step-up of the tenant that completes, or fails at completion, is recorded. One abandoned, expired or ended by rejections is not | What matters is what the version would have asked of people who got to the end |
+| The record holds the version in force and the version in report-only, the sign-in, the person, the application, whether it was a step-up, the methods asked, the steps the version would have asked, whether the person could have completed it, and a comparison: `same`, `asks_more`, `asks_less`, `asks_otherwise` or `cannot_complete` | Beside each other, what was done and what would have been |
+| It holds no address, identifier typed, code or secret | It says what was asked, not what was answered |
+| The record is made after the sign-in's own unit of work has committed and its answer is decided, in a unit of work of its own. It performs no step, makes no challenge, sends nothing, counts no attempt, and writes nothing to the transaction or the session | **Report-only never changes a sign-in** |
+| It is given 100 milliseconds. A failure, or an evaluation that takes longer, is counted in the metric `hodor.authentication.flow_report.skipped` and logged without anything about the person, and the record is not made | A slow or failing record neither delays nor refuses anyone |
+| The records are read a page at a time, filtered by comparison and application, with a summary of the counts. They are kept 30 days after the run ended, then removed by the worker's cleanup; erasing a person removes theirs | A tenant reads what it needs and does not keep it for ever |
+
+### Administrators are never locked out
+
+A version that nobody able to repair the flow could sign in under would leave the tenant without a way back through its own pages. Two guards prevent it.
+
+**A check before every publication and rollback.** An **administrator**, here, is an active person who holds, directly or through a group, a role of the namespace `hodor:admin` that gives `flows:write`. For each of them, at most 500, the check simulates a sign-in to the console with their means as they are now: no application, from an address in none of the version's ranges, and what must be reached the highest of the version's minimum, the tenant's [second factor policy](tenant.md#authentication-policy) and its [administrator session policy](tenant.md#administrator-session-policy). Routing rules apply as for an address no rule's network holds.
+
+| Rule | Why |
+|---|---|
+| A publication, or a rollback to anything but `built-in`, is refused with `authentication.flow_would_lock_out` unless at least one administrator could sign in | Someone must be able to repair the flow |
+| When a person publishes, through the console or with an access token, they must be one of those who could sign in | Whoever publishes is not cut off by what they publish |
+| Every administrator who could not is named in the report, as the warning `administrators_locked_out`, and shown before the console publishes | A tenant requiring security keys while some administrators have none is not stopped; it is told who must add one |
+| A person who could set up a second factor at the enrollment step counts as one who could sign in, unless the session must be phishing-resistant | They will set it up at their next sign-in; an enrollment never resists phishing |
+| The console's step-up runs the same flow | An administrator who can sign in can also prove who they are again before an action |
+
+**A way back that needs no sign-in.** `hodor-cli flow rollback --tenant <slug> --version built-in` works against the database, as `hodor-cli admin bootstrap` does, and the token `admin bootstrap` prints reaches the administration interface without any sign-in. An operator therefore always brings a tenant back to the built-in flow, whatever was published.
+
+### Who may edit a flow, and from where
+
+Reading the flow, its versions, their reports, the publications and the records of report-only needs `flows:read`, which the tenant auditor holds. Every change, simulating included, needs `flows:write` ([the permissions](authorization.md#permissions)). Through the console, publishing is an action of level 3 and rolling back of level 2, both after a sign-in of the last five minutes ([the dangerous action ladder](../admin-console.md#the-dangerous-action-ladder)).
+
+| Command | What it does |
+|---|---|
+| `hodor-cli flow show --tenant <slug>` | Prints the version in force, or `built-in`, the version in report-only with its end, and the latest publications |
+| `hodor-cli flow built-in --tenant <slug>` | Prints the built-in flow of this installation as a document |
+| `hodor-cli flow versions --tenant <slug>` | Prints each version: its number, state, whether it is in force or in report-only, who drafted it and when it last changed |
+| `hodor-cli flow get --tenant <slug> --version <number>` | Prints a version's document and its report |
+| `hodor-cli flow draft --tenant <slug> (--file <document> \| --from <number\|built-in>)` | Drafts a version and prints its number and report |
+| `hodor-cli flow change --tenant <slug> --version <number> --file <document>` | Replaces a draft's document |
+| `hodor-cli flow remove --tenant <slug> --version <number>` | Removes a draft |
+| `hodor-cli flow simulate --tenant <slug> --version <number> --cases <file>` | Prints, for each case, the decisions of the version and of the flow in force |
+| `hodor-cli flow report-only start --tenant <slug> --version <number> [--days <1 to 30>]` | Puts a version in report-only |
+| `hodor-cli flow report-only stop --tenant <slug>` | Ends report-only |
+| `hodor-cli flow report-only results --tenant <slug> [--comparison <comparison>] [--application <identifier>]` | Prints the summary, then each record |
+| `hodor-cli flow publish --tenant <slug> --version <number>` | Publishes a version, after every check |
+| `hodor-cli flow rollback --tenant <slug> [--version <number\|built-in>]` | Publishes the version in force before, or the one named |
+
+The commands need `HODOR_DATABASE_URL`, and `HODOR_SECRET_KEYS` and the providers' settings as the server has them, so that they check a version against what the server offers. They send no tags: they act as the system, and the check against locking out then asks that at least one administrator could sign in. A refusal has the code the interface would give, and the command exits with a status that is not zero.
 
 ## A sign-in in progress
 
@@ -398,7 +620,7 @@ Each execution of a flow is a **transaction**: the server-side record of how far
 |---|---|
 | Identifier | Refers to the transaction |
 | Binding | The hash of a secret given only to the browser that started the sign-in. Every later operation must present the secret; without it the transaction is treated as if it did not exist |
-| Flow name and version | What is being executed |
+| Flow name and version | What is being executed: `built-in`, or `tenant` and the number of the version in force when the sign-in started |
 | Current step | The next step to be satisfied. Steps passed over are behind it |
 | Candidate | Who is trying to sign in, once the identifier step has run. Empty when the identifier belongs to nobody, which the person signing in must not be able to tell |
 | Identifier key | A digest of the normalized identifier typed, used to count attempts. The identifier itself is not kept |
@@ -493,8 +715,15 @@ Marking the transaction completed and starting the session are two separate writ
 | `authentication.password_changed` | A person changed their own password on the account page; carries the user |
 | `authentication.email_change_requested` | A link to change a person's address was sent; carries the user. The actor is the person or the administrator who asked. Not recorded when the person asked for an address another person has |
 | `authentication.email_changed` | A person followed the link, and their address was replaced; carries the user |
+| `authentication.flow_version_drafted` | A version of the tenant's flow was drafted; carries its number, its digest and what it was drafted from. The actor is the administrator, or the system for `hodor-cli` (Issue-191) |
+| `authentication.flow_version_changed` | A draft's document was replaced; carries its number and its new digest |
+| `authentication.flow_version_removed` | A draft was removed; carries its number |
+| `authentication.flow_published` | A version, or `built-in`, was put in force; carries it, its digest, the version before, whether it was a rollback, and how many administrators could not sign in under it |
+| `authentication.flow_report_only_started` | A version was put in report-only; carries its number and when it ends |
+| `authentication.flow_report_only_ended` | Report-only ended; carries the version, how many records it made, and why: `stopped`, `expired`, `published` or `full` |
+| `authentication.flow_simulated` | A version was simulated against people of the tenant; carries its number, how many cases, and the people named as its targets. Not recorded for cases that name no one |
 
-No event carries an email address, a phone number, a token, a code or a link.
+No event carries an email address, a phone number, a token, a code or a link. No event of a flow carries its document: its digest names it.
 
 ## Step-up
 
@@ -846,6 +1075,14 @@ Every change, by the person or by an administrator, is recorded through the even
 | Change own password | For the signed-in person: checks the current password, sets the new one, ends the person's other sessions |
 | Give a temporary password | For an administrator: sets a password marked temporary and ends the person's sessions |
 | Ask for one's deletion | For the signed-in person: [marks their deletion due](#asking-for-ones-accounts-deletion) after the tenant's grace, ends what they hold and tells them by email |
+| Read the flow | The version in force, or `built-in`, the version in report-only, the latest publication and the history ([editing a tenant's flow](#editing-a-tenants-flow), Issue-191) |
+| Draft, change and remove a version | For an administrator: keeps a draft, replaces a draft's document under its tag, removes a draft |
+| Check a version | Answers a version's report against the installation and the tenant as they are |
+| Simulate a version | Answers what a version and the flow in force would decide for each case, and keeps nothing |
+| Publish a version, roll back | Checks every rule and that an administrator could sign in, makes the version final and in force, and records the publication |
+| Start and stop report-only | Makes a version final and runs it beside the flow in force, or ends it |
+| Record what report-only would decide | After a sign-in ends, records what the version in report-only would have asked |
+| Read the records of report-only | A page at a time, with their summary |
 
 ### Ports
 
@@ -859,8 +1096,11 @@ Every change, by the person or by an administrator, is recorded through the even
 | `Authenticator` | Perform one step, say whether the person has the means for it, and make a challenge when the step needs one. The built-in ones live in this context; other contexts and plugins add theirs |
 | `SignInRouting` | Whether Hodor's own ways are allowed for an address, or for none, in a sign-in of an application from an address. Answered by the federation context's [routing rules](federation.md#routing-and-home-realm-discovery) |
 | `SignInCompletion` | Told when a sign-in completes, with the person and the methods satisfied, before the session starts. Answered by the federation context, which makes the [link that waited](federation.md#linking-at-a-sign-in) for the sign-in |
+| `FlowStore` | Keep a tenant's flow, its versions and its publications; load the version in force; change a draft only at the version read; publish only at the flow's version read (Issue-191) |
+| `FlowReportStore` | Keep the records of report-only, read them a page at a time with their summary, and remove those of runs ended 30 days before (Issue-191) |
+| `Administrators` | The active people who hold a role of `hodor:admin` that gives `flows:write`, directly or through a group. Answered by the authorization context, for [the check against locking out](#administrators-are-never-locked-out) (Issue-191) |
 
-This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on, and the text message alternative when the tenant has not turned it on. The text message codes are counted against the limited endpoint `text_message` through the tenant context's `RequestLimits`.
+This context calls the `identity`, `credential`, `session`, `tenant` and `notification` contexts through their public interfaces. A condition on a group asks the identity context whether the person is a member; a simulation asks the credential context and the federation context what means a person has. An authenticator may say that a tenant does not offer it; the email alternatives do so when the tenant has not turned them on, and the text message alternative when the tenant has not turned it on. The text message codes are counted against the limited endpoint `text_message` through the tenant context's `RequestLimits`.
 
 ## Storage
 
@@ -882,6 +1122,7 @@ This context calls the `identity`, `credential`, `session`, `tenant` and `notifi
 | `enrollment_kind` | `text` | `authenticator_application`, `security_key` or `passkey`; null unless the sign-in began an enrollment that is not finished |
 | `new_password_required` | `boolean` | Whether the sign-in waits for `new_password` once its steps are satisfied (migration 0155) |
 | `enrollment_id` | `uuid` | The enrollment of the application, or the registration of the key, in the credential context; not a database foreign key. Null exactly when `enrollment_kind` is |
+| `flow_name` | `text` | `built-in` or `tenant`. Migration 0200 renames the `sign-in` of rows written before to `built-in` (Issue-191) |
 | `rejections` | `integer` | |
 | `status` | `text` | `in_progress`, `completed`, `failed`, `cancelled` |
 | `started_at`, `expires_at` | `timestamptz` | |
@@ -949,22 +1190,50 @@ Added by migration 0199, Issue-190.
 
 `attempt_counter` takes two more kinds of subject, `text_message_number` and `text_message_address`. Erasing a person removes their rows of `text_message_code`.
 
-All five are tenant tables under row-level security. The worker removes the rows of `email_sign_in` a day after they expired, and those of `text_message_code` likewise, the cleanup kind `text_message_codes` ([cleanup](../../operations/deployment.md#cleanup)).
+### `authentication.flow`, `authentication.flow_version` and `authentication.flow_publication`
+
+Migration 0200, Issue-191. It also renames the flow of the transactions written before it from `sign-in` to `built-in`.
+
+| Table | Columns | Notes |
+|---|---|---|
+| `flow` | `tenant_id` (primary key), `in_force_version` (`integer`, null for `built-in`), `report_only_version` (`integer`, null when none), `report_only_started_at`, `report_only_until` (when the run ends, or ended when it was stopped, published or full), `report_only_records` (`integer`, counted apart from `version`, so that a record never refuses a change of the flow), `report_only_ended` (`stopped`, `expired`, `published`, `full` or null), `next_version` (`integer`), `changed_at`, `version` | One row a tenant, made with its first draft. A stale update is refused, which makes two publications at once impossible |
+| `flow_version` | `tenant_id`, `number` (primary key together), `state` (`draft`, `final`), `document` (`jsonb`), `digest` (`bytea`, SHA-256 of the document written in a fixed order), `drafted_from` (`text`: a number, `built-in` or null), `drafted_by`, `drafted_at`, `changed_at`, `final_at`, `version` | A row in `final` is never updated or removed: a trigger refuses it |
+| `flow_publication` | `tenant_id`, `sequence` (primary key together), `version` (`integer`, null for `built-in`), `previous_version`, `rollback` (`boolean`), `published_by` (null for `hodor-cli`), `published_at` | Written once, never changed: the history |
+
+### `authentication.flow_report`
+
+Migration 0201, Issue-191.
+
+| Column | Type | Notes |
+|---|---|---|
+| `tenant_id`, `id` | `uuid` | Primary key |
+| `report_only_version`, `report_only_started_at` | `integer`, `timestamptz` | Which run the record belongs to |
+| `in_force_version` | `integer` | Null for `built-in` |
+| `transaction_id` | `uuid` | The sign-in; not a database foreign key |
+| `user_id`, `application_id` | `uuid` | The person, and the application or null |
+| `step_up` | `boolean` | |
+| `ended` | `text` | `completed` or `failed` |
+| `asked`, `would_ask` | `text[]` | The methods asked; the steps the version in report-only would have asked |
+| `would_complete` | `boolean` | |
+| `comparison` | `text` | `same`, `asks_more`, `asks_less`, `asks_otherwise` or `cannot_complete` |
+| `recorded_at` | `timestamptz` | |
+
+All of these are tenant tables under row-level security. The worker removes the rows of `email_sign_in` a day after they expired, those of `text_message_code` likewise, the cleanup kind `text_message_codes`, and those of `flow_report` 30 days after their run ended, the cleanup kind `flow_reports`: a run that is no longer the tenant's latest is taken to have ended when the latest started ([cleanup](../../operations/deployment.md#cleanup)); erasing a person removes their rows of `flow_report`. The versions and publications keep only the identifier of who drafted or published them, as the audit log does.
 
 ## Not built yet
 
 | Item | Planned in |
 |---|---|
-| Editing flows and simulating them | Phase 4 |
+| The visual canvas over the same interface | Issue-220 |
 | An HOTP token or a phone number at the enrollment step during a sign-in. Today they are added on the security page only | Not scheduled |
 | A code by a voice call | Not planned ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Enrolling a second factor during a sign-in for a person whose tenant does not require one, or in a step-up an application asked for. Today it is offered only under the policy, in a sign-in that proved its first factor | Not planned |
 | Serializing two enrollments of one person finishing at the same moment in two sign-ins. Today both factors may be put in use | Not planned |
-| Offering a choice between several second factors at one step. Today a person with both a security key and an authenticator application is asked for the key, which comes first, and cannot choose the code instead. A recovery code is a substitute, not a choice of factor | Phase 4, outside the plan of 0.2.0 |
+| Offering a choice between several second factors in the built-in flow. A person with both a security key and an authenticator application is asked for the key, which comes first; a tenant that wants the choice writes a [choice](#choosing-among-second-factors) in its own flow | Not planned |
 | Serializing two removals of a person's factors at the same moment, so that the policy holds even then | When a person's factors share one store |
 | Ending the session a browser held when it signs in again to prove the person again. Today the earlier session stays until it expires or the person ends it from their list of sessions | With the account console |
 | A reason in `authentication.failed` that tells a missing second factor, or a step-up that did not reach what was asked, from a rejected step | With the audit views of Phase 5 |
-| Further authenticators, risk signals, recognizing a user's own device | Phases 3 and 4 |
+| Further authenticators, risk signals, recognizing a user's own device | Issue-190 and Issue-192 |
 | Signing in the browser that asked from a link opened on another device, such as a phone. Today a link signs in only the browser that asked for it, opened there | Not planned |
 | Marking an address verified when a code or a link sent to it is used, as password recovery does | Not planned |
 | Adding a second email address to an account, beside the primary one. Today an address is changed, replacing the primary one | Not scheduled |

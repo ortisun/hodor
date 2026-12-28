@@ -14,16 +14,18 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
 ### Flows (`flow.rs`)
 
 - `AuthFlow { name, version, steps, alternatives, minimum_assurance }`
-  (`flow.rs:AuthFlow`); `AuthFlow::built_in()` is the `"sign-in"` flow,
+  (`flow.rs:AuthFlow`); `AuthFlow::built_in()` is the `"built-in"` flow,
   version 1, with steps `identifier` then `password` and minimum assurance
   `Assurance::SingleFactor`; `with_step(key, authenticator, requirement)` adds
   a step at the end; `with_alternative(key, authenticator)` adds an
   alternative step; `with_substitute(key, authenticator)` lets the kind of
   authenticator satisfy the step with that key in its place;
-  `required_steps()` counts the leading required steps.
-- `FlowStep { key, authenticator, requirement, substitutes }`
+  `required_steps()` counts the leading required steps. The built-in flow
+  is named `BUILT_IN` (`"built-in"`).
+- `FlowStep { key, authenticator, requirement, substitutes, options }`
   (`flow.rs:FlowStep`); `substitutes` are kinds of authenticator, each
-  submitted under its own kind as key.
+  submitted under its own kind as key; a step with `options` is a choice,
+  and the person picks one of the kinds it names.
 - `Requirement` (`flow.rs:Requirement`): `Required`, `Optional` (performed when
   the authenticator's `has_means` says yes), `Conditional(Condition)`
   (performed when the condition holds and `has_means` says yes);
@@ -33,6 +35,47 @@ reach other crates only through `hodor_authentication::api` in `../lib.rs`.
   `MultiFactorNotReached`, which holds while they are below multi-factor, and
   `StrongerAssuranceNeeded`, which holds while they are below the higher of
   multi-factor and what the sign-in must reach.
+
+### Versions of a tenant's flow (`flow_version.rs`)
+
+- Limits: `MOST_DRAFTS` (20), `MOST_VERSIONS` (500 a tenant),
+  `MOST_RECORDS` (100,000 a run of report-only), `REPORT_ONLY_DAYS`
+  (from 1 to 30, 7 when not given), `RECORDS_KEPT` (30 days after a run
+  ended).
+- `FlowRef`: `BuiltIn` or `Version(number)`; serialized as the word
+  `"built-in"` or a number.
+- `FlowVersion` (`draft`, `change`, `make_final`, `is_final`) over a
+  `FlowVersionSnapshot`; `VersionState` is `draft` or `final`; a final
+  version never changes (`version_final()`).
+- `TenantFlowSnapshot`: what is in force, the run of report-only and the
+  next number; `ReportOnlyRun` and `RunEnd` say whether a run is going and
+  why it ended. `Publication` records a publication or a rollback.
+- `FlowReportRecord`, `Ended` and `Comparison` (`same`, `asks_more`,
+  `asks_less`, `asks_otherwise`, `cannot_complete`; `Comparison::of`).
+- The refusals: `report_only_running`, `report_only_not_running`,
+  `flow_changed`, `version_changed`, `version_not_found`.
+
+### The document of a version (`flow_document.rs`)
+
+- `FlowDocument` with `StepDocument`, `AlternativeDocument`,
+  `ConditionDocument`, `AssuranceWord` and `RequirementWord`; at most
+  `LARGEST_DOCUMENT` (32 KiB). `from_value` checks the shape alone and
+  refuses a member missing or unknown; `canonical()` is the bytes the
+  digest is taken over; `to_flow(number)` and `of(flow, description)`
+  turn it into an `AuthFlow` and back; `named()` answers the applications
+  and the groups it names.
+
+### Checking a flow (`flow_check.rs`)
+
+- `Problem { severity, code, step, message, people }` with `Severity`
+  `error` or `warning`; `Problem::locked_out(people)`.
+- `Catalog` of `CatalogKind` (`traits`, `availability`, `used_as()`):
+  every kind of authenticator and whether the installation and the tenant
+  offer it (`Availability`, `why_not()`).
+- `rules(flow, traits)` is every rule of a valid flow, the built-in one
+  included; `check(document, catalog, known)` adds what is offered,
+  conditions that can hold and limits on size, and answers every problem,
+  not the first.
 
 ### Engine (`engine.rs`)
 
@@ -234,6 +277,13 @@ implements `hodor_kernel::DomainEvent`:
 | `EmailSignInSent` | `user_id`, `method` | `authentication.email_sign_in_sent` |
 | `TextMessageSent` | `user_id`, `purpose` (`sign_in`, `second_factor` or `phone_verification`) | `authentication.text_message_sent` |
 | `SecondFactorEnrolled` | `user_id`, `kind` | `authentication.second_factor_enrolled` |
+| `FlowVersionDrafted` | `flow_version`, `digest`, `drafted_from` | `authentication.flow_version_drafted` |
+| `FlowVersionChanged` | `flow_version`, `digest` | `authentication.flow_version_changed` |
+| `FlowVersionRemoved` | `flow_version` | `authentication.flow_version_removed` |
+| `FlowPublished` | `published`, `digest`, `previous`, `rollback`, `locked_out` | `authentication.flow_published` |
+| `FlowReportOnlyStarted` | `flow_version`, `digest`, `until` | `authentication.flow_report_only_started` |
+| `FlowReportOnlyEnded` | `flow_version`, `records`, `because` | `authentication.flow_report_only_ended` |
+| `FlowSimulated` | `flow_version`, `cases`, `targets` | `authentication.flow_simulated` |
 
 ## Invariants
 

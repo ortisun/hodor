@@ -68,6 +68,13 @@ is, with the crate feature `testing`.
   `test-second-factor`. `enroll(user)` gives a person the means for it; it is
   satisfied by an `External` input whose field `code` is `TestSecondFactor::CODE`
   (`"246810"`), for someone enrolled. Used until real second factors exist.
+  `turn_off()` makes the tenant stop offering it, for the posture check of a
+  method turned off under the version in force.
+- `testing/flows.rs`: `InMemoryFlows` (implements `FlowStore` and
+  `FlowReportStore`), `NamedAdministrators` (implements `Administrators`;
+  `name(user)` adds someone who could repair the flow), `FlowStorePorts`
+  and `run_flow_contract(ports)`, the contract every store of a tenant's
+  flow passes.
 
 ### Subdirectories
 

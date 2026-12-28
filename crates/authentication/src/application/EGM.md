@@ -73,6 +73,21 @@ the tenant the unit of work is bound to.
   own ways. The address is what the person typed, or their own primary
   address; something that is not an address has no domain.
 
+- `FlowStore` (`ports.rs:FlowStore`): a tenant's flow, its versions and
+  its publications; `save_flow` and `update_version` are guarded by the
+  version read (`authentication.flow_changed`,
+  `authentication.flow_version_changed`), and a final version is never
+  changed nor removed (`authentication.flow_version_final`).
+- `FlowReportStore` (`ports.rs:FlowReportStore`): the records of
+  report-only, read a page at a time through a `RecordFilter`.
+- `Administrators` (`ports.rs:Administrators`): `who_edit_flows(tenant,
+  most)`, the active people who hold a role that gives `flows:write`.
+- `FlowApplications` (`ports.rs:FlowApplications`): which of the
+  applications a version names exist.
+- `RecordBudget` (`ports.rs:RecordBudget`): `within(budget, work)` runs one
+  record of report-only within its time; `skipped(reason)` counts one not
+  made. The server implements it; without one, records are made inline.
+
 ### Routing (`routing.rs`)
 
 - `Routing` is `Option<Arc<dyn SignInRouting>>`: each way in that reads an
@@ -165,6 +180,39 @@ the tenant the unit of work is bound to.
   when a session started, `Started(StartedSignIn)` when a step remains, such
   as the second factor, and `Unreachable` when the person may not sign in or
   what they proved does not reach what the tenant requires.
+
+- `with_flows(FlowService)`: signs in under the version of the tenant's
+  flow in force, and records what a version in report-only would have
+  done; `flows()` answers it.
+
+### Editing a tenant's flow (`flows.rs`)
+
+- `FlowService` (`flows.rs:FlowService`), `Clone`, over `FlowPorts`
+  (units of work, `FlowStore`, `FlowReportStore`, `Administrators`,
+  `FlowApplications` and groups when wired, identity, tenants, digest,
+  clock), the `FlowEngine` and the built-in flow;
+  `with_routing(...)` and `with_budget(...)`.
+  - Reading: `in_force`, `flow_named`, `read`, `built_in`, `catalog`,
+    `publications`, `versions`, `version`, `report`.
+  - Writing a draft: `draft(DraftSource)`, `change`, `remove`; a draft is
+    kept with its errors, and a tenant has at most 20 drafts and 500
+    versions.
+  - `simulate(number, cases)`: at most `MOST_CASES` (20) cases, each a
+    `SimulationCase` of a `CasePerson` (a real person or the means
+    given) and a `CaseContext`; answers a `CaseResult` beside the version
+    in force, `differs` when the outcome or the alternatives differ.
+  - `publish` and `rollback`: refused with `Refusal::Invalid(problems)`
+    while the version has errors, and with `Refusal::LockedOut(people)`
+    unless at least one administrator could sign in under it and the
+    person publishing is among them; the command-line tool acts as the
+    system and needs one. A rollback
+    goes back to a version in force before, refused with
+    `authentication.flow_nothing_to_roll_back` otherwise; a version is
+    checked as a publication is, and the built-in flow asks for nothing.
+  - `start_report_only`, `stop_report_only`, `results(ResultsFilter)`,
+    `record_sign_in`: one run at a time, bounded by `RecordBudget`.
+  - `turned_off_in_force(tenant)`: the version in force and the methods
+    it uses that the tenant has turned off, for the security posture.
 
 ### Registration and recovery (`account.rs`)
 
