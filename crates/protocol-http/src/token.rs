@@ -318,6 +318,7 @@ fn read_form(headers: &HeaderMap) -> Result<FormRequest, (TokenError, bool)> {
 }
 
 async fn token(
+    documents: Option<Extension<crate::ClientDocuments>>,
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
     Extension(address): Extension<RequestAddress>,
@@ -338,7 +339,26 @@ async fn token(
             &issuer,
         );
     };
-    let request = match TokenRequest::parse(basic, form_urlencoded::parse(&body).into_owned()) {
+    if used_basic
+        && form_urlencoded::parse(&body)
+            .any(|(name, value)| name == "client_id" && value.starts_with("https://"))
+    {
+        return refused(
+            TokenError::invalid_client("public client expected"),
+            true,
+            &issuer,
+        );
+    }
+    let Some(pairs) =
+        crate::client_documents::resolve(documents, &tenant, &issuer, &body, true).await
+    else {
+        return refused(
+            TokenError::invalid_client("the client is unknown"),
+            used_basic,
+            &issuer,
+        );
+    };
+    let request = match TokenRequest::parse(basic, pairs) {
         Ok(request) => request
             .with_forwarded(forwarded.map(|Extension(found)| found))
             .with_proof(proof.map(str::to_owned)),

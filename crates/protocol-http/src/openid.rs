@@ -92,6 +92,7 @@ pub fn discovery_routes(state: DiscoveryState) -> Router {
 }
 
 async fn discovery(
+    documents: Option<Extension<crate::ClientDocuments>>,
     State(state): State<DiscoveryState>,
     Extension(tenant): Extension<TenantContext>,
     Extension(address): Extension<RequestAddress>,
@@ -147,6 +148,9 @@ async fn discovery(
         backchannel,
     );
     let mut document = with_authorization_details_types(document, &details_types);
+    if documents.is_some_and(|Extension(docs)| docs.enabled(&tenant)) {
+        document["client_id_metadata_document_supported"] = serde_json::Value::Bool(true);
+    }
     if let Some(header) = state.identity_header {
         advertise_forwarded_methods(&mut document, header.methods());
         if header.forwards_certificates() {

@@ -23,7 +23,7 @@ Run `ruby deploy/install/helm/test-mesh.rb` without a cluster. To run the instal
 
 ## Enable MCP access
 
-Set `mcp.enabled: true` on a full release to expose `/tenants/{slug}/mcp`. This feature requires the Hodor server. Follow the [MCP guide](../../../../docs/operations/mcp.md) to register the audience and separate clients for people, systems and agents. Read the [issuer migration](../../../../docs/operations/tenant-endpoints.md) before upgrading.
+Set `mcp.enabled: true` on a full release to expose `/tenants/{slug}/mcp`. This feature requires the Hodor server. Follow the [MCP guide](../../../../docs/operations/mcp.md) to register the audience and separate clients for people, systems and agents. Read the [issuer migration](../../../../docs/operations/tenant-endpoints.md) before upgrading. To let a public client identify itself by an approved HTTPS URL, configure [client document bindings](../../../../docs/operations/mcp.md#use-an-approved-client-metadata-url) in `mcp.clientDocuments`.
 
 ## Choose a profile
 

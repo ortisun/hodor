@@ -50,6 +50,40 @@ hodor-cli client add --tenant acme --application "$APP" --name "$NAME" \
 
 Keep the client secret in a secret manager. Assign business roles to the workload independently of its tool scopes. An unbound client acts as a client principal. Use a person's authorization flow when the caller should act as that person.
 
+## Use an approved client metadata URL
+
+A desktop agent can send an HTTPS URL as its OAuth `client_id`. Hodor implements a restricted [Client ID Metadata Document](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document) profile for the [MCP authorization flow](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). The operator approves each URL for one registered public client in one tenant. Hodor keeps the internal client UUID in tokens and audit records. A URL never creates a registration. Secret-based clients and agents using client credentials keep their existing client IDs.
+
+1. Register the public client above with only `authorization_code`, PKCE and the necessary MCP scopes. Use a dedicated client for each agent. Record its UUID and the tenant UUID.
+2. Serve a JSON document at an HTTPS URL you control. The URL must have a non-root path, with no user information, query, fragment, dot segments or percent escapes. Its exact spelling must match `client_id`. Use `Content-Type: application/json`, HTTP 200 and no redirects.
+
+```json
+{
+  "client_id": "https://agent.example.com/oauth/client.json",
+  "client_name": "Desktop",
+  "redirect_uris": ["http://127.0.0.1:8765/callback"],
+  "grant_types": ["authorization_code"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none",
+  "scope": "mcp:identity"
+}
+```
+
+3. Set `mcp.clientDocuments` on the server chart. Replace both UUIDs. For a binary installation, set `HODOR_MCP_CLIENT_DOCUMENTS` to the same array encoded as JSON and set `HODOR_MCP_ENABLED=true`. Restart each server replica.
+
+```yaml
+mcp:
+  enabled: true
+  clientDocuments:
+    - tenant_id: 8f222d13-6835-483f-9399-330820161114
+      client_id: 8c222d13-6835-483f-9399-330820161114
+      document_url: https://agent.example.com/oauth/client.json
+```
+
+4. Check `client_id_metadata_document_supported` in the tenant's authorization server metadata. Send the URL as `client_id`, the exact registered `redirect_uri` and the tenant's complete MCP URL as `resource` on both requests. Use `response_type=code`, an explicit scope and an S256 challenge when requesting the code. Exchange it with the original verifier.
+
+Hodor checks the tenant, public client and callback before fetching. Each fetch uses the guarded outbound client with no development exceptions, a two-second connection timeout, a four-second overall deadline and a 16 KiB response limit. A mismatch, timeout, unavailable document or forbidden destination fails the request. The document cannot authorize a new callback, add scopes or supply secrets or keys. This profile supports direct requests with a public client. Keep the UUID flow for pushed or signed requests. Removing a binding disables the URL after restart. To stop the entire client, disable its registration and revoke its grants.
+
 ## Call the tools
 
 For a confidential client with a secret, set `CLIENT_ID` and enter the secret at curl's password prompt. Run this in a private shell with tracing disabled. Never put access tokens in the URL, source control, prompts or a shared MCP configuration file.

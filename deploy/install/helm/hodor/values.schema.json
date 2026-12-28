@@ -327,6 +327,18 @@
     "mcp": {
       "type": "object",
       "properties": {
+        "clientDocuments": {
+          "type": "array", "maxItems": 256, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["tenant_id", "client_id", "document_url"],
+            "properties": {
+              "tenant_id": { "type": "string", "format": "uuid" },
+              "client_id": { "type": "string", "format": "uuid" },
+              "document_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/@?#%]+/[^@?#%]+$" }
+            }
+          }
+        },
         "enabled": {
           "type": "boolean"
         }

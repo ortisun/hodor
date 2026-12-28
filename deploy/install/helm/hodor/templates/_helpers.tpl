@@ -330,6 +330,7 @@ topologySpreadConstraints:
      "true" or nothing. */}}
 {{- define "hodor.installsHodor" -}}
 {{- if not (kindIs "bool" .Values.mcp.enabled) }}{{ fail "mcp.enabled must be a boolean" }}{{ end -}}
+{{- if and .Values.mcp.clientDocuments (not .Values.mcp.enabled) }}{{ fail "mcp.clientDocuments requires mcp.enabled" }}{{ end -}}
 {{- if and .Values.mcp.enabled (or .Values.extAuthz.only (and .Values.certManagerIssuer.enabled .Values.certManagerIssuer.only)) }}{{ fail "mcp.enabled requires a full Hodor release" }}{{ end -}}
 {{- if and .Values.extAuthz.only (or (not .Values.extAuthz.enabled) .Values.certManagerIssuer.enabled .Values.openPolicyAgent.enabled) -}}
 {{- fail "extAuthz.only requires extAuthz.enabled and excludes certManagerIssuer and openPolicyAgent" -}}
