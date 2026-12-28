@@ -61,3 +61,32 @@ ${name}. 60 IN TXT "${value}"
     }
   }
 }
+
+const suffix = "-at-non-alias-token-endpoint";
+const holderChecks = new Map([
+  ["fapi1-advanced-final-ensure-mtls-holder-of-key-required", "conformance-fapi"],
+  ["fapi2-security-profile-final-ensure-holder-of-key-required", "conformance-fapi"],
+  ["fapi-ciba-id1-ensure-mtls-holder-of-key-required", "conformance-ciba"],
+]);
+
+export function isNonAliasCheck(test) {
+  return test.endsWith(suffix) && holderChecks.has(test.slice(0, -suffix.length));
+}
+
+// A test of the non-alias endpoint is inapplicable only if discovery
+// really offers one endpoint and the suite checked key possession there.
+export async function verifiedSingleEndpoint(test, results, request = fetch) {
+  if (!isNonAliasCheck(test)) return false;
+  const holder = test.slice(0, -suffix.length);
+  const issuer = endpoints(true).issuer(holderChecks.get(holder));
+  if (!results.some((r) => r.name === holder && r.status === "FINISHED" && r.result === "PASSED")) {
+    return false;
+  }
+  const response = await request(`${issuer}/.well-known/openid-configuration`, {
+    redirect: "error", signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) return false;
+  const metadata = await response.json();
+  return metadata.issuer === issuer && metadata.token_endpoint === `${issuer}/oauth2/token` &&
+    metadata.tls_client_certificate_bound_access_tokens === true && !Object.hasOwn(metadata, "mtls_endpoint_aliases");
+}

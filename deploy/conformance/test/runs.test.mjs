@@ -319,3 +319,15 @@ test("whatFailed names each failed condition of a test's log, and nothing else",
   assert.ok(lines[2].length <= 600, lines[2].length);
   assert.deepEqual(whatFailed(null), []);
 });
+
+test("the non-alias exception is restricted to verified single endpoints and named plans", () => {
+  const expected = readExpected(readPlans().map((plan) => plan.name));
+  const name = "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint";
+  for (const plan of expected[name].SKIPPED.singleEndpointPlans) {
+    assert.deepEqual(allowedResults(expected, name, plan), ["PASSED"]);
+    assert.deepEqual(allowedResults(expected, name, plan, true), ["PASSED", "SKIPPED"]);
+  }
+  assert.deepEqual(allowedResults(expected, name, "basic", true), ["PASSED"]);
+  assert.deepEqual(allowedResults(expected, name.replace("-at-non-alias-token-endpoint", ""), "fapi2-mtls-dpop", true), ["PASSED"]);
+  assert.ok(checkExpected({ other: expected[name] }, readPlans().map((plan) => plan.name)).length > 0);
+});

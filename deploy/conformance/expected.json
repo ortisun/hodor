@@ -144,7 +144,8 @@
   },
   "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint": {
     "SKIPPED": {
-      "why": "The test presents a certificate at the token endpoint's address that is not for mutual TLS, and runs only when the client proves who it is or binds its tokens with a certificate; a client of `private_key_jwt` with DPoP uses none.",
+      "why": "The test presents a certificate at the token endpoint's address that is not for mutual TLS, and runs only when the client proves who it is or binds its tokens with a certificate; a client of `private_key_jwt` with DPoP uses none. A tenant host has no separate alias. For the certificate plans the runner verifies discovery and requires the holder-of-key test to pass at the single endpoint.",
+      "singleEndpointPlans": ["fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-client-credentials-private-key-mtls", "fapi2-client-credentials-mtls-dpop", "fapi2-client-credentials-mtls-mtls"],
       "plans": ["fapi2-private-key-dpop", "fapi2-client-credentials-private-key-dpop", "fapi2-message-signing", "fapi2-message-signing-jarm"]
     }
   },
@@ -189,12 +190,25 @@
       "why": "A request that names no redirect address, for a client that registered two, names no address Hodor may send the browser to: Hodor shows its own error page, and the suite keeps a screenshot of that page for a person to look at.",
       "plans": ["fapi1-private-key-by-value-plain", "fapi1-private-key-by-value-jarm", "fapi1-mtls-by-value-plain", "fapi1-mtls-by-value-jarm"]
     }
-  }
-,
+  },
   "fapi-ciba-id1": {
     "WARNING": {
       "why": "The flow passes. The clients ask for `offline_access`, which the refresh tokens of a device service's approval need (Decision 0100); a tenant's discovery names in `scopes_supported` the scopes of OpenID Connect that carry claims, not `offline_access`, which the suite allows and warns of.",
       "plans": ["fapi-ciba-poll-private-key", "fapi-ciba-ping-private-key", "fapi-ciba-poll-mtls", "fapi-ciba-ping-mtls"]
+    }
+  },
+  "fapi1-advanced-final-ensure-mtls-holder-of-key-required-at-non-alias-token-endpoint": {
+    "SKIPPED": {
+      "why": "A tenant host has one token endpoint. Discovery must confirm this and the suite must verify key possession there.",
+      "plans": [],
+      "singleEndpointPlans": ["fapi1-private-key-by-value-plain", "fapi1-private-key-by-value-jarm", "fapi1-private-key-pushed-plain", "fapi1-private-key-pushed-jarm", "fapi1-mtls-by-value-plain", "fapi1-mtls-by-value-jarm", "fapi1-mtls-pushed-plain", "fapi1-mtls-pushed-jarm"]
+    }
+  },
+  "fapi-ciba-id1-ensure-mtls-holder-of-key-required-at-non-alias-token-endpoint": {
+    "SKIPPED": {
+      "why": "A tenant host has one token endpoint. Discovery must confirm this and the suite must verify key possession there.",
+      "plans": [],
+      "singleEndpointPlans": ["fapi-ciba-poll-private-key", "fapi-ciba-ping-private-key", "fapi-ciba-poll-mtls", "fapi-ciba-ping-mtls"]
     }
   }
 }
