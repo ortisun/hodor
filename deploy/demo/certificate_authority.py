@@ -262,7 +262,7 @@ def istio_mesh(cluster):
     step(f"Istio {ISTIO_VERSION}, whose trust domain is {EAST}, on its own root for now")
     released(cluster, "istio-base", "istio-system", f"{ISTIO_CHARTS}/base-{ISTIO_VERSION}.tgz")
     released(cluster, "istiod", "istio-system", f"{ISTIO_CHARTS}/istiod-{ISTIO_VERSION}.tgz",
-             "--values", str(HERE / "istiod-values.yaml"))
+             "--set", "global.hub=docker.io/istio", "--values", str(HERE / "istiod-values.yaml"))
     check(cluster.exists("--namespace", "istio-system", "deployment/istiod"), "Istio's control plane is ready")
 
 
