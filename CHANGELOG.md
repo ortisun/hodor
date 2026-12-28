@@ -6,6 +6,8 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Added
 
+- [MCP access](docs/operations/mcp.md) for users, services and agents. Enable it explicitly and grant identity and self-authorization tools separately.
+
 - [Helm profiles](deploy/install/helm/hodor/README.md) for Istio, Linkerd with Envoy Gateway, Consul and Kuma, optional workload policies, a standalone authorization adapter with mounted application credentials, and server settings for Open Policy Agent.
 - **Upgrade note for bearer mode**. The adapter requires an access token type, an expiration and valid time claims. It denies ambiguous credentials and all sender-constrained tokens (`cnf`). Route those flows to a resource server that verifies proof of possession. Set `requireToken: true` per application to disable fallback to the caller's workload identity.
 

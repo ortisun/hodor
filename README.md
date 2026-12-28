@@ -157,6 +157,10 @@ This preserves the named volumes. Add `-v` only to delete the local database and
 
 The [Helm chart](deploy/install/helm/hodor) creates the migration Job, server and worker Deployments, Service, ServiceAccounts and disruption budgets. Optional resources include Ingress, autoscaling, NetworkPolicy, `hodor-ext-authz` and `hodor-cert-manager-issuer`. Read [deployment architecture](docs/operations/deployment.md), [secrets at rest](docs/security/secrets-at-rest.md), [outbound HTTP controls](docs/security/outbound-http.md) and [supply-chain security](docs/security/supply-chain.md) before preparing an installation.
 
+## MCP access
+
+Connect an MCP client to `/t/{tenant}/mcp` to identify the caller and check its access to an application resource. People use OAuth with PKCE. Systems and agents can use client credentials bound to a service account or agent. Enable the endpoint and register its audience using the [MCP setup guide](docs/operations/mcp.md).
+
 ## Service meshes
 
 Hodor integrates with a mesh in three places. Workloads can authenticate with their mesh identity, proxies can enforce Hodor decisions, and Hodor's own pods can join a mesh. See the [chart values](deploy/install/helm/hodor/values.yaml) for the providers supported by this checkout.
