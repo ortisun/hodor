@@ -116,6 +116,15 @@ fn measure(expression: &IdedExpr, depth: usize, shape: &mut Shape) {
 impl ConditionLanguage for CelConditionLanguage {
     fn compile(&self, condition: &Condition) -> Result<Arc<dyn CompiledCondition>, DomainError> {
         let program = self.env.compile(condition.as_str()).map_err(|errors| {
+            // CEL can stop a deep expression before it returns a tree to measure.
+            // The pinned parser reports this limit only in the diagnostic message.
+            if errors
+                .errors
+                .iter()
+                .any(|e| e.msg.starts_with("Recursion limit of "))
+            {
+                return condition_too_costly("CEL recursion limit exceeded");
+            }
             let message = errors.to_string();
             let first = message.lines().next().unwrap_or("it does not parse");
             condition_invalid(first)
@@ -356,7 +365,13 @@ mod tests {
         let two_deep =
             "subject.attributes.groups.all(a, subject.attributes.groups.exists(b, a == b))";
         assert!(compile(two_deep).is_ok());
-        // 200 additions: about 400 nodes in 400 characters.
+        // A shallow list exceeds our node budget without hitting CEL's depth limit.
+        let list = format!("0 in [{}]", vec!["1"; 260].join(","));
+        assert_eq!(
+            code(compile(&list)),
+            Some("authorization.condition_too_costly".to_owned())
+        );
+        // The chained additions hit the parser's recursion limit first.
         let wide = format!("{} > 0", vec!["1"; 200].join("+"));
         assert_eq!(
             code(compile(&wide)),
