@@ -186,7 +186,7 @@ The chart installs it with `extAuthz.enabled`, beside Hodor or in a release of i
 
 ## In Istio
 
-These examples run in continuous integration, in [the demonstration of Milestone 11](quick-start.md#the-demonstration-of-milestone-11), on kind with Istio 1.30.8, and with Envoy Gateway 1.10.0 in front of Linkerd. [The service mesh guide](service-mesh.md) shows them with the rest of what Istio needs, does the same for ambient mode, Consul and Envoy Gateway, and says what was tried for each.
+These examples run in continuous integration, in [the demonstration of Milestone 11](quick-start.md#the-demonstration-of-milestone-11), on kind with Istio 1.32.2, and with Envoy Gateway 1.10.0 in front of Linkerd. [The service mesh guide](service-mesh.md) shows them with the rest of what Istio needs, does the same for ambient mode, Consul and Envoy Gateway, and says what was tried for each.
 
 The provider, in Istio's mesh configuration:
 
