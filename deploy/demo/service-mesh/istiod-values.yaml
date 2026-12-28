@@ -21,7 +21,8 @@ meshConfig:
       envoyExtAuthzGrpc:
         service: hodor-ext-authz.hodor.svc.cluster.local
         port: 9191
-        timeout: 2s
+        timeout: 5s
+        failOpen: false
 
 global:
   proxy:

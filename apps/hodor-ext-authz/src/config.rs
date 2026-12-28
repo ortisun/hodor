@@ -74,7 +74,10 @@ struct MetadataFile {
 #[serde(deny_unknown_fields)]
 struct ApplicationFile {
     destination: String,
-    client_id: String,
+    client_id: Option<String>,
+    api_key_file: Option<String>,
+    #[serde(default)]
+    require_token: bool,
     #[serde(default)]
     audience: Option<String>,
     #[serde(default)]
@@ -127,14 +130,51 @@ pub struct Route {
     pub action: String,
 }
 
+/// How the adapter proves its identity to the Authorization API.
+#[derive(Debug, Clone)]
+pub enum Credential {
+    /// Client credentials with a forwarded mesh identity.
+    Mesh(String),
+    /// A sensitive Authorization header loaded from a mounted Secret.
+    ApiKey(reqwest::header::HeaderValue),
+}
+
+impl Credential {
+    fn read(application: &ApplicationFile, url: &str) -> Result<Self, ConfigError> {
+        match (&application.client_id, &application.api_key_file) {
+            (Some(client), None) if !client.is_empty() => Ok(Self::Mesh(client.clone())),
+            (None, Some(path)) if !path.is_empty() => {
+                if !url.starts_with("https://") {
+                    return Err(refused("api_key_file requires an HTTPS hodor.url"));
+                }
+                let text = std::fs::read_to_string(path)
+                    .map_err(|_| refused("cannot read api_key_file"))?;
+                let key = text.trim_end_matches(['\r', '\n']);
+                if !key.strip_prefix("hodor_ak_").is_some_and(|suffix| {
+                    suffix.len() == 64 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) {
+                    return Err(refused("invalid Hodor API key file"));
+                }
+                let mut header = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
+                    .map_err(|_| refused("invalid Hodor API key file"))?;
+                header.set_sensitive(true);
+                Ok(Self::ApiKey(header))
+            }
+            _ => Err(refused("supply exactly one of client_id and api_key_file")),
+        }
+    }
+}
+
 /// One protected application.
 #[derive(Debug, Clone)]
 pub struct Application {
     /// The workload's identity, as Envoy gives it in
     /// `destination.principal`.
     pub destination: String,
-    /// The application's client, bound to the adapter's identity.
-    pub client_id: String,
+    /// A credential scoped to this application.
+    pub credential: Credential,
+    /// A caller's mesh identity alone is insufficient.
+    pub require_token: bool,
     /// The audience of the application's resource server, which the
     /// checked token's `aud` must hold.
     pub audience: String,
@@ -210,10 +250,9 @@ impl Settings {
                     application.destination
                 )));
             }
-            if application.client_id.is_empty() {
-                return Err(refused(format!(
-                    "applications[{index}].client_id is not empty"
-                )));
+            let credential = Credential::read(&application, &hodor_url)?;
+            if application.require_token && token.is_none() {
+                return Err(refused("require_token needs a token source"));
             }
             let audience = match application.audience {
                 Some(audience) if !audience.is_empty() => audience,
@@ -237,7 +276,8 @@ impl Settings {
                 .collect::<Result<Vec<_>, _>>()?;
             applications.push(Application {
                 destination: application.destination,
-                client_id: application.client_id,
+                credential,
+                require_token: application.require_token,
                 audience,
                 routes,
             });
@@ -379,6 +419,23 @@ mod tests {
             settings.key_set_endpoint(),
             "http://hodor:8080/t/acme/oauth2/jwks"
         );
+    }
+
+    #[test]
+    fn credentials_are_exclusive_and_api_keys_require_tls() {
+        for (fields, reason) in [
+            (r#""client_id":"c","api_key_file":"/key""#, "exactly one"),
+            (r#""api_key_file":"/key""#, "HTTPS"),
+            (r#""client_id":"c","require_token":true"#, "token source"),
+        ] {
+            let file = format!(
+                r#"{{
+                "hodor": {{"url":"http://hodor","tenant":"acme"}},
+                "applications":[{{"destination":"orders","audience":"orders",{fields}}}]
+            }}"#
+            );
+            assert!(refusal(&file).contains(reason));
+        }
     }
 
     #[test]

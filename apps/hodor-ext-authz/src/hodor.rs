@@ -1,10 +1,10 @@
 //! Asking Hodor: an access token per application's client, by the
-//! adapter's mesh identity alone, and `evaluate` with it.
+//! adapter's mesh identity, or an application API key, for `evaluate`.
 //!
 //! Specified in `docs/operations/hodor-ext-authz.md`, "How it proves who it
 //! is to Hodor" and "When it denies".
 
-use crate::config::Settings;
+use crate::config::{Credential, Settings};
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
@@ -34,7 +34,7 @@ pub struct Decided {
     pub decision_id: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Held {
     token: String,
     until: Instant,
@@ -54,16 +54,22 @@ struct EvaluateAnswer {
 }
 
 /// Hodor, as the adapter's clients reach it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Hodor {
     http: reqwest::Client,
     token_endpoint: String,
     evaluate_endpoint: String,
     timeout: Duration,
-    client_ids: Vec<String>,
+    credentials: Vec<Credential>,
     /// One access token per application, kept until shortly before it
     /// expires.
     tokens: Arc<Vec<Mutex<Option<Held>>>>,
+}
+
+impl std::fmt::Debug for Hodor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hodor").finish_non_exhaustive()
+    }
 }
 
 impl Hodor {
@@ -75,10 +81,10 @@ impl Hodor {
             token_endpoint: settings.token_endpoint(),
             evaluate_endpoint: settings.evaluate_endpoint(),
             timeout: settings.timeout,
-            client_ids: settings
+            credentials: settings
                 .applications
                 .iter()
-                .map(|application| application.client_id.clone())
+                .map(|application| application.credential.clone())
                 .collect(),
             tokens: Arc::new(
                 settings
@@ -99,20 +105,37 @@ impl Hodor {
     /// Returns a [`Failure`] for anything but a decision read from a `200`.
     pub async fn evaluate(&self, application: usize, body: &Value) -> Result<Decided, Failure> {
         let body = serde_json::to_vec(body).map_err(|error| Failure(error.to_string()))?;
+        let credential = self
+            .credentials
+            .get(application)
+            .ok_or_else(|| Failure("no such application".to_owned()))?;
         for attempt in 0..2 {
-            let token = self.token(application).await?;
+            let authorization = match credential {
+                Credential::ApiKey(key) => key.clone(),
+                Credential::Mesh(client) => {
+                    let token = self.token(application, client).await?;
+                    let mut header =
+                        reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+                            .map_err(|_| Failure("invalid token response".to_owned()))?;
+                    header.set_sensitive(true);
+                    header
+                }
+            };
             let answer = self
                 .http
                 .post(&self.evaluate_endpoint)
                 .timeout(self.timeout)
-                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(AUTHORIZATION, authorization)
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.clone())
                 .send()
                 .await
                 .map_err(|error| Failure(format!("evaluate could not be reached: {error}")))?;
             let status = answer.status();
-            if status == StatusCode::UNAUTHORIZED && attempt == 0 {
+            if status == StatusCode::UNAUTHORIZED
+                && attempt == 0
+                && matches!(credential, Credential::Mesh(_))
+            {
                 self.forget(application);
                 continue;
             }
@@ -147,7 +170,7 @@ impl Hodor {
 
     /// The application's access token: the one kept, while it has more
     /// than the margin left, or a new one.
-    async fn token(&self, application: usize) -> Result<String, Failure> {
+    async fn token(&self, application: usize, client: &str) -> Result<String, Failure> {
         let slot = self.slot(application)?;
         if let Some(held) = slot
             .lock()
@@ -160,7 +183,7 @@ impl Hodor {
         let asked = Instant::now();
         let form = form_urlencoded::Serializer::new(String::new())
             .append_pair("grant_type", "client_credentials")
-            .append_pair("client_id", &self.client_ids[application])
+            .append_pair("client_id", client)
             .append_pair("resource", AUDIENCE)
             .append_pair("scope", SCOPE)
             .finish();
@@ -189,7 +212,7 @@ impl Hodor {
         let lifetime = Duration::from_secs(answer.expires_in).saturating_sub(EXPIRY_MARGIN);
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Held {
             token: answer.access_token.clone(),
-            until: asked + lifetime,
+            until: asked.checked_add(lifetime).unwrap_or(asked),
         });
         Ok(answer.access_token)
     }

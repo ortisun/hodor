@@ -561,6 +561,8 @@ def ext_authz_values(mesh, admin, setup, cluster):
         "podAnnotations": {"hodor.example/image": image_id},
         "applications": [{
             "destination": mesh.destination, "clientId": setup["ext_authz"], "audience": ORDERS,
+            **({"protection": {"name": "orders", "namespace": "shop", "selector": {"app": "orders"},
+                                "jwksUri": f"{INSIDE}/t/{admin.tenant}/oauth2/jwks"}} if mesh.istio else {}),
             "routes": [{"methods": ["GET"], "path": "/orders/{id}", "resourceType": "order", "action": "read"}],
         }],
     }}

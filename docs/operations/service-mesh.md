@@ -1,6 +1,6 @@
 # Hodor in a service mesh
 
-This guide puts Hodor to work with a service mesh: Istio, with sidecars and in ambient mode, Linkerd, Consul, and Envoy Gateway in front of any of them. For each one it shows how to:
+This guide puts Hodor to work with a service mesh: Istio, with sidecars and in ambient mode, Linkerd, Consul, Kuma and Envoy Gateway in front of any of them. For each one it shows how to:
 
 - **check Hodor's tokens** at the proxy, so that a request without a good token of the tenant never reaches the application;
 - **ask Hodor's decisions** at the proxy, through [`hodor-ext-authz`](hodor-ext-authz.md) and [the Authorization API](../api/api-spec.md#authorization-api);
@@ -14,7 +14,8 @@ Why Hodor fits a mesh this way is [Decision 0029](../decisions/0029-hodor-in-a-s
 | Istio, with sidecars | `RequestAuthentication` | `AuthorizationPolicy` of action `CUSTOM`, to `hodor-ext-authz` | Its sidecar's certificate, `spiffe_x509` or `tls_client_auth`; a JWT-SVID from SPIRE | `mesh.provider: istio` |
 | Istio, ambient | At a waypoint | At a waypoint | A JWT-SVID from SPIRE. No identity reaches a Hodor without a sidecar | No value of the chart: `trustedProxies` and a network policy of your own |
 | Linkerd | No | No. Envoy Gateway in front, policies written from roles, or the application asks | The identity its proxy asserts, `linkerd_identity`; a JWT-SVID from SPIRE | `mesh.provider: linkerd` |
-| Consul | `jwt-provider` with intentions | The `builtin/ext-authz` extension, to `hodor-ext-authz` | Its proxy's certificate; a JWT-SVID from SPIRE | No value of the chart |
+| Consul | Adapter or JWT provider with intentions | Inbound `builtin/ext-authz` | Use an application API key over HTTPS for the adapter | `mesh.provider: consul` |
+| Kuma | Adapter | Inbound HTTP filter via `MeshProxyPatch` | Use an application API key over HTTPS for the adapter | `mesh.provider: kuma` |
 | Envoy Gateway, a gateway rather than a mesh | `SecurityPolicy` with `jwt` | `SecurityPolicy` with `extAuth`, to `hodor-ext-authz` | Nothing: the workloads behind it use their mesh's way | It is the gateway Hodor names |
 
 ## What ran each example
@@ -29,7 +30,7 @@ Not every example on this page has been run, and those that have were not all ru
 | **Tested against the real server** | A test of the workspace runs the real binaries against PostgreSQL, with the proxy played by the test, which writes the header a proxy would. No mesh |
 | **Not tried** | Written from the mesh's own documentation. Check it against the version you run |
 
-The demonstration of Milestone 11 ([Issue-114](../product/epics.md#slice-inside-a-mesh-epic-32)) runs the examples for Istio with sidecars and for Linkerd, and Envoy Gateway in front of Linkerd, on kind in continuous integration. Istio's ambient mode is not in it, and the demonstration of Milestone 12 ([Issue-119](../product/epics.md#slice-meshes-on-the-authority-epic-33)) runs the meshes under the tenant's certificate authority. Consul is not planned to run anywhere: Milestone 11 leaves meshes other than Istio and Linkerd out of continuous integration.
+The demonstration of Milestone 11 ([Issue-114](../product/epics.md#slice-inside-a-mesh-epic-32)) runs the examples for Istio with sidecars and for Linkerd, and Envoy Gateway in front of Linkerd, on kind in continuous integration. Istio's ambient mode is not in it, and the demonstration of Milestone 12 ([Issue-119](../product/epics.md#slice-meshes-on-the-authority-epic-33)) runs the meshes under the tenant's certificate authority. The Consul and Kuma profiles have render tests. They still need verification on the operator's mesh.
 
 ## What every mesh needs in Hodor
 
@@ -410,74 +411,21 @@ networkPolicy:
 
 ## Consul
 
-Consul's proxies are Envoy, so `hodor-ext-authz` works with them as with Istio's: each workload is named `spiffe://<trust domain>/ns/<namespace>/dc/<datacenter>/svc/<service>`, where the trust domain is `<the cluster's identifier>.consul`, and the proxy forwards the caller's identity in `X-Forwarded-Client-Cert`. Nothing in this section was tried.
+The chart's `examples/consul.yaml` runs the adapter in Consul with an existing Hodor server. Enable [transparent injection](https://developer.hashicorp.com/consul/docs/connect/k8s/inject), configure the adapter as an upstream of the protected service and allow it through intentions. The example sets `mesh.consulAdapterDefaults` to register the gRPC protocol. Disable that setting if you already manage the adapter’s `ServiceDefaults`. Set the destination to the actual URI SAN of Orders, including the Consul trust domain, namespace and datacenter. The default catalog namespace is independent of the Kubernetes namespace.
 
-### Checking Hodor's tokens
+The `protection` block creates a `ServiceDefaults` for the HTTP service with the required inbound [external authorization extension](https://developer.hashicorp.com/consul/docs/reference/proxy/extensions/ext-authz). The target name is the chart's adapter Service. If a controller already manages that service's defaults, omit `protection` and merge the rendered extension into the existing resource. A JWT filter ahead of it must preserve `Authorization`. With ACLs, match the adapter ServiceAccount to the registered service and grant the injector access according to your Consul installation.
 
-A `jwt-provider` names the tenant, and the service's intentions require it:
+## Kuma
 
-```hcl
-Kind   = "jwt-provider"
-Name   = "hodor"
-Issuer = "https://login.example.com/t/acme"
-JSONWebKeySet = {
-  Remote = {
-    URI = "https://login.example.com/t/acme/oauth2/jwks"
-  }
-}
-```
+The chart's `examples/kuma.yaml` selects a Mesh with `mesh.kumaMesh`, defaults to `default`, and injects the adapter using [Kuma pod labels](https://kuma.io/docs/2.14.x/reference/kubernetes-annotations/). Enable mTLS and mark the Orders port as HTTP and the adapter port as gRPC. Permit Orders to reach the adapter and verify that its Envoy outbound cluster uses HTTP/2 and mesh TLS.
 
-```hcl
-Kind = "service-intentions"
-Name = "orders"
-JWT = {
-  Providers = [
-    { Name = "hodor" }
-  ]
-}
-Sources = [
-  { Name = "web", Action = "allow" }
-]
-```
+The chart creates a [MeshProxyPatch](https://kuma.io/docs/2.14.x/policies/meshproxypatch/) in the control plane namespace. It selects data planes by namespace and the labels in `protection.selector`. Set `protection.clusterName` to the exact outbound cluster in the Orders proxy configuration. The patch places the gRPC filter before the inbound HTTP router. A TCP listener cannot use it. Inspect the resulting listener and the destination principal before opening traffic.
 
-Check the audience in the intentions too, as Consul's documentation shows, so that the proxy refuses a token for another application before it asks `hodor-ext-authz`, which refuses it too.
-
-### Asking Hodor's decisions
-
-The `builtin/ext-authz` extension of the protected service names `hodor-ext-authz`, registered as a service of the mesh:
-
-```hcl
-Kind     = "service-defaults"
-Name     = "orders"
-Protocol = "http"
-EnvoyExtensions = [
-  {
-    Name = "builtin/ext-authz"
-    Arguments = {
-      ProxyType = "connect-proxy"
-      Config = {
-        GrpcService = {
-          Target = {
-            Service = { Name = "hodor-ext-authz" }
-          }
-        }
-      }
-    }
-  }
-]
-```
-
-- **The destination** is the service's identity, `spiffe://<trust domain>/ns/default/dc/<datacenter>/svc/orders`: name it in `extAuthz.applications[].destination`.
-- **The token** reaches `hodor-ext-authz` in `Authorization`, which it checks itself with `token: bearer`, when Consul's proxy forwards it to the check; a JWT filter that runs first must keep it, with `forward: true`. Whether Consul's extension sends the header was not confirmed. Without a token, `hodor-ext-authz` decides on the caller's identity, which is what calls between services need, and denies a request with neither.
-- **`hodor-ext-authz` proves who it is only with its mesh identity**, so Hodor must run behind a proxy of the same Consul mesh, reading `X-Forwarded-Client-Cert`, for the adapter to get its tokens. That is the next part, and it is not a value of the chart.
-
-### Giving workloads their identity at Hodor, and running Hodor inside
-
-There is no `mesh.provider` for Consul. Ask for Consul's proxy with `server.podAnnotations` and `worker.podAnnotations`, name the address Consul's proxy connects to Hodor from in `trustedProxies`, set `clientIdentityHeader: x-forwarded-client-cert`, and either `forwardedHeader: none` or the SPIFFE identifiers of Consul's gateways in `gatewayIdentities`. The address the proxy connects from was not confirmed. The migration job has no annotations of its own, so run it outside the mesh or let it reach the database another way. A workload's client then uses `spiffe_x509` or `tls_client_auth` with its Consul identity, in a tenant that trusts Consul's trust domain as checked by the mesh.
+Both profiles use `extAuthz.only`, HTTPS and a [mounted application key](hodor-ext-authz.md#using-an-application-api-key). The examples require a bearer token. Neither profile trusts a forwarded certificate header automatically. In both cases restrict the adapter port to authorized proxies with mesh policies and network isolation. Test a missing token, a wrong audience, an explicit policy denial and an unavailable adapter before rollout.
 
 | Example | What ran it |
 |---|---|
-| Everything in this section | **Not tried**. Milestone 11 leaves Consul out of continuous integration |
+| Consul and Kuma chart profiles | **Rendered in continuous integration**. No live mesh test for these two providers |
 
 ## Envoy Gateway
 
@@ -601,7 +549,7 @@ helm install cert-manager oci://quay.io/jetstack/charts/cert-manager --namespace
 
 | Missing | Until then |
 |---|---|
-| A value of the chart for Consul and for Istio's ambient mode | `trustedProxies`, `clientIdentityHeader`, `gatewayIdentities`, the pod annotations and a network policy of your own |
+| Automatic identity forwarding for Consul and Istio ambient mode | `trustedProxies`, `clientIdentityHeader`, `gatewayIdentities`, the pod annotations and a network policy of your own |
 | The proxies checking a token's binding to a certificate | A bound token checked only by a proxy is a bearer token there. Hodor checks the binding wherever it accepts a token |
 | A revoked token refused by the proxies | They accept it until it expires, five minutes by default, as any resource server that checks tokens by itself does ([Decision 0004](../decisions/0004-token-formats.md)) |
 | A controller that applies Linkerd policies as roles change | Run `hodor-cli mesh linkerd-policy` after each change of roles, and apply its file |
@@ -625,7 +573,7 @@ The adapter adds about a quarter of a millisecond. **Whether the target is met i
 | Istio, with sidecars | Continuous integration: `RequestAuthentication` | Continuous integration: `hodor-ext-authz` as the provider of an `AuthorizationPolicy` of action `CUSTOM` | Continuous integration: `spiffe_x509`, bound tokens, a forged header ignored; a JWT-SVID from SPIRE; `hodor-ext-authz`'s own | Continuous integration with `mesh.provider`, the ingress gateway and the network policy, and with `trustedProxies` and no gateway |
 | Istio, ambient | Not tried | Not tried | A JWT-SVID needs no mesh; nothing else reaches Hodor | What ztunnel and a waypoint hand Hodor tried by hand on kind |
 | Linkerd | Not possible: Envoy Gateway in front, in continuous integration | Continuous integration: Envoy Gateway in front, and the policies of `hodor-cli mesh linkerd-policy` applied. The application asking tested against the real server | Continuous integration: `hodor-ext-authz`'s, with `linkerd_identity` | Continuous integration with `mesh.provider`, Envoy Gateway in front and the network policy |
-| Consul | Not tried | Not tried | Not tried | Not tried |
+| Consul and Kuma | Adapter JWT validation | Helm rendering only | Application API key | No live cluster test |
 | Envoy Gateway | Continuous integration, in front of Linkerd, the key set inline | Continuous integration, in front of Linkerd, the token checked by `hodor-ext-authz` too | Not a mesh | Continuous integration, meshed by Linkerd |
 
-Never tried anywhere: a cluster of several nodes, a network plugin other than kind's, Istio's classic sidecars, Istio's gateways made from the Gateway API, Istio with the way out restricted by the network policy, Kuma, Cilium and any mesh not named here. A mesh built on Envoy that forwards `X-Forwarded-Client-Cert` and speaks Envoy's external authorization should work as Istio and Consul do, but none was tried.
+Never tried anywhere: a cluster of several nodes, a network plugin other than kind's, Istio's classic sidecars, Istio's gateways made from the Gateway API, Istio with the way out restricted by the network policy, Kuma, Cilium and any mesh not named here. A mesh built on Envoy that forwards `X-Forwarded-Client-Cert` and speaks Envoy's external authorization should work with a suitable proxy trust configuration. Verify it in staging.

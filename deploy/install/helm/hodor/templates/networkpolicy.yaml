@@ -1,4 +1,4 @@
-{{- if and .Values.networkPolicy.enabled (include "hodor.installsHodor" .) }}
+{{- if and .Values.networkPolicy.enabled (or (include "hodor.installsHodor" .) .Values.extAuthz.enabled) }}
 {{- $linkerd := eq (include "hodor.meshProvider" .) "linkerd" }}
 {{- /* Who may reach the servers: networkPolicy.ingressFrom, and when it names anyone, the release's own
        hodor-ext-authz and hodor-cert-manager-issuer, which ask the servers. Empty: anyone in the cluster. */}}
@@ -32,6 +32,7 @@ spec:
     - Egress
     {{- end }}
   ingress:
+    {{- if include "hodor.installsHodor" . }}
     - ports:
         - port: http
           protocol: TCP
@@ -39,6 +40,7 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+    {{- end }}
     {{- if .Values.extAuthz.enabled }}
     # Only hodor-ext-authz has the port `grpc`, which the proxies of the protected applications call.
     - ports:
@@ -69,7 +71,7 @@ spec:
     {{- with .Values.networkPolicy.egress.to }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
-    {{- if or .Values.extAuthz.enabled .Values.certManagerIssuer.enabled }}
+    {{- if and (include "hodor.installsHodor" .) (or .Values.extAuthz.enabled .Values.certManagerIssuer.enabled) }}
     # hodor-ext-authz and hodor-cert-manager-issuer ask the servers. The Kubernetes interface the issuer
     # watches is listed in `to`.
     - ports:
@@ -88,6 +90,7 @@ spec:
     {{- end }}
   {{- end }}
 {{- if $linkerd }}
+{{- if include "hodor.installsHodor" . }}
 ---
 # Every connection between two of Linkerd's proxies arrives on port 4143, whatever port it is for. On the
 # servers' pods, it is opened to the servers' callers only.
@@ -113,6 +116,7 @@ spec:
       from:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end }}
 {{- if .Values.extAuthz.enabled }}
 ---
 # On hodor-ext-authz's pods, port 4143 is opened to the proxies of the protected applications only.

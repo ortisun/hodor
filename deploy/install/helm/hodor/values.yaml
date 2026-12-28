@@ -163,11 +163,16 @@ gatewayIdentities: []
 # Hodor's pods with the proxy of a service mesh beside them. Istio's ambient mode needs nothing here: see
 # "Inside a service mesh" in docs/operations/install-on-kubernetes.md.
 mesh:
-  # istio or linkerd: the server's and the worker's pods join that mesh, and so do hodor-ext-authz's and
+  # istio, linkerd, consul or kuma. With Istio or Linkerd, the server's and the worker's pods join that mesh, and so do hodor-ext-authz's and
   # hodor-cert-manager-issuer's; the health checks on the operations port stay out of its proxy; the proxy is
   # a trusted proxy for the caller's identity; and the forwarded address is read only from
   # gatewayIdentities. Empty: nothing is done for a mesh.
   provider: ""
+  # Kuma Mesh name. Consul and Kuma never enable trust in identity headers automatically.
+  kumaMesh: default
+  # Create the Consul ServiceDefaults for the adapter's gRPC upstream.
+  # Leave false if another controller manages the service protocol.
+  consulAdapterDefaults: false
   # The migration job joins the mesh too. Keep it with native sidecars, which both meshes inject on
   # Kubernetes 1.33 and newer. With a classic sidecar the job never completes: set false, if the database can
   # be reached from outside the mesh.
@@ -176,7 +181,7 @@ mesh:
   # first, which the proxy otherwise holds for about ten seconds.
   skipOutboundPorts: []
   # The namespace of the mesh's control plane, which the pods may reach when networkPolicy.egress.enabled.
-  # Empty: istio-system for Istio, linkerd for Linkerd.
+  # Defaults to istio-system, linkerd, consul or kuma-system, respectively.
   controlPlaneNamespace: ""
 
 # The authorities Hodor's outbound requests trust, in place of the public ones the image holds: a ConfigMap
@@ -304,11 +309,30 @@ networkPolicy:
     # the collector of metrics and traces, the identity providers and directories.
     to: []
 
+# Connect an existing Open Policy Agent. Bind each resource server separately in Hodor.
+openPolicyAgent:
+  enabled: false
+  # Origin for operator-managed policies. Optional if tenantAddresses is set.
+  address: ""
+  # Tenant UUID -> dedicated origin. No tenant slugs or URL paths.
+  tenantAddresses: {}
+  # Existing Secret holding the credential presented to all configured instances.
+  tokenSecretName: ""
+  tokenSecretKey: token
+  revisionLagSeconds: 300
+
 # hodor-ext-authz: Envoy's external authorization for the proxies of a service mesh, each check answered by
 # Hodor's Authorization API. Off by default. docs/operations/hodor-ext-authz.md says what it does and how to
 # set its tenant up; docs/operations/install-on-kubernetes.md lists these values.
 extAuthz:
   enabled: false
+  # Run just the adapter against an existing Hodor. Requires hodorUrl.
+  only: false
+  # Optional generation of policies for applications with a protection block.
+  # Istio needs a matching extensionProviders entry in istiod.
+  istioProvider: hodor
+  # One pre-existing Secret with one key per application using apiKeySecretKey.
+  apiKeySecretName: ""
   image:
     # Its own image. Empty tag: the version this chart was made for.
     repository: ghcr.io/ortisun/hodor-ext-authz
@@ -336,6 +360,9 @@ extAuthz:
   # One entry per protected application:
   #   - destination: spiffe://cluster.local/ns/shop/sa/orders
   #     clientId: <the application's client, bound to the identity of this service account>
+  #     # Alternatively replace clientId with apiKeySecretKey: orders (HTTPS hodorUrl).
+  #     requireToken: true  # no fallback to source.principal, requires token: bearer
+  #     protection: {namespace: shop, name: orders, selector: {app: orders}}
   #     audience: <the audience of the application's resource server, which a token's aud must hold>
   #     routes:
   #       - methods: [GET]
