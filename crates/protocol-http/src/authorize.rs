@@ -1041,6 +1041,7 @@ fn redirect_to_path(path: &str) -> Response {
 }
 
 async fn authorize_by_query(
+    documents: Option<Extension<crate::ClientDocuments>>,
     State(state): State<AuthorizationState>,
     Extension(tenant): Extension<TenantContext>,
     Extension(here): Extension<RequestAddress>,
@@ -1048,14 +1049,24 @@ async fn authorize_by_query(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    let parameters = AuthorizationParameters::from_pairs(
-        form_urlencoded::parse(query.unwrap_or_default().as_bytes()).into_owned(),
-    );
+    let Some(pairs) = crate::client_documents::resolve(
+        documents,
+        &tenant,
+        &here.issuer(&state.public_url),
+        query.unwrap_or_default().as_bytes(),
+        false,
+    )
+    .await
+    else {
+        return error_page("oauth.authorization_client_unknown");
+    };
+    let parameters = AuthorizationParameters::from_pairs(pairs);
     let client = client_of(&headers, address.and_then(|Extension(ClientAddress(a))| a));
     authorize(&state, &tenant, &here, &headers, client, &parameters).await
 }
 
 async fn authorize_by_form(
+    documents: Option<Extension<crate::ClientDocuments>>,
     State(state): State<AuthorizationState>,
     Extension(tenant): Extension<TenantContext>,
     Extension(here): Extension<RequestAddress>,
@@ -1074,8 +1085,18 @@ async fn authorize_by_form(
     if !is_form {
         return error_page("oauth.authorization_form_expected");
     }
-    let parameters =
-        AuthorizationParameters::from_pairs(form_urlencoded::parse(&body).into_owned());
+    let Some(pairs) = crate::client_documents::resolve(
+        documents,
+        &tenant,
+        &here.issuer(&state.public_url),
+        &body,
+        false,
+    )
+    .await
+    else {
+        return error_page("oauth.authorization_client_unknown");
+    };
+    let parameters = AuthorizationParameters::from_pairs(pairs);
     let client = client_of(&headers, address.and_then(|Extension(ClientAddress(a))| a));
     authorize(&state, &tenant, &here, &headers, client, &parameters).await
 }

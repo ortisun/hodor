@@ -81,6 +81,12 @@ raise if env.key?("HODOR_MCP_ENABLED")
 objects = render("istio", "--set", "mcp.enabled=true")
 settings = resource(objects, "Deployment", "hodor-server").dig("spec", "template", "spec", "containers", 0, "env")
 raise unless settings.include?({"name" => "HODOR_MCP_ENABLED", "value" => "true"})
+binding_json = '[{"tenant_id":"8f222d13-6835-483f-9399-330820161114","client_id":"8c222d13-6835-483f-9399-330820161114","document_url":"https://agent.example/client.json"}]'
+render("istio", "--set-json", "mcp.clientDocuments=#{binding_json}", refused: true)
+render("istio", "--set", "mcp.enabled=true", "--set-json", "mcp.clientDocuments=#{binding_json.sub('https:', 'http:')}", refused: true)
+objects = render("istio", "--set", "mcp.enabled=true", "--set-json", "mcp.clientDocuments=#{binding_json}")
+settings = resource(objects, "Deployment", "hodor-server").dig("spec", "template", "spec", "containers", 0, "env")
+raise unless JSON.parse(settings.find { |entry| entry["name"] == "HODOR_MCP_CLIENT_DOCUMENTS" }.fetch("value")) == JSON.parse(binding_json)
 render("istio", "--set-string", "mcp.enabled=false", refused: true)
 render("consul", "--set", "mcp.enabled=true", refused: true)
 # Validate before installing, including misspellings that Helm would silently ignore.

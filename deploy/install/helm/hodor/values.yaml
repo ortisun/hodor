@@ -207,6 +207,8 @@ telemetry:
 # Expose MCP over HTTP. Register the OAuth resource and clients separately.
 mcp:
   enabled: false
+  # Bind a pre-registered public client to an approved HTTPS metadata URL.
+  clientDocuments: []
 
 server:
   # How many servers run when autoscaling is off. Three, spread across zones, keep a majority through the

@@ -502,3 +502,63 @@ async fn endpoint_and_discovery_are_off_by_default() {
         404
     );
 }
+
+#[tokio::test]
+async fn only_the_configured_tenant_advertises_metadata_documents() {
+    let world = world().await;
+    let url = "https://agent.example/client.json";
+    let bindings = json!([{
+        "tenant_id": world.tenant.tenant_id(),
+        "client_id": "0194a387-2fc3-7a92-aba4-b306e93afe26",
+        "document_url":url
+    }])
+    .to_string();
+    let server = start_server_with(
+        &world.database,
+        &[
+            ("HODOR_SECRET_KEYS", ROOT_KEY),
+            ("HODOR_MCP_ENABLED", "true"),
+            ("HODOR_MCP_CLIENT_DOCUMENTS", &bindings),
+            ("HODOR_PUBLIC_URL", "https://login.example.com"),
+        ],
+    )
+    .await;
+    for (base, advertised) in [(&server.base, true), (&world.server.base, false)] {
+        let metadata: Value = reqwest::get(format!(
+            "{base}/.well-known/oauth-authorization-server/tenants/acme"
+        ))
+        .await
+        .expect("response")
+        .json()
+        .await
+        .expect("JSON");
+        assert_eq!(
+            metadata["client_id_metadata_document_supported"] == true,
+            advertised,
+            "{metadata}"
+        );
+    }
+    let response = Client::new()
+        .post(format!("{}/tenants/acme/oauth2/token", server.base))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(
+            form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("grant_type", "authorization_code"),
+                    ("client_id", url),
+                    ("resource", RESOURCE),
+                    ("redirect_uri", "https://agent.example/callback"),
+                    ("code", "invalid"),
+                    ("code_verifier", "invalid"),
+                ])
+                .finish(),
+        )
+        .send()
+        .await
+        .expect("token");
+    let body: Value = response.json().await.expect("error");
+    assert_eq!(
+        body["error"], "invalid_client",
+        "a document never creates a missing registration"
+    );
+}

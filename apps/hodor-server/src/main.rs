@@ -194,6 +194,9 @@ struct Config {
     /// Expose the tenant's OAuth-protected MCP endpoint.
     #[arg(long, env = "HODOR_MCP_ENABLED", default_value_t = false)]
     mcp_enabled: bool,
+    /// JSON bindings of public MCP clients to HTTPS metadata documents.
+    #[arg(long, env = "HODOR_MCP_CLIENT_DOCUMENTS")]
+    mcp_client_documents: Option<String>,
 
     /// The second public address, where the web server in front asks for
     /// client certificates: `https://`, a host and a port, no path.
@@ -470,6 +473,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked first, so that a wrong range stops the server before anything
     // else is started.
+    if !config.mcp_enabled && config.mcp_client_documents.is_some() {
+        return Err("HODOR_MCP_CLIENT_DOCUMENTS requires HODOR_MCP_ENABLED".into());
+    }
     if config.mcp_enabled && config.secret_keys.is_none() {
         return Err("HODOR_MCP_ENABLED requires HODOR_SECRET_KEYS".into());
     }
@@ -591,7 +597,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     }
     // A program running in a browser calls the token endpoint, revocation
     // and UserInfo from an origin the tenant's clients list (Decision 0106).
-    oauth2 = with_cross_origin(oauth2, allowed_origins(&database));
+    oauth2 = with_cross_origin(oauth2, client_directory(&database));
     tokio::spawn(record_postures(administration(
         &config,
         &database,
@@ -695,6 +701,20 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
                         authorization_details_types(),
                     )),
                 }));
+            if let Some(bindings) = &config.mcp_client_documents {
+                let http = GuardedHttpClient::new(OutboundPolicy {
+                    timeout: Duration::from_secs(4),
+                    connect_timeout: Duration::from_secs(2),
+                    max_response_bytes: 16 * 1024,
+                    development_hosts: Vec::new(),
+                })?;
+                let documents = hodor_protocol_http::ClientDocuments::new(
+                    bindings,
+                    client_directory(&database),
+                    Arc::new(http),
+                )?;
+                tenant_routes = tenant_routes.layer(axum::Extension(documents));
+            }
         }
         None => tracing::warn!(
             "HODOR_SECRET_KEYS is not set: no key set is published, keys cannot be managed and \
@@ -1803,10 +1823,10 @@ fn authorization_details_types() -> Arc<dyn hodor_oauth::api::AuthorizationDetai
     Arc::new(PgAuthorizationDetailsTypeStore)
 }
 
-/// Says whether an origin is one the tenant's enabled clients list, for
+/// Reads registrations for MCP client documents and checks allowed origins for
 /// the cross-origin headers of the token endpoint, revocation and
 /// UserInfo. It reads clients and applications, never a secret.
-fn allowed_origins(database: &Database) -> ApplicationService {
+fn client_directory(database: &Database) -> ApplicationService {
     ApplicationService::new(ApplicationPorts {
         units_of_work: Arc::new(database.clone()),
         applications: Arc::new(PgApplicationStore),
