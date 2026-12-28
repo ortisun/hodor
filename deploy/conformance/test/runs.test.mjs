@@ -207,6 +207,7 @@ test("a pull request into main runs every plan, and adding the label to it runs 
 
 test("the night runs every plan, and a push the core set", () => {
   assert.deepEqual(choose("schedule", {}, PLANS).plans, EVERY);
+  assert.deepEqual(choose("workflow_dispatch", {}, PLANS).plans, EVERY);
   assert.deepEqual(choose("push", { ref: "refs/heads/develop" }, PLANS).plans, CORE);
 });
 
@@ -219,7 +220,7 @@ test("a plan that waits runs with no set, and every set names it", () => {
 });
 
 test("an event nobody chose a set for is refused", () => {
-  assert.throws(() => choose("workflow_dispatch", {}, PLANS), /no set of plans is chosen for the event workflow_dispatch/);
+  assert.throws(() => choose("other", {}, PLANS), /no set of plans is chosen for the event other/);
 });
 
 test("choose prints the set and the plans for GITHUB_OUTPUT", () => {

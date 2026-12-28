@@ -345,6 +345,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
     ),
     ("session.session", "token_hash", "a hash of a random token"),
     (
+        "session.known_device",
+        "secret_hash",
+        "a hash of a random browser secret",
+    ),
+    (
         "oauth.refresh_token_family",
         "current_hash",
         "a hash of the newest refresh token",

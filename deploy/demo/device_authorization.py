@@ -24,6 +24,7 @@ television is played by the script. A request that expires is answered
 the server's tests show it. See docs/operations/quick-start.md.
 """
 
+import json
 import secrets
 import sys
 import time
@@ -31,6 +32,7 @@ import time
 from backchannel_authentication import bootstrap, claims_of
 from demo import SERVER, Failed, check, cli, request, shown, step
 from external_identities import post_form
+from requests_and_claims import Key, basic
 from what_was_left_out import a_person, signed_in
 
 DEVICE_CODE = "urn:ietf:params:oauth:grant-type:device_code"
@@ -222,6 +224,80 @@ def in_a_window_of_its_own():
     time.sleep(61 - second)
 
 
+def assertions_and_details(admin, ana_id, browser):
+    """The two other grants and requests of Milestone 27."""
+    step("A confidential client exchanges a partner assertion exactly once")
+    discovery = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration").json()
+    issuer = discovery["issuer"]
+    grant = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+    check(grant in discovery["grant_types_supported"], "the tenant advertises the assertion grant")
+    audience = "https://invoices.example.com"
+    app = admin.call("POST", "/applications", {"name": "Invoices", "first_party": True})["id"]
+    resource = admin.call("POST", "/resource-servers", {
+        "application_id": app, "name": "Invoice service", "audience": audience,
+        "scopes": [{"name": "invoices:read", "description": "Read invoices"}],
+    })
+    partner = admin.call("POST", "/applications", {"name": "Partner", "first_party": False})["id"]
+    client = admin.call("POST", f"/applications/{partner}/clients", {
+        "name": "Partner service", "type": "confidential",
+        "grant_types": [grant], "allowed_scopes": ["invoices:read"],
+    })
+    key = Key("partner-1")
+    source = "https://partner.example.com"
+    admin.call("POST", "/assertion-issuers", {
+        "issuer": source, "name": "Partner service", "keys": [key.jwk],
+        "algorithms": ["ES256"], "client_ids": [client["id"]], "scopes": ["invoices:read"],
+        "subject_rule": {"kind": "user_id"},
+    })
+    now = int(time.time())
+    assertion = key.signed({"iss": source, "aud": issuer, "sub": ana_id, "iat": now,
+                            "exp": now + 60, "jti": secrets.token_urlsafe(20)})
+    auth = {"Authorization": basic(client["id"], client["client_secret"])}
+    fields = {"grant_type": grant, "assertion": assertion}
+    token_url = f"{SERVER}/tenants/{admin.tenant}/oauth2/token"
+    answer = post_form(token_url, fields, auth)
+    check(answer.status == 200 and answer.json().get("scope") == "invoices:read",
+          "the registered partner can request its one scope")
+    check(claims_of(answer.json()["access_token"])["sub"] == ana_id
+          and not {"id_token", "refresh_token"}.intersection(answer.json()), "only Ana's access token is issued")
+    repeated = post_form(token_url, fields, auth)
+    check(repeated.status == 400 and error_of(repeated) == "invalid_grant", "the assertion cannot be replayed")
+
+    step("A device asks to read exactly one invoice")
+    kind = "invoice_read"
+    admin.call("POST", f"/resource-servers/{resource['id']}/authorization-details-types", {
+        "type": kind, "display": {"en": {"name": "Invoice", "summary": "Read invoice {/invoice}"}},
+        "schema": {"type": "object", "required": ["invoice"], "additionalProperties": False,
+                   "properties": {"invoice": {"type": "string", "minLength": 1, "maxLength": 16}}},
+    })
+    made = admin.call("POST", f"/applications/{partner}/clients", {
+        "name": "Invoice reader", "type": "public", "grant_types": [DEVICE_CODE],
+        "allowed_scopes": ["invoices:read"], "authorization_details_types": [kind],
+    })
+    reader = Television(admin.tenant, made["id"])
+    request_fields = {"resource": audience, "scope": "invoices:read"}
+    invalid = reader.post("device-authorization", {**request_fields, "authorization_details": json.dumps([
+        {"type": kind, "invoice": 42}])})
+    check(invalid.status == 400 and error_of(invalid) == "invalid_authorization_details",
+          "an invoice number of the wrong type is refused before approval")
+    details = [{"type": kind, "invoice": "42"}]
+    issued = reader.post("device-authorization", {**request_fields, "authorization_details": json.dumps(details)})
+    check(issued.status == 200, "an invoice matching the registered schema is accepted")
+    codes = issued.json()
+    path = f"/tenants/{admin.tenant}/interaction/device"
+    shown_request = browser.call("POST", path, {"user_code": codes["user_code"]})
+    shown_details = shown_request.json().get("authorization_details", [])
+    check(len(shown_details) == 1 and shown_details[0]["type"] == kind
+          and {"pointer": "/invoice", "value": "42"} in shown_details[0]["members"],
+          "the person sees the exact invoice before approval")
+    approval = browser.call("POST", path + "/answer", {"user_code": codes["user_code"], "decision": "allow"})
+    check(approval.status == 200, "the person approves that invoice")
+    token = reader.poll(codes["device_code"])
+    check(token.status == 200 and token.json().get("authorization_details") == details
+          and claims_of(token.json()["access_token"]).get("authorization_details") == details,
+          "the response and access token carry the approved detail")
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     suffix = format(int(time.time() * 1000), "x")
@@ -236,6 +312,7 @@ def main():
         browser, typed = ana_types_the_code(tenant, ana, other, bruno, codes)
         she_allows(tenant, browser, typed)
         the_television_gets_its_tokens(television, console, codes, ana_id)
+        assertions_and_details(admin, ana_id, browser)
         a_request_denied(tenant, television, browser)
         guessing_is_limited(other_admin, other, bruno)
     except Failed as failure:

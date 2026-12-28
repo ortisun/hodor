@@ -539,6 +539,10 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 |---|---|
 | `GET /interaction/session` | Say who is signed in |
 | `DELETE /interaction/session` | Sign out of this browser |
+| `GET /interaction/devices` | List recognized browsers |
+| `PUT /interaction/devices/current/trust` | Trust this browser after recent multifactor authentication |
+| `DELETE /interaction/devices/{device_id}` | Forget one browser |
+| `GET /interaction/sign-ins` | Read your latest sign-ins |
 | `GET /interaction/sessions` | List the person's sessions |
 | `DELETE /interaction/sessions/{session_id}` | End one of the person's sessions |
 | `DELETE /interaction/sessions` | End all of the person's sessions except this one |
@@ -611,6 +615,56 @@ Signing out ends one session. The person's sessions in other browsers continue.
 They are the ones the server kept when the session ended, read by the handle in the cookie `__Secure-hodor_signed_out` ([kept on the server](../architecture/contexts/oauth.md#kept-on-the-server)). The answer is `200` with an empty list when there is no cookie, or when its handle is unknown, expired, of another tenant or not a handle: the person has signed out by then, so this route needs no session and changes nothing. It carries `Cache-Control: no-store`. The browser never sends an address to it.
 
 ### Listing sessions
+
+### Recognized browsers
+
+Open **Sessions → Recognized browsers**. Hodor recognizes a browser by a separate random cookie after a successful sign-in. The server stores a digest scoped to this tenant, account and host. A session cookie alone does not identify a recognized browser. The device cookie cannot sign anyone in.
+
+`GET /interaction/devices` requires the active session. The response lists up to 50 browsers by latest activity. `current` requires both the active session's device identifier and the matching browser cookie.
+
+```json
+{
+  "items": [{
+    "id": "f37532df-e720-4ac0-a9e2-d01dd07d0160",
+    "current": true,
+    "host": null,
+    "description": "Firefox",
+    "first_seen": "2026-12-04T10:00:00Z",
+    "last_seen": "2026-12-06T08:00:00Z",
+    "trusted_until": null
+  }]
+}
+```
+
+Send the session's `X-CSRF-Token` on both changes. Neither takes a request body.
+
+- **Trust this browser** sends `PUT /interaction/devices/current/trust`. Use a private browser and prove multiple factors in the preceding five minutes. Otherwise Hodor returns `session.device_proof_required`. Success returns `trusted_until` in UTC, 30 days from now. Trust is explicit and expires without automatic renewal. At most ten browsers can be trusted at once. The least recently used loses trust first.
+- **Forget browser** sends `DELETE /interaction/devices/{device_id}`. Success returns `204`. A missing browser or another person's identifier returns `404`. Forgetting immediately removes trust. End active sessions separately if you lost a device.
+
+On a shared installation the cookie is `__Secure-hodor_device` scoped to `/tenants/{slug}`. On a tenant host it is `__Host-hodor_device` scoped to `/`. It has `HttpOnly`, `Secure`, `SameSite=Lax` and a maximum age of 90 days. Clearing cookies makes the browser new on its next sign-in. The [flow](../architecture/contexts/authentication.md#sign-in-signals) determines whether recognition changes the required proofs.
+
+### Sign-in history
+
+`GET /interaction/sign-ins` uses the active session to identify the person and tenant. It takes no user identifier. It returns up to 100 records, newest first, with no session cookies or credentials.
+
+```json
+{
+  "items": [{
+    "recorded_at": "2026-12-04T11:00:00Z",
+    "outcome": "refused_by_limit",
+    "session_id": null,
+    "assurance": "single_factor",
+    "methods": ["password"],
+    "description": "Example browser",
+    "address": "203.0.113.9",
+    "host": null
+  }]
+}
+```
+
+The outcomes are `signed_in`, `stepped_up` and `refused_by_limit`. The last one has no session identifier. Only people who have proved their identity can receive a `409 session.limit_reached` refusal. The address and description come from the start of the session. A null host denotes the installation address.
+
+### Active sessions
 
 `GET /interaction/sessions` answers with the person's active sessions, newest first:
 

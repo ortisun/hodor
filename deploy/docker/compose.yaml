@@ -38,6 +38,13 @@
 name: hodor
 
 services:
+  # Only the external identities demonstration starts this service. It
+  # mounts a temporary zone and uses it for a single CLI lookup.
+  domain-verification:
+    profiles: ["demonstration"]
+    image: coredns/coredns:1.12.4@sha256:986f04c2e15e147d00bdd51e8c51bcef3644b13ff806be7d2ff1b261d6dfbae1
+    command: ["-conf", "/zone/Corefile"]
+
   postgres:
     image: postgres:17-alpine
     environment:

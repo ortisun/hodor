@@ -897,6 +897,22 @@ impl AuthenticationService {
             .engine
             .assurance(&transaction)
             .filter(|reached| *reached >= must_reach);
+        // Losing trust while another proof was pending invalidates any
+        // earlier decision made with the trusted browser condition.
+        let allowed = if allowed
+            && transaction
+                .snapshot()
+                .signals
+                .is_some_and(|s| s.trusted_device)
+        {
+            if let Some(user) = transaction.candidate() {
+                self.sessions.device_signals(tenant, user).await?.1
+            } else {
+                false
+            }
+        } else {
+            allowed
+        };
         let (Some(assurance), true) = (assurance, allowed) else {
             transaction.cancel();
             self.store(
@@ -983,6 +999,7 @@ impl AuthenticationService {
             )
             .await?;
         let event = AuthenticationEvent::Succeeded {
+            signals: transaction.snapshot().signals,
             user_id,
             session_id: session.id().to_string(),
             methods,
@@ -1007,14 +1024,35 @@ impl AuthenticationService {
         assurance: Assurance,
         methods: Vec<String>,
     ) -> Result<(Session, SessionToken), DomainError> {
-        let policy = self
-            .tenants
-            .get(tenant)
-            .await?
-            .snapshot()
-            .settings
-            .session
-            .clone();
+        use hodor_session::api::SessionLimit;
+        use hodor_tenant::api::WhenReached;
+        let found = self.tenants.get(tenant).await?;
+        let settings = &found.snapshot().settings;
+        let policy = &settings.session;
+        let limit = match (
+            settings.session_limit.maximum,
+            settings.session_limit.when_reached,
+        ) {
+            (None, _) => SessionLimit::Unlimited,
+            (Some(n), WhenReached::EndOldest) => SessionLimit::EndOldest(n),
+            (Some(n), WhenReached::RefuseNew) => {
+                // Emergency access must remain possible at the limit.
+                let emergency = if let Some(service) = &self.break_glass {
+                    match service.get(tenant, user_id).await {
+                        Ok(_) => true,
+                        Err(e) if e.code() == "identity.break_glass_account_not_found" => false,
+                        Err(e) => return Err(e),
+                    }
+                } else {
+                    false
+                };
+                if emergency {
+                    SessionLimit::EndOldest(n)
+                } else {
+                    SessionLimit::RefuseNew(n)
+                }
+            }
+        };
         let command = StartSession {
             user_id,
             assurance,
@@ -1025,7 +1063,9 @@ impl AuthenticationService {
             },
             client: transaction.snapshot().client.clone(),
         };
-        self.sessions.start(tenant, command, Caller::system()).await
+        self.sessions
+            .start_limited(tenant, command, Caller::system(), limit)
+            .await
     }
 
     /// The assurance a sign-in must reach beyond the flow's own minimum:

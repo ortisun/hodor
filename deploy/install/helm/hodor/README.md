@@ -4,6 +4,17 @@ Use this chart to install Hodor, attach an authorization adapter to an existing 
 
 Run the commands below from the repository root. Start with Kubernetes 1.27+, Helm 3+, kubectl and the CRDs for your chosen mesh. Install the control plane and enroll the protected workloads first. The release needs permissions in every namespace where it creates a resource.
 
+## Optional sign-in location
+
+To show a country and region in session history, place an operator-supplied city or country database named `geolocation.mmdb` in an existing persistent volume. Use a claim that every server replica can mount concurrently. Set this in your values file.
+
+```yaml
+server:
+  geolocationClaim: hodor-locations
+```
+
+Only the servers mount the claim, read-only. Budget memory for the database and for a second copy during reload. Leave the setting empty to disable lookup. See [database validation and sign-in signals](../../../../docs/operations/deployment.md#approximate-sign-in-location).
+
 ## Validate an upgrade
 
 Helm validates the merged values against [the chart schema](values.schema.json) before rendering. Correct unknown option names, invalid types, ports outside 1–65535 and application routes with lowercase methods. Keep Kubernetes resource fields and annotations in their native format. Quote annotations and numeric image tags. The templates also enforce dependencies between options, such as requiring a token source when an application requires a token.

@@ -2932,6 +2932,47 @@ describe("the sessions page", () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
   });
 
+  it("trusts only the current browser and forgets it without ending the session", async () => {
+    const user = userEvent.setup();
+    const current = { id: "browser", current: true, last_seen: "2026-12-04T09:00:00Z" };
+    const until = "2027-01-03T09:00:00Z";
+    const { props } = page({
+      "GET /session": [session],
+      "GET /sessions": [listed(both)],
+      "GET /devices": [
+        () => json(200, { items: [current, { ...current, id: "other", current: false }] }),
+        () => json(200, { items: [{ ...current, trusted_until: until }] }),
+        () => json(200, { items: [] }),
+      ],
+      "PUT /devices/current/trust": [() => json(200, { trusted_until: until })],
+      "DELETE /devices/browser": [empty(204)],
+    });
+    render(<SessionsPage {...props} notice={null} />);
+    await user.click(await screen.findByRole("button", { name: en.knownBrowsers }));
+    await user.click(await screen.findByRole("button", { name: en.trustBrowser }));
+    await waitFor(() => expect(screen.getByRole("region", { name: en.knownBrowsers }).textContent).toContain(en.browserTrustExpiry));
+    await user.click(screen.getByRole("button", { name: en.forgetBrowser }));
+    expect(await screen.findByText(en.noBrowsers)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Firefox on Linux" })).toBeTruthy();
+  });
+
+  it("shows recent sign-ins and limit refusals only on demand", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /sessions": [listed(both)],
+      "GET /sign-ins": [() => json(200, { items: [
+        { recorded_at: "2026-12-04T11:00:00Z", outcome: "refused_by_limit", address: "203.0.113.9" },
+        { recorded_at: "2026-12-04T09:00:00Z", outcome: "signed_in" },
+      ] })],
+    });
+    render(<SessionsPage {...props} notice={null} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: en.recentSignIns }));
+    const history = await screen.findByRole("region", { name: en.recentSignIns });
+    expect(history.textContent).toContain(en.historyLimitReached);
+    expect(history.textContent).toContain("203.0.113.9");
+    expect(history.textContent).toContain(en.historySignedIn);
+  });
+
   it("shows each session with its device, this browser marked, and its applications", async () => {
     const { props } = page({ "GET /session": [session], "GET /sessions": [listed(both)] });
     render(<SessionsPage {...props} notice={null} />);

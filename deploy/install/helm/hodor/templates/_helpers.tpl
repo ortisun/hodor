@@ -512,3 +512,20 @@ none
 {{- .Values.mesh.controlPlaneNamespace | default (get (dict "istio" "istio-system" "linkerd" "linkerd" "consul" "consul" "kuma" "kuma-system") $provider) -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "hodor.geolocationMount" -}}
+{{- if .Values.server.geolocationClaim }}
+- name: geolocation
+  mountPath: /var/run/hodor-geolocation
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "hodor.geolocationVolume" -}}
+{{- with .Values.server.geolocationClaim }}
+- name: geolocation
+  persistentVolumeClaim:
+    claimName: {{ . | quote }}
+    readOnly: true
+{{- end }}
+{{- end }}

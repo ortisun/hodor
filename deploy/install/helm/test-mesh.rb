@@ -24,6 +24,14 @@ def resource(objects, kind, name = nil)
     abort("missing #{kind} #{name}")
 end
 
+objects = render("istio", "--set", "server.geolocationClaim=locations")
+server = resource(objects, "Deployment", "hodor-server").dig("spec", "template", "spec")
+raise unless server["volumes"].any? { |v| v["persistentVolumeClaim"] == {"claimName" => "locations", "readOnly" => true} }
+container = server["containers"].first
+raise unless container["volumeMounts"].any? { |m| m["name"] == "geolocation" && m["readOnly"] }
+raise unless container["env"].any? { |e| e["name"] == "HODOR_GEOLOCATION_DATABASE" && e["value"] == "/var/run/hodor-geolocation/geolocation.mmdb" }
+render("istio", "--set", "server.geolocationClaim=../outside", refused: true)
+
 %w[istio linkerd consul kuma].each do |profile|
   objects = render(profile)
   config = JSON.parse(resource(objects, "ConfigMap").dig("data", "config.json"))

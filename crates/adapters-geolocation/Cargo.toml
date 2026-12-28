@@ -1,0 +1,16 @@
+[package]
+name = "hodor-adapters-geolocation"
+description = "Local, optional country and region lookup for sign-in history."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hodor-session.workspace = true
+maxminddb.workspace = true
+
+[lints]
+workspace = true

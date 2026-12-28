@@ -128,6 +128,8 @@ pub struct TransactionSnapshot {
     /// The SHA-256 hash of the secret held by the browser that started the
     /// sign-in.
     pub binding: [u8; 32],
+    /// Facts captured after the first proof, reused for every later decision.
+    pub signals: Option<crate::api::RiskSignals>,
     /// Incremented on every stored change, for optimistic locking.
     pub version: u32,
 }
@@ -178,6 +180,7 @@ impl AuthTransaction {
                 expires_at: now + Self::LIFETIME,
                 client,
                 application: None,
+                signals: None,
                 binding,
                 version: 0,
             },
@@ -401,6 +404,11 @@ impl AuthTransaction {
             self.state.satisfied_methods.push(method.to_owned());
         }
         self.state.current_step += 1;
+    }
+
+    /// Capture the first assessment before evaluating conditional steps.
+    pub(crate) fn remember_signals(&mut self, signals: crate::api::RiskSignals) {
+        self.state.signals = Some(signals);
     }
 
     /// Records that the current step is passed over and moves on.

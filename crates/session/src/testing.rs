@@ -18,7 +18,9 @@ use time::Duration;
 /// Sessions kept in memory.
 #[derive(Debug, Clone, Default)]
 pub struct InMemorySessions {
+    devices: Arc<Mutex<Vec<(TenantId, crate::api::Device)>>>,
     rows: Arc<Mutex<BTreeMap<(TenantId, SessionId), Session>>>,
+    history: Arc<Mutex<Vec<(TenantId, UserId, crate::api::SignInRecord)>>>,
 }
 
 impl InMemorySessions {
@@ -29,6 +31,169 @@ impl InMemorySessions {
 
 #[async_trait::async_trait]
 impl SessionStore for InMemorySessions {
+    async fn lock_devices(
+        &self,
+        _work: &mut dyn UnitOfWork,
+        _user: UserId,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+    async fn devices(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+    ) -> Result<Vec<crate::api::Device>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut devices: Vec<_> = self
+            .devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(t, d)| *t == tenant && d.user_id == user)
+            .map(|(_, d)| d.clone())
+            .collect();
+        devices.sort_by_key(|d| std::cmp::Reverse((d.last_seen, d.id)));
+        Ok(devices)
+    }
+
+    async fn remember_device(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        device: &crate::api::Device,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.devices.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, row)) = rows
+            .iter_mut()
+            .find(|(t, d)| *t == tenant && d.user_id == device.user_id && d.id == device.id)
+        {
+            row.last_seen = device.last_seen;
+            row.description.clone_from(&device.description);
+        } else {
+            let mut row = device.clone();
+            row.trusted_until = None;
+            rows.push((tenant, row));
+        }
+        Ok(())
+    }
+
+    async fn trust_device(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        id: crate::api::DeviceId,
+        until: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.devices.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, d) = rows
+            .iter_mut()
+            .find(|(t, d)| *t == tenant && d.user_id == user && d.id == id)
+            .ok_or_else(|| DomainError::not_found("session.device_not_found", "unknown device"))?;
+        d.trusted_until = Some(until);
+        Ok(())
+    }
+
+    async fn forget_devices(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        id: Option<crate::api::DeviceId>,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = self.devices.lock().unwrap_or_else(|e| e.into_inner());
+        let before = rows.len();
+        rows.retain(|(t, d)| *t != tenant || d.user_id != user || id.is_some_and(|i| i != d.id));
+        Ok(before != rows.len())
+    }
+
+    async fn record_sign_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        entry: &crate::api::SignInRecord,
+    ) -> Result<(), DomainError> {
+        self.history
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((uow.tenant().tenant_id(), person, entry.clone()));
+        Ok(())
+    }
+
+    async fn sign_ins(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        limit: Option<u32>,
+        only_completed: bool,
+    ) -> Result<Vec<crate::api::SignInRecord>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut entries: Vec<_> = self
+            .history
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .rev()
+            .filter(|(t, u, r)| {
+                *t == tenant && *u == person && (!only_completed || r.outcome == "signed_in")
+            })
+            .map(|(_, _, r)| r.clone())
+            .collect();
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.recorded_at));
+        if let Some(maximum) = limit {
+            entries.truncate(maximum as usize);
+        }
+        Ok(entries)
+    }
+
+    async fn admit(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: &Session,
+        previous: Option<&TokenHash>,
+        limit: crate::api::SessionLimit,
+    ) -> Result<Vec<crate::api::SessionEvent>, DomainError> {
+        let mut rows = self.rows();
+        let tenant = uow.tenant().tenant_id();
+        let now = session.snapshot().started_at;
+        let previous = previous.and_then(|hash| {
+            rows.iter()
+                .find(|((owner, _), row)| {
+                    *owner == tenant
+                        && row.snapshot().host.as_deref() == uow.tenant().host()
+                        && row.snapshot().token_hash == *hash
+                        && row.state_at(now) == crate::api::SessionState::Active
+                })
+                .map(|(_, row)| row.id())
+        });
+        let mut events = Vec::new();
+        if !matches!(limit, crate::api::SessionLimit::Unlimited) {
+            let candidates = rows
+                .iter()
+                .filter(|((owner, _), row)| {
+                    *owner == tenant
+                        && row.user_id() == session.user_id()
+                        && Some(row.id()) != previous
+                })
+                .map(|(_, row)| row.clone())
+                .collect();
+            for mut old in limit.evictions(candidates, now)? {
+                if let Some(event) = old.revoke("session_limit", now) {
+                    rows.insert((tenant, old.id()), old);
+                    events.push(event);
+                }
+            }
+        }
+        if let Some(id) = previous
+            && let Some(old) = rows.get_mut(&(tenant, id))
+            && let Some(event) = old.revoke("signed_in_again", now)
+        {
+            events.push(event);
+        }
+        rows.insert((tenant, session.id()), session.clone());
+        Ok(events)
+    }
+
     async fn insert(&self, uow: &mut dyn UnitOfWork, session: &Session) -> Result<(), DomainError> {
         self.rows()
             .insert((uow.tenant().tenant_id(), session.id()), session.clone());

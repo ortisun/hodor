@@ -211,6 +211,9 @@ mcp:
   clientDocuments: []
 
 server:
+  # Read geolocation.mmdb from this existing claim. Only servers mount it, read-only.
+  # Leave empty to run without approximate locations.
+  geolocationClaim: ""
   # How many servers run when autoscaling is off. Three, spread across zones, keep a majority through the
   # loss of a zone.
   replicas: 3

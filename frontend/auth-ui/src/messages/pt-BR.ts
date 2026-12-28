@@ -59,6 +59,7 @@ export const ptBR: Messages = {
   signInLinkElsewhere:
     "Este link só funciona no navegador em que foi pedido, por dez minutos. Abra-o lá, ou entre por aqui.",
   signInLinkRefused: "Esse link não funcionou. Ele pode já ter sido usado, ou ter expirado.",
+  sessionLimitReached: "Você atingiu o limite de sessões. Saia em outro dispositivo ou fale com o administrador.",
   methodNotOffered: "Esta forma de entrar não é oferecida aqui.",
   enrollLead:
     "Sua organização exige um segundo fator, e você ainda não tem nenhum. Configure um para terminar de entrar. Ele será pedido em todas as próximas entradas.",
@@ -390,6 +391,18 @@ export const ptBR: Messages = {
   historyWhen: (when) => `Em ${when}`,
   historyScopes: (scopes) => `Sobre: ${scopes}`,
 
+  knownBrowsers: "Navegadores reconhecidos",
+  noBrowsers: "Nenhum navegador reconhecido.",
+  browserHelp: "Confie apenas em um navegador de uso pessoal. Esquecer um navegador remove a confiança e mantém as sessões abertas.",
+  browserTrustExpiry: "A confiança expira em",
+  trustBrowser: "Confiar neste navegador por 30 dias",
+  forgetBrowser: "Esquecer navegador",
+  browserProof: "Entre novamente com múltiplos fatores e confirme a confiança em até cinco minutos.",
+  recentSignIns: "Acessos recentes",
+  historySignedIn: "Entrada concluída",
+  historySteppedUp: "Verificação adicional",
+  historyLimitReached: "Limite de sessões atingido",
+  noRecentSignIns: "Nenhum acesso recente",
   sessionsTitle: "Suas sessões",
   sessionsLead: "Onde você entrou, e os aplicativos em que entrou com cada sessão. Uma sessão que você não reconhece deve ser encerrada; depois, troque a sua senha.",
   thisBrowser: "Este navegador",

@@ -89,6 +89,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `GET /custom-attributes/{name}` | `users:read` | Read one custom attribute |
 | `PUT /custom-attributes/{name}` | `users:write` | Add a custom attribute to the schema, or replace it |
 | `DELETE /custom-attributes/{name}` | `users:write` | Remove a custom attribute, with every person's value of it |
+| `GET /users/{user_id}/devices` | `sessions:read` | List recognized browsers |
+| `GET /users/{user_id}/sign-ins` | `sessions:read` | Read the latest 100 sign-in decisions for a person |
 | `GET /users/{user_id}/sessions` | `sessions:read` | List a user's active sessions |
 | `GET /users/{user_id}/factors` | `credentials:read` | List a user's second factors and how many recovery codes are left |
 | `DELETE /users/{user_id}/factors/authenticator-application` | `credentials:write` | Remove a user's authenticator application |
@@ -96,6 +98,7 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `DELETE /users/{user_id}/factors/recovery-codes` | `credentials:write` | Remove a user's recovery codes |
 | `DELETE /users/{user_id}/factors/hotp` | `credentials:write` | Remove a user's HOTP token. Issue-190 |
 | `DELETE /users/{user_id}/phone-number` | `users:write` | Remove a user's phone number. Issue-190 |
+| `DELETE /users/{user_id}/devices/{device_id}` | `sessions:revoke` | Remove recognition and trust |
 | `DELETE /sessions/{session_id}` | `sessions:revoke` | End a session |
 | `GET /users/{user_id}/consents` | `users:read` | List the consents a user gave that stand |
 | `DELETE /users/{user_id}/consents/{client_id}` | `users:write` | Withdraw a user's consent for a client |
@@ -191,6 +194,8 @@ It needs `HODOR_DATABASE_URL`, like the tenant commands.
 | `PUT /scim-deprovisioning` | `users:write` | Set it |
 | `GET /password-policy` | `users:read` | Read the tenant's password policy: lengths and history |
 | `PUT /password-policy` | `users:write` | Set it |
+| `GET /session-limit` | `users:read` | Read the per-person concurrent session limit |
+| `PUT /session-limit` | `users:write` | Change the concurrent session limit |
 | `GET /session-policy` | `users:read` | Read how long the tenant's sessions last |
 | `PUT /session-policy` | `users:write` | Set it |
 | `GET /second-factor-policy` | `users:read` | Read whether every sign-in to the tenant must prove a second factor |
@@ -625,6 +630,10 @@ answers `204`. The password is checked as any new password is, by the tenant's [
 The audit log records `credential.password_set`, with `must_change`, and `authentication.temporary_password_given`, with the administrator as the actor.
 
 ### Sessions
+
+`GET /users/{user_id}/devices` lists [recognized browsers](interaction-api.md#recognized-browsers). The administration interface always sets `current` to false. `DELETE /users/{user_id}/devices/{device_id}` removes recognition and trust and returns `204`. A device outside the named account returns `404`. End any active session separately. Only the person can mark their current browser as trusted.
+
+`GET /users/{user_id}/sign-ins` returns the latest 100 sign-in decisions for that person in this tenant. The response contains `items` with the same fields as the [account history](interaction-api.md#sign-in-history). A person outside this tenant receives the same response as an unknown identifier.
 
 `GET /users/{user_id}/sessions` answers with the user's active sessions, newest first, as [a person sees their own](interaction-api.md#listing-sessions) but without `current`:
 
@@ -1850,7 +1859,7 @@ The tenant's one sign-in flow, which every sign-in, step-up and console step-up 
     { "kind": "email_code", "identifies": true, "proves": "knowledge", "resists_phishing": false,
       "used_as": ["alternative"], "offered": false, "why_not": "turned_off_by_the_tenant" }
   ],
-  "facts": ["assurance_not_reached", "multi_factor_not_reached", "stronger_assurance_needed", "step_up"],
+  "facts": ["assurance_not_reached", "multi_factor_not_reached", "stronger_assurance_needed", "step_up", "new_device", "trusted_device", "new_address", "new_country", "impossible_travel", "place_unknown"],
   "members": ["application_in", "address_in", "member_of", "all", "any", "not"]
 }
 ```
@@ -1907,6 +1916,8 @@ The document is the one [the authentication context](../architecture/contexts/au
   ]
 }
 ```
+
+Simulation accepts `context.signals`, for example `{"new_address":true,"place_unknown":true}`. Omitted signals are false. Simulations use the supplied facts without reading the person's live history. See [sign-in signals](../architecture/contexts/authentication.md#sign-in-signals).
 
 A person is a user of the tenant by `user_id`, or `means` and `groups` with no account: the means are `password`, `totp`, `hotp`, `text_message` (a verified phone number, which a code by text message also needs), `webauthn`, `passkey`, `recovery_code` and `external`. A context may hold `application_id`, `address`, `acr_values`, `max_age`, `step_up`, `carried`, the methods a step-up's session carries, and `alternative`, the one the person uses. What is left out is no application, no address, no level, not a step-up, and the steps rather than an alternative.
 
@@ -1979,6 +1990,7 @@ Four of the tenant's settings that apply to its people are documents of their ow
 | Document | What it holds | Default | Applies to |
 |---|---|---|---|
 | `/password-policy` | `{ "min_length": 12, "max_length": 128, "history_depth": 5 }`: the fewest and most characters of a password, 8 to 128 and the minimum to 1024, and how many previous passwords cannot be used again, 0 to 24. Breached passwords are under [their own document](#breached-passwords) | 12, 128, 5 | Passwords given after it |
+| `/session-limit` | `{ "maximum": null, "when_reached": "end_oldest" }`. Use an integer from 1 to 100 or null for unlimited. Choose `end_oldest` or `refuse_new`. Changes apply at the next sign-in. See [concurrent sessions](../architecture/contexts/session.md#concurrent-sessions). |
 | `/session-policy` | `{ "idle_timeout_seconds": 1800, "absolute_timeout_seconds": 43200 }`: seconds of inactivity after which a session ends, from 60 to the absolute timeout, and seconds after which it ends whatever happens, up to 30 days | 30 minutes, 12 hours | Sessions that start after it |
 | `/second-factor-policy` | `{ "second_factor": "required" }` or `"not_required"`: whether every sign-in must prove a second factor | `not_required` | Every sign-in, those in progress included |
 | `/registration-policy` | `{ "registration": "open" }` or `"closed"`: whether anyone may register | `closed` | Requests that arrive after it |
@@ -2213,11 +2225,13 @@ The tenant's [retention policy](../architecture/contexts/tenant.md#retention-pol
 { "audit_records_days": 365, "sessions_days": null, "account_deletion_grace_days": 14 }
 ```
 
+The optional `sign_in_history_days` sets the retention of sign-in history independently of session expiry. Send 1 to 3650 days, omit it to preserve the setting, or send `null` to use the installation default of 90 days. The response omits this field when the tenant follows the installation.
+
 `GET /retention` answers the policy in force: `audit_records_days`, `null` when records are kept forever, the default; `sessions_days`, `null` when the installation's retention of `sessions` applies, the default; and `account_deletion_grace_days`, how many days an account is kept after its person [asked for its deletion](../architecture/contexts/identity.md#deletion-asked-by-the-person), 14 by default. `PUT /retention` takes the same document, the first two fields required and `account_deletion_grace_days` optional, kept as it is when left out, and answers it as it is now. A change is recorded as `tenant.settings_changed`. The worker applies it at its next pass: the oldest audit records are removed from the start of the chain, with [an anchor](../architecture/contexts/audit.md#retention-and-the-anchor) recorded where it cuts, and ended sessions past it are removed by the cleanup of `sessions`.
 
 | Situation | Status | Code |
 |---|---|---|
-| `audit_records_days` outside 30 to 3650, `sessions_days` outside 0 to 3650, or `account_deletion_grace_days` outside 0 to 30 | `422` | `tenant.settings_invalid` |
+| `audit_records_days` outside 30 to 3650, `sessions_days` outside 0 to 3650, `sign_in_history_days` outside 1 to 3650, or `account_deletion_grace_days` outside 0 to 30 | `422` | `tenant.settings_invalid` |
 | Another body | `422` | `request.body_invalid` |
 
 The record of decisions keeps its own retention, 1 to 400 days, in [the settings of the record of decisions](#the-record-of-decisions).

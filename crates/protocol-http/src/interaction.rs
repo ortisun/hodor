@@ -105,6 +105,7 @@ impl std::fmt::Debug for InteractionState {
 /// The routes of the interaction interface, to be mounted under a tenant
 /// at `/interaction`.
 pub fn interaction_routes(state: InteractionState) -> Router {
+    let digest = state.digest.clone();
     Router::new()
         .route(
             "/sign-in",
@@ -162,6 +163,10 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         )
         .route("/session", get(current_session).delete(sign_out))
         .route("/signed-out", get(frames_of_sign_out))
+        .route("/devices", get(list_devices))
+        .route("/devices/current/trust", axum::routing::put(trust_device))
+        .route("/devices/{device_id}", delete(forget_device))
+        .route("/sign-ins", get(list_sign_ins))
         .route("/sessions", get(list_sessions).delete(end_other_sessions))
         .route("/sessions/{session_id}", delete(end_session))
         .route(
@@ -230,6 +235,10 @@ pub fn interaction_routes(state: InteractionState) -> Router {
         .route("/password", axum::routing::put(account::change_password))
         .route("/email", post(account::request_email_change))
         .route("/email/confirm", post(account::confirm_email_change))
+        .layer(middleware::from_fn_with_state(
+            digest,
+            remember_browser_session,
+        ))
         .layer(middleware::from_fn(refuse_other_origins))
         // Another site posts to the assertion consumer: it is outside the
         // origin check, and can only keep the answer to a response for a
@@ -438,6 +447,7 @@ struct ListedSession {
     /// The tenant's host the session was made at, `None` for the
     /// installation's address.
     host: Option<String>,
+    location: Option<hodor_session::api::Place>,
     applications: Vec<ListedApplication>,
 }
 
@@ -477,6 +487,35 @@ fn no_sign_in() -> Response {
         "this sign-in does not exist; start again",
     ))
     .into_response()
+}
+
+const DEVICE_COOKIE: &str = "__Secure-hodor_device";
+
+tokio::task_local! {
+    static BROWSER_DEVICE: Option<hodor_session::api::TokenHash>;
+    static BROWSER_SESSION: Option<hodor_session::api::TokenHash>;
+}
+
+/// Bind the session service to the request that completes authentication.
+/// No cookie value is kept in the transaction, logs or domain events.
+pub fn browser_sessions(service: SessionService) -> SessionService {
+    service
+        .with_device_cookie(|| BROWSER_DEVICE.try_with(Clone::clone).ok().flatten())
+        .with_previous_session(|| BROWSER_SESSION.try_with(Clone::clone).ok().flatten())
+}
+
+async fn remember_browser_session(
+    State(digest): State<Arc<dyn Digest>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let hash = cookie(request.headers(), SESSION_COOKIE)
+        .and_then(|value| hodor_session::api::TokenHash::of_presented(value, digest.as_ref()));
+    let device = cookie(request.headers(), DEVICE_COOKIE)
+        .and_then(|value| hodor_session::api::TokenHash::of_presented(value, digest.as_ref()));
+    BROWSER_DEVICE
+        .scope(device, BROWSER_SESSION.scope(hash, next.run(request)))
+        .await
 }
 
 pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -652,6 +691,16 @@ fn answer(
                 .into_response();
             set_cookie(&mut response, &sign_in_cookie(here, "", 0));
             set_cookie(&mut response, &session_cookie(here, &token, lifetime));
+            if let Some(secret) = token.device_cookie() {
+                set_cookie(
+                    &mut response,
+                    &format!(
+                        "{}={secret}; Path={}; Max-Age=7776000; HttpOnly; Secure; SameSite=Lax",
+                        here.cookie_name(DEVICE_COOKIE),
+                        here.cookie_path("")
+                    ),
+                );
+            }
             // A new session, or a step-up of this one: the next answer of the
             // authorization endpoint makes a new browser state.
             forget_browser_state(&mut response, headers, here);
@@ -1962,6 +2011,109 @@ async fn frames_of_sign_out(
     signed_out_frames(state.front_channel.as_ref(), &tenant, &headers).await
 }
 
+async fn list_devices(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let person = match signed_in(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    let current = person.session.snapshot().device_id;
+    match state
+        .sessions
+        .devices(&tenant, person.session.user_id())
+        .await
+    {
+        Ok(devices) => {
+            let items: Vec<_> = devices
+                .iter()
+                .map(|device| {
+                    let here =
+                        current == Some(device.id) && state.sessions.on_device(&tenant, device);
+                    crate::personal_data::device_body(device, here)
+                })
+                .collect();
+            Json(serde_json::json!({"items":items})).into_response()
+        }
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+async fn trust_device(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let person = match signed_in_to_change(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    match state
+        .sessions
+        .trust_browser(&tenant, &person.session, person.caller())
+        .await
+    {
+        Ok(until) => Json(serde_json::json!({"trusted_until":written(until)})).into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+async fn forget_device(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    parameters: RawPathParams,
+    headers: HeaderMap,
+) -> Response {
+    let person = match signed_in_to_change(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    let Some(id) = parameters
+        .iter()
+        .find(|(name, _)| *name == "device_id")
+        .and_then(|(_, id)| id.parse().ok())
+    else {
+        return Problem::from(DomainError::not_found(
+            "session.device_not_found",
+            "unknown device",
+        ))
+        .into_response();
+    };
+    match state
+        .sessions
+        .forget_device(&tenant, person.session.user_id(), id, person.caller())
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
+async fn list_sign_ins(
+    State(state): State<InteractionState>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    let person = match signed_in(&state, &tenant, &headers).await {
+        Ok(person) => person,
+        Err(response) => return *response,
+    };
+    match state
+        .sessions
+        .sign_ins(&tenant, person.session.user_id(), false)
+        .await
+    {
+        Ok(entries) => {
+            let items: Vec<_> = entries
+                .into_iter()
+                .map(crate::personal_data::SignInBody::from)
+                .collect();
+            Json(serde_json::json!({"items":items})).into_response()
+        }
+        Err(error) => Problem::from(error).into_response(),
+    }
+}
+
 async fn list_sessions(
     State(state): State<InteractionState>,
     Extension(tenant): Extension<TenantContext>,
@@ -2003,6 +2155,7 @@ async fn list_sessions(
                         address: stored.client.address.clone(),
                         description: stored.client.description.clone(),
                         host: stored.host.clone(),
+                        location: stored.location.clone(),
                         applications: of_session
                             .into_iter()
                             .map(|signed_in| ListedApplication {

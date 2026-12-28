@@ -283,7 +283,7 @@ async fn a_chain_cut_by_retention_verifies_from_its_anchor() {
 
     assert_eq!(
         succeeded(&cli(&database, &["tenant", "retention", "--slug", "acme"])),
-        "acme retention audit-records forever sessions installation account-deletion-grace 14"
+        "acme retention audit-records forever sessions installation account-deletion-grace 14 sign-in-history installation"
     );
     let refused = cli(
         &database,
@@ -314,7 +314,7 @@ async fn a_chain_cut_by_retention_verifies_from_its_anchor() {
                 "0"
             ],
         )),
-        "acme retention audit-records 30 sessions 3 account-deletion-grace 0"
+        "acme retention audit-records 30 sessions 3 account-deletion-grace 0 sign-in-history installation"
     );
     let refused = cli(
         &database,

@@ -208,6 +208,7 @@ async fn world() -> World {
     let key = TestSecurityKey::default();
     let code = TestSecondFactor::default();
     let engine = FlowEngine::new()
+        .with_risk(Arc::new(sessions.clone()))
         .with(Arc::new(IdentifierAuthenticator::new(
             identity.clone(),
             digest.clone(),
@@ -1144,4 +1145,27 @@ async fn a_method_the_tenant_turns_off_under_the_version_in_force_is_reported() 
         None,
         "another tenant runs the built-in flow"
     );
+}
+
+#[tokio::test]
+async fn a_flow_can_request_another_factor_when_the_place_is_unknown() {
+    let world = world().await;
+    world.code.enroll(world.ana);
+    let (_, _, plain) = world.sign_in("ana@example.com").await;
+    assert!(matches!(plain, SignIn::Completed { .. }));
+    let flow = FlowDocument::from_value(json!({
+        "description":"Verify unknown places",
+        "minimum_assurance":"single_factor",
+        "steps":[
+        {"authenticator":"identifier","requirement":"required"},
+        {"authenticator":"password","requirement":"required"},
+        {"key":"second_factor","choice":[KEY,CODE],"requirement":"conditional",
+         "condition":{"all":[{"fact":"place_unknown"},{"fact":"multi_factor_not_reached"}]}}
+        ],"alternatives":[]
+    }))
+    .expect("valid flow");
+    let number = world.draft(flow).await;
+    assert_eq!(world.publish(number).await, Ok(FlowRef::Version(number)));
+    let (_, _, after) = world.sign_in("ana@example.com").await;
+    assert!(matches!(after,SignIn::Pending{step,..} if step=="second_factor"));
 }

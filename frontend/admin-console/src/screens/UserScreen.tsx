@@ -69,6 +69,8 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
   const [removing, setRemoving] = useState<Removing | null>(null);
   const [suspending, setSuspending] = useState(false);
   const [reason, setReason] = useState("");
+  const [devicesFor, setDevicesFor] = useState<string | null>(null);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [ending, setEnding] = useState<Session | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadFailure, setDownloadFailure] = useState<Failure | null>(null);
@@ -316,7 +318,7 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
                   {
                     key: "address",
                     header: text.columnAddress,
-                    renderCell: ({ session }) => <span className="console-mono">{session.address ?? "—"}</span>,
+                    renderCell: ({ session }) => <span className="console-mono">{[session.address, session.location].filter(Boolean).join(" · ") || "—"}</span>,
                   },
                   {
                     key: "started",
@@ -340,6 +342,16 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
                 ]}
               />
             ) : null}
+            {devicesFor === id ? (
+              <Browsers key={id} client={client} id={id} text={text} mayForget={may(me.permissions, "forgetBrowser")} />
+            ) : (
+              <Button label={text.knownBrowsers} onClick={() => setDevicesFor(id)} />
+            )}
+            {historyFor === id ? (
+              <RecentSignIns key={id} client={client} id={id} text={text} />
+            ) : (
+              <Button label={text.recentSignIns} onClick={() => setHistoryFor(id)} />
+            )}
           </VStack>
         </Card>
       ) : null}
@@ -653,5 +665,65 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
         </Confirm>
       ) : null}
     </Page>
+  );
+}
+
+function Browsers({ client, id, text, mayForget }: Pick<ScreenProps, "client" | "text"> & { id: string; mayForget: boolean }) {
+  const load = useCallback(() => client.devices(id), [client, id]);
+  const [devices, again] = useLoaded(load);
+  const [forgetting, setForgetting] = useState<string | null>(null);
+  if (devices.state === "loading") return <Waiting text={text} />;
+  if (devices.state === "failed") return <Failed failure={devices.failure} again={again} text={text} />;
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>{text.knownBrowsers}</Heading>
+      {devices.value.length === 0 ? <Text>{text.noBrowsers}</Text> : null}
+      {devices.value.map((item) => (
+        <VStack key={item.id} gap={1}>
+          <Text>{item.description ?? text.unknownDevice} · {moment(item.lastSeen, text)}</Text>
+          {item.trustedUntil ? <Text color="secondary">{text.browserTrustExpiry} {moment(item.trustedUntil, text)}</Text> : null}
+          {mayForget ? <Button size="sm" label={text.forgetBrowser} onClick={() => setForgetting(item.id)} /> : null}
+        </VStack>
+      ))}
+      {forgetting !== null ? (
+        <Confirm
+          action="forgetBrowser"
+          title={text.forgetBrowser}
+          confirmLabel={text.forgetBrowser}
+          text={text}
+          onClose={() => setForgetting(null)}
+          onConfirm={async () => {
+            await client.forgetBrowser(id, forgetting);
+            setForgetting(null);
+            again();
+          }}
+        >
+          <Text>{text.forgetBrowserHelp}</Text>
+        </Confirm>
+      ) : null}
+    </VStack>
+  );
+}
+
+function RecentSignIns({ client, id, text }: Pick<ScreenProps, "client" | "text"> & { id: string }) {
+  const load = useCallback(() => client.signIns(id), [client, id]);
+  const [history, again] = useLoaded(load);
+  if (history.state === "loading") return <Waiting text={text} />;
+  if (history.state === "failed") return <Failed failure={history.failure} again={again} text={text} />;
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>{text.recentSignIns}</Heading>
+      {history.value.length === 0 ? <Text>{text.noRecentSignIns}</Text> : null}
+      {history.value.map((entry, index) => {
+        const label = entry.outcome === "signed_in" ? text.historySignedIn
+          : entry.outcome === "stepped_up" ? text.historySteppedUp : text.historyRefused;
+        return (
+          <VStack key={`${entry.recordedAt}-${index}`} gap={1}>
+            <Text>{moment(entry.recordedAt, text)} · {label}</Text>
+            <Text color="secondary">{[entry.description ?? text.unknownDevice, entry.address, entry.location, entry.host].filter(Boolean).join(" · ")}</Text>
+          </VStack>
+        );
+      })}
+    </VStack>
   );
 }

@@ -14,7 +14,7 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 31] = [
+pub const ERASED_TABLES: [&str; 33] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
     "authentication.flow_report",
@@ -45,7 +45,9 @@ pub const ERASED_TABLES: [&str; 31] = [
     "oauth.device_authorization",
     "provisioning.user_attribute",
     "session.administrator_session",
+    "session.known_device",
     "session.session",
+    "session.sign_in_history",
 ];
 
 /// The tables that can name a person and keep what they hold of them, and
@@ -207,7 +209,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 31] = [
+const BY_PERSON: [&str; 33] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -229,6 +231,8 @@ const BY_PERSON: [&str; 31] = [
     "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND link_user_id = $2",
     "DELETE FROM federation.pending_link WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM session.administrator_session WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM session.sign_in_history WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM session.known_device WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM session.session WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND candidate_user_id = $2",
     "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND user_id = $2",

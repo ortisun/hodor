@@ -25,6 +25,9 @@ const settings = (permissions: string[] = SECURITY) => ({
   "GET /console/api/me": [json(200, meBody(permissions))],
   "GET /console/api/password-policy": [tagged(200, { min_length: 12, max_length: 128, history_depth: 5 }, "password-1")],
   "GET /console/api/breached-passwords": [tagged(200, { reject: true, when_unreachable: "allow" }, "breached-1")],
+  "GET /console/api/session-limit": [
+    tagged(200, { maximum: 2, when_reached: "end_oldest" }, "limit-1"),
+  ],
   "GET /console/api/session-policy": [
     tagged(200, { idle_timeout_seconds: 1800, absolute_timeout_seconds: 43200 }, "session-1"),
   ],
@@ -66,7 +69,7 @@ const settings = (permissions: string[] = SECURITY) => ({
       "limits-1",
     ),
   ],
-  "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "retention-1")],
+  "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 14 }, "retention-1")],
 });
 
 /** Opens the form of a card by its title. */
@@ -91,6 +94,7 @@ describe("the tenant's settings", () => {
     for (const title of [
       en.passwordPolicyTitle,
       en.breachedTitle,
+      en.sessionLimitTitle,
       en.sessionPolicyTitle,
       en.secondFactorTitle,
       en.registrationTitle,
@@ -181,6 +185,23 @@ describe("the tenant's settings", () => {
     await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
     expect(within(dialog).getByRole("button", { name: en.savePasswordPolicy }).getAttribute("aria-disabled")).toBe("true");
     expect(sent.some((request) => request.method === "PUT")).toBe(false);
+  });
+
+  it("changes the maximum using the version of the session limit", async () => {
+    const { sent, user } = show("/tenants/acme/console/settings", {
+      ...settings(),
+      "PUT /console/api/session-limit": [
+        tagged(200, { maximum: 3, when_reached: "end_oldest" }, "limit-2"),
+      ],
+    });
+    const dialog = await openCard(user, en.sessionLimitTitle);
+    await replace(user, within(dialog).getByLabelText(en.sessionLimitMaximum), "3");
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(within(dialog).getByRole("button", { name: en.saveSessionLimit }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const put = sent.find((request) => request.method === "PUT");
+    expect(put?.body).toEqual({ maximum: 3, when_reached: "end_oldest" });
+    expect(put?.ifMatch).toBe('"limit-1"');
   });
 
   it("asks for a session in minutes and hours, and sends seconds", async () => {
@@ -334,7 +355,7 @@ describe("the tenant's settings", () => {
   it("keeps audit records and an account asked to be deleted for a time, at level 2, saying that the worker removes the oldest", async () => {
     const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
-      "PUT /console/api/retention": [tagged(200, { audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 7 }, "retention-2")],
+      "PUT /console/api/retention": [tagged(200, { audit_records_days: 365, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 7 }, "retention-2")],
     });
     const dialog = await openCard(user, en.retentionTitle);
     await user.click(within(dialog).getByRole("switch", { name: en.retentionAuditForever }));
@@ -350,7 +371,7 @@ describe("the tenant's settings", () => {
     expect(await screen.findByText(en.days(365))).toBeTruthy();
     expect(await screen.findByText(en.days(7))).toBeTruthy();
     const put = sent.find((request) => request.method === "PUT");
-    expect(put?.body).toEqual({ audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 7 });
+    expect(put?.body).toEqual({ audit_records_days: 365, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 7 });
     expect(put?.ifMatch).toBe('"retention-1"');
   });
 

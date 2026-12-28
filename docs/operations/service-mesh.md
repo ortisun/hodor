@@ -155,6 +155,8 @@ spec:
 
 ### Asking Hodor's decisions
 
+**Publish the application route last.** Keep ingress closed while installing or replacing the policies. Confirm that the gateway's active HTTP listener checks the expected issuer and that each destination sidecar's inbound HTTP chain contains both JWT validation and external authorization. A registered filter or a warming listener does not prove that the active chain uses it. The [demonstration](quick-start.md) reads the active configuration with `pilot-agent request GET config_dump` before it applies the Orders route. Verify both an allowed request and a denied request against Hodor's decision records before opening traffic to users.
+
 `hodor-ext-authz` runs in the mesh with an identity of its own, given by its Kubernetes service account, `hodor-ext-authz` for the release `hodor`: `spiffe://cluster.local/ns/hodor/sa/hodor-ext-authz`. Install it with the chart, beside Hodor:
 
 ```yaml

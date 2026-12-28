@@ -10,6 +10,7 @@ pub(crate) mod flow;
 pub(crate) mod flow_check;
 pub(crate) mod flow_document;
 pub(crate) mod flow_version;
+pub(crate) mod risk;
 pub(crate) mod text_message;
 pub(crate) mod transaction;
 pub(crate) mod verification;

@@ -160,6 +160,8 @@ export function choose(eventName, event, plans) {
   const every = { set: "every", plans: ready.map((plan) => plan.name), waiting };
   const none = { set: "none", plans: [], waiting };
   switch (eventName) {
+    case "workflow_dispatch":
+      return { ...every, why: "a manual run on verified tenant hosts" };
     case "schedule":
       return { ...every, why: "the night's run" };
     case "push":

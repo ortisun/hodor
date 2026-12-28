@@ -24,8 +24,8 @@ pub mod api {
         BackchannelAuthenticationPolicy, BreachedUnreachable, COUNTRY_CALLING_CODES,
         Deprovisioning, DpopPolicy, EmailSignInPolicy, GroupPolicy, LockoutPolicy, MAX_COUNTRIES,
         PasswordPolicy, ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy,
-        RetentionPolicy, SecondFactorPolicy, SessionManagementPolicy, SessionPolicy,
-        TenantSettings, TextMessagePolicy, country_calling_code,
+        RetentionPolicy, SecondFactorPolicy, SessionLimitPolicy, SessionManagementPolicy,
+        SessionPolicy, TenantSettings, TextMessagePolicy, WhenReached, country_calling_code,
     };
     pub use crate::domain::slug::Slug;
 

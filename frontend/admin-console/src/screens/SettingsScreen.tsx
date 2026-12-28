@@ -26,6 +26,7 @@ import {
   type RequestLimits,
   REQUIREMENTS,
   type Retention,
+  type SessionLimit,
   type SessionPolicy,
   type TextMessages,
   type Theme,
@@ -135,6 +136,8 @@ const readPassword = (client: Client) => client.getPasswordPolicy();
 const savePassword = (client: Client, value: PasswordPolicy) => client.changePasswordPolicy(value);
 const readBreached = (client: Client) => client.getBreachedPasswords();
 const saveBreached = (client: Client, value: BreachedPasswords) => client.changeBreachedPasswords(value);
+const readSessionLimit = (client: Client) => client.getSessionLimit();
+const saveSessionLimit = (client: Client, value: SessionLimit) => client.changeSessionLimit(value);
 const readSession = (client: Client) => client.getSessionPolicy();
 const saveSession = (client: Client, value: SessionPolicy) => client.changeSessionPolicy(value);
 const readSecondFactor = (client: Client) => client.getSecondFactorRequired();
@@ -209,6 +212,27 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               </MetadataList>
             )}
             Form={BreachedForm}
+          />
+          <Setting<SessionLimit>
+            {...common}
+            title={text.sessionLimitTitle}
+            lead={text.sessionLimitLead}
+            read={readSessionLimit}
+            save={saveSessionLimit}
+            action="changeSessionLimit"
+            shown={(value) => (
+              <MetadataList>
+                <MetadataListItem label={text.sessionLimitMaximum}>
+                  {value.maximum ?? text.sessionUnlimited}
+                </MetadataListItem>
+                {value.maximum !== null ? (
+                  <MetadataListItem label={text.sessionLimitAction}>
+                    {value.refuseNew ? text.refuseNewSession : text.endOldestSession}
+                  </MetadataListItem>
+                ) : null}
+              </MetadataList>
+            )}
+            Form={SessionLimitForm}
           />
           <Setting<SessionPolicy>
             {...common}
@@ -371,6 +395,9 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               <MetadataListItem label={text.retentionSessionsLabel}>
                 {value.sessionsDays === null ? text.keptAsInstallation : text.days(value.sessionsDays)}
               </MetadataListItem>
+              <MetadataListItem label={text.retentionHistoryLabel}>
+                {value.signInHistoryDays === null ? text.keptAsInstallation : text.days(value.signInHistoryDays)}
+              </MetadataListItem>
               <MetadataListItem label={text.retentionGraceLabel}>{text.days(value.accountDeletionGraceDays)}</MetadataListItem>
             </MetadataList>
           )}
@@ -458,6 +485,35 @@ function BreachedForm({ current, tenant, submit, onLatest, onClose, text }: Form
 
 /** Thirty days, the longest a session may last, in hours. */
 const LONGEST_SESSION_HOURS = 720;
+
+function SessionLimitForm({ current, tenant, submit, onLatest, onClose, text }: FormProps<SessionLimit>) {
+  const [limited, setLimited] = useState(current.maximum !== null);
+  const [count, setCount] = useState(String(current.maximum ?? 1));
+  const [refuse, setRefuse] = useState(current.refuseNew);
+  return (
+    <SettingsForm
+      action="changeSessionLimit"
+      title={text.sessionLimitTitle}
+      submitLabel={text.saveSessionLimit}
+      typed={tenant}
+      ready={!limited || within(count, 1, 100)}
+      onSubmit={() => submit({ maximum: limited ? wholeIn(count) : null, refuseNew: refuse })}
+      onLatest={onLatest}
+      onClose={onClose}
+      text={text}
+    >
+      <Switch label={text.sessionLimitEnabled} value={limited} onChange={setLimited} />
+      {limited ? (
+        <>
+          <WholeField label={text.sessionLimitMaximum} value={count} onChange={setCount}
+            description={text.oauthBetween(1, 100)} />
+          <Switch label={text.refuseNewSession} value={refuse} onChange={setRefuse} />
+          <Banner status="warning" title={refuse ? text.refusalWarning : text.endOldestSession} />
+        </>
+      ) : null}
+    </SettingsForm>
+  );
+}
 
 function SessionForm({ current, tenant, submit, onLatest, onClose, text }: FormProps<SessionPolicy>) {
   const [idle, setIdle] = useState(String(Math.max(1, Math.round(current.idleSeconds / 60))));
@@ -915,6 +971,9 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
   const [auditDays, setAuditDays] = useState(current.auditRecordsDays === null ? "365" : String(current.auditRecordsDays));
   const [installation, setInstallation] = useState(current.sessionsDays === null);
   const [sessionDays, setSessionDays] = useState(current.sessionsDays === null ? "30" : String(current.sessionsDays));
+  const [historyDefault, setHistoryDefault] = useState(current.signInHistoryDays === null);
+  const [historyDays, setHistoryDays] = useState(String(current.signInHistoryDays ?? 90));
+  const signInHistoryDays = historyDefault ? null : wholeIn(historyDays);
   const [graceDays, setGraceDays] = useState(String(current.accountDeletionGraceDays));
   const auditRecordsDays = forever ? null : wholeIn(auditDays);
   const sessionsDays = installation ? null : wholeIn(sessionDays);
@@ -922,9 +981,11 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
   const ready =
     (forever || within(auditDays, 30, 3650)) &&
     (installation || within(sessionDays, 0, 3650)) &&
+    (historyDefault || within(historyDays, 1, 3650)) &&
     within(graceDays, 0, 30);
   const cuts =
-    ready && (shorter(auditRecordsDays, current.auditRecordsDays) || shorter(sessionsDays, current.sessionsDays));
+    ready && (shorter(auditRecordsDays, current.auditRecordsDays) || shorter(sessionsDays, current.sessionsDays) ||
+      shorter(signInHistoryDays, current.signInHistoryDays));
   return (
     <SettingsForm
       action="changeRetention"
@@ -932,7 +993,7 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
       submitLabel={text.saveRetention}
       typed={tenant}
       ready={ready}
-      onSubmit={() => submit({ auditRecordsDays, sessionsDays, accountDeletionGraceDays: accountDeletionGraceDays ?? 0 })}
+      onSubmit={() => submit({ auditRecordsDays, sessionsDays, signInHistoryDays, accountDeletionGraceDays: accountDeletionGraceDays ?? 0 })}
       onLatest={onLatest}
       onClose={onClose}
       text={text}
@@ -953,6 +1014,15 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
           value={sessionDays}
           onChange={setSessionDays}
           description={text.oauthBetween(0, 3650)}
+        />
+      )}
+      <Switch label={text.retentionHistoryInstallation} value={historyDefault} onChange={setHistoryDefault} />
+      {historyDefault ? null : (
+        <WholeField
+          label={text.retentionHistoryLabel}
+          value={historyDays}
+          onChange={setHistoryDays}
+          description={text.oauthBetween(1, 3650)}
         />
       )}
       <WholeField

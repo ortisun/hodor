@@ -25,6 +25,7 @@ export interface Action {
 export const ACTIONS = {
   /** A form is its own confirmation. */
   createUser: { level: 0, permission: "users:write", operations: ["POST /users"] },
+  forgetBrowser: { level: 1, permission: "sessions:revoke", operations: ["DELETE /users/{user_id}/devices/{device_id}"] },
   /** One device signs in again. */
   endSession: { level: 1, permission: "sessions:revoke", operations: ["DELETE /sessions/{session_id}"] },
   /** A person can no longer sign in, and every session of theirs ends. */
@@ -575,6 +576,11 @@ export const ACTIONS = {
     operations: [
       "PUT /breached-passwords",
     ],
+  },
+  changeSessionLimit: {
+    level: 2,
+    permission: "users:write",
+    operations: ["PUT /session-limit"],
   },
   /** Sessions that start after it last as it says. */
   changeSessionPolicy: {

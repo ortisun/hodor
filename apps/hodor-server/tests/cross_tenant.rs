@@ -376,6 +376,13 @@ async fn a_session_of_one_tenant_is_no_session_in_another() {
     let unlink_one = format!("/links/{}", UserId::generate());
     let routes = [
         (Method::GET, "/session"),
+        (Method::GET, "/sign-ins"),
+        (Method::GET, "/devices"),
+        (Method::PUT, "/devices/current/trust"),
+        (
+            Method::DELETE,
+            "/devices/00000000-0000-0000-0000-000000000000",
+        ),
         (Method::GET, "/sessions"),
         (Method::DELETE, "/sessions"),
         (Method::DELETE, end_one.as_str()),
@@ -501,6 +508,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             // wrong.
             let path = template
                 .replace("{user_id}", &globex.ana.to_string())
+                .replace("{device_id}", &globex.ana.to_string())
                 .replace("{session_id}", &globex.ana.to_string())
                 .replace("{provider_id}", &globex.ana.to_string())
                 .replace("{key_set}", "sig")
@@ -558,7 +566,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 297, "every documented operation was tried");
+    assert_eq!(tried, 302, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.

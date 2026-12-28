@@ -190,13 +190,13 @@ async fn world_of(proxies: TrustedProxies, choice: bool) -> World {
         Arc::new(tenant_rows.clone()),
         clock.clone(),
     );
-    let sessions = SessionService::new(
+    let sessions = hodor_protocol_http::browser_sessions(SessionService::new(
         units(),
         Arc::new(InMemorySessions::default()),
         digest.clone(),
         Arc::new(SequentialRandom::default()),
         clock.clone(),
-    );
+    ));
     let users = Arc::new(InMemoryUsers::default());
     let identity = IdentityService::new(units(), users.clone(), clock.clone())
         .with_person_access(Arc::new(EndSessions(sessions.clone())));
@@ -790,7 +790,12 @@ async fn the_cookies_have_every_attribute_the_specification_gives_them() {
     browser.identifier(&world, "ana@example.com").await;
     let done = browser.password(&world, PASSWORD).await;
     let cookies = done.set_cookies();
-    assert_eq!(cookies.len(), 2, "{cookies:?}");
+    assert_eq!(cookies.len(), 3, "{cookies:?}");
+    assert!(cookies[2].starts_with("__Secure-hodor_device="));
+    assert!(
+        cookies[2]
+            .ends_with("; Path=/tenants/acme; Max-Age=7776000; HttpOnly; Secure; SameSite=Lax")
+    );
     assert_eq!(
         cookies[0],
         "__Secure-hodor_signin=; Path=/tenants/acme/interaction; Max-Age=0; HttpOnly; Secure; SameSite=Strict",
@@ -1546,6 +1551,42 @@ impl Browser {
 }
 
 /// A browser signed in as Ana, holding the CSRF token of its session.
+#[tokio::test]
+async fn recognition_requires_a_separate_cookie_and_trust_requires_recent_multiple_factors() {
+    let world = world().await;
+    let mut browser = signed_in_browser(&world).await;
+    let path = "/tenants/acme/interaction/devices";
+    let list = browser.send(&world, Method::GET, path, None).await;
+    let device = &list.body["items"][0];
+    assert_eq!(device["current"], true, "{device}");
+    assert!(device["trusted_until"].is_null());
+    assert!(device.get("secret_hash").is_none());
+    let mut other = browser.clone();
+    other.cookies.remove("__Secure-hodor_device");
+    assert_eq!(
+        other.send(&world, Method::GET, path, None).await.body["items"][0]["current"],
+        false
+    );
+    let refused = browser
+        .send(&world, Method::PUT, &format!("{path}/current/trust"), None)
+        .await;
+    assert_eq!(refused.code(), "session.device_proof_required");
+    let id = device["id"].as_str().expect("id");
+    let route = format!("devices/{id}");
+    assert_eq!(
+        browser.delete(&world, &route).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        browser.delete(&world, &route).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        browser.send(&world, Method::GET, path, None).await.body["items"],
+        serde_json::json!([])
+    );
+}
+
 async fn signed_in_browser(world: &World) -> Browser {
     let mut browser = Browser::default();
     assert!(browser.signs_in(world, "ana@example.com", PASSWORD).await);
@@ -1598,7 +1639,21 @@ async fn a_person_sees_their_own_sessions_and_which_one_is_this() {
     world.clock.advance(Duration::minutes(5));
     let mut phone = signed_in_browser(&world).await;
 
+    let history = phone
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-ins",
+            None,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK);
+    let entries = history.body["items"].as_array().expect("sign-ins");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["outcome"], "signed_in");
+    assert!(entries[0].get("token_hash").is_none());
     let listed = phone.listed(&world).await;
+    assert_eq!(entries[0]["session_id"], listed[0]["session_id"]);
 
     assert_eq!(listed.len(), 2);
     // Newest first, and only the asking browser's is marked current.
@@ -4129,5 +4184,20 @@ async fn after_the_password_a_code_by_text_message_is_the_second_factor() {
     assert_eq!(
         browser.session(&world, "acme").await.body["methods"],
         serde_json::json!(["password", "text_message"])
+    );
+}
+
+#[tokio::test]
+async fn signing_in_again_replaces_the_session_of_this_browser_only() {
+    let world = world().await;
+    let mut browser = signed_in_browser(&world).await;
+    let mut previous = browser.clone();
+    let mut other = signed_in_browser(&world).await;
+    assert!(browser.signs_in(&world, "ana@example.com", PASSWORD).await);
+    assert_eq!(browser.session(&world, "acme").await.status, StatusCode::OK);
+    assert_eq!(other.session(&world, "acme").await.status, StatusCode::OK);
+    assert_eq!(
+        previous.session(&world, "acme").await.status,
+        StatusCode::UNAUTHORIZED
     );
 }
