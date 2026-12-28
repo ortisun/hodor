@@ -6,6 +6,8 @@ Every check below runs in continuous integration on every pull request. A pull r
 
 ## Rust crates
 
+The workspace uses Rust 1.101.0. The server, external authorization and certificate issuer images start from a Bookworm builder pinned by digest. Each copies `rust-toolchain.toml` and installs its toolchain with rustup before building. A fresh build needs access to the Rust distribution as well as the crate registry. When changing the toolchain, check the minimum Rust version in the workspace manifest and build all three images.
+
 | Check | Tool | Fails when |
 |---|---|---|
 | Known vulnerabilities | `cargo deny check` | A crate in `Cargo.lock` has an advisory of the RustSec database that is not answered in `deny.toml` |
@@ -23,6 +25,8 @@ Three applications are built with npm: the hosted pages (`frontend/auth-ui`), th
 | Known vulnerabilities | `npm audit --audit-level=high` | A package has an advisory of high or critical severity |
 | Licenses | `.github/scripts/supply_chain.py licenses` | A package's license is not allowed, as the next section says |
 | The exact versions | `npm ci` | `package-lock.json` does not match `package.json` |
+
+The hosted pages override `htmlparser2` only under `@astryxdesign/cli` → `linkedom`. The CLI builds the checked-in theme. When updating it, try removing the override, regenerate the lockfile and check `npm audit`, `npm run theme-check` and the build. The frontends use TypeScript 6 while `typescript-eslint` requires a version below 6.1.
 
 ### Which licenses are allowed
 
