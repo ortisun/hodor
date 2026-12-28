@@ -39,11 +39,12 @@ fn new_authority() -> Authority {
     params
         .distinguished_name
         .push(DnType::CommonName, "Acme security event management");
-    let certificate = params.self_signed(&authority_key).expect("authority");
+    let certificate =
+        rcgen::CertifiedIssuer::self_signed(params, authority_key).expect("authority");
     let receiver_key = KeyPair::generate().expect("key");
     let receiver = CertificateParams::new(vec!["localhost".to_owned(), "127.0.0.1".to_owned()])
         .expect("params")
-        .signed_by(&receiver_key, &certificate, &authority_key)
+        .signed_by(&receiver_key, &certificate)
         .expect("receiver");
     let server = ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),

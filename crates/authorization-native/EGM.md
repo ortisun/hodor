@@ -7,7 +7,7 @@ The `hodor-authorization-native` crate (`Cargo.toml` description: "Conditions of
 ## Interface
 
 - Source and public surface: [src](./src/EGM.md).
-- Workspace dependencies: `hodor-kernel` and `hodor-authorization`, as the architecture test allows for this crate (`tests/architecture/src/lib.rs`, layer 3), plus `cel` at exactly 0.16.0 with only the `regex` feature (not `chrono`, which is unmaintained), `serde`, `serde_json` and `time`.
+- Workspace dependencies: `hodor-kernel` and `hodor-authorization`, as the architecture test allows for this crate (`tests/architecture/src/lib.rs`, layer 3), plus `cel` at exactly 0.16.1 with only the `regex` feature (not `chrono`, which is unmaintained), `serde`, `serde_json` and `time`.
 - Used by `apps/hodor-server`, which gives a `CelConditionLanguage` to the `NativeEngine` it registers.
 - Dev dependencies: `async-trait`, `hodor-authorization` and `hodor-kernel` with `testing`, `tokio`.
 

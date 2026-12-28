@@ -16,7 +16,7 @@ This is the only crate in the workspace allowed to depend on an XML library (Dec
 ## Invariants
 
 - No input or output: the caller passes in the time and the random bytes (see [src](./src/EGM.md)).
-- The workspace `xml-sec` dependency is built with `default-features = false` and the features `std`, `xmldsig` and `xml-backend-differential`. Per the workspace `Cargo.toml` comment, signing, encryption, XSLT and legacy algorithms are not compiled. This crate turns signing on only through its `testing` feature.
+- The workspace `xml-sec` dependency is built with `default-features = false` and the features `std`, `xmldsig`, `rustcrypto` and `xml-backend-differential`. Per the workspace `Cargo.toml` comment, signing, encryption, XSLT and legacy algorithms are not compiled. This crate turns signing on only through its `testing` feature.
 - `check_response` refuses everything outside a narrow profile before the signature is checked. It reads values only from the signed assertion. The full list of checks is in [src](./src/EGM.md#invariants).
 
 ## Side Effects
