@@ -1056,19 +1056,19 @@ mod registration_tests {
 
     #[test]
     fn the_registration_endpoint_is_named_only_while_registration_is_on() {
-        let issuer = "https://hodor.example.com/t/acme";
+        let issuer = "https://hodor.example.com/tenants/acme";
         let off = with_registration_endpoint(discovery_document(issuer, &[], false), issuer, false);
         assert!(off.get("registration_endpoint").is_none());
         let on = with_registration_endpoint(discovery_document(issuer, &[], false), issuer, true);
         assert_eq!(
             on["registration_endpoint"],
-            "https://hodor.example.com/t/acme/oauth2/register"
+            "https://hodor.example.com/tenants/acme/oauth2/register"
         );
     }
 
     #[test]
     fn backchannel_authentication_is_named_only_while_the_tenant_offers_it() {
-        let issuer = "https://hodor.example.com/t/acme";
+        let issuer = "https://hodor.example.com/tenants/acme";
         let off =
             with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, false);
         for member in [
@@ -1089,7 +1089,7 @@ mod registration_tests {
             with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, true);
         assert_eq!(
             on["backchannel_authentication_endpoint"],
-            "https://hodor.example.com/t/acme/oauth2/bc-authorize"
+            "https://hodor.example.com/tenants/acme/oauth2/bc-authorize"
         );
         assert_eq!(
             on["backchannel_token_delivery_modes_supported"],
@@ -1114,7 +1114,7 @@ mod registration_tests {
     #[test]
     fn create_is_named_by_a_tenant_open_to_registration_only() {
         let closed = with_registration(
-            discovery_document("https://hodor.example.com/t/acme", &[], false),
+            discovery_document("https://hodor.example.com/tenants/acme", &[], false),
             false,
         );
         assert_eq!(

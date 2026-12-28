@@ -83,7 +83,7 @@ fn check(
         Some(&setting.application),
         (&[], &[]),
         RequestObjectCheck {
-            issuer: "https://hodor.example.com/t/acme",
+            issuer: "https://hodor.example.com/tenants/acme",
             now: MOMENT,
             keys: &[],
             verifier: &crate::testing::FakeVerifier,

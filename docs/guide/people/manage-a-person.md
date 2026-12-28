@@ -19,7 +19,7 @@ Suspend a person who must not sign in for now, let them back in, change their na
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:suspend \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:suspend \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"reason": "on leave until March"}'
 ```
@@ -36,7 +36,7 @@ The answer is the person, with `"status": "suspended"` and the reason. Every ses
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:reactivate \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:reactivate \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -53,7 +53,7 @@ The answer is the person, `"status": "active"`. Reactivating works for a suspend
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"' \
   -d '{"display_name": "Ana Souza", "username": "ana.souza"}'
@@ -71,7 +71,7 @@ Only what you send changes; `null` removes the name, the language or the usernam
 #### With the administration interface
 
 ```bash
-curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
+curl -s -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a \
   -H "Authorization: Bearer <the token>"
 ```
 

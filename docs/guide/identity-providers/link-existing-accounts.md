@@ -34,7 +34,7 @@ hodor-cli provider add --tenant acme --alias corporate --name "Example staff" \
 or on a provider you have:
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/identity-providers/<the provider identifier> \
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/identity-providers/<the provider identifier> \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"automatic_linking_domains": ["example.com"]}'
 ```

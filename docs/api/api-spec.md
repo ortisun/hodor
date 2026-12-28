@@ -6,7 +6,7 @@ The administration interface also has a machine-readable OpenAPI 3.1 document, w
 
 ## Surfaces
 
-All paths are relative to the tenant base: `https://{host}/t/{tenant}` on the installation's address, or `https://{host}` on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), one of its verified domains.
+All paths are relative to the tenant base: `https://{host}/tenants/{tenant}` on the installation's address, or `https://{host}` on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), one of its verified domains.
 
 | Surface | Base path | Audience | Authentication |
 |---|---|---|---|
@@ -14,7 +14,8 @@ All paths are relative to the tenant base: `https://{host}/t/{tenant}` on the in
 | Interaction API | `/interaction` | `auth-ui` only | Interaction cookie + CSRF token |
 | Federation callbacks | `/federation` | External identity providers via the browser | `state` |
 | Account API | `/api/v1/account` | `account-console`, first-party apps | Session (backend-for-frontend) or access token with `account:*` scopes |
-| Admin API | `/api/v1/admin` | `admin-console`, automation, Terraform | A person's access token, or a workload's API key whose scopes are permissions; role-based access control on every route |
+| Admin API | `/api/v1/administration` | `admin-console`, automation, Terraform | A person's access token, or a workload's API key whose scopes are permissions; role-based access control on every route |
+| [Model Context Protocol](../operations/mcp.md) | `/mcp` | People, services and agents | OAuth token for the tenant MCP URL with a scope per tool |
 | Authorization API | `/api/v1/authorization` | Applications (policy enforcement points) | Access token or a workload's API key, with `authz:*` scopes |
 | SCIM | `/scim/v2` | Provisioning clients | Access token with the audience `urn:hodor:scim` and the scope `scim` |
 | SAML | `/saml` | SAML peers | Per protocol |
@@ -178,7 +179,7 @@ The server refuses to start with a value that is not such an address, or with th
 
 ### A tenant's own host
 
-A tenant may make one of its verified domains its host, where its addresses are answered without `/t/{slug}` under the issuer `https://{host}` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The server finds the tenant from the host of the request: the authority of its target in HTTP/2, the `Host` header in HTTP/1.1. It never reads `X-Forwarded-Host` or `Forwarded`, so the web server in front must pass the host it received unchanged: nginx with `proxy_set_header Host $host`; Caddy, Envoy and the common Ingress controllers do so unless told otherwise.
+A tenant may make one of its verified domains its host, where its addresses are answered without `/tenants/{slug}` under the issuer `https://{host}` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The server finds the tenant from the host of the request: the authority of its target in HTTP/2, the `Host` header in HTTP/1.1. It never reads `X-Forwarded-Host` or `Forwarded`, so the web server in front must pass the host it received unchanged: nginx with `proxy_set_header Host $host`; Caddy, Envoy and the common Ingress controllers do so unless told otherwise.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -189,7 +190,7 @@ The server refuses to start with a target that is not a domain name, or that is 
 
 ## OAuth 2.x and OpenID Connect
 
-The paths are relative to the tenant, `https://{host}/t/{slug}`, whose issuer is `{HODOR_PUBLIC_URL}/t/{slug}`; on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), they are relative to `https://{host}`, which is the issuer there. The authorization endpoint, the token endpoint and the OpenID Provider are specified in [the OAuth context](../architecture/contexts/oauth.md#authorization-endpoint).
+The paths are relative to the tenant, `https://{host}/tenants/{slug}`, whose issuer is `{HODOR_PUBLIC_URL}/tenants/{slug}`; on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), they are relative to `https://{host}`, which is the issuer there. The authorization endpoint, the token endpoint and the OpenID Provider are specified in [the OAuth context](../architecture/contexts/oauth.md#authorization-endpoint).
 
 | Method and path | Purpose | Standard |
 |---|---|---|
@@ -276,7 +277,7 @@ Custom actions use the `:verb` suffix so that they never collide with resource i
 
 Applications ask Hodor whether a subject may do an action to one of their resources. Specified in [the authorization context](../architecture/contexts/authorization.md#the-authorization-api); [the reference](authorization-reference.md) shows every operation.
 
-| Method and path, under `/t/{slug}/api/v1/authorization` | Purpose | Scope |
+| Method and path, under `/tenants/{slug}/api/v1/authorization` | Purpose | Scope |
 |---|---|---|
 | `POST /evaluate` | One decision | `authz:evaluate` |
 | `POST /batch` | Up to 100 decisions, one per request, in order | `authz:evaluate` |
@@ -286,7 +287,7 @@ Applications ask Hodor whether a subject may do an action to one of their resour
 The caller sends `Authorization: Bearer` with an access token of the tenant whose audience includes `urn:hodor:authorization`, or with the [API key](../architecture/contexts/credential.md#api-keys) of a service account or an agent. The resource server asked about is the one of the token client's application, or of the application the key names; the body never names it, and never names a tenant.
 
 ```http
-POST /t/acme/api/v1/authorization/evaluate
+POST /tenants/acme/api/v1/authorization/evaluate
 Authorization: Bearer <token with authz:evaluate>
 Content-Type: application/json
 
@@ -335,7 +336,7 @@ Differences from the example in the specification: there is no `tenant_id` in th
 
 Other systems provision a tenant's users and groups, per RFC 7643 and RFC 7644. Specified in [the provisioning context](../architecture/contexts/provisioning.md), with its attributes, filters, lists and errors.
 
-| Method and path, under `/t/{slug}/scim/v2` | Purpose |
+| Method and path, under `/tenants/{slug}/scim/v2` | Purpose |
 |---|---|
 | `GET /ServiceProviderConfig`, `GET /ResourceTypes[/{name}]`, `GET /Schemas[/{uri}]` | Discovery |
 | `GET /Users`, `POST /Users`, `GET /Users/{id}`, `PUT /Users/{id}`, `PATCH /Users/{id}`, `DELETE /Users/{id}` | Users, with the core schema and the enterprise extension; lists filtered, sorted and in pages; `DELETE` follows the tenant's deprovisioning policy |

@@ -27,7 +27,7 @@ Read [concepts](concepts.md) when you need help choosing client type, grant, aut
 4. At every resource server, validate the token signature, issuer, audience, expiry and required scopes.
 5. Test sign-in, refresh, revocation, logout and error paths before production.
 
-The tenant's discovery document is at `https://<host>/t/<slug>/.well-known/openid-configuration`. Use it to discover endpoints and supported capabilities instead of constructing endpoint paths in application code.
+The tenant's discovery document is at `https://<host>/tenants/<slug>/.well-known/openid-configuration`. Use it to discover endpoints and supported capabilities instead of constructing endpoint paths in application code.
 
 ## Task guides
 

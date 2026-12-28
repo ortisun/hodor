@@ -74,7 +74,7 @@ acme backchannel-authentication enabled on seconds 300 interval 5 approval-assur
 Each setting is one document: `GET` reads it with its `ETag`, and `PUT` replaces it. Send the tag in `If-Match`; when the setting changed after you read it, the answer is `412` with `request.precondition_failed`, and nothing is changed.
 
 ```bash
-curl -si http://localhost:8080/t/acme/api/v1/admin/pushed-authorization-requests -H "Authorization: Bearer <the token>" | grep -i '^etag'
+curl -si http://localhost:8080/tenants/acme/api/v1/administration/pushed-authorization-requests -H "Authorization: Bearer <the token>" | grep -i '^etag'
 ```
 
 ```text
@@ -82,7 +82,7 @@ etag: "Vx3Np7Qa1kTe9LmZr2Hc5uYw8oBf4sDg6jEi0nRt1Ka"
 ```
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/pushed-authorization-requests -H "Authorization: Bearer <the token>" -H 'If-Match: "Vx3Np7Qa1kTe9LmZr2Hc5uYw8oBf4sDg6jEi0nRt1Ka"' -H 'Content-Type: application/json' -d '{"lifetime_seconds": 90, "required": true}'
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/pushed-authorization-requests -H "Authorization: Bearer <the token>" -H 'If-Match: "Vx3Np7Qa1kTe9LmZr2Hc5uYw8oBf4sDg6jEi0nRt1Ka"' -H 'Content-Type: application/json' -d '{"lifetime_seconds": 90, "required": true}'
 ```
 
 ```json

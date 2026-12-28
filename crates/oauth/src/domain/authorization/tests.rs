@@ -10,7 +10,7 @@ use hodor_kernel::random::testing::FakeDigest;
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 const MOMENT: Timestamp = Timestamp::UNIX_EPOCH;
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 
 fn objects() -> RequestObjectCheck<'static> {
     RequestObjectCheck {

@@ -43,7 +43,7 @@ async function openForm(user: ReturnType<typeof show>["user"], label: string) {
 
 describe("a person's page", () => {
   it("changes only what changed, with the tag of the person's read", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`PATCH /console/api/users/${BIA}`]: [tagged(200, bia({ display_name: "Bia Lima", locale: "pt-BR" }), "user-2")],
     });
@@ -62,7 +62,7 @@ describe("a person's page", () => {
   });
 
   it("sends a link to a new address only with the person's address typed in full", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`POST /console/api/users/${BIA}:change-email`]: [
         json(202, { email: "bia.lima@example.com", expires_at: "2026-12-05T10:00:00Z" }),
@@ -83,7 +83,7 @@ describe("a person's page", () => {
 
   it("gives a temporary password typed twice, and never shows it again", async () => {
     const secret = "correct horse battery staple";
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`PUT /console/api/users/${BIA}/password`]: [problem(422, "credential.password_breached"), empty(204)],
     });
@@ -113,7 +113,7 @@ describe("a person's page", () => {
   });
 
   it("replaces the standard claims with the tag of the read, a field left empty removing its claim", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`GET /console/api/users/${BIA}`]: [
         tagged(200, bia({ claims: { given_name: "Bia", phone_number: "+5511912345678", phone_number_verified: false } }), "user-1"),
@@ -135,7 +135,7 @@ describe("a person's page", () => {
   });
 
   it("sets custom attributes with a field of each type, refusing a value outside its bounds", async () => {
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`GET /console/api/users/${BIA}`]: [tagged(200, bia({ attributes: { department: "Sales" } }), "user-1")],
       [ATTRIBUTES]: [
@@ -184,7 +184,7 @@ describe("a person's page", () => {
       given_at: "2026-11-20T14:03:11Z",
       expires_at: null,
     };
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`GET /console/api/users/${BIA}/consents`]: [json(200, { items: [consent] }), json(200, { items: [] })],
       [`DELETE /console/api/users/${BIA}/consents/${BILLING_CLIENT}`]: [empty(204)],
@@ -198,7 +198,7 @@ describe("a person's page", () => {
   });
 
   it("reactivates a suspended person, and removes a person with their address typed", async () => {
-    const { sent, go, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, go, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`GET /console/api/users/${BIA}`]: [tagged(200, bia({ status: "suspended", status_reason: "left" }), "user-1")],
       [`POST /console/api/users/${BIA}:reactivate`]: [tagged(200, bia(), "user-2")],
@@ -220,7 +220,7 @@ describe("a person's page", () => {
 
   it("marks the person as a break-glass account, marks them again after a use, and takes the mark away", async () => {
     const mark = (more: Record<string, unknown> = {}) => markBody({ user_id: BIA, name: "bia@example.com", ...more });
-    const { sent, user } = show(`/t/acme/console/users/${BIA}`, {
+    const { sent, user } = show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`GET /console/api/users/${BIA}/break-glass`]: [
         problem(404, "identity.break_glass_account_not_found"),
@@ -262,7 +262,7 @@ describe("a person's page", () => {
   });
 
   it("offers no change to whoever may only read people", async () => {
-    show(`/t/acme/console/users/${BIA}`, page({}, ["users:read"]));
+    show(`/tenants/acme/console/users/${BIA}`, page({}, ["users:read"]));
     expect(await screen.findByText(en.breakGlassNotMarked)).toBeTruthy();
     for (const label of [
       en.personChange,
@@ -276,7 +276,7 @@ describe("a person's page", () => {
   });
 
   it("offers none of a person's forms for a workload", async () => {
-    show(`/t/acme/console/users/${BIA}`, {
+    show(`/tenants/acme/console/users/${BIA}`, {
       ...page(),
       [`GET /console/api/users/${BIA}`]: [tagged(200, bia({ kind: "service_account" }), "user-1")],
     });
@@ -297,7 +297,7 @@ describe("the schema of custom attributes", () => {
   });
 
   it("lists the attributes, and defines one with only what its type takes", async () => {
-    const { sent, user } = show("/t/acme/console/custom-attributes", {
+    const { sent, user } = show("/tenants/acme/console/custom-attributes", {
       ...schema(),
       "PUT /console/api/custom-attributes/badge_number": [
         json(201, attributeBody("badge_number", { type: "integer", max_length: null })),
@@ -330,7 +330,7 @@ describe("the schema of custom attributes", () => {
   });
 
   it("changes an attribute from a read of it, without its name or its type", async () => {
-    const { sent, user } = show("/t/acme/console/custom-attributes", {
+    const { sent, user } = show("/tenants/acme/console/custom-attributes", {
       ...schema(),
       "GET /console/api/custom-attributes/department": [
         tagged(200, attributeBody("department", { display_name: "Department", allowed_values: ["Sales"] }), "attribute-1"),
@@ -351,7 +351,7 @@ describe("the schema of custom attributes", () => {
   });
 
   it("removes an attribute only with its name typed in full", async () => {
-    const { sent, user } = show("/t/acme/console/custom-attributes", {
+    const { sent, user } = show("/tenants/acme/console/custom-attributes", {
       ...schema(),
       "GET /console/api/custom-attributes/department": [tagged(200, attributeBody("department"), "attribute-1")],
       "DELETE /console/api/custom-attributes/department": [empty(204)],
@@ -367,7 +367,7 @@ describe("the schema of custom attributes", () => {
   });
 
   it("offers no change to whoever may only read people", async () => {
-    show("/t/acme/console/custom-attributes", schema({}, ["users:read"]));
+    show("/tenants/acme/console/custom-attributes", schema({}, ["users:read"]));
     await screen.findByText("Department");
     expect(screen.queryByRole("button", { name: en.defineAttribute })).toBeNull();
     expect(screen.queryByRole("button", { name: en.remove })).toBeNull();
@@ -383,7 +383,7 @@ describe("the break-glass accounts", () => {
 
   it("marks a person chosen by name, after reading whether they are marked", async () => {
     const { sent, user } = show(
-      "/t/acme/console/break-glass-accounts",
+      "/tenants/acme/console/break-glass-accounts",
       list([], {
         "GET /console/api/users?search=em&limit=10": [
           json(200, { items: [userBody(EMERGENCY, "emergency-1@example.com")] }),
@@ -414,7 +414,7 @@ describe("the break-glass accounts", () => {
   it("marks again a mark that was used, and takes a mark away, each with the tag of its read", async () => {
     const used = markBody({ uses: 3, last_used_at: "2026-12-04T11:00:00Z" });
     const { sent, user } = show(
-      "/t/acme/console/break-glass-accounts",
+      "/tenants/acme/console/break-glass-accounts",
       list([used], {
         "GET /console/api/break-glass-accounts": [
           json(200, { items: [used] }),
@@ -442,9 +442,9 @@ describe("the break-glass accounts", () => {
   });
 
   it("links each mark to the person's page, and offers no change to whoever may only read", async () => {
-    show("/t/acme/console/break-glass-accounts", list([markBody({ user_id: ANA, name: null })], {}, ["users:read"]));
+    show("/tenants/acme/console/break-glass-accounts", list([markBody({ user_id: ANA, name: null })], {}, ["users:read"]));
     const link = await screen.findByRole("link", { name: ANA });
-    expect(link.getAttribute("href")).toBe(`/t/acme/console/users/${ANA}`);
+    expect(link.getAttribute("href")).toBe(`/tenants/acme/console/users/${ANA}`);
     expect(screen.queryByRole("button", { name: en.markAPerson })).toBeNull();
     expect(screen.queryByRole("button", { name: en.unmarkBreakGlass })).toBeNull();
   });

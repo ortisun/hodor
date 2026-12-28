@@ -142,7 +142,10 @@ async fn world() -> World {
 impl World {
     /// A request to the administration interface, which must succeed.
     async fn admin(&self, method: Method, path: &str, body: Option<Value>) -> Value {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method.clone(), url)
             .bearer_auth(&self.administrator);
@@ -157,7 +160,7 @@ impl World {
     }
 
     fn address(&self, path: &str) -> String {
-        format!("{}/t/acme{path}", self.server.base)
+        format!("{}/tenants/acme{path}", self.server.base)
     }
 
     /// A token request that names the client and fails, from `origin`.

@@ -16,9 +16,9 @@ The project owner asked for the control plane to be built now, on what is ready,
 
 ## Decision
 
-- **The admin console is built now**, as a third application of static files served by `hodor-server` on the tenant's origin, under `/t/{slug}/console`. It is specified in [the admin console](../architecture/admin-console.md).
+- **The admin console is built now**, as a third application of static files served by `hodor-server` on the tenant's origin, under `/tenants/{slug}/console`. It is specified in [the admin console](../architecture/admin-console.md).
 - **It signs in with the administrator's Hodor session.** A person signs in on the hosted pages as anyone does; the console then works for those whose user holds a role. There is no access token in the browser, in a cookie or in the page.
-- **The backend-for-frontend is the console interface**, mounted at `/t/{slug}/console/api`. It has the routes of the administration interface, one for one, answered by the same code, and differs only in how it knows who is asking: by the session cookie where the administration interface reads an access token. It is specified in [the console interface](../api/console-interface.md).
+- **The backend-for-frontend is the console interface**, mounted at `/tenants/{slug}/console/api`. It has the routes of the administration interface, one for one, answered by the same code, and differs only in how it knows who is asking: by the session cookie where the administration interface reads an access token. It is specified in [the console interface](../api/console-interface.md).
 - **Cookies bring forgery with them, so the console interface carries the protections the interaction interface already has**: a request that changes something must come from this origin and must carry the session's CSRF token.
 - **A console session is shorter than a session.** The console interface answers only while the sign-in is less than 12 hours old, whatever the tenant allows its users.
 - **Permissions decide what the console shows, and the server decides what it does.** The console asks who the person is and what they may do, and offers only that; every request is checked again by the server against the same table of permissions as the administration interface.

@@ -148,7 +148,7 @@ A manual rotation can meet a step of the job in the same moment. The database st
 
 ## The published key set
 
-Those who check the signatures of a tenant read its signing keys at `GET /t/{tenant}/oauth2/jwks`, the address the OpenID Provider's Discovery document will name (Issue-59). The answer is a JSON Web Key Set (RFC 7517) with one key for each signing version that is **pending, active or retiring**, and one for each encryption version that is **active**, the key clients encrypt to ([encryption keys](#encryption-keys)). Retired and revoked versions are left out; a revoked version leaves the moment it is revoked.
+Those who check the signatures of a tenant read its signing keys at `GET /tenants/{tenant}/oauth2/jwks`, the address the OpenID Provider's Discovery document will name (Issue-59). The answer is a JSON Web Key Set (RFC 7517) with one key for each signing version that is **pending, active or retiring**, and one for each encryption version that is **active**, the key clients encrypt to ([encryption keys](#encryption-keys)). Retired and revoked versions are left out; a revoked version leaves the moment it is revoked.
 
 | Member | Value |
 |---|---|
@@ -555,7 +555,7 @@ A certificate below the anchor that constrains URIs itself is refused by the fir
 
 ### Its bundle
 
-The authority's bundle is published at `GET /t/{tenant}/certificate-authority/bundle`, without authentication, as a SPIFFE bundle endpoint of the `https_web` profile:
+The authority's bundle is published at `GET /tenants/{tenant}/certificate-authority/bundle`, without authentication, as a SPIFFE bundle endpoint of the `https_web` profile:
 
 ```json
 {

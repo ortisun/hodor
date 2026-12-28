@@ -3,7 +3,7 @@
 ## Overview
 
 The source of the administration console, a React application served under
-`/t/{tenant}/console`, or under `/console` on a tenant's own host. The
+`/tenants/{tenant}/console`, or under `/console` on a tenant's own host. The
 tenant is part of every address, by its slug or by its host, and a tab never
 changes tenant on its own. `client.ts` is the only place that knows the paths,
 headers and answer shapes of the console interface; `address.ts` maps browser
@@ -55,7 +55,7 @@ component. `App.tsx` decides what a person sees from who they are
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
-  its address under `/t/{tenant}/console`, `{id}` for an identifier and
+  its address under `/tenants/{tenant}/console`, `{id}` for an identifier and
   `{number}` for a whole number of 1 to 19 digits, no leading zero, not
   past 9223372036854775807, the largest signed 64-bit integer
   (`isWholeNumber(text)`, which compares the digits as text): `home` (``), `posture`, `users`, `user`
@@ -77,7 +77,7 @@ component. `App.tsx` decides what a person sees from who they are
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
-  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/t/{tenant}`
+  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/tenants/{tenant}`
   on the installation's address and `""` on a tenant's own host, where
   `tenant` is the host's name), `placeOf(pathname, hostname = "")`
   and `pathOf(base, screen)` read and write the table; `isIdentifier(text)`,

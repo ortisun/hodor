@@ -69,13 +69,13 @@ def a_tenant(slug):
     step("A tenant behind a web server")
     said = cli("tenant", "create", "--slug", slug, "--name", "Initech", "--open-registration")
     check(said.startswith(f"created {slug} "), f"the command-line tool created {slug}")
-    found = request("GET", f"{EDGE}/t/{slug}/account/sign-in")
+    found = request("GET", f"{EDGE}/tenants/{slug}/account/sign-in")
     check(found.status == 200, f"{slug} answers through the web server at {EDGE}")
     return said.split()[2]
 
 
 def ask(slug, client, number):
-    return through_edge(client, f"/t/{slug}/interaction/registration", {"email": f"person{number}@{slug}.example"})
+    return through_edge(client, f"/tenants/{slug}/interaction/registration", {"email": f"person{number}@{slug}.example"})
 
 
 def a_limit_per_client(slug):
@@ -95,7 +95,7 @@ def a_limit_per_client(slug):
     shown(f"the server says to wait {answer.headers.get('Retry-After')} seconds")
     other = ask(slug, "203.0.113.8", asked + 1)
     check(other.status == 202, "a client at 203.0.113.8, behind the same web server, is still answered")
-    direct = request("POST", f"{SERVER}/t/{slug}/interaction/registration",
+    direct = request("POST", f"{SERVER}/tenants/{slug}/interaction/registration",
                      {"email": f"direct@{slug}.example"})
     check(direct.status == 202, "and so is this machine, straight to the server")
     return asked + 2
@@ -111,20 +111,20 @@ def a_forged_address(slug, asked):
 def a_person_signs_out(slug):
     step("A person signs in and out")
     address = f"ana@{slug}.example"
-    asked = request("POST", f"{SERVER}/t/{slug}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{slug}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{slug} accepted the request to register {address}")
     _, token = link_from_message(address, slug)
     browser, done = from_the_link(slug, "registration", token, PASSWORD)
     check(ended_signed_in(browser, done), "the link finished the registration, signed in")
-    browser.call("GET", f"/t/{slug}/interaction/session")
-    out = browser.call("DELETE", f"/t/{slug}/interaction/session")
+    browser.call("GET", f"/tenants/{slug}/interaction/session")
+    out = browser.call("DELETE", f"/tenants/{slug}/interaction/session")
     check(out.status == 204, "that browser signs out, and the session the registration began ended")
     browser = Browser()
     signed_in = browser.sign_in(slug, address, PASSWORD)
     check(signed_in.json().get("status") == "completed", f"{address} signed in")
     # The session's own CSRF token, which the requests that change it carry.
-    browser.call("GET", f"/t/{slug}/interaction/session")
-    out = browser.call("DELETE", f"/t/{slug}/interaction/session")
+    browser.call("GET", f"/tenants/{slug}/interaction/session")
+    out = browser.call("DELETE", f"/tenants/{slug}/interaction/session")
     check(out.status == 204, f"{address} signed out, and the session ended")
 
 

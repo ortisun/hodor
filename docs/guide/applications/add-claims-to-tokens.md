@@ -61,7 +61,7 @@ mapper 01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers -H "Authorization: Bearer <the token>" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' -d '{"claim": "finance_member", "targets": ["id_token", "access_token"], "source": {"kind": "group_member", "group_id": "01a23b80-1c4f-7b7e-9d0a-5f3e2c1b4a69"}}' | python3 -m json.tool
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers -H "Authorization: Bearer <the token>" -H "Idempotency-Key: $(uuidgen)" -H 'Content-Type: application/json' -d '{"claim": "finance_member", "targets": ["id_token", "access_token"], "source": {"kind": "group_member", "group_id": "01a23b80-1c4f-7b7e-9d0a-5f3e2c1b4a69"}}' | python3 -m json.tool
 ```
 
 ```json
@@ -100,7 +100,7 @@ A change replaces the whole mapper, and is checked against every rule again, wit
 Read the mapper and keep its `ETag`, then send the whole mapper with `If-Match`:
 
 ```bash
-curl -si http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers/01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3 -H "Authorization: Bearer <the token>" | grep -i '^etag'
+curl -si http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers/01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3 -H "Authorization: Bearer <the token>" | grep -i '^etag'
 ```
 
 ```text
@@ -108,7 +108,7 @@ etag: "W2a8bXv0Rr6sZQ1yN4kcHjT3pLm7uF0eDq9oAiGx5Ys"
 ```
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers/01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3 -H "Authorization: Bearer <the token>" -H 'If-Match: "W2a8bXv0Rr6sZQ1yN4kcHjT3pLm7uF0eDq9oAiGx5Ys"' -H 'Content-Type: application/json' -d '{"claim": "finance_member", "targets": ["access_token"], "scope": "payments", "source": {"kind": "group_member", "group_id": "01a23b80-1c4f-7b7e-9d0a-5f3e2c1b4a69"}}' | python3 -c 'import json, sys; mapper = json.load(sys.stdin); print(mapper["targets"], mapper["scope"])'
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers/01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3 -H "Authorization: Bearer <the token>" -H 'If-Match: "W2a8bXv0Rr6sZQ1yN4kcHjT3pLm7uF0eDq9oAiGx5Ys"' -H 'Content-Type: application/json' -d '{"claim": "finance_member", "targets": ["access_token"], "scope": "payments", "source": {"kind": "group_member", "group_id": "01a23b80-1c4f-7b7e-9d0a-5f3e2c1b4a69"}}' | python3 -c 'import json, sys; mapper = json.load(sys.stdin); print(mapper["targets"], mapper["scope"])'
 ```
 
 ```text
@@ -141,7 +141,7 @@ removed 01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3
 #### With the administration interface
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers/01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3 -H "Authorization: Bearer <the token>" -H 'If-Match: "W2a8bXv0Rr6sZQ1yN4kcHjT3pLm7uF0eDq9oAiGx5Ys"'
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-41e9-748f-b300-29b770d3a878/claim-mappers/01a23ba4-6c2e-7d31-8f05-91b0e4d7a2c3 -H "Authorization: Bearer <the token>" -H 'If-Match: "W2a8bXv0Rr6sZQ1yN4kcHjT3pLm7uF0eDq9oAiGx5Ys"'
 ```
 
 ```text

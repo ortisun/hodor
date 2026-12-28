@@ -108,7 +108,7 @@ fn a_logout_token_names_the_session_and_the_person_never_a_nonce() {
     let session_id = SessionId::generate();
     let claims = logout_token_claims(
         LogoutTokenSubject {
-            issuer: "https://login.example.com/t/acme",
+            issuer: "https://login.example.com/tenants/acme",
             client_id,
             subject: &user_id.to_string(),
             session: &session_id.to_string(),
@@ -116,7 +116,7 @@ fn a_logout_token_names_the_session_and_the_person_never_a_nonce() {
         NOW + Duration::seconds(100),
         "jti-1",
     );
-    assert_eq!(claims["iss"], "https://login.example.com/t/acme");
+    assert_eq!(claims["iss"], "https://login.example.com/tenants/acme");
     assert_eq!(claims["aud"], client_id.to_string());
     assert_eq!(claims["sub"], user_id.to_string());
     assert_eq!(claims["sid"], session_id.to_string());

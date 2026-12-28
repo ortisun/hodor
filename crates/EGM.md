@@ -49,7 +49,7 @@ Adapters:
 - adapters-dns: [./adapters-dns/EGM.md](./adapters-dns/EGM.md) - `DnsResolver`, the tenant context's `DomainResolver` over Hickory DNS; `parse_resolvers`.
 - adapters-smtp: [./adapters-smtp/EGM.md](./adapters-smtp/EGM.md) - `SmtpSender`, the notification `EmailSender`.
 - adapters-sms: [./adapters-sms/EGM.md](./adapters-sms/EGM.md) - `TwilioSender` and `RelaySender`, the notification `TextMessageSender`, Twilio's Programmable Messaging or a relay of the operator's, both through the kernel `HttpClient`; `GatewaySettings` reads the worker's `HODOR_SMS_*` settings and `text_message_sender` chooses the sender.
-- protocol-http: [./protocol-http/EGM.md](./protocol-http/EGM.md) - The axum HTTP layer: `public_router` (tenant from the `/t/{tenant}` path prefix), the interaction routes, the administration and console routes, the Authorization API and the SCIM server, `Problem` error documents, health routes (`/livez`, `/readyz`, `/startupz`) and the hosted pages. Depends on domain crates and the kernel, never on an adapter.
+- protocol-http: [./protocol-http/EGM.md](./protocol-http/EGM.md) - The axum HTTP layer: `public_router` (tenant from the `/tenants/{tenant}` path prefix), the interaction routes, the administration and console routes, the Authorization API and the SCIM server, `Problem` error documents, health routes (`/livez`, `/readyz`, `/startupz`) and the hosted pages. Depends on domain crates and the kernel, never on an adapter.
 
 ## Invariants
 

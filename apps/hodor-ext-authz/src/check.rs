@@ -324,7 +324,7 @@ mod tests {
 
     const ORDERS: &str = "spiffe://cluster.local/ns/shop/sa/orders";
     const WEB: &str = "spiffe://cluster.local/ns/shop/sa/web";
-    const ISSUER: &str = "https://login.example.com/t/acme";
+    const ISSUER: &str = "https://login.example.com/tenants/acme";
     const ORDERS_AUDIENCE: &str = "https://orders.example.com";
 
     fn settings(token: &str) -> Settings {
@@ -528,7 +528,7 @@ mod tests {
     fn claims_that_fail_are_denied_and_never_replaced_by_the_identity() {
         let settings = settings(BEARER);
         for claims in [
-            json!({ "iss": "https://login.example.com/t/other", "aud": ORDERS_AUDIENCE, "sub": "user-1" }),
+            json!({ "iss": "https://login.example.com/tenants/other", "aud": ORDERS_AUDIENCE, "sub": "user-1" }),
             json!({ "aud": ORDERS_AUDIENCE, "sub": "user-1" }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": 1 }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": "later" }),

@@ -4,7 +4,7 @@ This page is for a person of a tenant. You sign in with your organization's acco
 
 ## Before you begin
 
-- Be signed in to the tenant: open `/t/<tenant>/account`.
+- Be signed in to the tenant: open `/tenants/<tenant>/account`.
 - Linking or unlinking an identity, downloading your data and asking for your account's deletion need a sign-in of the last five minutes. The page asks you to sign in again otherwise, and brings you back.
 
 ## To sign in with your organization's account

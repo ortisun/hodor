@@ -21,7 +21,7 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{PublicKey, Timestamp, UserId};
 use serde_json::{Value, json};
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const REDIRECT: &str = "https://bank.example.com/callback";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const NONCE: &str = "n-0S6_WzA2Mj";

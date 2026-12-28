@@ -5,7 +5,7 @@ use serde_json::json;
 
 // 2026-12-02 10:00:00, Coordinated Universal Time.
 const NOW: Timestamp = Timestamp::UNIX_EPOCH.saturating_add(Duration::seconds(1_796_205_600));
-const TOKEN_ENDPOINT: &str = "https://id.example.com/t/acme/oauth2/token";
+const TOKEN_ENDPOINT: &str = "https://id.example.com/tenants/acme/oauth2/token";
 
 fn encoded(value: &Value) -> String {
     URL_SAFE_NO_PAD.encode(serde_json::to_vec(value).expect("JSON"))
@@ -161,9 +161,9 @@ fn a_proof_for_another_method_or_address_is_refused() {
     let mut lower = claims();
     lower["htm"] = json!("post");
     let mut other = claims();
-    other["htu"] = json!("https://id.example.com/t/other/oauth2/token");
+    other["htu"] = json!("https://id.example.com/tenants/other/oauth2/token");
     let mut other_host = claims();
-    other_host["htu"] = json!("https://evil.example.com/t/acme/oauth2/token");
+    other_host["htu"] = json!("https://evil.example.com/tenants/acme/oauth2/token");
     let mut missing = claims();
     missing.as_object_mut().expect("an object").remove("htu");
     for refused in [get, lower, other, other_host, missing] {
@@ -185,15 +185,18 @@ fn the_query_and_fragment_of_htu_are_not_compared() {
 fn htu_is_compared_as_rfc_3986_normalizes_it() {
     let key = p256_key(7);
     for (named, accepted) in [
-        ("HTTPS://ID.EXAMPLE.COM/t/acme/oauth2/token", true),
-        ("https://Id.Example.Com:443/t/acme/oauth2/token", true),
-        ("https://id.example.com/t/%61cme/oauth2/token", true),
-        ("https://id.example.com:8443/t/acme/oauth2/token", false),
-        ("http://id.example.com/t/acme/oauth2/token", false),
-        ("https://id.example.com/T/acme/oauth2/token", false),
-        ("https://id.example.com/t/acme/oauth2/token/", false),
+        ("HTTPS://ID.EXAMPLE.COM/tenants/acme/oauth2/token", true),
+        ("https://Id.Example.Com:443/tenants/acme/oauth2/token", true),
+        ("https://id.example.com/tenants/%61cme/oauth2/token", true),
         (
-            "https://id.example.com/t/acme/oauth2/../oauth2/token",
+            "https://id.example.com:8443/tenants/acme/oauth2/token",
+            false,
+        ),
+        ("http://id.example.com/tenants/acme/oauth2/token", false),
+        ("https://id.example.com/T/acme/oauth2/token", false),
+        ("https://id.example.com/tenants/acme/oauth2/token/", false),
+        (
+            "https://id.example.com/tenants/acme/oauth2/../oauth2/token",
             false,
         ),
     ] {
@@ -273,7 +276,7 @@ fn at_a_resource_ath_must_be_the_hash_of_the_token() {
     let key = p256_key(7);
     let at_userinfo = ProofExpectation {
         method: "GET",
-        address: "https://id.example.com/t/acme/oauth2/userinfo",
+        address: "https://id.example.com/tenants/acme/oauth2/userinfo",
         alias: None,
         access_token: Some("the.access.token"),
         now: NOW,
@@ -417,7 +420,7 @@ fn the_nonce_window_is_five_minutes_since_the_epoch() {
 #[test]
 fn htu_may_name_the_endpoint_at_the_second_public_address_and_no_other() {
     let key = p256_key(7);
-    let alias = "https://mtls.id.example.com/t/acme/oauth2/token";
+    let alias = "https://mtls.id.example.com/tenants/acme/oauth2/token";
     let at_both = ProofExpectation {
         alias: Some(alias),
         ..at_token_endpoint()
@@ -439,7 +442,7 @@ fn htu_may_name_the_endpoint_at_the_second_public_address_and_no_other() {
     );
     // Another endpoint at the second address is still another address.
     let mut elsewhere = claims();
-    elsewhere["htu"] = json!("https://mtls.id.example.com/t/acme/oauth2/revoke");
+    elsewhere["htu"] = json!("https://mtls.id.example.com/tenants/acme/oauth2/revoke");
     assert_eq!(
         check(&signed(&header(&key), &elsewhere), &at_both).err(),
         Some("the proof is for another address")

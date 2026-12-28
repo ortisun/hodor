@@ -189,6 +189,10 @@ struct Config {
     )]
     public_url: String,
 
+    /// Expose the tenant's OAuth-protected MCP endpoint.
+    #[arg(long, env = "HODOR_MCP_ENABLED", default_value_t = false)]
+    mcp_enabled: bool,
+
     /// The second public address, where the web server in front asks for
     /// client certificates: `https://`, a host and a port, no path.
     /// Discovery names the endpoints of mutual TLS there. Empty: none.
@@ -464,6 +468,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked first, so that a wrong range stops the server before anything
     // else is started.
+    if config.mcp_enabled && config.secret_keys.is_none() {
+        return Err("HODOR_MCP_ENABLED requires HODOR_SECRET_KEYS".into());
+    }
     let proxies = trusted_proxies(&config)?;
     let mtls_public_url = mtls_public_url(&config)?;
     let host_offer = host_offer(&config)?;
@@ -629,7 +636,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             branding: branding(&database),
         }))
         .nest(
-            "/api/v1/admin",
+            "/api/v1/administration",
             admin_routes(administration(
                 &config,
                 &database,
@@ -660,16 +667,12 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         );
     match keys {
         Some(keys) => {
+            let api = authorization_api(&config, &database, keys.clone(), engines);
+            if config.mcp_enabled {
+                tenant_routes = tenant_routes.merge(hodor_protocol_http::mcp_routes(api.clone()));
+            }
             tenant_routes = tenant_routes
-                .nest(
-                    "/api/v1/authorization",
-                    authorization_api_routes(authorization_api(
-                        &config,
-                        &database,
-                        keys.clone(),
-                        engines,
-                    )),
-                )
+                .nest("/api/v1/authorization", authorization_api_routes(api))
                 .nest(
                     "/scim/v2",
                     scim_routes(scim(&config, &database, keys.clone(), revoker)),

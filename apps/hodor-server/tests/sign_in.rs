@@ -102,7 +102,7 @@ async fn a_person_signs_in_to_the_running_server() {
 
     // Nobody is signed in to begin with.
     let (status, body) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(
         (status, body["code"].as_str()),
@@ -123,7 +123,7 @@ async fn a_person_signs_in_to_the_running_server() {
     let (status, body) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(serde_json::json!({ "password": PASSWORD })),
         )
         .await;
@@ -138,7 +138,7 @@ async fn a_person_signs_in_to_the_running_server() {
 
     // The browser is signed in to this tenant as Ana...
     let (status, body) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["user_id"], ana.to_string());
@@ -147,7 +147,7 @@ async fn a_person_signs_in_to_the_running_server() {
     // ...and to no other tenant, even one with a person of the same email
     // address and password.
     let (status, _) = browser
-        .send(Method::GET, "/t/globex/interaction/session", None)
+        .send(Method::GET, "/tenants/globex/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let mut elsewhere = Browser::new(&server);
@@ -156,7 +156,7 @@ async fn a_person_signs_in_to_the_running_server() {
         .await;
     assert_eq!(body["status"], "completed");
     let (_, body) = elsewhere
-        .send(Method::GET, "/t/globex/interaction/session", None)
+        .send(Method::GET, "/tenants/globex/interaction/session", None)
         .await;
     assert_eq!(body["user_id"], other_ana.to_string());
     assert_ne!(ana, other_ana, "two tenants, two different people");
@@ -185,13 +185,13 @@ async fn the_running_server_refuses_forged_and_excessive_requests() {
     // Without the CSRF token a step is refused.
     let mut browser = Browser::new(&server);
     browser
-        .send(Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(Method::POST, "/tenants/acme/interaction/sign-in", None)
         .await;
     browser.csrf_token = None;
     let (status, body) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(serde_json::json!({ "identifier": "ana@example.com" })),
         )
         .await;
@@ -209,7 +209,7 @@ async fn the_running_server_refuses_forged_and_excessive_requests() {
         assert_eq!(body["status"], "rejected");
     }
     let mut limited = Browser::new(&server);
-    let base = "/t/acme/interaction/sign-in";
+    let base = "/tenants/acme/interaction/sign-in";
     limited.send(Method::POST, base, None).await;
     limited
         .send(
@@ -254,7 +254,7 @@ async fn a_person_signs_out_of_the_running_server() {
         assert_eq!(body["status"], "completed");
         // Asking who is signed in hands the browser its session's CSRF token.
         let (status, _) = browser
-            .send(Method::GET, "/t/acme/interaction/session", None)
+            .send(Method::GET, "/tenants/acme/interaction/session", None)
             .await;
         assert_eq!(status, StatusCode::OK);
     }
@@ -262,13 +262,13 @@ async fn a_person_signs_out_of_the_running_server() {
 
     // The person sees both sessions from either browser.
     let (status, body) = laptop
-        .send(Method::GET, "/t/acme/interaction/sessions", None)
+        .send(Method::GET, "/tenants/acme/interaction/sessions", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["sessions"].as_array().map(Vec::len), Some(2));
 
     let (status, _) = laptop
-        .send(Method::DELETE, "/t/acme/interaction/session", None)
+        .send(Method::DELETE, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(!laptop.cookies.contains_key("__Secure-hodor_session"));
@@ -277,7 +277,7 @@ async fn a_person_signs_out_of_the_running_server() {
     // signing out is refused on the next request.
     let response = laptop
         .client
-        .get(format!("{}/t/acme/interaction/session", server.base))
+        .get(format!("{}/tenants/acme/interaction/session", server.base))
         .header(COOKIE, format!("__Secure-hodor_session={stolen}"))
         .send()
         .await
@@ -287,7 +287,7 @@ async fn a_person_signs_out_of_the_running_server() {
     // The other browser is still signed in, and the database says why the
     // first session ended.
     let (status, body) = phone
-        .send(Method::GET, "/t/acme/interaction/sessions", None)
+        .send(Method::GET, "/tenants/acme/interaction/sessions", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["sessions"].as_array().map(Vec::len), Some(1));

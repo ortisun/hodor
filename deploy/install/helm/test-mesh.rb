@@ -29,7 +29,7 @@ end
   config = JSON.parse(resource(objects, "ConfigMap").dig("data", "config.json"))
   app = config["applications"].first
   raise unless app["require_token"] && config["token"] == "bearer"
-  raise unless config["hodor"]["issuer"] == "https://login.example.com/t/acme"
+  raise unless config["hodor"]["issuer"] == "https://login.example.com/tenants/acme"
   pod = resource(objects, "Deployment", "hodor-ext-authz").dig("spec", "template")
   if %w[consul kuma].include?(profile)
     raise unless objects.count { |o| o["kind"] == "Deployment" } == 1
@@ -77,4 +77,10 @@ render("consul", "--set-string", "extAuthz.applications[0].requireToken=false", 
 render("kuma", "--set", "extAuthz.applications[0].protection.clusterName=", refused: true)
 render("istio", "--set", "openPolicyAgent.enabled=true", refused: true)
 render("istio", "-f", opa, "--set", "openPolicyAgent.address=https://opa.example.com/v1/data", refused: true)
+raise if env.key?("HODOR_MCP_ENABLED")
+objects = render("istio", "--set", "mcp.enabled=true")
+settings = resource(objects, "Deployment", "hodor-server").dig("spec", "template", "spec", "containers", 0, "env")
+raise unless settings.include?({"name" => "HODOR_MCP_ENABLED", "value" => "true"})
+render("istio", "--set-string", "mcp.enabled=false", refused: true)
+render("consul", "--set", "mcp.enabled=true", refused: true)
 puts "Mesh and policy chart checks passed"

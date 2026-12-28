@@ -753,7 +753,7 @@ export class Client {
   readonly #fetch: Fetch;
 
   /**
-   * The client of the tenant whose paths start with `base`: `/t/{slug}` on
+   * The client of the tenant whose paths start with `base`: `/tenants/{slug}` on
    * the installation's address, nothing on the tenant's own host.
    */
   constructor(base: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {

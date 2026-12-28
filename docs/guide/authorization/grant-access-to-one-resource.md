@@ -43,7 +43,7 @@ granted 0193f3a1-7c2d-7e4f-8a1b-3c5d7e9f1a2b
 
 ```bash
 curl -s -X POST \
-  "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/access-entries" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/access-entries" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" \
   -d '{"permission": "document:read", "resource_id": "d-42",
@@ -95,7 +95,7 @@ hodor-cli authorization access-entry list --tenant acme \
 
 ```bash
 curl -s -G \
-  "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/access-entries" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/access-entries" \
   -H "Authorization: Bearer <the token>" \
   --data-urlencode "resource_id=d-42" \
   --data-urlencode "limit=50"
@@ -144,13 +144,13 @@ The command prints `no such entry` when there was none.
 Read the entry, keep its `ETag`, and send it back:
 
 ```bash
-curl -s -i http://localhost:8080/t/acme/api/v1/admin/access-entries/0193f3a1-7c2d-7e4f-8a1b-3c5d7e9f1a2b \
+curl -s -i http://localhost:8080/tenants/acme/api/v1/administration/access-entries/0193f3a1-7c2d-7e4f-8a1b-3c5d7e9f1a2b \
   -H "Authorization: Bearer <the token>"
 ```
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE \
-  http://localhost:8080/t/acme/api/v1/admin/access-entries/0193f3a1-7c2d-7e4f-8a1b-3c5d7e9f1a2b \
+  http://localhost:8080/tenants/acme/api/v1/administration/access-entries/0193f3a1-7c2d-7e4f-8a1b-3c5d7e9f1a2b \
   -H "Authorization: Bearer <the token>" \
   -H 'If-Match: "<the tag read>"'
 ```

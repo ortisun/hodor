@@ -177,7 +177,7 @@ the tenant the unit of work is bound to.
     for the links of messages. A link asked for by a person points to the
     address they asked at, the tenant's host when the tenant context carries
     one, `https://{host}` with `port` when it is not 443
-    (`links.rs:address_of`), else `{public_url}/t/{slug}`; a link an
+    (`links.rs:address_of`), else `{public_url}/tenants/{slug}`; a link an
     administrator asks for points to the tenant's host when it has one
     (`HostService::get`), else the installation's address (Decision 0131).
   - `request_registration`: sends a link to finish registering if the address
@@ -448,7 +448,7 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   then it
   replaces the row of the transaction whoever the address belongs to, and
   for a person who may sign in queues `sign_in_code` or `sign_in_link`
-  (`{public_url}/t/{slug}/account/sign-in-link#token=…`) and records
+  (`{public_url}/tenants/{slug}/account/sign-in-link#token=…`) and records
   `EmailSignInSent`, in one unit of work. `perform` admits the attempt
   against the row's `identifier_key` (only the address when nothing was
   asked), then `use_up`: `Accepted` answers `Authenticated` for a person who
@@ -575,7 +575,7 @@ Both implement the `Authenticator` trait from [`../domain/EGM.md`](../domain/EGM
   primary email address, in their language, with the variable `tenant_name`,
   and expires after 24 hours. A person without an email address is told
   nothing (`factors.rs:FactorService::tell_second_factor_added`).
-- Links have the form `<public_url>/t/<tenant slug>/account/<page>#token=<secret>`,
+- Links have the form `<public_url>/tenants/<tenant slug>/account/<page>#token=<secret>`,
   with pages `complete-registration` and `reset-password`; the token travels
   in the URL fragment (`account.rs:AccountService::link`,
   `account.rs:AccountService::send_link`). Notices without a link expire after

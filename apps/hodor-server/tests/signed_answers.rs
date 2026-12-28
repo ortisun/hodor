@@ -54,7 +54,7 @@ const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 const SLUG: &str = "acme";
 
 fn issuer() -> String {
-    format!("http://localhost:8080/t/{SLUG}")
+    format!("http://localhost:8080/tenants/{SLUG}")
 }
 
 /// The clients of the tenant: public clients of `code`, `id_token`,
@@ -311,7 +311,7 @@ fn authorize_path(client_id: ClientId, response_type: &str, extra: &[(&str, &str
     pairs.retain(|(name, _)| !extra.iter().any(|(given, _)| given == name));
     pairs.extend_from_slice(extra);
     format!(
-        "/t/{SLUG}/oauth2/authorize?{}",
+        "/tenants/{SLUG}/oauth2/authorize?{}",
         form_urlencoded::Serializer::new(String::new())
             .extend_pairs(pairs)
             .finish()
@@ -370,7 +370,7 @@ fn posted_fields(body: &str) -> (String, BTreeMap<String, String>) {
 }
 
 async fn key_set(server: &Server) -> JwkSet {
-    reqwest::get(format!("{}/t/{SLUG}/oauth2/jwks", server.base))
+    reqwest::get(format!("{}/tenants/{SLUG}/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -437,7 +437,7 @@ fn names(claims: &Value) -> Vec<&str> {
 async fn redeem(server: &Server, client_id: ClientId, code: &str) -> StatusCode {
     let id = client_id.to_string();
     reqwest::Client::new()
-        .post(format!("{}/t/{SLUG}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{SLUG}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())

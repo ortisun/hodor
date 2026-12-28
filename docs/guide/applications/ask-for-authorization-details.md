@@ -74,7 +74,7 @@ hodor-cli resource-server add-details-type --tenant acme --resource-server 0193f
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f1e0-5b2a-7c11-9e3d-4a8f2c6b1d70/authorization-details-types -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d @- <<'EOF'
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f1e0-5b2a-7c11-9e3d-4a8f2c6b1d70/authorization-details-types -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d @- <<'EOF'
 {
   "type": "payment_initiation",
   "display": {
@@ -124,7 +124,7 @@ When you create the client, give `--authorization-details-type payment_initiatio
 #### With the administration interface
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/0193f1d0-8e2b-7a44-b1c9-6d0f3e5a2b17 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"authorization_details_types": ["payment_initiation"]}'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/0193f1d0-8e2b-7a44-b1c9-6d0f3e5a2b17 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"authorization_details_types": ["payment_initiation"]}'
 ```
 
 ## To ask for authorization details from an application
@@ -132,7 +132,7 @@ curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/0193f1d0-8e2b
 1. **Push the request** with `authorization_details`, a JSON array written as a string in the form. Push it rather than putting it in the browser's address: a request through the browser can be changed on its way, and a long one may not fit.
 
    ```bash
-   curl -s -X POST http://localhost:8080/t/acme/oauth2/par -u '0193f1d0-8e2b-7a44-b1c9-6d0f3e5a2b17:<the client secret>' -d response_type=code -d redirect_uri=https://shop.example.com/callback -d code_challenge=K2-ltc83acc4h0c9w6ESC_rEMTJ3bwc-uCHaoeK1t8U -d code_challenge_method=S256 -d state=af0ifjsldkj -d scope=openid --data-urlencode 'authorization_details=[{"type":"payment_initiation","actions":["initiate","status"],"instructedAmount":{"currency":"EUR","amount":"45.00"},"creditorName":"Merchant A"}]'
+   curl -s -X POST http://localhost:8080/tenants/acme/oauth2/par -u '0193f1d0-8e2b-7a44-b1c9-6d0f3e5a2b17:<the client secret>' -d response_type=code -d redirect_uri=https://shop.example.com/callback -d code_challenge=K2-ltc83acc4h0c9w6ESC_rEMTJ3bwc-uCHaoeK1t8U -d code_challenge_method=S256 -d state=af0ifjsldkj -d scope=openid --data-urlencode 'authorization_details=[{"type":"payment_initiation","actions":["initiate","status"],"instructedAmount":{"currency":"EUR","amount":"45.00"},"creditorName":"Merchant A"}]'
    ```
 
    ```json

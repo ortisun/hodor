@@ -129,7 +129,7 @@ async fn get_path(router: &Router, path: &str) -> Reply {
 #[tokio::test]
 async fn handlers_receive_the_tenant_from_the_path() {
     let app = app();
-    let reply = get_path(&app.router, "/t/acme/whoami").await;
+    let reply = get_path(&app.router, "/tenants/acme/whoami").await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body, app.tenants.acme.to_string());
 }
@@ -137,9 +137,9 @@ async fn handlers_receive_the_tenant_from_the_path() {
 #[tokio::test]
 async fn unknown_and_malformed_tenants_get_the_same_answer() {
     let app = app();
-    let unknown = get_path(&app.router, "/t/nobody/whoami").await;
-    let malformed = get_path(&app.router, "/t/No_Such.Tenant/whoami").await;
-    let traversal = get_path(&app.router, "/t/../whoami").await;
+    let unknown = get_path(&app.router, "/tenants/nobody/whoami").await;
+    let malformed = get_path(&app.router, "/tenants/No_Such.Tenant/whoami").await;
+    let traversal = get_path(&app.router, "/tenants/../whoami").await;
 
     for reply in [&unknown, &malformed, &traversal] {
         assert_eq!(reply.status, StatusCode::NOT_FOUND);
@@ -171,7 +171,7 @@ async fn the_tenant_is_never_taken_from_headers_or_query() {
     let app = app();
     let reply = send(
         &app.router,
-        Request::get("/t/nobody/whoami?tenant=acme&tenant_id=acme")
+        Request::get("/tenants/nobody/whoami?tenant=acme&tenant_id=acme")
             .header("x-tenant", "acme")
             .header("x-tenant-id", app.tenants.acme.to_string())
             .body(Body::empty())
@@ -183,14 +183,14 @@ async fn the_tenant_is_never_taken_from_headers_or_query() {
 
 #[tokio::test]
 async fn a_suspended_tenant_is_refused_with_a_distinct_error() {
-    let reply = get_path(&app().router, "/t/frozen/whoami").await;
+    let reply = get_path(&app().router, "/tenants/frozen/whoami").await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(reply.json()["code"], "tenant.suspended");
 }
 
 #[tokio::test]
 async fn a_failing_tenant_lookup_is_reported_as_unavailable() {
-    let reply = get_path(&app().router, "/t/broken/whoami").await;
+    let reply = get_path(&app().router, "/tenants/broken/whoami").await;
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(reply.json()["code"], "tenant.lookup_unavailable");
 }
@@ -198,7 +198,7 @@ async fn a_failing_tenant_lookup_is_reported_as_unavailable() {
 #[tokio::test]
 async fn unknown_routes_are_problem_documents() {
     let app = app();
-    for path in ["/", "/nothing", "/t/acme/nothing"] {
+    for path in ["/", "/nothing", "/tenants/acme/nothing"] {
         let reply = get_path(&app.router, path).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(reply.json()["code"], "route.not_found", "{path}");
@@ -207,7 +207,7 @@ async fn unknown_routes_are_problem_documents() {
 
 #[tokio::test]
 async fn domain_errors_map_to_status_and_code() {
-    let reply = get_path(&app().router, "/t/acme/conflict").await;
+    let reply = get_path(&app().router, "/tenants/acme/conflict").await;
     assert_eq!(reply.status, StatusCode::CONFLICT);
     let body = reply.json();
     assert_eq!(body["code"], "user.identifier_taken");
@@ -217,7 +217,7 @@ async fn domain_errors_map_to_status_and_code() {
 
 #[tokio::test]
 async fn internal_errors_do_not_leak_details() {
-    let reply = get_path(&app().router, "/t/acme/fail").await;
+    let reply = get_path(&app().router, "/tenants/acme/fail").await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(reply.json()["detail"], "the request could not be completed");
     assert!(!reply.body.contains("password authentication"));
@@ -227,7 +227,7 @@ async fn internal_errors_do_not_leak_details() {
 #[tokio::test]
 async fn every_response_carries_a_request_id_and_security_headers() {
     let app = app();
-    let ok = get_path(&app.router, "/t/acme/whoami").await;
+    let ok = get_path(&app.router, "/tenants/acme/whoami").await;
     let missing = get_path(&app.router, "/nothing").await;
 
     for reply in [&ok, &missing] {
@@ -254,7 +254,7 @@ async fn every_response_carries_a_request_id_and_security_headers() {
 async fn a_request_id_sent_by_the_client_is_not_adopted() {
     let reply = send(
         &app().router,
-        Request::get("/t/acme/whoami")
+        Request::get("/tenants/acme/whoami")
             .header("x-request-id", "attacker-chosen")
             .body(Body::empty())
             .expect("request"),
@@ -270,7 +270,7 @@ async fn oversized_bodies_are_rejected() {
         ..Limits::default()
     });
     let post = |body: &'static str| {
-        Request::post("/t/acme/echo")
+        Request::post("/tenants/acme/echo")
             .body(Body::from(body))
             .expect("request")
     };
@@ -292,7 +292,7 @@ async fn slow_requests_time_out() {
         request_timeout: Duration::from_millis(50),
         ..Limits::default()
     });
-    let reply = get_path(&app.router, "/t/acme/slow").await;
+    let reply = get_path(&app.router, "/tenants/acme/slow").await;
     assert_eq!(reply.status, StatusCode::REQUEST_TIMEOUT);
     assert!(reply.headers.contains_key("x-request-id"));
 }
@@ -395,7 +395,9 @@ async fn shutdown_lets_in_flight_requests_finish() {
         .await
         .expect("connect");
     connection
-        .write_all(b"GET /t/acme/slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .write_all(
+            b"GET /tenants/acme/slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
         .await
         .expect("write");
     tokio::time::sleep(Duration::from_millis(100)).await;

@@ -241,7 +241,7 @@ async function messageLink(settings, address, slug) {
     for (const summary of found.messages ?? []) {
       const message = await getJson(`${settings.mail}/api/v1/message/${summary.ID}`);
       const link = /https?:\/\/\S+#token=([0-9A-Za-z_-]+)/.exec(message.Text ?? "");
-      if (link !== null && link[0].includes(`/t/${slug}/`)) {
+      if (link !== null && link[0].includes(`/tenants/${slug}/`)) {
         return link[1];
       }
     }
@@ -262,7 +262,7 @@ async function makePerson(settings, cli, slug, issuer, person) {
   const operator = { user: printed(bootstrap, "user"), token: printed(bootstrap, "token") };
   const token = operator.token;
   const made = await postJson(
-    `${issuer}/api/v1/admin/users`,
+    `${issuer}/api/v1/administration/users`,
     { email: person.email, username: "ada", display_name: "Ada Certification", locale: "en" },
     { authorization: `Bearer ${token}` },
   );
@@ -317,7 +317,7 @@ async function make(settings) {
   log(`Hodor at ${settings.publicUrl}`);
   // Hodor answers whatever the tenant: the discovery document, or its own
   // problem in JSON. Anything else is another server, or none.
-  const probe = await fetch(`${settings.publicUrl}/t/system/.well-known/openid-configuration`);
+  const probe = await fetch(`${settings.publicUrl}/tenants/system/.well-known/openid-configuration`);
   const answered = await probe.json().catch(() => ({}));
   if (probe.status !== 200 && typeof answered.code !== "string") {
     throw new Error(`Hodor does not answer at ${settings.publicUrl}: ${probe.status}`);
@@ -345,7 +345,7 @@ async function make(settings) {
     const tenant = document.tenants[slug];
     log(`The tenant ${slug}`);
     cli("tenant", "create", "--slug", slug, "--name", tenant.name);
-    const issuer = `${settings.publicUrl}/t/${slug}`;
+    const issuer = `${settings.publicUrl}/tenants/${slug}`;
     const made = { issuer, clients: {}, retireCommands: [] };
     state.tenants[slug] = made;
     saveState(settings, state);
@@ -539,7 +539,7 @@ async function retire(settings) {
       }
     }
     if (made.operator !== undefined) {
-      const asked = await fetch(`${made.issuer}/api/v1/admin/users`, {
+      const asked = await fetch(`${made.issuer}/api/v1/administration/users`, {
         headers: { authorization: `Bearer ${made.operator.token}` },
       });
       record(`the administrator's token of ${slug} is refused`, asked.status !== 200, `${asked.status}`);

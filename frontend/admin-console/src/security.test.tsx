@@ -56,7 +56,7 @@ const keys = (permissions = SECURITY) => ({
 
 describe("signing keys", () => {
   it("shows each key set's versions with their state and provider, and nothing of a key", async () => {
-    show("/t/acme/console/keys", keys());
+    show("/tenants/acme/console/keys", keys());
     const sig = await card(en.keySets["sig"] ?? "");
     expect(await within(sig).findByText(en.keyStates["retiring"] ?? "")).toBeTruthy();
     expect(within(sig).getAllByText("local")).toHaveLength(2);
@@ -72,7 +72,7 @@ describe("signing keys", () => {
     script["GET /console/api/keys/sig"].push(
       tagged(200, signing([keyVersionBody("0193f1c2-0000-7000-8000-0000000000f9", { algorithm: "RS256" })]), "sig-2"),
     );
-    const { sent, user } = show("/t/acme/console/keys", {
+    const { sent, user } = show("/tenants/acme/console/keys", {
       ...script,
       "POST /console/api/keys/sig:rotate": [json(200, keyVersionBody(KEY_VERSION, { algorithm: "RS256" }))],
     });
@@ -98,7 +98,7 @@ describe("signing keys", () => {
   it("revokes a version with a reason and the tenant typed, and warns before revoking the active one", async () => {
     const script = keys();
     script["GET /console/api/keys/sig"].push(tagged(200, signing(), "sig-2"));
-    const { sent, user } = show("/t/acme/console/keys", {
+    const { sent, user } = show("/tenants/acme/console/keys", {
       ...script,
       [`POST /console/api/keys/sig/versions/${KEY_VERSION}:revoke`]: [
         json(200, keyVersionBody(KEY_VERSION, { state: "revoked", revocation_reason: "leaked" })),
@@ -123,7 +123,7 @@ describe("signing keys", () => {
   });
 
   it("offers no rotation or revocation to whoever may only read keys", async () => {
-    show("/t/acme/console/keys", keys(["keys:read"]));
+    show("/tenants/acme/console/keys", keys(["keys:read"]));
     const sig = await card(en.keySets["sig"] ?? "");
     expect(await within(sig).findByText(en.keyStates["active"] ?? "")).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.rotateKeySet })).toBeNull();
@@ -150,7 +150,7 @@ const ROOT = "-----BEGIN CERTIFICATE-----\nMIIBroot\n-----END CERTIFICATE-----";
 
 describe("the certificate authority", () => {
   it("creates a root from what was given when the tenant has none", async () => {
-    const { sent, user } = show("/t/acme/console/certificate-authority", {
+    const { sent, user } = show("/tenants/acme/console/certificate-authority", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/certificate-authority": [problem(404, "keys.authority_not_found"), tagged(200, authorityBody(), "authority-1")],
       "POST /console/api/certificate-authority": [json(201, authorityBody())],
@@ -182,7 +182,7 @@ describe("the certificate authority", () => {
   });
 
   it("shows an intermediate authority's request and installs its certificate with the tenant typed and its tag", async () => {
-    const { sent, user } = show("/t/acme/console/certificate-authority", {
+    const { sent, user } = show("/tenants/acme/console/certificate-authority", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/certificate-authority": [tagged(200, AWAITING, "authority-1"), tagged(200, authorityBody(), "authority-2")],
       "POST /console/api/certificate-authority:install": [json(200, authorityBody())],
@@ -209,7 +209,7 @@ describe("the certificate authority", () => {
   });
 
   it("removes the authority with its common name typed", async () => {
-    const { sent, user } = show("/t/acme/console/certificate-authority", {
+    const { sent, user } = show("/tenants/acme/console/certificate-authority", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/certificate-authority": [tagged(200, authorityBody(), "authority-1"), problem(404, "keys.authority_not_found")],
       "DELETE /console/api/certificate-authority": [empty(204)],
@@ -230,7 +230,7 @@ describe("the certificate authority", () => {
   });
 
   it("signs an intermediate from a request and shows it whole", async () => {
-    const { sent, user } = show("/t/acme/console/certificate-authority", {
+    const { sent, user } = show("/tenants/acme/console/certificate-authority", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/certificate-authority": [tagged(200, authorityBody(), "authority-1")],
       "GET /console/api/certificate-authority/intermediates?limit=50": [
@@ -257,7 +257,7 @@ describe("the certificate authority", () => {
   });
 
   it("withdraws an intermediate with a reason, its subject typed and the tag of its read", async () => {
-    const { sent, user } = show("/t/acme/console/certificate-authority", {
+    const { sent, user } = show("/tenants/acme/console/certificate-authority", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/certificate-authority": [tagged(200, authorityBody(), "authority-1")],
       "GET /console/api/certificate-authority/intermediates?limit=50": [
@@ -295,7 +295,7 @@ describe("the certificate authority", () => {
   });
 
   it("offers nothing to change to whoever may only read the authority", async () => {
-    show("/t/acme/console/certificate-authority", {
+    show("/tenants/acme/console/certificate-authority", {
       "GET /console/api/me": [json(200, meBody(["certificate-authority:read"]))],
       "GET /console/api/certificate-authority": [tagged(200, authorityBody(), "authority-1")],
       "GET /console/api/certificate-authority/intermediates?limit=50": [json(200, { items: [] })],
@@ -310,7 +310,7 @@ describe("authorities for client certificates", () => {
   const listed = (more: Record<string, unknown>[] = []) => ({ items: [clientAuthorityBody(), ...more] });
 
   it("adds an authority from its name and certificate", async () => {
-    const { sent, user } = show("/t/acme/console/client-certificate-authorities", {
+    const { sent, user } = show("/tenants/acme/console/client-certificate-authorities", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/client-certificate-authorities": [json(200, { items: [] }), json(200, listed())],
       "POST /console/api/client-certificate-authorities": [json(201, clientAuthorityBody())],
@@ -330,7 +330,7 @@ describe("authorities for client certificates", () => {
   });
 
   it("reads one whole and removes it with its name typed and its tag", async () => {
-    const { sent, user } = show("/t/acme/console/client-certificate-authorities", {
+    const { sent, user } = show("/tenants/acme/console/client-certificate-authorities", {
       "GET /console/api/me": [json(200, meBody(SECURITY))],
       "GET /console/api/client-certificate-authorities": [json(200, listed()), json(200, { items: [] })],
       [`GET /console/api/client-certificate-authorities/${CLIENT_AUTHORITY}`]: [tagged(200, clientAuthorityBody(), "ca-1")],
@@ -352,7 +352,7 @@ describe("authorities for client certificates", () => {
   });
 
   it("offers no change to whoever may only read applications", async () => {
-    const { user } = show("/t/acme/console/client-certificate-authorities", {
+    const { user } = show("/tenants/acme/console/client-certificate-authorities", {
       "GET /console/api/me": [json(200, meBody(["applications:read"]))],
       "GET /console/api/client-certificate-authorities": [json(200, listed())],
       [`GET /console/api/client-certificate-authorities/${CLIENT_AUTHORITY}`]: [tagged(200, clientAuthorityBody(), "ca-1")],

@@ -11,9 +11,9 @@ The subject always comes from the token. The client cannot supply a tenant, subj
 
 ## Enable the endpoint
 
-Set `HODOR_MCP_ENABLED=true` on the server with `HODOR_SECRET_KEYS` configured, or use `--set mcp.enabled=true` with the [Helm chart](install-on-kubernetes.md). Use a server image built from a revision containing MCP. The feature is off by default. Use HTTPS outside loopback development. The public origin comes from `HODOR_PUBLIC_URL` or a verified tenant host.
+Set `HODOR_MCP_ENABLED=true` on the server with `HODOR_SECRET_KEYS` configured, or use `--set mcp.enabled=true` with the [Helm chart](install-on-kubernetes.md). Use a server image built from a revision containing MCP. The feature is off by default. Use an HTTPS public origin in `HODOR_PUBLIC_URL` or a verified tenant host. The registered MCP audience must use HTTPS even in development. You can terminate TLS at a local reverse proxy.
 
-For a tenant named `acme`, the canonical MCP URL is `https://login.example.com/t/acme/mcp`. On a verified host it is `https://acme.example.com/mcp`. Use the same origin for discovery, authorization, token issuance and API calls.
+For a tenant named `acme`, the canonical MCP URL is `https://login.example.com/tenants/acme/mcp`. On a verified host it is `https://acme.example.com/mcp`. Use the same origin for discovery, authorization, token issuance and API calls.
 
 ## Register the resource and clients
 
@@ -23,7 +23,7 @@ Register the MCP audience once in the tenant. The application holding this audie
 hodor-cli application add --tenant acme --name 'Hodor MCP' --first-party
 # Set MCP_APP to the application ID printed above.
 hodor-cli resource-server add --tenant acme --application "$MCP_APP" \
-  --audience https://login.example.com/t/acme/mcp --name 'Hodor MCP' \
+  --audience https://login.example.com/tenants/acme/mcp --name 'Hodor MCP' \
   --scope 'mcp:identity=Read my identity' --scope 'mcp:check=Check my permissions'
 ```
 
@@ -49,3 +49,52 @@ hodor-cli client add --tenant acme --application "$APP" --name "$NAME" \
 ```
 
 Keep the client secret in a secret manager. Assign business roles to the workload independently of its tool scopes. An unbound client acts as a client principal. Use a person's authorization flow when the caller should act as that person.
+
+## Call the tools
+
+For a confidential client with a secret, set `CLIENT_ID` and enter the secret at curl's password prompt. Run this in a private shell with tracing disabled. Never put access tokens in the URL, source control, prompts or a shared MCP configuration file.
+
+```bash
+set -o pipefail
+issuer=https://login.example.com/tenants/acme
+export HODOR_MCP_URL="$issuer/mcp"
+HODOR_MCP_TOKEN=$(curl --fail --silent --show-error --user "$CLIENT_ID" \
+  --data-urlencode grant_type=client_credentials \
+  --data-urlencode "resource=$HODOR_MCP_URL" \
+  --data-urlencode 'scope=mcp:identity mcp:check' \
+  "$issuer/oauth2/token" | jq -er .access_token)
+export HODOR_MCP_TOKEN
+uv run --with 'mcp==1.30.0' deploy/demo/mcp_client.py
+unset HODOR_MCP_TOKEN
+```
+
+The example uses the official Python SDK to initialize, list tools and call those visible to the token. A desktop client can instead use the HTTP server URL and its pre-registered public client ID. The server accepts a single Authorization header. It validates issuer, signature, expiration, audience, revocation, enabled client and application, and any required proof or certificate. A personal access token, API key or ID token is not an MCP access token.
+
+For an authenticated client that has negotiated version `2025-11-25`, a check looks like this.
+
+```http
+POST /tenants/acme/mcp HTTP/1.1
+Host: login.example.com
+Authorization: Bearer <access token>
+Content-Type: application/json
+Accept: application/json, text/event-stream
+MCP-Protocol-Version: 2025-11-25
+
+{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"hodor_check_access","arguments":{"resource_type":"invoice","resource_id":"42","action":"approve"}}}
+```
+
+The tool returns JSON in `result.structuredContent` and the same information as text. An access check returns the [Authorization API decision](../api/api-spec.md#authorization-api) without matched policies. An application using Open Policy Agent follows its existing binding. To test denial, use a second identity without the invoice approver role. The RPC should succeed with decision `DENY`. Removing `mcp:check` from the token instead removes the tool from the list and returns HTTP 403 on a direct call.
+
+## Discovery and interoperability
+
+- Read `/.well-known/oauth-protected-resource/tenants/acme/mcp` for the resource, supported scopes and authorization server. For a tenant on its own host use `/.well-known/oauth-protected-resource/mcp`.
+- Read `/.well-known/oauth-authorization-server/tenants/acme` or `/tenants/acme/.well-known/openid-configuration` for the authorization and token endpoints. The first unauthenticated POST includes `resource_metadata` in the challenge.
+- The endpoint accepts single JSON-RPC messages with JSON responses. Legacy clients use `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. Protocol revisions 2025-03-26, 2025-06-18 and 2025-11-25 are supported. Modern clients can use `server/discover` and the per-request metadata and routing headers of revision 2026-07-28. There is no persistent event stream. GET returns 405.
+- A browser origin, when supplied, must match the public origin. Use a backend for cross-origin integrations. The server applies the existing Authorization API request limits to MCP calls.
+- HTTP 401 indicates missing or invalid credentials. Check the resource URL and issuer before obtaining a fresh token. HTTP 403 indicates an invalid origin or a missing tool scope. HTTP 406 or 415 indicates incompatible transport headers. JSON-RPC error `-32602` indicates invalid arguments, an unknown tool, or a check without a usable subject or resource server.
+
+For a local integration test with a disposable PostgreSQL database, start Docker and run the following from the repository root.
+
+```bash
+uv run --with 'mcp==1.30.0' cargo test --locked -p hodor-server --test workloads mcp:: -- --include-ignored
+```

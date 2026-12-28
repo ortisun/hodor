@@ -68,7 +68,7 @@ const samlBody = (more: Record<string, unknown> = {}) =>
       name_attribute: "name",
       claim_attributes: {},
     },
-    metadata_address: "https://auth.example/t/acme/interaction/sign-in/providers/corp/saml/metadata",
+    metadata_address: "https://auth.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
     custom_attributes: { department: "dept" },
     ...more,
   });
@@ -91,7 +91,7 @@ const list = (script: Record<string, Response[]>) => ({
 describe("adding a provider of each kind", () => {
   it("sends GitHub without an issuer when none is given, with GitHub's scopes, and never shows the secret again", async () => {
     const { sent, go, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, providerBody({ kind: "github" }))] }),
     );
     const dialog = await adding(user, "github");
@@ -124,7 +124,7 @@ describe("adding a provider of each kind", () => {
 
   it("sends Facebook without an issuer, creating nobody and trusting no address, with no switch to say otherwise", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, providerBody({ kind: "facebook" }))] }),
     );
     const dialog = await adding(user, "facebook");
@@ -158,7 +158,7 @@ describe("adding a provider of each kind", () => {
 
   it("sends LinkedIn without an issuer, with OpenID Connect's scopes, and no switch to trust its addresses", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, providerBody({ kind: "linkedin" }))] }),
     );
     const dialog = await adding(user, "linkedin");
@@ -191,7 +191,7 @@ describe("adding a provider of each kind", () => {
 
   it("sends a directory with its search, its attributes and its pairs, the custom attributes chosen from the schema", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({
         [SCHEMA]: [schema()],
         "POST /console/api/identity-providers": [problem(403, "federation.directory_not_allowed"), json(201, directoryBody())],
@@ -257,7 +257,7 @@ describe("adding a provider of each kind", () => {
 
   it("sends SAML without a client or a secret, and says what trusting its addresses lets in", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, samlBody())] }),
     );
     const dialog = await adding(user, "saml");
@@ -301,7 +301,7 @@ describe("adding a provider of each kind", () => {
 
 describe("the page of a provider of each kind", () => {
   it("shows a directory's search and attributes, and changes only what was changed", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${DIRECTORY}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${DIRECTORY}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${DIRECTORY}`]: [tagged(200, directoryBody(), "d1")],
       [SCHEMA]: [schema()],
@@ -328,7 +328,7 @@ describe("the page of a provider of each kind", () => {
   });
 
   it("replaces a directory's password once, and never shows it", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${DIRECTORY}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${DIRECTORY}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${DIRECTORY}`]: [json(200, directoryBody()), json(200, directoryBody())],
       [`PUT /console/api/identity-providers/${DIRECTORY}/client-secret`]: [new Response(null, { status: 204 })],
@@ -346,14 +346,14 @@ describe("the page of a provider of each kind", () => {
   });
 
   it("shows a SAML provider's metadata and certificate, offers no secret, and takes a new certificate", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${CORP}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${CORP}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${CORP}`]: [json(200, samlBody())],
       [SCHEMA]: [schema()],
       [`PATCH /console/api/identity-providers/${CORP}`]: [json(200, samlBody())],
     });
     expect(
-      await screen.findByText("https://auth.example/t/acme/interaction/sign-in/providers/corp/saml/metadata"),
+      await screen.findByText("https://auth.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata"),
     ).toBeTruthy();
     expect(screen.getByText("https://corp.okta.com/sso/saml")).toBeTruthy();
     expect(screen.getByText("dept")).toBeTruthy();
@@ -372,7 +372,7 @@ describe("the page of a provider of each kind", () => {
 
 describe("choosing an organization's member by name", () => {
   it("searches the tenant's users and sends the identifier of the one chosen", async () => {
-    const { sent, user } = show(`/t/acme/console/organizations/${ACME}`, {
+    const { sent, user } = show(`/tenants/acme/console/organizations/${ACME}`, {
       "GET /console/api/me": [json(200, meBody(["users:read", "organizations:read", "organizations:write"]))],
       [`GET /console/api/organizations/${ACME}`]: [json(200, namedBody(ACME, "Acme"))],
       [`GET /console/api/organizations/${ACME}/units`]: [json(200, { items: [] })],
@@ -397,7 +397,7 @@ describe("choosing an organization's member by name", () => {
 
 describe("rotating an endpoint's secret", () => {
   it("sends the hours the previous secret keeps signing, and refuses hours past 168 before asking", async () => {
-    const { sent, user } = show(`/t/acme/console/webhooks/${HOOK}`, {
+    const { sent, user } = show(`/tenants/acme/console/webhooks/${HOOK}`, {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       [`GET /console/api/webhook-endpoints/${HOOK}`]: [json(200, endpointBody())],
       [`GET /console/api/webhook-deliveries?limit=50&endpoint_id=${HOOK}`]: [json(200, { items: [] })],

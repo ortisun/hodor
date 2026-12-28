@@ -267,7 +267,10 @@ impl World {
         let mut request = Client::new()
             .request(
                 method,
-                format!("{}/t/acme/api/v1/admin{path}", self.server.base),
+                format!(
+                    "{}/tenants/acme/api/v1/administration{path}",
+                    self.server.base
+                ),
             )
             .bearer_auth(&self.administrator);
         if let Some(body) = body {
@@ -309,7 +312,7 @@ impl World {
     }
 
     fn issuer(&self) -> String {
-        format!("{}/t/acme", self.server.base)
+        format!("{}/tenants/acme", self.server.base)
     }
 
     /// A token of `claims` signed with the tenant's own key.
@@ -892,7 +895,7 @@ async fn every_failure_is_a_denial() {
     // with that tenant's key, which this tenant's set does not hold; the
     // same claims signed with this tenant's key, whose issuer is not this
     // tenant's; and a token that expired.
-    let globex_claims = json!({ "iss": format!("{}/t/globex", world.server.base), "aud": ORDERS_AUDIENCE, "sub": world.ana, "exp": later() });
+    let globex_claims = json!({ "iss": format!("{}/tenants/globex", world.server.base), "aud": ORDERS_AUDIENCE, "sub": world.ana, "exp": later() });
     let globex = signed(&world._database, &world.globex, &globex_claims).await;
     assert!(
         !ask(

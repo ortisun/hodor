@@ -35,12 +35,12 @@ describe("the tenant's brand on the pages", () => {
   it("adds the theme's sheet with a link element, never a style, and waits for it", async () => {
     const head = document.createElement("div");
     let loaded = false;
-    const loading = loadTheme("/t/acme/branding/theme/9f2a61c0d4b7e318.css", head).then(() => {
+    const loading = loadTheme("/tenants/acme/branding/theme/9f2a61c0d4b7e318.css", head).then(() => {
       loaded = true;
     });
     const link = head.querySelector("link");
     expect(link?.rel).toBe("stylesheet");
-    expect(link?.getAttribute("href")).toBe("/t/acme/branding/theme/9f2a61c0d4b7e318.css");
+    expect(link?.getAttribute("href")).toBe("/tenants/acme/branding/theme/9f2a61c0d4b7e318.css");
     expect(head.querySelectorAll("style")).toHaveLength(0);
     expect(head.querySelector("[style]")).toBeNull();
     await Promise.resolve();
@@ -52,7 +52,7 @@ describe("the tenant's brand on the pages", () => {
 
   it("shows the page without the brand when the sheet does not load", async () => {
     const head = document.createElement("div");
-    const loading = loadTheme("/t/acme/branding/theme/9f2a61c0d4b7e318.css", head);
+    const loading = loadTheme("/tenants/acme/branding/theme/9f2a61c0d4b7e318.css", head);
     head.querySelector("link")?.dispatchEvent(new Event("error"));
     await expect(loading).resolves.toBeUndefined();
   });

@@ -15,7 +15,7 @@ With the administration interface:
 ```bash
 curl -sS -H "Authorization: Bearer $TOKEN" \
   -o ana-data.json \
-  http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/export
+  http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/export
 ```
 
 In the console, open the person's page and choose **Download the person's data**.
@@ -39,7 +39,7 @@ When a person asks on their own page, Hodor waits the tenant's **account deletio
 ```bash
 curl -sS -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"audit_records_days": 365, "sessions_days": null, "account_deletion_grace_days": 7}' \
-  http://localhost:8080/t/acme/api/v1/admin/retention
+  http://localhost:8080/tenants/acme/api/v1/administration/retention
 ```
 
 or `hodor-cli tenant retention --slug acme --account-deletion-grace 7`. From 0 to 30 days; with 0, the worker deletes the account at its next pass.

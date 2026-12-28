@@ -106,7 +106,7 @@ class BrowserApplication(Application):
                       "nonce": encode(secrets.token_bytes(12)), **extra}
         if "code" in response_type.split():
             parameters |= {"code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256"}
-        answer = browser.call("GET", f"/t/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+        answer = browser.call("GET", f"/tenants/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
         return answer, parameters, verifier
 
     def identity(self, token, parameters):
@@ -120,7 +120,7 @@ class BrowserApplication(Application):
     def redeem(self, code, verifier):
         basic = base64.b64encode(
             f"{urllib.parse.quote(self.client_id)}:{urllib.parse.quote(self.secret)}".encode()).decode()
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                            {"grant_type": "authorization_code", "code": code,
                             "redirect_uri": REDIRECT_URI, "code_verifier": verifier},
                            {"Authorization": f"Basic {basic}"})
@@ -130,7 +130,7 @@ class BrowserApplication(Application):
 
 
 def userinfo_of(tenant, access):
-    return request("GET", f"{SERVER}/t/{tenant}/oauth2/userinfo", headers={"Authorization": f"Bearer {access}"})
+    return request("GET", f"{SERVER}/tenants/{tenant}/oauth2/userinfo", headers={"Authorization": f"Bearer {access}"})
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +152,7 @@ def two_tenants_and_a_person(tenant, other, suffix, ana):
 
 def what_discovery_says(tenant):
     step("What discovery says the browser may carry")
-    said = request("GET", f"{SERVER}/t/{tenant}/.well-known/openid-configuration").json()
+    said = request("GET", f"{SERVER}/tenants/{tenant}/.well-known/openid-configuration").json()
     shown(f"response_types_supported: {said.get('response_types_supported')}")
     check(set(ALL_TYPES) <= set(said.get("response_types_supported", [])),
           "every response type, the four that return an access token among them")
@@ -305,7 +305,7 @@ def a_signed_userinfo_answer(admin, browser, billing):
 def nothing_of_it_at_another_tenant(other, identity_token, browser_token, signed_answer_token):
     step("Nothing of these answers is anything at another tenant")
     kid = json.loads(decode(identity_token.split(".")[0]))["kid"]
-    keys = request("GET", f"{SERVER}/t/{other}/oauth2/jwks").json().get("keys", [])
+    keys = request("GET", f"{SERVER}/tenants/{other}/oauth2/jwks").json().get("keys", [])
     check(all(key.get("kid") != kid for key in keys), f"{other}'s key set names no key of the ID token")
     for token, what in [(browser_token, "the access token answered through the browser"),
                         (signed_answer_token, "the access token of the signed UserInfo")]:

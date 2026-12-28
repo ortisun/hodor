@@ -30,7 +30,7 @@ Each field has a **precedence**:
 Set it on the provider, naming only the fields that should change:
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/identity-providers/<the provider identifier> \
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/identity-providers/<the provider identifier> \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"precedence": {"given_name": "provider", "family_name": "provider", "nickname": "person", "custom_attributes.department": "provider"}}'
 ```
@@ -56,7 +56,7 @@ The answer is the provider, with the `precedence` you gave. Giving `precedence` 
 A **group mapping** names a claim of the provider, an exact value, and one of your groups. A person whose claim holds that value is a member of the group while it does.
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/identity-providers/<the provider identifier> \
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/identity-providers/<the provider identifier> \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"group_mappings": [{"claim": "groups", "value": "5f0c1e5a-1d2b-4a8e-9a43-0c1d2e3f4a5b", "group_id": "<the group identifier>"}]}'
 ```

@@ -17,7 +17,7 @@ They need Docker, Python 3 for the seeding, and for Kubernetes also `kind`, `kub
 |---|---|---|
 | Hodor | <http://localhost:38080> | <http://localhost:48080> |
 | The messages Hodor sends | <http://localhost:38025> | <http://localhost:48025> |
-| The tenant, which accepts registrations | `test`: <http://localhost:38080/t/test/account> | `test`: <http://localhost:48080/t/test/account> |
+| The tenant, which accepts registrations | `test`: <http://localhost:38080/tenants/test/account> | `test`: <http://localhost:48080/tenants/test/account> |
 | A person with a password | `tester@example.com`, `test-environment-password` | The same |
 | An administrator | The same person, with an access token for [the administration interface](../api/admin-api.md) | The same |
 | The development OpenID Connect provider, `development` | Offered on the sign-in page; <http://localhost:39400> | — |

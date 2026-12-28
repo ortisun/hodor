@@ -126,7 +126,7 @@ impl InvitationService {
         {
             return Ok(issuer);
         }
-        Ok(format!("{}/t/{slug}", self.public_url))
+        Ok(format!("{}/tenants/{slug}", self.public_url))
     }
 
     /// Invites an address to an organization: makes the invitation and

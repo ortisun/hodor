@@ -37,7 +37,7 @@ defined pronouns text
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/custom-attributes/department \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/custom-attributes/department \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"type": "text", "display_name": "Department", "allowed_values": ["Sales", "Support", "Engineering"], "required": true, "scim_attribute": "department"}'
 ```
@@ -68,7 +68,7 @@ pronouns she/her
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/attributes \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/attributes \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"department": "Sales", "pronouns": "she/her"}'
 ```
@@ -89,7 +89,7 @@ A person sees every attribute on `/account/attributes` of the tenant's pages, an
 Add a [claim mapper](../../api/admin-api.md#claim-mappers) to the client whose tokens need it:
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/clients/0193f1d0-…/claim-mappers \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/clients/0193f1d0-…/claim-mappers \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"claim": "department", "targets": ["id_token"], "source": {"kind": "custom_attribute", "attribute": "department"}}'
 ```

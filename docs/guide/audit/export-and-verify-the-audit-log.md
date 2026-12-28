@@ -23,7 +23,7 @@ When the run is longer than 100,000 records, the screen says where the next part
 #### With the administration interface
 
 ```bash
-curl -s "http://localhost:8080/t/acme/api/v1/admin/audit-records/export?from=1&to=500" \
+curl -s "http://localhost:8080/tenants/acme/api/v1/administration/audit-records/export?from=1&to=500" \
   -H "Authorization: Bearer <the token>" -o acme-audit.ndjson
 ```
 

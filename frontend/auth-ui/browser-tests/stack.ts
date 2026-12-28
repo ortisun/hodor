@@ -50,7 +50,7 @@ and the development SAML identity provider:
 Set HODOR_URL, HODOR_MAIL_URL, HODOR_TENANT, HODOR_PROVIDER, HODOR_DIRECTORY or HODOR_SAML_PROVIDER if yours are elsewhere.`;
 
 export default async function checkTheStack(): Promise<void> {
-  const page = `${SERVER}/t/${TENANT}/account/sign-in`;
+  const page = `${SERVER}/tenants/${TENANT}/account/sign-in`;
   const answers = await Promise.all(
     [page, `${MAIL}/api/v1/info`].map((address) =>
       fetch(address).then(
@@ -65,7 +65,7 @@ export default async function checkTheStack(): Promise<void> {
   if (answers[1] !== 200) {
     throw new Error(`The development mail server at ${MAIL} did not answer.${HELP}`);
   }
-  const offered = await fetch(`${SERVER}/t/${TENANT}/interaction/sign-in/providers`).then(
+  const offered = await fetch(`${SERVER}/tenants/${TENANT}/interaction/sign-in/providers`).then(
     (response) => response.json() as Promise<{ providers: { alias: string }[] }>,
     () => ({ providers: [] }),
   );
@@ -77,7 +77,7 @@ export default async function checkTheStack(): Promise<void> {
 
   // Asking for links is limited by the address the requests come from,
   // and every run asks for about ten. Run after run, a tenant refuses.
-  const asked = await fetch(`${SERVER}/t/${TENANT}/interaction/recovery`, {
+  const asked = await fetch(`${SERVER}/tenants/${TENANT}/interaction/recovery`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: `nobody-${Date.now()}@example.com` }),

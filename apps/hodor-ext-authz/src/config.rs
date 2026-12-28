@@ -224,7 +224,7 @@ impl Settings {
                 return Err(refused("hodor.issuer, when given, is not empty"));
             }
             Some(issuer) => issuer,
-            None => format!("{hodor_url}/t/{tenant}"),
+            None => format!("{hodor_url}/tenants/{tenant}"),
         };
         let timeout = match file.hodor.timeout_milliseconds {
             None => DEFAULT_TIMEOUT,
@@ -295,21 +295,21 @@ impl Settings {
     /// The token endpoint of the tenant.
     #[must_use]
     pub fn token_endpoint(&self) -> String {
-        format!("{}/t/{}/oauth2/token", self.hodor_url, self.tenant)
+        format!("{}/tenants/{}/oauth2/token", self.hodor_url, self.tenant)
     }
 
     /// The tenant's published key set, at Hodor's own address: the set
     /// discovery names as `jwks_uri`, `<issuer>/oauth2/jwks`.
     #[must_use]
     pub fn key_set_endpoint(&self) -> String {
-        format!("{}/t/{}/oauth2/jwks", self.hodor_url, self.tenant)
+        format!("{}/tenants/{}/oauth2/jwks", self.hodor_url, self.tenant)
     }
 
     /// The Authorization API's `evaluate` of the tenant.
     #[must_use]
     pub fn evaluate_endpoint(&self) -> String {
         format!(
-            "{}/t/{}/api/v1/authorization/evaluate",
+            "{}/tenants/{}/api/v1/authorization/evaluate",
             self.hodor_url, self.tenant
         )
     }
@@ -403,21 +403,21 @@ mod tests {
     fn the_smallest_file_takes_the_defaults() {
         let settings = Settings::from_json(SMALLEST).expect("read");
         assert_eq!(settings.hodor_url, "http://hodor:8080");
-        assert_eq!(settings.issuer, "http://hodor:8080/t/acme");
+        assert_eq!(settings.issuer, "http://hodor:8080/tenants/acme");
         assert_eq!(settings.timeout, DEFAULT_TIMEOUT);
         assert_eq!(settings.token, None);
         assert!(settings.applications.is_empty());
         assert_eq!(
             settings.token_endpoint(),
-            "http://hodor:8080/t/acme/oauth2/token"
+            "http://hodor:8080/tenants/acme/oauth2/token"
         );
         assert_eq!(
             settings.evaluate_endpoint(),
-            "http://hodor:8080/t/acme/api/v1/authorization/evaluate"
+            "http://hodor:8080/tenants/acme/api/v1/authorization/evaluate"
         );
         assert_eq!(
             settings.key_set_endpoint(),
-            "http://hodor:8080/t/acme/oauth2/jwks"
+            "http://hodor:8080/tenants/acme/oauth2/jwks"
         );
     }
 
@@ -443,7 +443,7 @@ mod tests {
         let settings = Settings::from_json(
             r#"{
               "hodor": { "url": "https://hodor.example/", "tenant": "acme",
-                         "issuer": "https://login.example.com/t/acme", "timeout_milliseconds": 250 },
+                         "issuer": "https://login.example.com/tenants/acme", "timeout_milliseconds": 250 },
               "token": { "metadata": { "key": "hodor" } },
               "applications": [
                 { "destination": "spiffe://cluster.local/ns/shop/sa/orders", "client_id": "c1",
@@ -457,7 +457,7 @@ mod tests {
         )
         .expect("read");
         assert_eq!(settings.hodor_url, "https://hodor.example");
-        assert_eq!(settings.issuer, "https://login.example.com/t/acme");
+        assert_eq!(settings.issuer, "https://login.example.com/tenants/acme");
         assert_eq!(settings.timeout, Duration::from_millis(250));
         assert_eq!(
             settings.token,
@@ -484,7 +484,7 @@ mod tests {
         );
         let bearer = Settings::from_json(
             r#"{ "hodor": { "url": "https://hodor.example", "tenant": "acme",
-                            "issuer": "https://login.example.com/t/acme" },
+                            "issuer": "https://login.example.com/tenants/acme" },
                  "token": "bearer" }"#,
         )
         .expect("read");
@@ -492,7 +492,7 @@ mod tests {
         // The set is read at Hodor's own address, whatever the issuer.
         assert_eq!(
             bearer.key_set_endpoint(),
-            "https://hodor.example/t/acme/oauth2/jwks"
+            "https://hodor.example/tenants/acme/oauth2/jwks"
         );
     }
 

@@ -75,7 +75,7 @@ impl BackchannelNotices for ServerBackchannelNotices {
         let settings = found.snapshot();
         let base = match self.hosts.get(&tenant).await?.issuer {
             Some(host) => host,
-            None => format!("{}/t/{}", self.public_url, settings.slug),
+            None => format!("{}/tenants/{}", self.public_url, settings.slug),
         };
         let variables: BTreeMap<String, String> = [
             ("link".to_owned(), format!("{base}/account")),

@@ -288,7 +288,7 @@ topologySpreadConstraints:
 {{- else -}}
 {{- $public = include "hodor.publicUrl" . -}}
 {{- end -}}
-{{- $issuer := $ext.issuer | default (printf "%s/t/%s" $public $tenant) -}}
+{{- $issuer := $ext.issuer | default (printf "%s/tenants/%s" $public $tenant) -}}
 {{- if not (regexMatch "^[a-z0-9-]+$" $tenant) }}{{ fail "invalid extAuthz.tenant" }}{{ end -}}
 {{- if or (not (regexMatch "^[0-9]+$" (toString $ext.timeoutMilliseconds))) (lt (int $ext.timeoutMilliseconds) 1) (gt (int $ext.timeoutMilliseconds) 60000) }}{{ fail "extAuthz.timeoutMilliseconds must be 1..60000" }}{{ end -}}
 {{- $hodor := dict "url" $url "tenant" $tenant "issuer" $issuer "timeout_milliseconds" (int $ext.timeoutMilliseconds) -}}
@@ -329,6 +329,8 @@ topologySpreadConstraints:
 {{/* Whether the release holds Hodor itself: always, unless it holds a standalone adapter. Renders
      "true" or nothing. */}}
 {{- define "hodor.installsHodor" -}}
+{{- if not (kindIs "bool" .Values.mcp.enabled) }}{{ fail "mcp.enabled must be a boolean" }}{{ end -}}
+{{- if and .Values.mcp.enabled (or .Values.extAuthz.only (and .Values.certManagerIssuer.enabled .Values.certManagerIssuer.only)) }}{{ fail "mcp.enabled requires a full Hodor release" }}{{ end -}}
 {{- if and .Values.extAuthz.only (or (not .Values.extAuthz.enabled) .Values.certManagerIssuer.enabled .Values.openPolicyAgent.enabled) -}}
 {{- fail "extAuthz.only requires extAuthz.enabled and excludes certManagerIssuer and openPolicyAgent" -}}
 {{- end -}}
@@ -364,9 +366,9 @@ true
 {{- $issuer := $values.issuer -}}
 {{- if not $issuer -}}
 {{- if $values.only -}}
-{{- $issuer = printf "%s/t/%s" (trimSuffix "/" $url) $tenant -}}
+{{- $issuer = printf "%s/tenants/%s" (trimSuffix "/" $url) $tenant -}}
 {{- else -}}
-{{- $issuer = printf "%s/t/%s" (include "hodor.publicUrl" .) $tenant -}}
+{{- $issuer = printf "%s/tenants/%s" (include "hodor.publicUrl" .) $tenant -}}
 {{- end -}}
 {{- end -}}
 {{- $method := $values.authentication.method -}}

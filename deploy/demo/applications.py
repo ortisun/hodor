@@ -55,7 +55,7 @@ class ThirdPartyApplication(Application):
         return {"Authorization": "Basic " + base64.b64encode(pair.encode()).decode()}
 
     def endpoint(self, name, fields):
-        return post_form(f"{SERVER}/t/{self.tenant}/oauth2/{name}", fields, self.basic())
+        return post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/{name}", fields, self.basic())
 
     def exchange(self, location, parameters, verifier):
         """Redeems the code where the browser was sent back, and answers the
@@ -86,7 +86,7 @@ class ThirdPartyApplication(Application):
 
 
 def userinfo(tenant, access):
-    return request("GET", f"{SERVER}/t/{tenant}/oauth2/userinfo", headers={"Authorization": f"Bearer {access}"})
+    return request("GET", f"{SERVER}/tenants/{tenant}/oauth2/userinfo", headers={"Authorization": f"Bearer {access}"})
 
 
 def key_identifier(token):
@@ -94,7 +94,7 @@ def key_identifier(token):
 
 
 def published_keys(tenant):
-    return {key["kid"] for key in request("GET", f"{SERVER}/t/{tenant}/oauth2/jwks").json().get("keys", [])}
+    return {key["kid"] for key in request("GET", f"{SERVER}/tenants/{tenant}/oauth2/jwks").json().get("keys", [])}
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +106,7 @@ def two_tenants_and_a_person(tenant, other, address):
     for slug, name in [(tenant, "Acme"), (other, "Globex")]:
         said = cli("tenant", "create", "--slug", slug, "--name", name, "--open-registration")
         check(slug in said, f"the command-line tool created {slug}")
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     _, token = link_from_message(address, tenant)
     browser, done = from_the_link(tenant, "registration", token, PASSWORD)
@@ -139,9 +139,9 @@ def asked_once(tenant, address, application):
     check(browser.sign_in(tenant, address, PASSWORD).json().get("status") == "completed",
           f"{address} signed in to {tenant}")
     answer, parameters, verifier = application.authorize(browser, scope=SCOPES)
-    check(answer.status in (302, 303) and answer.headers.get("Location") == f"/t/{tenant}/account/consent",
+    check(answer.status in (302, 303) and answer.headers.get("Location") == f"/tenants/{tenant}/account/consent",
           "the application does not get a code yet: the browser is sent to the consent page")
-    question = browser.call("GET", f"/t/{tenant}/interaction/consent")
+    question = browser.call("GET", f"/tenants/{tenant}/interaction/consent")
     check(question.status == 200, "the consent page asks what the application asks for")
     described = question.json()
     shown(f"{described['application']} asks for {[scope['scope'] for scope in described['scopes']]}, "
@@ -150,7 +150,7 @@ def asked_once(tenant, address, application):
           and {"scope": "invoices:read", "kind": "resource", "description": "Read your invoices",
                "resource_server": "Invoices"} in described["scopes"],
           "the page names the application, each scope in plain words, and access kept when the person is away")
-    answered = browser.call("POST", f"/t/{tenant}/interaction/consent", {"decision": "allow"})
+    answered = browser.call("POST", f"/tenants/{tenant}/interaction/consent", {"decision": "allow"})
     check(answered.status == 200, "the person allowed it")
     resumed = browser.call("GET", answered.json()["continue"])
     check(resumed.status in (302, 303), "the authorization went on")
@@ -161,7 +161,7 @@ def asked_once(tenant, address, application):
     check(AUDIENCE in access.get("aud", []) and "invoices:read" in access.get("scope", "").split(),
           "the access token is for the resource server, with invoices:read")
     again, _, _ = application.authorize(browser, scope=SCOPES)
-    check(again.headers.get("Location") == f"/t/{tenant}/account/consent",
+    check(again.headers.get("Location") == f"/tenants/{tenant}/account/consent",
           "asked again with offline_access, the person is asked again: keeping access is never agreed to for good")
     application.code_at_once(browser)
     return browser, tokens, identity
@@ -242,7 +242,7 @@ def tenants_apart(tenant, other, application, browser, client_token):
     location, parameters, verifier = application.code_at_once(browser)
     code = query_of(location)["code"]
     elsewhere = Browser()
-    answer = elsewhere.call("GET", f"/t/{other}/oauth2/authorize?" + urllib.parse.urlencode(
+    answer = elsewhere.call("GET", f"/tenants/{other}/oauth2/authorize?" + urllib.parse.urlencode(
         parameters))
     check(answer.status == 400 and "Location" not in answer.headers,
           f"the client of {tenant} is no client in {other}: an error page, and nothing sent to its address")

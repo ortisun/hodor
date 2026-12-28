@@ -39,7 +39,7 @@ const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 
 fn issuer(slug: &str) -> String {
-    format!("http://localhost:8080/t/{slug}")
+    format!("http://localhost:8080/tenants/{slug}")
 }
 
 struct Tenant {
@@ -250,7 +250,7 @@ async fn post(
 async fn push(server: &Server, slug: &str, client: ClientId, secret: &str) -> (StatusCode, Value) {
     let (status, _, body) = post(
         server,
-        &format!("/t/{slug}/oauth2/par"),
+        &format!("/tenants/{slug}/oauth2/par"),
         Some(basic(client, secret)),
         &request("n-pushed"),
     )
@@ -272,7 +272,7 @@ async fn authorize(
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/{slug}/oauth2/authorize?{query}"),
+            &format!("/tenants/{slug}/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -309,7 +309,7 @@ async fn a_pushed_request_is_brought_once_by_its_reference_to_a_code_and_tokens(
 
     let (status, headers, pushed) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, &secret)),
         &request("n-pushed"),
     )
@@ -356,7 +356,7 @@ async fn a_pushed_request_is_brought_once_by_its_reference_to_a_code_and_tokens(
     let code = answer["code"].clone();
     let (status, _, tokens) = post(
         &server,
-        "/t/acme/oauth2/token",
+        "/tenants/acme/oauth2/token",
         Some(basic(client, &secret)),
         &[
             ("grant_type", "authorization_code".to_owned()),
@@ -409,7 +409,7 @@ async fn a_pushed_request_is_brought_once_by_its_reference_to_a_code_and_tokens(
     // Discovery names the endpoint, and that the tenant does not require
     // it.
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await
@@ -443,7 +443,7 @@ async fn a_pushed_request_that_must_be_refused_is_refused() {
     asking_too_much.push(("scope", "openid payroll:write".to_owned()));
     let (status, headers, body) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, &secret)),
         &asking_too_much,
     )
@@ -453,7 +453,7 @@ async fn a_pushed_request_that_must_be_refused_is_refused() {
     assert!(headers.get("location").is_none());
     let (status, headers, body) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, "not the secret")),
         &request("n"),
     )
@@ -461,7 +461,7 @@ async fn a_pushed_request_that_must_be_refused_is_refused() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(body["error"], "invalid_client");
     assert!(headers.get("www-authenticate").is_some());
-    let answer = reqwest::get(format!("{}/t/acme/oauth2/par", server.base))
+    let answer = reqwest::get(format!("{}/tenants/acme/oauth2/par", server.base))
         .await
         .expect("answer");
     assert_eq!(answer.status(), StatusCode::METHOD_NOT_ALLOWED);
@@ -607,7 +607,7 @@ async fn a_client_or_a_tenant_that_requires_pushed_requests_refuses_any_other() 
     assert_eq!(status, StatusCode::CREATED, "{pushed}");
     assert_eq!(pushed["expires_in"], 10);
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await
@@ -660,7 +660,7 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
                 .map(|(name, value)| (*name, (*value).to_owned())),
         );
         format!(
-            "/t/acme/oauth2/authorize?{}",
+            "/tenants/acme/oauth2/authorize?{}",
             form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(pairs.iter().map(|(name, value)| (*name, value.as_str())))
                 .finish()
@@ -682,7 +682,7 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
     // browser names outside.
     let (status, _, pushed) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, &secret)),
         &pushed_with(&[("response_mode", "form_post".to_owned())]),
     )
@@ -701,7 +701,7 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
     let code = fields["code"].clone();
     let (status, _, tokens) = post(
         &server,
-        "/t/acme/oauth2/token",
+        "/tenants/acme/oauth2/token",
         Some(basic(client, &secret)),
         &[
             ("grant_type", "authorization_code".to_owned()),
@@ -751,7 +751,7 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
     // as JSON.
     let (status, headers, refused) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, &secret)),
         &pushed_with(&[("id_token_hint", "not.an.idtoken".to_owned())]),
     )
@@ -769,7 +769,7 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
     ]);
     let (status, _, for_ana) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, &secret)),
         &hinted,
     )
@@ -785,7 +785,7 @@ async fn a_pushed_request_keeps_its_response_mode_and_its_hint() {
     assert!(answer.contains_key("code"), "{answer:?}");
     let (_, _, for_bea) = post(
         &server,
-        "/t/acme/oauth2/par",
+        "/tenants/acme/oauth2/par",
         Some(basic(client, &secret)),
         &hinted,
     )

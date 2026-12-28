@@ -123,13 +123,13 @@ impl Reply {
     }
 }
 
-const ISSUER: &str = "https://login.example.com/t/acme";
+const ISSUER: &str = "https://login.example.com/tenants/acme";
 
 impl World {
     async fn post(&self, token: Option<&str>, content_type: &str, body: &str) -> Reply {
         self.send(
             Method::POST,
-            "/t/acme/oauth2/register",
+            "/tenants/acme/oauth2/register",
             token,
             content_type,
             body,
@@ -610,11 +610,11 @@ async fn each_refusal_at_the_registration_client_address_has_its_answer() {
         (path.clone(), bearer("hodor_rat_short")),
         (path.clone(), "Basic YTpi".to_owned()),
         (
-            "/t/acme/oauth2/register/not-a-client".to_owned(),
+            "/tenants/acme/oauth2/register/not-a-client".to_owned(),
             bearer(&token),
         ),
         (
-            "/t/acme/oauth2/register/0193f1d0-7c2e-7b1a-9a3e-5f6d7e8f9a0b".to_owned(),
+            "/tenants/acme/oauth2/register/0193f1d0-7c2e-7b1a-9a3e-5f6d7e8f9a0b".to_owned(),
             bearer(&token),
         ),
     ] {

@@ -279,7 +279,7 @@ The **relying party** is who a credential is made for. A browser lets a page use
 | Origin | The public address without its path: scheme, host and port |
 | Name | `Hodor` |
 
-Every tenant is served under the same public address, at `/t/{slug}`, so every tenant has the same relying party. What keeps tenants apart is where a credential is stored: in the tenant it was registered in, under row-level security. A credential registered in one tenant is unknown in every other, and a challenge belongs to one sign-in of one tenant.
+Every tenant is served under the same public address, at `/tenants/{slug}`, so every tenant has the same relying party. What keeps tenants apart is where a credential is stored: in the tenant it was registered in, under row-level security. A credential registered in one tenant is unknown in every other, and a challenge belongs to one sign-in of one tenant.
 
 **On a tenant's own host** ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)) the relying party is the host, and the tenant's alone:
 

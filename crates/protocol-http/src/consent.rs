@@ -42,7 +42,7 @@ pub struct ConsentState {
     /// For the CSRF token derived from the session token.
     pub digest: Arc<dyn Digest>,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
     /// The tenant's organizations, for the name of the one a request
     /// names.
@@ -535,16 +535,16 @@ mod tests {
         assert_eq!(
             sign_in_uri(
                 "https://portal.partner.example/start",
-                "https://id.example.com/t/acme"
+                "https://id.example.com/tenants/acme"
             ),
-            "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+            "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
         );
         assert_eq!(
             sign_in_uri(
                 "https://portal.partner.example/start?from=hodor",
-                "https://id.example.com/t/acme"
+                "https://id.example.com/tenants/acme"
             ),
-            "https://portal.partner.example/start?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+            "https://portal.partner.example/start?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
         );
     }
 }

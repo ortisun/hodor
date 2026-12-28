@@ -1945,7 +1945,7 @@ impl TenantIssuer for TenantIssuers {
         }
         let found = self.tenants.get(tenant).await?;
         Ok(format!(
-            "{}/t/{}",
+            "{}/tenants/{}",
             self.public_url.trim_end_matches('/'),
             found.snapshot().slug.as_str()
         ))

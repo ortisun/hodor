@@ -46,7 +46,7 @@ test("a person signs in with a code sent by email, which works once", async ({ p
   await field.fill(code);
   await page.getByRole("button", { name: en.signIn, exact: true }).click();
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
-  const session = await page.request.get(`/t/${tenant}/interaction/session`);
+  const session = await page.request.get(`/tenants/${tenant}/interaction/session`);
   expect(((await session.json()) as { methods: string[] }).methods).toEqual(["email_code"]);
 
   // The same code, typed again in a new sign-in, is a rejection; the new
@@ -78,14 +78,14 @@ test("a link sent by email signs in only the browser that asked, once", async ({
   await other.goto(link);
   await expect(other.getByText(en.signInLinkElsewhere)).toBeVisible();
   await expectAccessible(other);
-  const nobody = await other.request.get(`/t/${tenant}/interaction/session`);
+  const nobody = await other.request.get(`/tenants/${tenant}/interaction/session`);
   expect(nobody.status()).toBe(401);
   await elsewhere.close();
 
   // In the browser that asked, it finishes the sign-in.
   await page.goto(link);
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
-  const session = await page.request.get(`/t/${tenant}/interaction/session`);
+  const session = await page.request.get(`/tenants/${tenant}/interaction/session`);
   expect(((await session.json()) as { methods: string[] }).methods).toEqual(["email_link"]);
 
   // A second time, within a new sign-in of the same browser, it is refused.

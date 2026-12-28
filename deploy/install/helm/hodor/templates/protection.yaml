@@ -38,7 +38,7 @@ spec:
     matchLabels: {{ $selector | toJson }}
   jwtRules:
     - issuer: {{ $config.hodor.issuer | quote }}
-      jwksUri: {{ $protection.jwksUri | default (printf "%s/t/%s/oauth2/jwks" $config.hodor.url $ext.tenant) | quote }}
+      jwksUri: {{ $protection.jwksUri | default (printf "%s/tenants/%s/oauth2/jwks" $config.hodor.url $ext.tenant) | quote }}
       audiences: [{{ $app.audience | quote }}]
       forwardOriginalToken: true
 {{- end }}

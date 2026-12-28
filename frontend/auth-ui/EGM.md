@@ -7,8 +7,8 @@ and password recovery" in `package.json`): a React and Vite single-page
 application built on Astryx with the Hodor theme. The server serves
 `dist/index.html` for every page and `dist/assets` under `/auth-ui/assets`
 (comment in `vite.config.ts`, which points to
-`docs/architecture/hosted-pages.md`). The pages live at `/t/{tenant}/account`
-and talk only to the interaction interface under `/t/{tenant}/interaction`.
+`docs/architecture/hosted-pages.md`). The pages live at `/tenants/{tenant}/account`
+and talk only to the interaction interface under `/tenants/{tenant}/interaction`.
 This directory holds the build, lint, type and browser test configuration.
 The application is in [src](./src/EGM.md), and the end-to-end tests are in
 [browser-tests](./browser-tests/EGM.md). The theme in `src/themes/hodor` is

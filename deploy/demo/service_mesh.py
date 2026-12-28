@@ -390,7 +390,7 @@ class Forwards:
 
         def answers():
             try:
-                return request("GET", f"{SERVER}/t/system/.well-known/openid-configuration").status == 200
+                return request("GET", f"{SERVER}/tenants/system/.well-known/openid-configuration").status == 200
             except Failed:
                 return False
 
@@ -417,7 +417,7 @@ class Administrator:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def call(self, method, path, body=None, expected=(200, 201, 202, 204)):
-        answer = request(method, f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, self.headers)
+        answer = request(method, f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, self.headers)
         if answer.status not in expected:
             raise Failed(f"{method} {path} answered {answer.status}: {answer.text}")
         return answer.json() if answer.text else {}
@@ -478,7 +478,7 @@ def orders_in_hodor(cluster, mesh, admin):
 def a_person(cluster, admin, address):
     """Registers through the link Hodor mails, and signs in."""
     tenant = admin.tenant
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     _, token = link_from_message(address, tenant)
     browser, done = from_the_link(tenant, "registration", token, PASSWORD)
@@ -486,7 +486,7 @@ def a_person(cluster, admin, address):
           f"{address} registered with a password, from the link in the mailbox, signed in")
     browser = Browser()
     check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signs in")
-    return browser, browser.call("GET", f"/t/{tenant}/interaction/session").json()["user_id"]
+    return browser, browser.call("GET", f"/tenants/{tenant}/interaction/session").json()["user_id"]
 
 
 def access_token(application, browser):
@@ -498,14 +498,14 @@ def access_token(application, browser):
     check(answer.status in (302, 303) and location.startswith(REDIRECT_URI) and "code" in back,
           "the application gets a code at once: the session is enough and the application is the tenant's own")
     basic = base64.b64encode(f"{application.client_id}:{application.secret}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{application.tenant}/oauth2/token",
+    answer = post_form(f"{SERVER}/tenants/{application.tenant}/oauth2/token",
                        {"grant_type": "authorization_code", "code": back["code"], "redirect_uri": REDIRECT_URI,
                         "code_verifier": verifier}, {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, f"the code is exchanged for tokens (answered {answer.status})")
     token = answer.json()["access_token"]
     claims = claims_of(token)
     audiences = claims.get("aud") if isinstance(claims.get("aud"), list) else [claims.get("aud")]
-    check(ORDERS in audiences and claims.get("iss") == f"{INSIDE}/t/{application.tenant}",
+    check(ORDERS in audiences and claims.get("iss") == f"{INSIDE}/tenants/{application.tenant}",
           f"the access token is for {ORDERS}, from the tenant's issuer")
     return token
 
@@ -541,7 +541,7 @@ def another_tenants_token(cluster, other):
     said = lines_of(cluster.cli("client", "add", "--tenant", other, "--application", application, "--name", "Batch",
                                 "--type", "confidential", "--grant", "client_credentials", "--scope", "orders:read"))
     basic = base64.b64encode(f"{said['client']}:{said['secret']}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{other}/oauth2/token", {"grant_type": "client_credentials",
+    answer = post_form(f"{SERVER}/tenants/{other}/oauth2/token", {"grant_type": "client_credentials",
                                                            "scope": "orders:read", "resource": ORDERS},
                        {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, f"{other} gives its own client a token for {ORDERS} (answered {answer.status})")
@@ -562,14 +562,14 @@ def ext_authz_values(mesh, admin, setup, cluster):
         "applications": [{
             "destination": mesh.destination, "clientId": setup["ext_authz"], "audience": ORDERS,
             **({"protection": {"name": "orders", "namespace": "shop", "selector": {"app": "orders"},
-                                "jwksUri": f"{INSIDE}/t/{admin.tenant}/oauth2/jwks"}} if mesh.istio else {}),
+                                "jwksUri": f"{INSIDE}/tenants/{admin.tenant}/oauth2/jwks"}} if mesh.istio else {}),
             "routes": [{"methods": ["GET"], "path": "/orders/{id}", "resourceType": "order", "action": "read"}],
         }],
     }}
 
 
 def protected(cluster, mesh, admin):
-    issuer = f"{INSIDE}/t/{admin.tenant}"
+    issuer = f"{INSIDE}/tenants/{admin.tenant}"
     if mesh.istio:
         step("Orders protected by its sidecar: RequestAuthentication, and an AuthorizationPolicy of action CUSTOM")
         cluster.apply(templated("istio-orders.yaml", issuer=issuer))

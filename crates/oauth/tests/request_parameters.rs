@@ -29,8 +29,8 @@ use serde_json::json;
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const OTHER_ISSUER: &str = "https://hodor.example.com/t/globex";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const OTHER_ISSUER: &str = "https://hodor.example.com/tenants/globex";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 

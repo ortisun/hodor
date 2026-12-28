@@ -2,7 +2,7 @@
 
 The console interface is what the [admin console](../architecture/admin-console.md) calls. It is the backend-for-frontend of [Decision 0011](../decisions/0011-frontends-bff.md), in the form [Decision 0020](../decisions/0020-console-on-the-hodor-session.md) gives it until Hodor issues tokens. It is for that one application: programs use the [administration interface](admin-api.md).
 
-All paths are relative to the tenant: `https://{host}/t/{slug}/console/api`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents. Its operations follow [the conventions of the administration interface](admin-conventions.md) as well: `ETag`, `If-Match`, `If-None-Match` and `Idempotency-Key`, with the same answers.
+All paths are relative to the tenant: `https://{host}/tenants/{slug}/console/api`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents. Its operations follow [the conventions of the administration interface](admin-conventions.md) as well: `ETag`, `If-Match`, `If-None-Match` and `Idempotency-Key`, with the same answers.
 
 ## Who may call it
 
@@ -68,7 +68,7 @@ A person with no role gets an empty `roles` and `permissions`; the console tells
 { "status": "pending", "step": "password", "csrf_token": "5b1e…" }
 ```
 
-and sets the sign-in cookie of the step-up, whose `Path` is `/t/{slug}/interaction`. `csrf_token` is the token of the step-up, to send with its steps. The console then submits each step to the [sign-in routes](interaction-api.md#signing-in) of the interaction interface, as the sign-in page does, until the answer is `completed`. The completed step-up raises the person's session: its cookie carries a new token, so the console asks `GET /me` again for the new CSRF token, and its sign-in is now.
+and sets the sign-in cookie of the step-up, whose `Path` is `/tenants/{slug}/interaction`. `csrf_token` is the token of the step-up, to send with its steps. The console then submits each step to the [sign-in routes](interaction-api.md#signing-in) of the interaction interface, as the sign-in page does, until the answer is `completed`. The completed step-up raises the person's session: its cookie carries a new token, so the console asks `GET /me` again for the new CSRF token, and its sign-in is now.
 
 | Situation | Status | Code or answer |
 |---|---|---|

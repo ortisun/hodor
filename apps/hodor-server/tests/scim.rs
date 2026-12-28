@@ -177,7 +177,7 @@ fn basic(client: &Credentials) -> String {
 
 async fn token(server: &Server, slug: &str, client: &Credentials, scope: &str) -> String {
     let response = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("authorization", basic(client))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
@@ -215,7 +215,10 @@ async fn scim(
     body: Option<Value>,
 ) -> Answer {
     let mut request = reqwest::Client::new()
-        .request(method, format!("{}/t/{slug}/scim/v2{path}", server.base))
+        .request(
+            method,
+            format!("{}/tenants/{slug}/scim/v2{path}", server.base),
+        )
         .bearer_auth(token);
     if let Some(body) = body {
         request = request
@@ -436,7 +439,7 @@ async fn a_directory_provisions_people_and_groups_and_is_recorded_as_the_actor()
             .is_some_and(|challenge| challenge.contains("insufficient_scope"))
     );
     let revoked = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/revoke", server.base))
+        .post(format!("{}/tenants/acme/oauth2/revoke", server.base))
         .header("authorization", basic(&acme.directory))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
@@ -466,7 +469,10 @@ async fn stale_versions_bulk_bounds_and_the_deprovisioning_policy_hold_in_the_re
     let access = token(&server, "acme", &acme.directory, "scim").await;
     let send = |method: Method, path: &str, body: Option<Value>, if_match: Option<&str>| {
         let mut request = reqwest::Client::new()
-            .request(method, format!("{}/t/acme/scim/v2{path}", server.base))
+            .request(
+                method,
+                format!("{}/tenants/acme/scim/v2{path}", server.base),
+            )
             .bearer_auth(&access);
         if let Some(body) = body {
             request = request

@@ -137,7 +137,7 @@ mod tests {
             &[
                 ("code", "the-code"),
                 ("state", "\"><script>alert(1)</script>"),
-                ("iss", "https://hodor.example.com/t/acme"),
+                ("iss", "https://hodor.example.com/tenants/acme"),
             ],
         )
         .await;
@@ -164,7 +164,7 @@ mod tests {
             [
                 "<input type=\"hidden\" name=\"code\" value=\"the-code\">",
                 "<input type=\"hidden\" name=\"state\" value=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\">",
-                "<input type=\"hidden\" name=\"iss\" value=\"https://hodor.example.com/t/acme\">",
+                "<input type=\"hidden\" name=\"iss\" value=\"https://hodor.example.com/tenants/acme\">",
             ]
         );
         // One form, three fields, one script of Hodor's, a button without a

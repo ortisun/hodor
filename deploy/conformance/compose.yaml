@@ -208,7 +208,7 @@ services:
     volumes:
       - ./ciba-approver.mjs:/approver/ciba-approver.mjs:ro
     environment:
-      HODOR_ADMIN_URL: http://hodor:8080/t/conformance-ciba/api/v1/admin
+      HODOR_ADMIN_URL: http://hodor:8080/tenants/conformance-ciba/api/v1/administration
       HODOR_DEVICE_SERVICE_KEY: ${CIBA_DEVICE_SERVICE_KEY:-}
       CIBA_USER_ID: ${CIBA_USER_ID:-}
       CIBA_CLIENT_ID: ${CIBA_CLIENT_ID:-}
@@ -231,7 +231,7 @@ services:
     volumes:
       - ./fapi-resource.mjs:/resource/fapi-resource.mjs:ro
     environment:
-      HODOR_INTROSPECTION_URL: http://hodor:8080/t/conformance-fapi/oauth2/introspect
+      HODOR_INTROSPECTION_URL: http://hodor:8080/tenants/conformance-fapi/oauth2/introspect
       FAPI_RESOURCE_CLIENT_ID: ${FAPI_RESOURCE_CLIENT_ID:-}
       FAPI_RESOURCE_CLIENT_SECRET: ${FAPI_RESOURCE_CLIENT_SECRET:-}
       FAPI_RESOURCE_PORT: "8091"

@@ -1,11 +1,11 @@
 // Where the console is, read from the address. The tenant is part of
 // every address of the console: a tab never changes tenant on its own. On
-// the installation's address it is named by `/t/{slug}`; on the tenant's
+// the installation's address it is named by `/tenants/{slug}`; on the tenant's
 // own host by the host alone, where every path is the same without the
 // prefix. See docs/architecture/admin-console.md.
 
 /**
- * The addresses of the console's screens, under `/t/{tenant}/console`:
+ * The addresses of the console's screens, under `/tenants/{tenant}/console`:
  * the screen's name and the parts of its address, `{id}` for an
  * identifier and `{number}` for a whole number, kept as the text the
  * address wrote: an audit record's sequence may be past what a JavaScript
@@ -74,7 +74,7 @@ export type Screen = { [Name in keyof Addresses]: Named<Name> }[keyof Addresses]
 export interface Place {
   /** What names the tenant: its slug, or the host on the tenant's own host. */
   tenant: string;
-  /** What every path of the tenant starts with: `/t/{slug}`, or nothing on the tenant's own host. */
+  /** What every path of the tenant starts with: `/tenants/{slug}`, or nothing on the tenant's own host. */
   base: string;
   /** `null` when the address is under the console and names no screen it has. */
   screen: Screen | null;
@@ -111,11 +111,11 @@ export function placeOf(pathname: string, hostname = ""): Place | null {
   if (parts[0] === "console" && hostname !== "") {
     return { tenant: hostname, base: "", screen: screenOf(parts.slice(1)) };
   }
-  const [t, tenant, console, ...rest] = parts;
-  if (t !== "t" || tenant === undefined || !TENANT.test(tenant) || console !== "console") {
+  const [prefix, tenant, console, ...rest] = parts;
+  if (prefix !== "tenants" || tenant === undefined || !TENANT.test(tenant) || console !== "console") {
     return null;
   }
-  return { tenant, base: `/t/${tenant}`, screen: screenOf(rest) };
+  return { tenant, base: `/tenants/${tenant}`, screen: screenOf(rest) };
 }
 
 function screenOf(rest: string[]): Screen | null {

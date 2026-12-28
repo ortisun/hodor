@@ -145,7 +145,7 @@ export const ptBRRouting: typeof enRouting = {
 
   hostTitle: "O host do tenant",
   hostLead:
-    "Um domínio verificado pode ser o host do tenant, onde cada endereço do tenant é respondido sem /t/ e o slug dele, e o emissor é o próprio host.",
+    "Um domínio verificado pode ser o host do tenant, onde cada endereço do tenant é respondido sem /tenants/ e o slug dele, e o emissor é o próprio host.",
   hostNone: "O tenant não tem host. Crie um na página de um domínio verificado.",
   hostsNotOffered: "Esta instalação não oferece hosts próprios aos tenants.",
   hostNameLabel: "Host",

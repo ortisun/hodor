@@ -428,7 +428,7 @@ async fn delivery_to(
     .expect("delivery")
 }
 
-/// The tenant's published key set, as `/t/{slug}/oauth2/jwks` answers it.
+/// The tenant's published key set, as `/tenants/{slug}/oauth2/jwks` answers it.
 async fn key_set(keys: KeyService, tenant: &TenantContext) -> JwkSet {
     let answer = hodor_protocol_http::key_set_routes(keys)
         .layer(Extension(tenant.clone()))
@@ -455,7 +455,7 @@ fn verified(token: &str, set: &JwkSet, client: &Client) -> serde_json::Value {
     let jwk = set.find(&kid).expect("the key is published");
     let mut validation = Validation::new(header.alg);
     validation.set_audience(&[client.id().to_string()]);
-    validation.set_issuer(&[format!("{PUBLIC_URL}/t/acme")]);
+    validation.set_issuer(&[format!("{PUBLIC_URL}/tenants/acme")]);
     validation.set_required_spec_claims(&["iss", "aud", "exp", "sub"]);
     decode::<serde_json::Value>(
         token,

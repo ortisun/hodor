@@ -224,7 +224,7 @@ async fn tokens_in_session(
         .navigate(
             Method::GET,
             &format!(
-                "/t/{slug}/oauth2/authorize?{}",
+                "/tenants/{slug}/oauth2/authorize?{}",
                 query(&[
                     ("response_type", "code"),
                     ("client_id", &id),
@@ -240,7 +240,7 @@ async fn tokens_in_session(
     assert_eq!(status, StatusCode::FOUND, "{body}");
     let code = query_of(&location.expect("a redirect"))["code"].clone();
     reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(query(&[
             ("grant_type", "authorization_code"),
@@ -265,7 +265,7 @@ async fn refresh(
     token: &str,
 ) -> (StatusCode, Value) {
     let response = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(query(&[
             ("grant_type", "refresh_token"),
@@ -283,7 +283,11 @@ async fn refresh(
 
 async fn still_signed_in(browser: &mut Browser, slug: &str) -> bool {
     let (status, _) = browser
-        .send(Method::GET, &format!("/t/{slug}/interaction/session"), None)
+        .send(
+            Method::GET,
+            &format!("/tenants/{slug}/interaction/session"),
+            None,
+        )
         .await;
     status == StatusCode::OK
 }
@@ -313,7 +317,7 @@ async fn an_application_signs_the_person_out_and_gets_them_back() {
     let response = browser
         .client
         .get(format!(
-            "{}/t/acme/oauth2/logout?{}",
+            "{}/tenants/acme/oauth2/logout?{}",
             server.base,
             query(&[
                 ("id_token_hint", &hint),
@@ -370,7 +374,7 @@ async fn an_application_signs_the_person_out_and_gets_them_back() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/logout?{}",
+                "/tenants/acme/oauth2/logout?{}",
                 query(&[("id_token_hint", &hint), ("post_logout_redirect_uri", OUT)])
             ),
             None,
@@ -381,12 +385,12 @@ async fn an_application_signs_the_person_out_and_gets_them_back() {
 
     // Without a return address, to Hodor's sign-in page, which says so.
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/logout", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/logout", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
         location.as_deref(),
-        Some("/t/acme/account/sign-in?notice=signed-out")
+        Some("/tenants/acme/account/sign-in?notice=signed-out")
     );
 }
 
@@ -404,7 +408,7 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/logout?{}",
+                "/tenants/acme/oauth2/logout?{}",
                 query(&[
                     ("client_id", &id),
                     ("post_logout_redirect_uri", OUT),
@@ -418,7 +422,7 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
         location.as_deref(),
-        Some("/t/acme/account/sign-out?ui_locales=pt-BR")
+        Some("/tenants/acme/account/sign-out?ui_locales=pt-BR")
     );
     assert!(browser.cookies.contains_key("__Secure-hodor_logout"));
     assert!(
@@ -428,10 +432,10 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
 
     // The person chose to stay: the finish sends them to their account.
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/logout/finish", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/logout/finish", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account"));
     assert!(!browser.cookies.contains_key("__Secure-hodor_logout"));
     assert!(still_signed_in(&mut browser, "acme").await);
 
@@ -440,7 +444,7 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/logout?{}",
+                "/tenants/acme/oauth2/logout?{}",
                 query(&[
                     ("client_id", &id),
                     ("post_logout_redirect_uri", OUT),
@@ -451,11 +455,11 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
         )
         .await;
     let (status, _) = browser
-        .send(Method::DELETE, "/t/acme/interaction/session", None)
+        .send(Method::DELETE, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/logout/finish", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/logout/finish", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
@@ -469,12 +473,12 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
     let (status, location, _) = browser
         .navigate(
             Method::POST,
-            "/t/acme/oauth2/logout",
+            "/tenants/acme/oauth2/logout",
             Some(&query(&[("id_token_hint", &hint)])),
         )
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/sign-out"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/sign-out"));
     assert!(still_signed_in(&mut browser, "acme").await);
 
     // The hint of an older session asks too.
@@ -485,14 +489,14 @@ async fn a_request_that_does_not_prove_the_session_asks_first() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/logout?{}",
+                "/tenants/acme/oauth2/logout?{}",
                 query(&[("id_token_hint", &older)])
             ),
             None,
         )
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/sign-out"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/sign-out"));
     assert!(still_signed_in(&mut browser, "acme").await);
 }
 
@@ -551,7 +555,7 @@ async fn a_request_that_cannot_be_trusted_is_answered_with_hodors_own_page() {
         let (status, location, body) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/acme/oauth2/logout?{request}"),
+                &format!("/tenants/acme/oauth2/logout?{request}"),
                 None,
             )
             .await;
@@ -566,7 +570,7 @@ async fn a_request_that_cannot_be_trusted_is_answered_with_hodors_own_page() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/globex/oauth2/logout?{}",
+                "/tenants/globex/oauth2/logout?{}",
                 query(&[
                     ("id_token_hint", &acme_hint),
                     ("post_logout_redirect_uri", OUT)
@@ -620,7 +624,7 @@ async fn an_id_token_hint_encrypted_to_the_tenant_signs_the_person_out() {
             .navigate(
                 Method::GET,
                 &format!(
-                    "/t/acme/oauth2/logout?{}",
+                    "/tenants/acme/oauth2/logout?{}",
                     query(&[
                         ("id_token_hint", encrypted),
                         ("post_logout_redirect_uri", OUT)
@@ -653,7 +657,7 @@ async fn an_id_token_hint_encrypted_to_the_tenant_signs_the_person_out() {
             .navigate(
                 Method::GET,
                 &format!(
-                    "/t/acme/oauth2/logout?{}",
+                    "/tenants/acme/oauth2/logout?{}",
                     query(&[
                         ("id_token_hint", &encrypted),
                         ("post_logout_redirect_uri", OUT),
@@ -797,7 +801,7 @@ async fn an_application_that_signs_the_person_out_and_every_other_of_the_session
     let response = browser
         .client
         .get(format!(
-            "{}/t/acme/oauth2/logout?{}",
+            "{}/tenants/acme/oauth2/logout?{}",
             server.base,
             query(&[("id_token_hint", hint), ("post_logout_redirect_uri", OUT)])
         ))
@@ -868,7 +872,7 @@ async fn an_application_that_signs_the_person_out_and_every_other_of_the_session
     // Each token checks against the key set the server publishes, with a
     // library that is not Hodor's, and names the session of the ID tokens.
     let set: jsonwebtoken::jwk::JwkSet =
-        reqwest::get(format!("{}/t/acme/oauth2/jwks", server.base))
+        reqwest::get(format!("{}/tenants/acme/oauth2/jwks", server.base))
             .await
             .expect("key set")
             .json()

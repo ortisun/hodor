@@ -110,13 +110,13 @@ async function linkTokenFor(address: string): Promise<string> {
 export async function choosePassword(tenant: string, address: string): Promise<string> {
   // Made for each run, so that no list of breached passwords holds it.
   const password = `console-tests-${randomUUID()}`;
-  const asked = await fetch(`${SERVER}/t/${tenant}/interaction/recovery`, {
+  const asked = await fetch(`${SERVER}/tenants/${tenant}/interaction/recovery`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: address }),
   });
   expect(asked.status, "asking for a recovery link").toBe(202);
-  const chosen = await fetch(`${SERVER}/t/${tenant}/interaction/recovery/complete`, {
+  const chosen = await fetch(`${SERVER}/tenants/${tenant}/interaction/recovery/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token: await linkTokenFor(address), password }),
@@ -153,7 +153,7 @@ export async function administration(
   body?: unknown,
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  return fetch(`${SERVER}/t/${administrator.tenant}/api/v1/admin${path}`, {
+  return fetch(`${SERVER}/tenants/${administrator.tenant}/api/v1/administration${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${administrator.token}`,
@@ -166,7 +166,7 @@ export async function administration(
 
 /** The address of a screen of the console. */
 export function consoleAt(tenant: string, path = ""): string {
-  return path === "" ? `/t/${tenant}/console` : `/t/${tenant}/console/${path}`;
+  return path === "" ? `/tenants/${tenant}/console` : `/tenants/${tenant}/console/${path}`;
 }
 
 /** Someone who signs in: the tenant, their address and their password. */
@@ -184,12 +184,12 @@ export interface Person {
  */
 export async function signInFromTheConsole(page: Page, person: Person): Promise<void> {
   await page.goto(consoleAt(person.tenant));
-  await expect(page).toHaveURL(new RegExp(`/t/${person.tenant}/account/sign-in`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${person.tenant}/account/sign-in`));
   await page.getByLabel(pages.identifierLabel, { exact: true }).fill(person.address);
   await page.getByRole("button", { name: pages.continue, exact: true }).click();
   await page.getByLabel(pages.passwordLabel, { exact: true }).fill(person.password);
   await page.getByRole("button", { name: pages.signIn, exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${person.tenant}/account$`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${person.tenant}/account$`));
   await page.goto(consoleAt(person.tenant));
 }
 

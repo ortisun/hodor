@@ -25,7 +25,7 @@ async function asDevice(
   endpoint: string,
   form: Record<string, string>,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const answer = await fetch(`${SERVER}/t/${tenant}/oauth2/${endpoint}`, {
+  const answer = await fetch(`${SERVER}/tenants/${tenant}/oauth2/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: clientId, ...form }),
@@ -47,7 +47,7 @@ test("a person signs a device in by typing its code on the device page, and the 
   const userCode = String(asked.body["user_code"]);
   const deviceCode = String(asked.body["device_code"]);
   expect(userCode).toMatch(/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
-  expect(String(asked.body["verification_uri"])).toMatch(new RegExp(`/t/${tenant}/account/device$`));
+  expect(String(asked.body["verification_uri"])).toMatch(new RegExp(`/tenants/${tenant}/account/device$`));
 
   // The person opens the page with the code, from a link or a QR code,
   // and is sent to sign in first; the code comes back with them.

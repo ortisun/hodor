@@ -4,8 +4,8 @@ use hodor_kernel::{DomainEvent as _, PublicKey};
 use serde_json::json;
 
 const ISSUER: &str = "https://ci.example.com";
-const TENANT: &str = "https://id.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://id.example.com/t/acme/oauth2/token";
+const TENANT: &str = "https://id.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://id.example.com/tenants/acme/oauth2/token";
 
 fn moment() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)
@@ -86,7 +86,7 @@ fn audience() -> BearerAudience<'static> {
     BearerAudience {
         issuer: TENANT,
         token_endpoint: TOKEN_ENDPOINT,
-        mutual_tls_token_endpoint: Some("https://mtls.id.example.com/t/acme/oauth2/token"),
+        mutual_tls_token_endpoint: Some("https://mtls.id.example.com/tenants/acme/oauth2/token"),
     }
 }
 
@@ -470,7 +470,7 @@ fn a_good_assertion_passes_every_step_up_to_its_subject() {
         vec![("aud", json!([TENANT]))],
         vec![(
             "aud",
-            json!("https://mtls.id.example.com/t/acme/oauth2/token"),
+            json!("https://mtls.id.example.com/tenants/acme/oauth2/token"),
         )],
         vec![("scope", json!("invoices:read"))],
         vec![("client_id", json!(client().to_string()))],
@@ -551,7 +551,7 @@ fn the_header_is_checked_and_no_key_comes_from_it() {
 #[test]
 fn the_audience_is_one_value_the_tenants() {
     for aud in [
-        json!("https://id.example.com/t/other"),
+        json!("https://id.example.com/tenants/other"),
         json!([TENANT, "https://elsewhere.example"]),
         json!([]),
         json!(7),

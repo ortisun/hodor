@@ -43,7 +43,7 @@ acme text-messages phone-numbers on sign-in off second-factor on countries 55,35
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/text-messages \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/text-messages \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -H 'If-Match: <the ETag of the read>' \
   -d '{"phone_numbers": true, "sign_in": false, "second_factor": true, "countries": ["55", "351"]}'
 ```

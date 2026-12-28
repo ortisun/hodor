@@ -4,6 +4,10 @@ Use this chart to install Hodor, attach an authorization adapter to an existing 
 
 Run the commands below from the repository root. Start with Kubernetes 1.27+, Helm 3+, kubectl and the CRDs for your chosen mesh. Install the control plane and enroll the protected workloads first. The release needs permissions in every namespace where it creates a resource.
 
+## Enable MCP access
+
+Set `mcp.enabled: true` on a full release to expose `/tenants/{slug}/mcp`. This feature requires the Hodor server. Follow the [MCP guide](../../../../docs/operations/mcp.md) to register the audience and separate clients for people, systems and agents. Read the [issuer migration](../../../../docs/operations/tenant-endpoints.md) before upgrading.
+
 ## Choose a profile
 
 Copy one example and replace its domains, identities, namespaces, labels, client IDs and Secret references. The examples protect `GET /orders/{id}` as action `read` on resource type `order`. A request for `/orders/42` passes the string `42` as the resource ID.
@@ -45,7 +49,7 @@ For **Open Policy Agent**, add [opa.yaml](../examples/opa.yaml) as a second valu
 
 1. Find the package with `hodor-cli policy-agent bundle-name --tenant acme --namespace https://orders.example.com`.
 2. [Draft, test and publish the decision rule](../../../../docs/guide/authorization/draft-and-test-a-policy.md). Start with `default decision := {"allow": false}`.
-3. Bind the resource server through `PUT /t/acme/api/v1/admin/resource-servers/{id}/binding` with `{"engine":"open_policy_agent","time_limit_milliseconds":500}`. Keep fail-open actions empty. Budget time for the OPA call inside the adapter's Hodor timeout and for all calls inside the proxy timeout.
+3. Bind the resource server through `PUT /tenants/acme/api/v1/administration/resource-servers/{id}/binding` with `{"engine":"open_policy_agent","time_limit_milliseconds":500}`. Keep fail-open actions empty. Budget time for the OPA call inside the adapter's Hodor timeout and for all calls inside the proxy timeout.
 
 ## Render, deploy and verify
 

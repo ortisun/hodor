@@ -79,7 +79,7 @@ async fn post(server: &Server, path: &str, body: Value) -> (StatusCode, Value) {
     Browser::new(server)
         .send(
             Method::POST,
-            &format!("/t/acme/interaction/{path}"),
+            &format!("/tenants/acme/interaction/{path}"),
             Some(body),
         )
         .await

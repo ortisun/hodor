@@ -9,7 +9,7 @@ Some systems already know who someone is and can say so in a signed JSON Web Tok
 
 - A confidential client of the tenant ([register a client](register-a-client.md)), without a principal and not held to a security profile, and the permission `applications:write`, or `hodor-cli` on a machine that reaches the tenant's database.
 - The resource servers that define the scopes the tokens will carry, and those scopes allowed to the client.
-- From the issuer: the exact `iss` its assertions hold, and its public keys or the HTTPS address where it publishes them. The issuer must accept to write the tenant's issuer, such as `https://id.example.com/t/acme`, as the assertions' `aud`.
+- From the issuer: the exact `iss` its assertions hold, and its public keys or the HTTPS address where it publishes them. The issuer must accept to write the tenant's issuer, such as `https://id.example.com/tenants/acme`, as the assertions' `aud`.
 - How the issuer names who its assertions are about: Hodor's user identifiers, the person's subject at an identity provider the tenant already has, or subjects of its own for workloads.
 
 ## How it works
@@ -61,7 +61,7 @@ issuer 0193f6a2-1c2d-7e3f-8a4b-5c6d7e8f9a0b
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/assertion-issuers -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"issuer": "https://ci.example.com", "name": "Continuous integration", "jwks_uri": "https://ci.example.com/.well-known/jwks", "algorithms": ["RS256"], "client_ids": ["0193f1d0-5b7e-7a21-9c3d-4e8f1a2b3c4d"], "scopes": ["deployments:write"], "max_lifetime_seconds": 600, "subject_rule": {"kind": "workload_bindings", "bindings": [{"subject": "repo:acme/billing:ref:refs/heads/main", "workload_id": "0193f2e4-8a1b-7c3d-9e5f-6a7b8c9d0e1f"}]}}'
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/assertion-issuers -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"issuer": "https://ci.example.com", "name": "Continuous integration", "jwks_uri": "https://ci.example.com/.well-known/jwks", "algorithms": ["RS256"], "client_ids": ["0193f1d0-5b7e-7a21-9c3d-4e8f1a2b3c4d"], "scopes": ["deployments:write"], "max_lifetime_seconds": 600, "subject_rule": {"kind": "workload_bindings", "bindings": [{"subject": "repo:acme/billing:ref:refs/heads/main", "workload_id": "0193f2e4-8a1b-7c3d-9e5f-6a7b8c9d0e1f"}]}}'
 ```
 
 The answer is `201` with the issuer, as [the administration interface](../../api/admin-api.md#issuers-of-assertions) writes it. To change it later, read it, then send the whole document again with `PUT` and the `ETag` you read in `If-Match`; its issuer never changes.
@@ -71,7 +71,7 @@ The answer is `201` with the issuer, as [the administration interface](../../api
 Give the client `urn:ietf:params:oauth:grant-type:jwt-bearer` among its grants, as any grant ([configure a client](configure-a-client.md)):
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/0193f1d0-5b7e-7a21-9c3d-4e8f1a2b3c4d -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"grant_types": ["client_credentials", "urn:ietf:params:oauth:grant-type:jwt-bearer"]}'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/0193f1d0-5b7e-7a21-9c3d-4e8f1a2b3c4d -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"grant_types": ["client_credentials", "urn:ietf:params:oauth:grant-type:jwt-bearer"]}'
 ```
 
 A public client, a client with a principal, a client held to a security profile and a client that registered itself cannot have it, and `refresh_token` never comes with it.
@@ -96,7 +96,7 @@ A public client, a client with a principal, a client held to a security profile 
    {
      "iss": "https://ci.example.com",
      "sub": "repo:acme/billing:ref:refs/heads/main",
-     "aud": "http://localhost:8080/t/acme",
+     "aud": "http://localhost:8080/tenants/acme",
      "iat": 1796385600,
      "exp": 1796385900,
      "jti": "7c1e9a2b-4f3d-4c8e-9b0a-1d2e3f4a5b6c"
@@ -106,7 +106,7 @@ A public client, a client with a principal, a client held to a security profile 
 2. **Post it to the token endpoint**, proving who your client is as it always does, here with its secret:
 
    ```bash
-   curl -s -X POST http://localhost:8080/t/acme/oauth2/token -u '0193f1d0-5b7e-7a21-9c3d-4e8f1a2b3c4d:<the secret>' -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer -d assertion=eyJhbGciOiJSUzI1NiIsImtpZCI6ImNpLTIwMjYifQ.eyJpc3Mi….c2lnbmF0dXJl -d scope=deployments:write
+   curl -s -X POST http://localhost:8080/tenants/acme/oauth2/token -u '0193f1d0-5b7e-7a21-9c3d-4e8f1a2b3c4d:<the secret>' -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer -d assertion=eyJhbGciOiJSUzI1NiIsImtpZCI6ImNpLTIwMjYifQ.eyJpc3Mi….c2lnbmF0dXJl -d scope=deployments:write
    ```
 
    ```json

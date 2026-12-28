@@ -69,7 +69,7 @@ fn uncounted_requests() -> &'static Counter<u64> {
 }
 
 /// The path of a request inside its tenant: `/oauth2/token` for
-/// `/t/acme/oauth2/token`.
+/// `/tenants/acme/oauth2/token`.
 fn path_in_tenant(request: &Request) -> String {
     let path = request
         .extensions()
@@ -82,8 +82,8 @@ fn path_in_tenant(request: &Request) -> String {
         segments.next(),
         segments.next(),
     ) {
-        (Some(""), Some("t"), Some(_), Some(rest)) => format!("/{rest}"),
-        (Some(""), Some("t"), Some(_), None) => "/".to_owned(),
+        (Some(""), Some("tenants"), Some(_), Some(rest)) => format!("/{rest}"),
+        (Some(""), Some("tenants"), Some(_), None) => "/".to_owned(),
         _ => path.to_owned(),
     }
 }
@@ -104,7 +104,7 @@ pub(crate) fn endpoint_of(method: &Method, path: &str) -> Option<LimitedEndpoint
             Some(LimitedEndpoint::Authorization)
         }
         ["oauth2", "register"] | ["oauth2", "register", _] => Some(LimitedEndpoint::Registration),
-        ["api", "v1", "authorization", ..] => Some(LimitedEndpoint::AuthorizationApi),
+        ["api", "v1", "authorization", ..] | ["mcp"] => Some(LimitedEndpoint::AuthorizationApi),
         ["interaction", "sign-in", "providers", _] if post => {
             Some(LimitedEndpoint::IdentityProvider)
         }
@@ -305,7 +305,7 @@ fn refusal(endpoint: LimitedEndpoint, admission: &Admission) -> Response {
     with_headers(response, admission)
 }
 
-/// The layer of every route under `/t/{slug}`: counts a request of a
+/// The layer of every route under `/tenants/{slug}`: counts a request of a
 /// limited endpoint, after the tenant is resolved and before any handler.
 pub(crate) async fn limit_requests(
     State(limiting): State<Arc<RequestLimiting>>,
@@ -384,6 +384,7 @@ mod tests {
         for (method, path, expected) in [
             (&post, "/oauth2/token", Some(LimitedEndpoint::Token)),
             (&get, "/oauth2/token", None),
+            (&post, "/mcp", Some(LimitedEndpoint::AuthorizationApi)),
             (&post, "/oauth2/par", Some(LimitedEndpoint::PushedRequest)),
             (
                 &post,
@@ -439,7 +440,7 @@ mod tests {
                 "/api/v1/authorization/evaluate",
                 Some(LimitedEndpoint::AuthorizationApi),
             ),
-            (&post, "/api/v1/admin/users", None),
+            (&post, "/api/v1/administration/users", None),
             (
                 &post,
                 "/interaction/sign-in/providers/github",
@@ -496,7 +497,7 @@ mod tests {
     #[test]
     fn the_path_inside_the_tenant_is_read_from_the_original_address() {
         let request = Request::builder()
-            .uri("/t/acme/oauth2/token")
+            .uri("/tenants/acme/oauth2/token")
             .body(Body::empty())
             .expect("request");
         assert_eq!(path_in_tenant(&request), "/oauth2/token");

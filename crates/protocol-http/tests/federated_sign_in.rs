@@ -659,7 +659,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                &format!("/t/{tenant}/interaction/sign-in"),
+                &format!("/tenants/{tenant}/interaction/sign-in"),
                 None,
             )
             .await;
@@ -672,7 +672,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                &format!("/t/{tenant}/interaction/sign-in/providers/{alias}"),
+                &format!("/tenants/{tenant}/interaction/sign-in/providers/{alias}"),
                 None,
             )
             .await;
@@ -685,7 +685,7 @@ impl Browser {
             .collect();
         assert_eq!(
             sent["redirect_uri"],
-            format!("{PUBLIC}/t/{tenant}/account/providers/{alias}/callback"),
+            format!("{PUBLIC}/tenants/{tenant}/account/providers/{alias}/callback"),
             "the provider sends people back to a page of this tenant and provider"
         );
         Departure {
@@ -706,7 +706,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            &format!("/t/{tenant}/interaction/sign-in/providers/{alias}/callback"),
+            &format!("/tenants/{tenant}/interaction/sign-in/providers/{alias}/callback"),
             Some(json!({ "code": code, "state": state })),
         )
         .await
@@ -716,7 +716,7 @@ impl Browser {
         self.send(
             world,
             Method::GET,
-            &format!("/t/{tenant}/interaction/session"),
+            &format!("/tenants/{tenant}/interaction/session"),
             None,
         )
         .await
@@ -1313,12 +1313,17 @@ async fn an_external_identity_is_never_let_into_an_existing_account_by_its_email
     assert_eq!(world.count("federation.identity_linked"), 0);
 
     let mut hers = Browser::default();
-    hers.send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
-        .await;
     hers.send(
         &world,
         Method::POST,
-        "/t/acme/interaction/sign-in/steps/identifier",
+        "/tenants/acme/interaction/sign-in",
+        None,
+    )
+    .await;
+    hers.send(
+        &world,
+        Method::POST,
+        "/tenants/acme/interaction/sign-in/steps/identifier",
         Some(json!({ "identifier": "ana@example.com" })),
     )
     .await;
@@ -1326,7 +1331,7 @@ async fn an_external_identity_is_never_let_into_an_existing_account_by_its_email
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(json!({ "password": PASSWORD })),
         )
         .await;
@@ -1471,7 +1476,12 @@ async fn an_answer_cannot_be_presented_twice() {
     // Whoever saw the address of that answer tries it in a browser of their own.
     let mut thief = Browser::default();
     thief
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     let replayed = thief
         .come_back(&world, "acme", "example", "code", &leaving.state)
@@ -1574,7 +1584,7 @@ async fn a_disabled_provider_is_not_offered_and_signs_nobody_in() {
         .send(
             &world,
             Method::GET,
-            "/t/acme/interaction/sign-in/providers",
+            "/tenants/acme/interaction/sign-in/providers",
             None,
         )
         .await;
@@ -1613,20 +1623,25 @@ async fn a_disabled_provider_is_not_offered_and_signs_nobody_in() {
         .send(
             &world,
             Method::GET,
-            "/t/acme/interaction/sign-in/providers",
+            "/tenants/acme/interaction/sign-in/providers",
             None,
         )
         .await;
     assert_eq!(offered.body, json!({ "providers": [] }));
     let mut fresh = Browser::default();
     fresh
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     let chosen = fresh
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/example",
+            "/tenants/acme/interaction/sign-in/providers/example",
             None,
         )
         .await;
@@ -1642,20 +1657,25 @@ async fn the_provider_of_one_tenant_does_nothing_in_another() {
         .send(
             &world,
             Method::GET,
-            "/t/globex/interaction/sign-in/providers",
+            "/tenants/globex/interaction/sign-in/providers",
             None,
         )
         .await;
     assert_eq!(offered.body, json!({ "providers": [] }));
 
     browser
-        .send(&world, Method::POST, "/t/globex/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/globex/interaction/sign-in",
+            None,
+        )
         .await;
     let chosen = browser
         .send(
             &world,
             Method::POST,
-            "/t/globex/interaction/sign-in/providers/example",
+            "/tenants/globex/interaction/sign-in/providers/example",
             None,
         )
         .await;
@@ -1691,7 +1711,7 @@ async fn choosing_a_provider_needs_a_sign_in_of_this_browser_and_its_token() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/example",
+            "/tenants/acme/interaction/sign-in/providers/example",
             None,
         )
         .await;
@@ -1701,13 +1721,18 @@ async fn choosing_a_provider_needs_a_sign_in_of_this_browser_and_its_token() {
     // A sign-in, but not the token a page of this origin would have.
     let mut browser = Browser::default();
     browser
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     let mut without_token = browser.clone();
     without_token.csrf_token = None;
     for path in [
-        "/t/acme/interaction/sign-in/providers/example",
-        "/t/acme/interaction/sign-in/providers/example/callback",
+        "/tenants/acme/interaction/sign-in/providers/example",
+        "/tenants/acme/interaction/sign-in/providers/example/callback",
     ] {
         let refused = without_token
             .send(
@@ -1726,7 +1751,7 @@ async fn choosing_a_provider_needs_a_sign_in_of_this_browser_and_its_token() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/Not%20An%20Alias",
+            "/tenants/acme/interaction/sign-in/providers/Not%20An%20Alias",
             None,
         )
         .await;
@@ -1740,14 +1765,19 @@ async fn a_sign_in_is_completed_by_its_steps_or_by_a_provider_never_by_part_of_e
     world.ana_with_a_password().await;
     let mut browser = Browser::default();
     browser
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     // An identifier is given first, naming ana.
     browser
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(json!({ "identifier": "ana@example.com" })),
         )
         .await;
@@ -1804,7 +1834,12 @@ async fn a_provider_that_cannot_be_reached_is_an_error_and_not_a_rejection() {
     let world = world().await;
     let mut browser = Browser::default();
     browser
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     world.provider.set_down(true);
 
@@ -1812,7 +1847,7 @@ async fn a_provider_that_cannot_be_reached_is_an_error_and_not_a_rejection() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/example",
+            "/tenants/acme/interaction/sign-in/providers/example",
             None,
         )
         .await;
@@ -1828,7 +1863,12 @@ async fn rejections_through_a_provider_count_against_the_sign_in() {
     let world = world().await;
     let mut browser = Browser::default();
     browser
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     let mut last = None;
     for _ in 0..5 {
@@ -1880,7 +1920,12 @@ impl World {
     async fn sign_in_with_github(&self, code: &str) -> (Browser, Reply) {
         let mut browser = Browser::default();
         browser
-            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(
+                self,
+                Method::POST,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         let reply = browser.continue_with_github(self, code).await;
         (browser, reply)
@@ -1896,7 +1941,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/github",
+                "/tenants/acme/interaction/sign-in/providers/github",
                 None,
             )
             .await;
@@ -1911,7 +1956,7 @@ impl Browser {
         assert_eq!(sent["scope"], "read:user user:email");
         assert_eq!(
             sent["redirect_uri"],
-            format!("{PUBLIC}/t/acme/account/providers/github/callback")
+            format!("{PUBLIC}/tenants/acme/account/providers/github/callback")
         );
         let state = sent["state"].clone();
         assert_eq!(state.len(), 64);
@@ -2257,7 +2302,7 @@ impl DirectoryWorld {
                 .send(
                     &self.world,
                     Method::POST,
-                    "/t/acme/interaction/sign-in",
+                    "/tenants/acme/interaction/sign-in",
                     None,
                 )
                 .await;
@@ -2266,7 +2311,7 @@ impl DirectoryWorld {
             .send(
                 &self.world,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/company/password",
+                "/tenants/acme/interaction/sign-in/providers/company/password",
                 Some(json!({ "identifier": identifier, "password": password })),
             )
             .await
@@ -2284,7 +2329,7 @@ async fn a_person_signs_in_through_the_directory_and_is_the_same_user_every_time
         .send(
             world,
             Method::GET,
-            "/t/acme/interaction/sign-in/providers",
+            "/tenants/acme/interaction/sign-in/providers",
             None,
         )
         .await;
@@ -2448,13 +2493,18 @@ async fn a_directory_is_not_left_for_and_another_provider_takes_no_password() {
     let world = &setup.world;
     let mut browser = Browser::default();
     browser
-        .send(world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     let left = browser
         .send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/company",
+            "/tenants/acme/interaction/sign-in/providers/company",
             None,
         )
         .await;
@@ -2465,7 +2515,7 @@ async fn a_directory_is_not_left_for_and_another_provider_takes_no_password() {
         .send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/example/password",
+            "/tenants/acme/interaction/sign-in/providers/example/password",
             Some(json!({ "identifier": "ana", "password": "x" })),
         )
         .await;
@@ -2584,7 +2634,7 @@ impl Posted {
         Self {
             status: StatusCode::SEE_OTHER,
             location: format!(
-                "/t/acme/account/providers/corp/callback?binding=saml&state={relay_state}"
+                "/tenants/acme/account/providers/corp/callback?binding=saml&state={relay_state}"
             ),
         }
     }
@@ -2593,14 +2643,19 @@ impl Posted {
 impl Browser {
     async fn leave_for_saml(&mut self, world: &World) -> SamlDeparture {
         let started = self
-            .send(world, Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(
+                world,
+                Method::POST,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         assert_eq!(started.status, StatusCode::CREATED, "{:?}", started.body);
         let chosen = self
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/corp",
+                "/tenants/acme/interaction/sign-in/providers/corp",
                 None,
             )
             .await;
@@ -2623,7 +2678,7 @@ impl Browser {
         let start = request.find(r#" ID=""#).expect("an identifier") + 5;
         let end = start + request[start..].find('"').expect("its end");
         assert!(request.contains(&format!(
-            r#"AssertionConsumerServiceURL="{PUBLIC}/t/acme/interaction/sign-in/providers/corp/saml""#
+            r#"AssertionConsumerServiceURL="{PUBLIC}/tenants/acme/interaction/sign-in/providers/corp/saml""#
         )));
         SamlDeparture {
             relay_state: sent["RelayState"].clone(),
@@ -2648,7 +2703,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/corp/callback",
+            "/tenants/acme/interaction/sign-in/providers/corp/callback",
             Some(body),
         )
         .await
@@ -2665,7 +2720,7 @@ impl World {
             .finish();
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/t/acme/interaction/sign-in/providers/corp/saml")
+            .uri("/tenants/acme/interaction/sign-in/providers/corp/saml")
             .header(header::HOST, HOST)
             .header(header::ORIGIN, "https://idp.corp.example")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -2731,7 +2786,7 @@ async fn a_person_signs_in_through_a_saml_identity_provider_and_is_the_same_user
         let posted = world.post_saml(&response, &leaving.relay_state).await;
         assert_eq!(posted.status, StatusCode::SEE_OTHER);
         let expected = format!(
-            "/t/acme/account/providers/corp/callback?binding=saml&state={}&receipt=",
+            "/tenants/acme/account/providers/corp/callback?binding=saml&state={}&receipt=",
             leaving.relay_state
         );
         assert!(
@@ -2842,7 +2897,12 @@ async fn in_response_to_used() {
     // The same response presented again, with a new sign-in in progress.
     let mut again = Browser::default();
     let started = again
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(started.status, StatusCode::CREATED);
     let posted = world.post_saml(&response, &leaving.relay_state).await;
@@ -2911,7 +2971,7 @@ async fn relay_state_address() {
         .await;
     assert_eq!(posted.status, StatusCode::SEE_OTHER);
     assert_eq!(
-        posted.location, "/t/acme/account/providers/corp/callback?binding=saml",
+        posted.location, "/tenants/acme/account/providers/corp/callback?binding=saml",
         "the relay state is never written into the answer"
     );
     // Nothing was kept for this browser's sign-in.
@@ -2967,7 +3027,7 @@ async fn hodor_describes_itself_to_a_saml_identity_provider() {
     let metadata = |alias: &str| {
         Request::builder()
             .uri(format!(
-                "/t/acme/interaction/sign-in/providers/{alias}/saml/metadata"
+                "/tenants/acme/interaction/sign-in/providers/{alias}/saml/metadata"
             ))
             .header(header::HOST, HOST)
             .body(Body::empty())
@@ -2992,10 +3052,10 @@ async fn hodor_describes_itself_to_a_saml_identity_provider() {
         .to_bytes();
     let metadata_text = String::from_utf8(body.to_vec()).expect("text");
     assert!(metadata_text.contains(&format!(
-        r#"entityID="{PUBLIC}/t/acme/interaction/sign-in/providers/corp/saml/metadata""#
+        r#"entityID="{PUBLIC}/tenants/acme/interaction/sign-in/providers/corp/saml/metadata""#
     )));
     assert!(metadata_text.contains(&format!(
-        r#"Location="{PUBLIC}/t/acme/interaction/sign-in/providers/corp/saml""#
+        r#"Location="{PUBLIC}/tenants/acme/interaction/sign-in/providers/corp/saml""#
     )));
     // A provider of another kind has no SAML metadata.
     let response = world
@@ -3025,7 +3085,7 @@ async fn only_a_posted_saml_response_may_be_larger_than_other_requests() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/corp/callback",
+            "/tenants/acme/interaction/sign-in/providers/corp/callback",
             Some(json!({ "state": "A".repeat(100 * 1024) })),
         )
         .await;
@@ -3105,12 +3165,17 @@ impl Browser {
     /// Signs Ana in with her password, and reads the session for its
     /// CSRF token, as the pages do.
     async fn ana_signs_in(&mut self, world: &World) {
-        self.send(world, Method::POST, "/t/acme/interaction/sign-in", None)
-            .await;
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
+        .await;
+        self.send(
+            world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(json!({ "identifier": "ana@example.com" })),
         )
         .await;
@@ -3118,7 +3183,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/sign-in/steps/password",
+                "/tenants/acme/interaction/sign-in/steps/password",
                 Some(json!({ "password": PASSWORD })),
             )
             .await;
@@ -3133,7 +3198,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/links/example",
+                "/tenants/acme/interaction/links/example",
                 None,
             )
             .await;
@@ -3145,7 +3210,7 @@ impl Browser {
             .collect();
         assert_eq!(
             sent["redirect_uri"],
-            format!("{PUBLIC}/t/acme/account/providers/example/callback"),
+            format!("{PUBLIC}/tenants/acme/account/providers/example/callback"),
             "the provider's one callback page"
         );
         assert!(sent["state"].starts_with("link-"), "{}", sent["state"]);
@@ -3159,7 +3224,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/links/example/callback",
+            "/tenants/acme/interaction/links/example/callback",
             Some(json!({ "code": code, "state": state })),
         )
         .await
@@ -3167,7 +3232,7 @@ impl Browser {
 
     async fn links(&mut self, world: &World) -> Value {
         let listed = self
-            .send(world, Method::GET, "/t/acme/interaction/links", None)
+            .send(world, Method::GET, "/tenants/acme/interaction/links", None)
             .await;
         assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
         listed.body
@@ -3294,7 +3359,12 @@ async fn a_link_is_finished_only_by_the_session_that_began_it_with_the_providers
     // A sign-in that presents the state of a link finds nothing either.
     let mut stranger = Browser::default();
     stranger
-        .send(&world, Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     let taken = stranger
         .come_back(&world, "acme", "example", "code", &leaving.state)
@@ -3339,10 +3409,13 @@ async fn linking_and_unlinking_need_a_recent_sign_in() {
     browser.ana_signs_in(&world).await;
     world.clock.advance(Duration::minutes(6));
     for (method, path) in [
-        (Method::POST, "/t/acme/interaction/links/example".to_owned()),
+        (
+            Method::POST,
+            "/tenants/acme/interaction/links/example".to_owned(),
+        ),
         (
             Method::DELETE,
-            format!("/t/acme/interaction/links/{}", UserId::generate()),
+            format!("/tenants/acme/interaction/links/{}", UserId::generate()),
         ),
     ] {
         let reply = browser.send(&world, method.clone(), &path, None).await;
@@ -3355,7 +3428,7 @@ async fn linking_and_unlinking_need_a_recent_sign_in() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/links/nowhere",
+            "/tenants/acme/interaction/links/nowhere",
             None,
         )
         .await;
@@ -3392,7 +3465,7 @@ async fn a_person_unlinks_an_identity_but_never_their_last_way_in() {
         .send(
             &world,
             Method::DELETE,
-            &format!("/t/acme/interaction/links/{bia_link}"),
+            &format!("/tenants/acme/interaction/links/{bia_link}"),
             None,
         )
         .await;
@@ -3405,7 +3478,7 @@ async fn a_person_unlinks_an_identity_but_never_their_last_way_in() {
             .send(
                 &world,
                 Method::DELETE,
-                &format!("/t/acme/interaction/links/{target}"),
+                &format!("/tenants/acme/interaction/links/{target}"),
                 None,
             )
             .await;
@@ -3418,7 +3491,7 @@ async fn a_person_unlinks_an_identity_but_never_their_last_way_in() {
         .send(
             &world,
             Method::DELETE,
-            &format!("/t/acme/interaction/links/{ana_link}"),
+            &format!("/tenants/acme/interaction/links/{ana_link}"),
             None,
         )
         .await;
@@ -3545,14 +3618,19 @@ impl Browser {
     /// Apple, asking for its answer by a form post.
     async fn leave_for_apple(&mut self, world: &World) -> Departure {
         let started = self
-            .send(world, Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(
+                world,
+                Method::POST,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         assert_eq!(started.status, StatusCode::CREATED, "{:?}", started.body);
         let chosen = self
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/apple",
+                "/tenants/acme/interaction/sign-in/providers/apple",
                 None,
             )
             .await;
@@ -3567,7 +3645,7 @@ impl Browser {
         assert_eq!(sent["scope"], "name email");
         assert_eq!(
             sent["redirect_uri"],
-            format!("{PUBLIC}/t/acme/interaction/sign-in/providers/apple/form-post")
+            format!("{PUBLIC}/tenants/acme/interaction/sign-in/providers/apple/form-post")
         );
         assert!(!sent.contains_key("code_challenge"), "Apple takes no PKCE");
         Departure {
@@ -3593,7 +3671,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/providers/apple/callback",
+            "/tenants/acme/interaction/sign-in/providers/apple/callback",
             Some(body),
         )
         .await
@@ -3616,7 +3694,7 @@ impl World {
         }
         let request = Request::builder()
             .method(Method::POST)
-            .uri("/t/acme/interaction/sign-in/providers/apple/form-post")
+            .uri("/tenants/acme/interaction/sign-in/providers/apple/form-post")
             .header(header::HOST, HOST)
             .header(header::ORIGIN, APPLE)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
@@ -3695,7 +3773,7 @@ impl World {
             .await;
         assert_eq!(posted.status, StatusCode::SEE_OTHER);
         let expected = format!(
-            "/t/acme/account/providers/apple/callback?binding=form_post&state={}&receipt=",
+            "/tenants/acme/account/providers/apple/callback?binding=form_post&state={}&receipt=",
             leaving.state
         );
         assert!(
@@ -3921,7 +3999,7 @@ async fn a_cancelled_apple_sign_in_and_an_address_in_the_state_are_never_written
     assert_eq!(
         posted.location,
         format!(
-            "/t/acme/account/providers/apple/callback?binding=form_post&error=user_cancelled_authorize&state={}",
+            "/tenants/acme/account/providers/apple/callback?binding=form_post&error=user_cancelled_authorize&state={}",
             leaving.state
         )
     );
@@ -3975,7 +4053,7 @@ async fn the_apple_provider_of_one_tenant_takes_no_answer_in_another() {
         .finish();
     let request = Request::builder()
         .method(Method::POST)
-        .uri("/t/globex/interaction/sign-in/providers/apple/form-post")
+        .uri("/tenants/globex/interaction/sign-in/providers/apple/form-post")
         .header(header::HOST, HOST)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from(body))
@@ -4000,7 +4078,7 @@ impl Posted {
         Self {
             status: StatusCode::SEE_OTHER,
             location: format!(
-                "/t/acme/account/providers/apple/callback?binding=form_post&state={state}"
+                "/tenants/acme/account/providers/apple/callback?binding=form_post&state={state}"
             ),
         }
     }
@@ -4041,14 +4119,19 @@ impl World {
     async fn sign_in_with_microsoft(&self, tenant: &str, change: impl FnOnce(&mut Value)) -> Reply {
         let mut browser = Browser::default();
         let started = browser
-            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(
+                self,
+                Method::POST,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         assert_eq!(started.status, StatusCode::CREATED);
         let chosen = browser
             .send(
                 self,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/microsoft",
+                "/tenants/acme/interaction/sign-in/providers/microsoft",
                 None,
             )
             .await;
@@ -4210,13 +4293,18 @@ impl World {
     async fn sign_in_with_facebook(&self, code: &str) -> (Browser, Reply) {
         let mut browser = Browser::default();
         browser
-            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(
+                self,
+                Method::POST,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         let chosen = browser
             .send(
                 self,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/facebook",
+                "/tenants/acme/interaction/sign-in/providers/facebook",
                 None,
             )
             .await;
@@ -4235,7 +4323,7 @@ impl World {
         assert_eq!(sent["response_type"], "code");
         assert_eq!(
             sent["redirect_uri"],
-            format!("{PUBLIC}/t/acme/account/providers/facebook/callback")
+            format!("{PUBLIC}/tenants/acme/account/providers/facebook/callback")
         );
         let reply = browser
             .come_back(self, "acme", "facebook", code, &sent["state"])
@@ -4248,13 +4336,18 @@ impl World {
     async fn sign_in_with_linkedin(&self, token: impl FnOnce(&str) -> Value) -> (Browser, Reply) {
         let mut browser = Browser::default();
         browser
-            .send(self, Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(
+                self,
+                Method::POST,
+                "/tenants/acme/interaction/sign-in",
+                None,
+            )
             .await;
         let chosen = browser
             .send(
                 self,
                 Method::POST,
-                "/t/acme/interaction/sign-in/providers/linkedin",
+                "/tenants/acme/interaction/sign-in/providers/linkedin",
                 None,
             )
             .await;
@@ -4372,7 +4465,7 @@ async fn a_person_links_facebook_from_the_account_page_and_signs_in_with_it() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/links/facebook",
+            "/tenants/acme/interaction/links/facebook",
             None,
         )
         .await;
@@ -4387,7 +4480,7 @@ async fn a_person_links_facebook_from_the_account_page_and_signs_in_with_it() {
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/links/facebook/callback",
+            "/tenants/acme/interaction/links/facebook/callback",
             Some(json!({ "code": "facebook-code", "state": sent["state"] })),
         )
         .await;
@@ -4575,7 +4668,7 @@ impl Browser {
             .send(
                 world,
                 Method::POST,
-                "/t/acme/interaction/sign-in/steps/identifier",
+                "/tenants/acme/interaction/sign-in/steps/identifier",
                 Some(json!({ "identifier": identifier })),
             )
             .await;
@@ -4583,7 +4676,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(json!({ "password": PASSWORD })),
         )
         .await
@@ -4612,7 +4705,12 @@ async fn a_person_who_proves_the_account_with_its_password_links_the_provider_to
     );
     // The sign-in page, opened afresh, is told the same.
     let described = browser
-        .send(&world, Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(
+            &world,
+            Method::GET,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
         .await;
     assert_eq!(
         described.sign_in_status(),
@@ -4741,7 +4839,7 @@ async fn an_account_made_in_advance_with_someone_elses_address_does_not_capture_
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(json!({ "identifier": "bia@example.com" })),
         )
         .await;
@@ -4750,7 +4848,7 @@ async fn an_account_made_in_advance_with_someone_elses_address_does_not_capture_
         .send(
             &world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(json!({ "password": "not the password at all" })),
         )
         .await;

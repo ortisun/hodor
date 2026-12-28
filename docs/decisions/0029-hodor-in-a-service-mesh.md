@@ -22,7 +22,7 @@ Three facts shape the design:
 - **Linkerd checks neither tokens nor an outside decision**, and the requests for both are still open in its project. What it offers is its own policy: `Server`, `HTTPRoute`, `AuthorizationPolicy`, `MeshTLSAuthentication` and `NetworkAuthentication`, matching callers by identity, by service account or by address.
 - **Behind a sidecar, every caller arrives from the same local address and the forwarded address is not checked by anyone.** The rule of [the client address](../api/api-spec.md#the-client-address) trusts a proxy by its address, and that is not enough here: naming the sidecar's address would let any workload of the mesh choose its own address.
 
-The specification of SPIFFE client authentication is an Internet-Draft of the OAuth working group, [draft-ietf-oauth-spiffe-client-auth-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-spiffe-client-auth-03). It defines the methods `spiffe_jwt` and `spiffe_x509`. A JWT-SVID's `aud` must be exactly the issuer, which for Hodor is the tenant's issuer, `https://{host}/t/{slug}`. It does not require `jti`.
+The specification of SPIFFE client authentication is an Internet-Draft of the OAuth working group, [draft-ietf-oauth-spiffe-client-auth-03](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-spiffe-client-auth-03). It defines the methods `spiffe_jwt` and `spiffe_x509`. A JWT-SVID's `aud` must be exactly the issuer, which for Hodor is the tenant's issuer, `https://{host}/tenants/{slug}`. It does not require `jti`.
 
 ## Decision
 

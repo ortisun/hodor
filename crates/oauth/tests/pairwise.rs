@@ -36,9 +36,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const INTROSPECTION: &str = "https://hodor.example.com/t/acme/oauth2/introspect";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const INTROSPECTION: &str = "https://hodor.example.com/tenants/acme/oauth2/introspect";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 const LEDGER: &str = "urn:example:ledger";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -362,7 +362,7 @@ async fn signed_in(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -1081,7 +1081,7 @@ async fn asking_for_sub(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )

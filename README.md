@@ -117,7 +117,7 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps \
   server tenant create --slug acme --name "Acme" --open-registration
 ```
 
-Open <http://localhost:8080/t/acme/account/register>, register an address and follow the verification link in the mail viewer. The tenant's account pages are under `/t/acme/account`.
+Open <http://localhost:8080/tenants/acme/account/register>, register an address and follow the verification link in the mail viewer. The tenant's account pages are under `/tenants/acme/account`.
 
 ### 3. Bootstrap an administrator
 
@@ -130,7 +130,7 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps \
   server admin bootstrap --tenant acme --email ana@example.com
 ```
 
-The command prints an administration access token once. The browser session can open the console at <http://localhost:8080/t/acme/console>.
+The command prints an administration access token once. The browser session can open the console at <http://localhost:8080/tenants/acme/console>.
 
 ### 4. Run an executable demonstration
 
@@ -157,9 +157,13 @@ This preserves the named volumes. Add `-v` only to delete the local database and
 
 The [Helm chart](deploy/install/helm/hodor) creates the migration Job, server and worker Deployments, Service, ServiceAccounts and disruption budgets. Optional resources include Ingress, autoscaling, NetworkPolicy, `hodor-ext-authz` and `hodor-cert-manager-issuer`. Read [deployment architecture](docs/operations/deployment.md), [secrets at rest](docs/security/secrets-at-rest.md), [outbound HTTP controls](docs/security/outbound-http.md) and [supply-chain security](docs/security/supply-chain.md) before preparing an installation.
 
+## Tenant endpoints
+
+Use `/tenants/acme` for the organization with slug `acme`. The administration API is under `/tenants/acme/api/v1/administration`. Read the [breaking route and issuer migration](docs/operations/tenant-endpoints.md) before upgrading existing installations.
+
 ## MCP access
 
-Connect an MCP client to `/t/{tenant}/mcp` to identify the caller and check its access to an application resource. People use OAuth with PKCE. Systems and agents can use client credentials bound to a service account or agent. Enable the endpoint and register its audience using the [MCP setup guide](docs/operations/mcp.md).
+Connect an MCP client to `/tenants/{tenant}/mcp` to identify the caller and check its access to an application resource. People use OAuth with PKCE. Systems and agents can use client credentials bound to a service account or agent. Enable the endpoint and register its audience using the [MCP setup guide](docs/operations/mcp.md).
 
 ## Service meshes
 
@@ -182,7 +186,7 @@ The [service-mesh guide](docs/operations/service-mesh.md) provides the configura
 
 ## Security boundaries
 
-- The `/t/{slug}` prefix or the [verified host of a tenant](docs/guide/tenants/serve-a-tenant-on-its-own-host.md) selects the tenant before credentials are read.
+- The `/tenants/{slug}` prefix or the [verified host of a tenant](docs/guide/tenants/serve-a-tenant-on-its-own-host.md) selects the tenant before credentials are read.
 - PostgreSQL row-level security is enabled and forced for tenant data. Each tenant transaction binds one tenant context.
 - Passwords, session tokens, access credentials and verification secrets are stored as hashes when recovery is unnecessary.
 - Recoverable secrets are encrypted at rest. Signing keys can be held by OpenBao.

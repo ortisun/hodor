@@ -81,7 +81,7 @@ forward() {
 # Waits until Hodor answers through the forwarded port.
 wait_for_hodor() {
   for _ in $(seq 1 60); do
-    if curl --silent --output /dev/null "$HODOR_URL/t/system/account/sign-in"; then
+    if curl --silent --output /dev/null "$HODOR_URL/tenants/system/account/sign-in"; then
       return
     fi
     sleep 1

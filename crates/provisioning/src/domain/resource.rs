@@ -672,7 +672,7 @@ impl UserResource {
 
     /// The resource as JSON, with its version in `meta.version`. `base`
     /// is the address of the tenant's SCIM surface, such as
-    /// `https://id.example.com/t/acme/scim/v2`.
+    /// `https://id.example.com/tenants/acme/scim/v2`.
     #[must_use]
     pub fn document(&self, base: &str) -> Value {
         let mut document = self.written(base);

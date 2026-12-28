@@ -6,7 +6,7 @@ use hodor_kernel::UserId;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_session::api::SessionId;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)
@@ -385,7 +385,7 @@ fn every_bad_access_token_is_refused_for_its_own_reason() {
             invalid("the token's key is not published by this tenant"),
         ),
         (
-            changed_claim("iss", json!("https://hodor.example.com/t/globex")),
+            changed_claim("iss", json!("https://hodor.example.com/tenants/globex")),
             invalid("the token is from another issuer"),
         ),
         (
@@ -891,14 +891,15 @@ fn the_metadata_page_names_the_version_of_the_spiffe_draft() {
 #[test]
 fn a_signed_userinfo_answer_holds_the_claims_with_iss_and_aud_and_no_expiry() {
     let claims = json!({"sub": "248289761001", "name": "Ana Lima", "email": "ana@example.com"});
-    let signed = signed_userinfo_claims(claims, "https://hodor.example.com/t/acme", "client-1");
+    let signed =
+        signed_userinfo_claims(claims, "https://hodor.example.com/tenants/acme", "client-1");
     assert_eq!(
         signed,
         json!({
             "sub": "248289761001",
             "name": "Ana Lima",
             "email": "ana@example.com",
-            "iss": "https://hodor.example.com/t/acme",
+            "iss": "https://hodor.example.com/tenants/acme",
             "aud": "client-1",
         })
     );

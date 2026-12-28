@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn every_document_is_found_by_its_name() {
-        let base = "https://id.example.com/t/acme/scim/v2";
+        let base = "https://id.example.com/tenants/acme/scim/v2";
         assert!(resource_type("User", base).is_some());
         assert!(resource_type("Other", base).is_none());
         for uri in [USER_SCHEMA, ENTERPRISE_USER_SCHEMA, GROUP_SCHEMA] {

@@ -23,7 +23,7 @@ const OTHER_SITE = "https://localhost:9444";
 /** A page of a relying party that frames the iframe of `tenant`. */
 function relyingPartyPage(tenant: string): string {
   return `<!doctype html><html lang=en><title>Shop</title><h1>Shop</h1>
-<iframe title="Session" src="${SERVER}/t/${tenant}/oauth2/check-session" hidden></iframe></html>`;
+<iframe title="Session" src="${SERVER}/tenants/${tenant}/oauth2/check-session" hidden></iframe></html>`;
 }
 
 /** A first-party application with a public client at `REDIRECT`. Answers the client. */
@@ -67,7 +67,7 @@ function authorizeAddress(tenant: string, client: string): string {
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
   });
-  return `${SERVER}/t/${tenant}/oauth2/authorize?${query.toString()}`;
+  return `${SERVER}/tenants/${tenant}/oauth2/authorize?${query.toString()}`;
 }
 
 /** The iframe of the page, once it is loaded. */
