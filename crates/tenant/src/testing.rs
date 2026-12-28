@@ -1330,13 +1330,13 @@ impl InMemorySupportGrants {
 
     fn check(&self) -> Result<(), DomainError> {
         use std::sync::atomic::Ordering;
-        let taken = self
-            .calls_left
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
-                usize::MAX => Some(left),
-                0 => None,
-                _ => Some(left - 1),
-            });
+        let taken =
+            self.calls_left
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
+                    usize::MAX => Some(left),
+                    0 => None,
+                    _ => Some(left - 1),
+                });
         if taken.is_err() {
             return Err(DomainError::new(
                 hodor_kernel::ErrorKind::Unavailable,
