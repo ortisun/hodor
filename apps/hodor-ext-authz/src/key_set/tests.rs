@@ -362,7 +362,7 @@ async fn a_key_is_used_with_its_own_algorithm_only() {
     let signer = Signer::new("ps256-1", Algorithm::Ps256);
     let (_, keys) = served(&[&signer]).await;
     let token = signer.token_with(
-        &json!({ "alg": "RS256", "kid": "ps256-1" }),
+        &json!({ "alg": "RS256", "kid": "ps256-1", "typ": "at+jwt" }),
         &claims(),
         false,
     );
@@ -474,6 +474,14 @@ async fn a_header_that_breaks_a_rule_is_refused_before_any_fetch() {
     let signer = Signer::new("es256-1", Algorithm::Es256);
     let (served, keys) = served(&[&signer]).await;
     for (header, denial) in [
+        (
+            json!({ "alg": "ES256", "kid": "es256-1", "typ": "JWT" }),
+            Denial("the bearer token is not an access token"),
+        ),
+        (
+            json!({ "alg": "ES256", "kid": "es256-1" }),
+            Denial("the bearer token is not an access token"),
+        ),
         (
             json!({ "alg": "ES256", "kid": "es256-1", "crit": ["exp"] }),
             Denial("the token's header names extensions"),
