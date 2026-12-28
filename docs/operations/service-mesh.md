@@ -411,7 +411,7 @@ networkPolicy:
 
 ## Consul
 
-The chart's `examples/consul.yaml` runs the adapter in Consul with an existing Hodor server. Enable [transparent injection](https://developer.hashicorp.com/consul/docs/connect/k8s/inject), register the adapter as a gRPC service, and allow the protected service to reach it through intentions. Set the destination to the actual URI SAN of Orders, including the Consul trust domain, namespace and datacenter. The default catalog namespace is independent of the Kubernetes namespace.
+The chart's `examples/consul.yaml` runs the adapter in Consul with an existing Hodor server. Enable [transparent injection](https://developer.hashicorp.com/consul/docs/connect/k8s/inject), configure the adapter as an upstream of the protected service and allow it through intentions. The example sets `mesh.consulAdapterDefaults` to register the gRPC protocol. Disable that setting if you already manage the adapter’s `ServiceDefaults`. Set the destination to the actual URI SAN of Orders, including the Consul trust domain, namespace and datacenter. The default catalog namespace is independent of the Kubernetes namespace.
 
 The `protection` block creates a `ServiceDefaults` for the HTTP service with the required inbound [external authorization extension](https://developer.hashicorp.com/consul/docs/reference/proxy/extensions/ext-authz). The target name is the chart's adapter Service. If a controller already manages that service's defaults, omit `protection` and merge the rendered extension into the existing resource. A JWT filter ahead of it must preserve `Authorization`. With ACLs, match the adapter ServiceAccount to the registered service and grant the injector access according to your Consul installation.
 

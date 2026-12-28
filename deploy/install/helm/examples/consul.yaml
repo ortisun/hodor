@@ -1,6 +1,7 @@
 # Adapter only. Replace the origin, destination principal and Secret reference.
 mesh:
   provider: consul
+  consulAdapterDefaults: true
   injectMigration: false
 networkPolicy:
   enabled: true

@@ -170,6 +170,9 @@ mesh:
   provider: ""
   # Kuma Mesh name. Consul and Kuma never enable trust in identity headers automatically.
   kumaMesh: default
+  # Create the Consul ServiceDefaults for the adapter's gRPC upstream.
+  # Leave false if another controller manages the service protocol.
+  consulAdapterDefaults: false
   # The migration job joins the mesh too. Keep it with native sidecars, which both meshes inject on
   # Kubernetes 1.33 and newer. With a classic sidecar the job never completes: set false, if the database can
   # be reached from outside the mesh.

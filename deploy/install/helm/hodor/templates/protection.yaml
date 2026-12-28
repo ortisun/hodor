@@ -2,6 +2,17 @@
 {{- $provider := include "hodor.meshProvider" . }}
 {{- $adapter := printf "%s-ext-authz" (include "hodor.fullname" .) }}
 {{- $targets := dict }}
+{{- if .Values.mesh.consulAdapterDefaults }}
+{{- if not (and $ext.enabled (eq $provider "consul")) }}{{ fail "mesh.consulAdapterDefaults requires the Consul adapter" }}{{ end }}
+---
+apiVersion: consul.hashicorp.com/v1alpha1
+kind: ServiceDefaults
+metadata:
+  name: {{ $adapter }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  protocol: grpc
+{{- end }}
 {{- range $app := $ext.applications }}
 {{- if hasKey $app "protection" }}
 {{- $protection := required "protection must name a workload" $app.protection }}

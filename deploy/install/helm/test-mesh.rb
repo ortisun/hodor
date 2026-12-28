@@ -50,7 +50,8 @@ end
     raise unless resource(objects, "ReferenceGrant")["spec"]["to"].first["name"] == "hodor-ext-authz"
   when "consul"
     raise unless pod["metadata"]["annotations"]["consul.hashicorp.com/connect-inject"] == "true"
-    extension = resource(objects, "ServiceDefaults")["spec"]["envoyExtensions"].first
+    raise unless resource(objects, "ServiceDefaults", "hodor-ext-authz").dig("spec", "protocol") == "grpc"
+    extension = resource(objects, "ServiceDefaults", "orders")["spec"]["envoyExtensions"].first
     raise unless extension["required"] && extension["name"] == "builtin/ext-authz"
   when "kuma"
     raise unless pod["metadata"]["labels"]["kuma.io/sidecar-injection"] == "enabled"
