@@ -67,13 +67,13 @@
     },
     {
       "color": "bfd4f2",
-      "description": "A person and EGM are working out requirements and trade-offs.",
+      "description": "The author and maintainers are clarifying requirements and trade-offs.",
       "kind": "design",
       "name": "design: in progress"
     },
     {
       "color": "84b6eb",
-      "description": "The design is in review: fresh EGM reviewers and a design pull request.",
+      "description": "Independent reviewers are evaluating the design pull request.",
       "kind": "design",
       "name": "design: in review"
     },
