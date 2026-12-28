@@ -1,0 +1,33 @@
+# Adapter only. Replace the origin, destination principal and Secret reference.
+mesh:
+  provider: kuma
+  injectMigration: false
+networkPolicy:
+  enabled: true
+extAuthz:
+  enabled: true
+  only: true
+  hodorUrl: https://login.example.com
+  apiKeySecretName: hodor-adapter-keys
+  tenant: acme
+  token: bearer
+  networkPolicy:
+    ingressFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: shop
+  applications:
+    - destination: spiffe://default/orders_shop_svc_8080
+      apiKeySecretKey: orders
+      audience: https://orders.example.com
+      requireToken: true
+      protection:
+        namespace: shop
+        name: orders
+        selector: {app: orders}
+        clusterName: hodor-ext-authz_hodor_svc_9191  # verify in Envoy
+      routes:
+        - methods: [GET]
+          path: /orders/{id}
+          resourceType: order
+          action: read

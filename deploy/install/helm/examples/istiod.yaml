@@ -1,0 +1,9 @@
+# Merge into the existing istiod values. Keep all other extension providers.
+meshConfig:
+  extensionProviders:
+    - name: hodor
+      envoyExtAuthzGrpc:
+        service: hodor-ext-authz.hodor.svc.cluster.local
+        port: 9191
+        timeout: 5s
+        failOpen: false

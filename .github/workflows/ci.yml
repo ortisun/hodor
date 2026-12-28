@@ -603,6 +603,8 @@ jobs:
           --set keyProvider.openbao.enabled=true --set keyProvider.openbao.authMethod=approle
           --set keyProvider.openbao.address=https://openbao.openbao.svc:8200
           > /dev/null
+      - name: Check the mesh examples, generated policies and Open Policy Agent settings
+        run: ruby deploy/install/helm/test-mesh.rb
       - name: Lint and render the chart inside each service mesh
         env:
           ISTIO: >-
@@ -649,7 +651,7 @@ jobs:
           refused helm template hodor "$CHART" --namespace hodor $ISSUER --set certManagerIssuer.only=true
           refused helm template hodor "$CHART" --namespace hodor $REQUIRED $ISSUER --set certManagerIssuer.authentication.method=private_key_jwt
           refused helm template hodor "$CHART" --namespace hodor $REQUIRED $ISSUER --set certManagerIssuer.authentication.method=client_secret_basic
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set mesh.provider=consul
+          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set mesh.provider=unknown
           refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set gatewayIdentities={spiffe://cluster.local/ns/edge/sa/gateway}
           refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set mesh.provider=istio --set forwardedHeader=none --set gatewayIdentities={spiffe://cluster.local/ns/edge/sa/gateway}
       - name: The Compose file is valid with every part

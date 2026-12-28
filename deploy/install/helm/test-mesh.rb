@@ -1,0 +1,79 @@
+# Run from any directory with Helm and Ruby. No cluster credentials needed.
+require "json"
+require "open3"
+require "yaml"
+
+CHART = File.join(__dir__, "hodor")
+def render(profile, *args, refused: false)
+  values = File.join(__dir__, "examples", "#{profile}.yaml")
+  base = ["--namespace", "hodor", "-f", values, *args]
+  if !refused
+    system("helm", "lint", CHART, "--strict", *base, exception: true)
+  end
+  yaml, error, status = Open3.capture3("helm", "template", "hodor", CHART, *base)
+  if refused
+    abort "unexpected success for #{args}" if status.success?
+    return
+  end
+  abort error unless status.success?
+  YAML.load_stream(yaml).compact
+end
+
+def resource(objects, kind, name = nil)
+  objects.find { |o| o["kind"] == kind && (!name || o.dig("metadata", "name") == name) } ||
+    abort("missing #{kind} #{name}")
+end
+
+%w[istio linkerd consul kuma].each do |profile|
+  objects = render(profile)
+  config = JSON.parse(resource(objects, "ConfigMap").dig("data", "config.json"))
+  app = config["applications"].first
+  raise unless app["require_token"] && config["token"] == "bearer"
+  raise unless config["hodor"]["issuer"] == "https://login.example.com/t/acme"
+  pod = resource(objects, "Deployment", "hodor-ext-authz").dig("spec", "template")
+  if %w[consul kuma].include?(profile)
+    raise unless objects.count { |o| o["kind"] == "Deployment" } == 1
+    raise if objects.any? { |o| o["kind"] == "Job" }
+    raise unless app["api_key_file"] == "/var/run/hodor-api-keys/app-0" && !app.key?("client_id")
+    secret = pod["spec"]["volumes"].find { |v| v["name"] == "api-keys" }.fetch("secret")
+    raise unless secret["items"] == [{"key" => "orders", "path" => "app-0"}]
+  end
+  case profile
+  when "istio"
+    policy = resource(objects, "AuthorizationPolicy")["spec"]
+    raise unless policy["action"] == "CUSTOM" && policy["rules"] == [{}]
+    jwt = resource(objects, "RequestAuthentication")["spec"]["jwtRules"].first
+    raise unless jwt["forwardOriginalToken"] && jwt["audiences"] == [app["audience"]]
+  when "linkerd"
+    auth = resource(objects, "SecurityPolicy")["spec"]["extAuth"]
+    raise unless auth["failOpen"] == false && auth["grpc"]["backendRefs"].first["port"] == 9191
+    raise unless resource(objects, "ReferenceGrant")["spec"]["to"].first["name"] == "hodor-ext-authz"
+  when "consul"
+    raise unless pod["metadata"]["annotations"]["consul.hashicorp.com/connect-inject"] == "true"
+    extension = resource(objects, "ServiceDefaults")["spec"]["envoyExtensions"].first
+    raise unless extension["required"] && extension["name"] == "builtin/ext-authz"
+  when "kuma"
+    raise unless pod["metadata"]["labels"]["kuma.io/sidecar-injection"] == "enabled"
+    patch = resource(objects, "MeshProxyPatch")["spec"]["default"]["appendModifications"].first["httpFilter"]
+    raise unless patch["match"]["origin"] == "inbound" && YAML.safe_load(patch["value"])["typedConfig"]["failureModeAllow"] == false
+  end
+end
+
+opa = File.join(__dir__, "examples", "opa.yaml")
+objects = render("istio", "-f", opa, "--set", "openPolicyAgent.tenantAddresses.0193f1c2-6a1d-7c55-b0c8-6b1f2c9d4e01=https://dedicated.example.com")
+server = resource(objects, "Deployment", "hodor-server").dig("spec", "template", "spec")
+env = server["containers"].first["env"].to_h { |v| [v["name"], v] }
+raise unless env["HODOR_OPEN_POLICY_AGENT_TOKEN"].dig("valueFrom", "secretKeyRef", "name") == "hodor-opa"
+raise unless env["HODOR_OPEN_POLICY_AGENT_TENANT_ADDRESSES"]["value"].end_with?("=https://dedicated.example.com")
+worker = resource(objects, "Deployment", "hodor-worker").dig("spec", "template", "spec")
+raise unless worker["volumes"].first.dig("emptyDir", "sizeLimit") == "64Mi"
+raise unless worker["containers"].first["volumeMounts"].first["mountPath"] == "/tmp"
+
+%w[extAuthz.hodorUrl=http://login.example.com extAuthz.apiKeySecretName= extAuthz.applications[0].clientId=two extAuthz.token=null extAuthz.timeoutMilliseconds=0].each do |invalid|
+  render("consul", "--set", invalid, refused: true)
+end
+render("consul", "--set-string", "extAuthz.applications[0].requireToken=false", refused: true)
+render("kuma", "--set", "extAuthz.applications[0].protection.clusterName=", refused: true)
+render("istio", "--set", "openPolicyAgent.enabled=true", refused: true)
+render("istio", "-f", opa, "--set", "openPolicyAgent.address=https://opa.example.com/v1/data", refused: true)
+puts "Mesh and policy chart checks passed"

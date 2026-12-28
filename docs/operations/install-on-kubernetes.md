@@ -192,7 +192,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `extAuthz.enabled` | `false` | Installs `hodor-ext-authz`. See [Envoy's external authorization](#envoys-external-authorization) |
 | `certManagerIssuer.enabled` | `false` | Installs `hodor-cert-manager-issuer`. See [cert-manager's issuer](#cert-managers-issuer) |
 | `gatewayIdentities` | Empty | The identities of the ingress gateways of a service mesh. When set, a forwarded address is read only from them. See [inside a service mesh](#inside-a-service-mesh) |
-| `mesh.provider` | Empty | `istio` or `linkerd`: Hodor's pods run with that mesh's proxy beside them. See [inside a service mesh](#inside-a-service-mesh) |
+| `mesh.provider` | Empty | `istio`, `linkerd`, `consul` or `kuma`: Hodor's pods run with that mesh's proxy beside them. See [inside a service mesh](#inside-a-service-mesh) |
 
 Changing the Secret does not restart anything. After changing it, restart the pods so that they read it again:
 
@@ -253,7 +253,15 @@ networkPolicy:
 - **Turn on the network policy so that only the ingress controller can connect.** The pod range also holds every other pod of the cluster, and any of them could otherwise write the header.
 - **The ingress controller must see the client's own address.** Behind a cloud load balancer, that takes the load balancer's PROXY protocol or a service with `externalTrafficPolicy: Local`, as your ingress controller's documentation describes. Otherwise it forwards the address of a node.
 
+### Open Policy Agent
+
+Set `openPolicyAgent.enabled: true` and supply a shared `address` for operator policy, a `tenantAddresses` map from tenant UUIDs to dedicated origins, or both. The dedicated address takes precedence. The server reads the optional bearer credential through `tokenSecretName` and `tokenSecretKey` (default `token`) and sends it to **every** configured origin. Use authenticated, encrypted connections and restrict egress to those instances. The default `revisionLagSeconds` is 300. The worker uses a bounded writable `/tmp` volume to check Rego with the bundled binary.
+
+Configure the instance to pull and verify signed bundles, [bind the resource server](../architecture/contexts/authorization.md#bindings) to `open_policy_agent` and [test and publish a policy](../guide/authorization/draft-and-test-a-policy.md). The chart does not install OPA, create bindings or publish policy.
+
 ### Inside a service mesh
+
+For Consul and Kuma see the [service mesh guide](service-mesh.md#consul). Their injection settings do not grant trust in forwarded identity headers. The comparison below covers Istio and Linkerd.
 
 Hodor runs with Istio's sidecar or Linkerd's proxy beside it, and each person behind the ingress gateway still has a limit of their own on sign-in attempts. Two values do it: `mesh.provider`, which does what each mesh needs, and `gatewayIdentities`, which names the ingress gateways whose forwarded address is believed ([behind the proxy of a service mesh](../api/api-spec.md#behind-the-proxy-of-a-service-mesh), [Decision 0061](../decisions/0061-gateway-identities.md)).
 
@@ -420,7 +428,12 @@ extAuthz:
 | `extAuthz.issuer` | `publicUrl` followed by `/t/<tenant>` | The tenant's issuer, which `iss` must name |
 | `extAuthz.timeoutMilliseconds` | `1000` | How long one call to Hodor may take before the request is denied |
 | `extAuthz.token` | Empty | `bearer`: the bearer token is read, its signature checked against the tenant's key set, which it reads at `hodorUrl`, and its claims name the subject. `metadata` with `namespace` and `key`, or `header`, written before, mean the same with one more rule each ([the subject](hodor-ext-authz.md#the-subject)). Empty: the subject is always the caller's identity |
-| `extAuthz.applications` | Empty | One entry per protected application: `destination`, `clientId`, `audience`, the audience of its resource server, and `routes`, each route with `methods`, `path`, `resourceType` and `action`, as [the configuration](hodor-ext-authz.md#configuration) says |
+| `extAuthz.only` | `false` | Install the adapter alone against an existing `extAuthz.hodorUrl`. No Hodor database or migration job required |
+| `extAuthz.apiKeySecretName` | Empty | Secret holding an application key per `apiKeySecretKey`. Requires HTTPS. Restart after rotation |
+| `extAuthz.istioProvider` | `hodor` | Name of the istiod extension provider used by generated CUSTOM policies |
+| `extAuthz.applications[].requireToken` | `false` | Require a valid token even when a source principal is available |
+| `extAuthz.applications[].protection` | Absent | Generate a mesh policy for `name` in `namespace`. Istio and Kuma also need a workload `selector`. Kuma needs the outbound `clusterName`. See the examples in `deploy/install/helm/examples` |
+| `extAuthz.applications` | Empty | One entry per protected application: `destination`, `clientId` or `apiKeySecretKey`, `audience`, the audience of its resource server, and `routes`, each route with `methods`, `path`, `resourceType` and `action`, as [the configuration](hodor-ext-authz.md#configuration) says |
 | `extAuthz.serviceAccount.name`, `extAuthz.serviceAccount.annotations` | `<release>-ext-authz` | Its Kubernetes service account. `extAuthz.serviceAccount.create: false` uses one that exists |
 | `extAuthz.service.port` | `9191` | The gRPC port of its Service, which the mesh's provider names |
 | `extAuthz.resources` | 100m and 32Mi to 128Mi | Requests and limits |

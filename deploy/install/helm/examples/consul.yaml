@@ -1,0 +1,31 @@
+# Adapter only. Replace the origin, destination principal and Secret reference.
+mesh:
+  provider: consul
+  injectMigration: false
+networkPolicy:
+  enabled: true
+extAuthz:
+  enabled: true
+  only: true
+  hodorUrl: https://login.example.com
+  apiKeySecretName: hodor-adapter-keys
+  tenant: acme
+  token: bearer
+  networkPolicy:
+    ingressFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: shop
+  applications:
+    - destination: spiffe://replace-me.consul/ns/default/dc/dc1/svc/orders
+      apiKeySecretKey: orders
+      audience: https://orders.example.com
+      requireToken: true
+      protection:
+        namespace: shop
+        name: orders
+      routes:
+        - methods: [GET]
+          path: /orders/{id}
+          resourceType: order
+          action: read
