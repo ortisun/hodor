@@ -144,7 +144,8 @@
   },
   "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint": {
     "SKIPPED": {
-      "why": "The test presents a certificate at the token endpoint's address that is not for mutual TLS, and runs only when the client proves who it is or binds its tokens with a certificate; a client of `private_key_jwt` with DPoP uses none.",
+      "why": "The test presents a certificate at the token endpoint's address that is not for mutual TLS, and runs only when the client proves who it is or binds its tokens with a certificate; a client of `private_key_jwt` with DPoP uses none. A tenant host has no separate alias. For the certificate plans the runner verifies discovery and requires the holder-of-key test to pass at the single endpoint.",
+      "singleEndpointPlans": ["fapi2-private-key-mtls", "fapi2-mtls-dpop", "fapi2-mtls-mtls", "fapi2-client-credentials-private-key-mtls", "fapi2-client-credentials-mtls-dpop", "fapi2-client-credentials-mtls-mtls"],
       "plans": ["fapi2-private-key-dpop", "fapi2-client-credentials-private-key-dpop", "fapi2-message-signing", "fapi2-message-signing-jarm"]
     }
   },

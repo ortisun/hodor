@@ -46,7 +46,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { endpoints, serveTenant } from "./tenant-hosts.mjs";
+import { endpoints, serveTenant, verifiedSingleEndpoint } from "./tenant-hosts.mjs";
 import { chromium } from "playwright";
 import { allowedResults, readExpected, readPlans, whatFailed } from "./runs.mjs";
 
@@ -1469,9 +1469,13 @@ async function main() {
     }
     const results = [];
     for (const name of PLANS.filter((plan) => CHOSEN.includes(plan))) {
-      for (const result of await plans[name]()) {
+      const completed = await plans[name]();
+      const singleEndpoint = ownHosts &&
+        completed.some((r) => r.result === "SKIPPED" && EXPECTED[r.name]?.SKIPPED?.singleEndpointPlans?.includes(name)) &&
+        await verifiedSingleEndpoint(completed);
+      for (const result of completed) {
         const outcome = result.status === "FINISHED" ? result.result : result.status;
-        const allowed = allowedResults(EXPECTED, result.name, name).includes(outcome);
+        const allowed = allowedResults(EXPECTED, result.name, name, singleEndpoint).includes(outcome);
         results.push({ run: name, ...result, outcome, allowed });
       }
     }

@@ -112,12 +112,19 @@ export function checkExpected(expected, names) {
         problems.push(`${where} names no plan in \`plans\``);
         continue;
       }
-      for (const plan of entry.plans) {
+      if (entry.singleEndpointPlans !== undefined &&
+          (test !== "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint" ||
+           result !== "SKIPPED" || !Array.isArray(entry.singleEndpointPlans))) {
+        problems.push(`${where}: only the non-alias test can be skipped for a single endpoint`);
+        continue;
+      }
+      const plans = [...entry.plans, ...(entry.singleEndpointPlans ?? [])];
+      for (const plan of plans) {
         if (!names.includes(plan)) {
           problems.push(`${where} names ${plan}, which plans.json does not`);
         }
       }
-      if (new Set(entry.plans).size !== entry.plans.length) {
+      if (new Set(plans).size !== plans.length) {
         problems.push(`${where} names a plan twice`);
       }
     }
@@ -136,9 +143,10 @@ export function readExpected(names, file = join(HERE, "expected.json")) {
 }
 
 /** The results `test` may end with in the plan of short name `plan`. */
-export function allowedResults(expected, test, plan) {
+export function allowedResults(expected, test, plan, verifiedSingleEndpoint = false) {
   const named = Object.entries(expected[test] ?? {})
-    .filter(([, entry]) => entry.plans.includes(plan))
+    .filter(([, entry]) => entry.plans.includes(plan) ||
+      (verifiedSingleEndpoint && entry.singleEndpointPlans?.includes(plan)))
     .map(([result]) => result);
   return ["PASSED", ...named];
 }

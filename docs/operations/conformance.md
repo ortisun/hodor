@@ -161,6 +161,8 @@ CONFORMANCE_TENANT_HOSTS=1 CONFORMANCE_PLANS=basic node run.mjs
 
 The runner creates each tenant, publishes its challenge in a temporary CoreDNS container, verifies the record through the CLI and assigns the host. Check discovery at `https://conformance.example.test:8453/.well-known/openid-configuration`. Its issuer has no tenant path. A tenant host accepts mutual TLS on the same port. The FAPI and CIBA helpers send tokens to the host that issued them. The two internal proxy ports stay on the Compose network.
 
+For FAPI 2.0 certificate plans, the suite skips the separate test of the token endpoint outside the mutual TLS alias when there is only one endpoint. The runner checks the issuer and token endpoint in discovery, certificate binding support and the absence of aliases. It also requires the holder-of-key test to pass in that same plan. Path issuers still exercise both endpoints.
+
 After the run, remove the test names from the runner and tear down this disposable stack. Use separate stacks when switching between path and host issuers.
 
 ## The target

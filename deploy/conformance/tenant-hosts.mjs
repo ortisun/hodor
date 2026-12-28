@@ -61,3 +61,20 @@ ${name}. 60 IN TXT "${value}"
     }
   }
 }
+
+// A test of the non-alias endpoint is inapplicable only if discovery
+// really offers one endpoint and the suite checked key possession there.
+export async function verifiedSingleEndpoint(results, request = fetch) {
+  const issuer = endpoints(true).issuer("conformance-fapi");
+  const holder = "fapi2-security-profile-final-ensure-holder-of-key-required";
+  if (!results.some((r) => r.name === holder && r.status === "FINISHED" && r.result === "PASSED")) {
+    return false;
+  }
+  const response = await request(`${issuer}/.well-known/openid-configuration`, {
+    redirect: "error", signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) return false;
+  const metadata = await response.json();
+  return metadata.issuer === issuer && metadata.token_endpoint === `${issuer}/oauth2/token` &&
+    metadata.tls_client_certificate_bound_access_tokens === true && !Object.hasOwn(metadata, "mtls_endpoint_aliases");
+}
