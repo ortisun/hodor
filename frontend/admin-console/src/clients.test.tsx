@@ -116,7 +116,8 @@ describe("the sections of a client", () => {
     await user.type(within(dialog).getByLabelText(en.browserAccessTokensScopesLabel), "orders");
     await user.click(within(dialog).getByRole("checkbox", { name: "code token" }));
     await user.click(within(dialog).getByRole("radio", { name: en.subjectTypes["pairwise"] ?? "" }));
-    await user.type(within(dialog).getByLabelText(en.sectorIdentifierUriLabel), "https://billing.example.com/sector.json");
+    await user.click(within(dialog).getByLabelText(en.sectorIdentifierUriLabel));
+    await user.paste("https://billing.example.com/sector.json");
     const maxAge = within(dialog).getByLabelText(en.defaultMaxAgeLabel);
     await user.type(maxAge, "ten");
     const save = within(dialog).getByRole("button", { name: en.saveSignIn });
@@ -124,7 +125,8 @@ describe("the sections of a client", () => {
     expect(save.getAttribute("aria-disabled")).toBe("true");
     await user.clear(maxAge);
     await user.type(maxAge, "600");
-    await user.type(within(dialog).getByLabelText(en.defaultAcrValuesLabel), "urn:acr:silver urn:acr:gold");
+    await user.click(within(dialog).getByLabelText(en.defaultAcrValuesLabel));
+    await user.paste("urn:acr:silver urn:acr:gold");
     await user.click(save);
     expect(await within(signIn).findByText(en.browserAccessTokensMarked("orders"))).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -213,8 +215,10 @@ describe("the sections of a client", () => {
     await choose(dialog, user, en.idTokenAlgorithmLabel, "PS256");
     await choose(dialog, user, en.userinfoAlgorithmLabel, "ES256");
     await choose(dialog, user, en.requestObjectAlgorithmLabel, en.unsignedOnly);
-    await user.type(within(dialog).getByLabelText(en.requestUrisLabel), "https://billing.example.com/requests/");
-    await user.type(within(dialog).getByLabelText(en.jwksUriLabel), "https://billing.example.com/jwks.json");
+    await user.click(within(dialog).getByLabelText(en.requestUrisLabel));
+    await user.paste("https://billing.example.com/requests/");
+    await user.click(within(dialog).getByLabelText(en.jwksUriLabel));
+    await user.paste("https://billing.example.com/jwks.json");
     await user.click(within(dialog).getByRole("button", { name: en.saveSignatures }));
     expect(await within(signatures).findByText(en.unsignedOnly)).toBeTruthy();
     expect(sent.at(-1)?.body).toEqual({
@@ -242,7 +246,8 @@ describe("the sections of a client", () => {
     const logout = await section(en.backchannelLogoutTitle);
     await user.click(within(logout).getByRole("button", { name: en.changeSection }));
     let dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText(en.backchannelLogoutUriLabel), "https://billing.example.com/logout");
+    await user.click(within(dialog).getByLabelText(en.backchannelLogoutUriLabel));
+    await user.paste("https://billing.example.com/logout");
     await user.click(within(dialog).getByRole("switch", { name: en.backchannelLogoutSessionRequiredLabel }));
     await user.click(within(dialog).getByRole("button", { name: en.saveBackchannelLogout }));
     expect(await within(logout).findByText("https://billing.example.com/logout")).toBeTruthy();
@@ -258,7 +263,8 @@ describe("the sections of a client", () => {
     const save = within(dialog).getByRole("button", { name: en.saveBackchannelAuthentication });
     // Push needs where to send the tokens.
     expect(save.getAttribute("aria-disabled")).toBe("true");
-    await user.type(within(dialog).getByLabelText(en.notificationEndpointLabel), "https://billing.example.com/tokens");
+    await user.click(within(dialog).getByLabelText(en.notificationEndpointLabel));
+    await user.paste("https://billing.example.com/tokens");
     await choose(dialog, user, en.backchannelSigningLabel, "PS256");
     await user.click(save);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -463,8 +469,10 @@ describe("the general form of a client", () => {
     });
     await user.click(await screen.findByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText(en.clientNameLabel), "Billing web site");
-    await user.type(within(dialog).getByLabelText(en.redirectUrisLabel), "https://billing.example.com/callback");
+    await user.click(within(dialog).getByLabelText(en.clientNameLabel));
+    await user.paste("Billing web site");
+    await user.click(within(dialog).getByLabelText(en.redirectUrisLabel));
+    await user.paste("https://billing.example.com/callback");
     await user.click(within(dialog).getByRole("checkbox", { name: en.grants["client_credentials"] ?? "" }));
     // Any confidential client may act as a service account or an agent.
     const principal = within(dialog).getByLabelText(en.principalServiceAccountLabel);
@@ -476,7 +484,8 @@ describe("the general form of a client", () => {
     await user.click(create);
     expect(await within(dialog).findByText(en.principalNotAnIdentifier)).toBeTruthy();
     await user.clear(principal);
-    await user.type(principal, EXPORT);
+    await user.click(principal);
+    await user.paste(EXPORT);
     await user.click(create);
     expect((await screen.findByTestId("shown-once")).textContent).toBe("hodor_cs_first");
     expect(sent.at(-1)?.body).toEqual({
@@ -507,7 +516,8 @@ describe("the general form of a client", () => {
     });
     await user.click(await screen.findByRole("button", { name: en.addClient }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText(en.clientNameLabel), "Billing web site");
+    await user.click(within(dialog).getByLabelText(en.clientNameLabel));
+    await user.paste("Billing web site");
     // A client of its own key in a certificate is offered.
     expect(within(dialog).getByRole("radio", { name: en.methods["self_signed_tls_client_auth"] ?? "" })).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: en.methods["tls_client_auth"] ?? "" }));
@@ -518,7 +528,8 @@ describe("the general form of a client", () => {
     // No secret: no lifetime of one.
     expect(within(dialog).queryByLabelText(en.firstSecretLifetimeLabel)).toBeNull();
     await choose(dialog, user, en.subjectMemberLabel, en.subjectMembers["san_dns"] ?? "");
-    await user.type(within(dialog).getByLabelText(en.subjectValueLabel), "billing.example.com");
+    await user.click(within(dialog).getByLabelText(en.subjectValueLabel));
+    await user.paste("billing.example.com");
     await user.click(within(dialog).getByRole("checkbox", { name: en.grants["authorization_code"] ?? "" }));
     await user.click(within(dialog).getByRole("checkbox", { name: en.grants["urn:ietf:params:oauth:grant-type:token-exchange"] ?? "" }));
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));

@@ -124,12 +124,14 @@ describe("adding Microsoft", () => {
     const dialog = await adding(user, "microsoft");
     await user.type(within(dialog).getByLabelText(en.aliasLabel), "microsoft");
     await user.type(within(dialog).getByLabelText(en.providerNameLabel), "Microsoft");
-    await user.type(within(dialog).getByLabelText(en.clientIdLabel), "00000000-1111-2222-3333-444444444444");
+    await user.click(within(dialog).getByLabelText(en.clientIdLabel));
+    await user.paste("00000000-1111-2222-3333-444444444444");
     await user.type(within(dialog).getByLabelText(en.clientSecretLabel), "the secret");
     const add = within(dialog).getByRole("button", { name: en.addProvider });
     // Neither a list nor any organization: nothing to send yet.
     expect(add.hasAttribute("disabled") || add.getAttribute("aria-disabled") === "true").toBe(true);
-    await user.type(within(dialog).getByLabelText(en.microsoftTenantsLabel), `${CONTOSO}\n${FABRIKAM}`);
+    await user.click(within(dialog).getByLabelText(en.microsoftTenantsLabel));
+    await user.paste(`${CONTOSO}\n${FABRIKAM}`);
     await user.click(add);
     await waitFor(() => expect(sent.some((request) => request.method === "POST")).toBe(true));
     expect(sent.find((request) => request.method === "POST")?.body).toEqual({

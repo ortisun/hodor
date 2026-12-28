@@ -923,14 +923,16 @@ describe("the page of a client", () => {
     const create = within(dialog).getByRole("button", { name: en.addClient });
     expect(create.getAttribute("aria-disabled")).toBe("true");
     await user.type(within(dialog).getByLabelText(en.principalServiceAccountLabel), "Nightly export");
-    await user.type(within(dialog).getByLabelText(en.spiffeIdLabel), SPIFFE_ID);
+    await user.click(within(dialog).getByLabelText(en.spiffeIdLabel));
+    await user.paste(SPIFFE_ID);
     await user.click(create);
     expect(await within(dialog).findByText(en.principalNotAnIdentifier)).toBeTruthy();
     expect(sent.some((request) => request.method === "POST")).toBe(false);
 
     const principal = within(dialog).getByLabelText(en.principalServiceAccountLabel);
     await user.clear(principal);
-    await user.type(principal, EXPORT);
+    await user.click(principal);
+    await user.paste(EXPORT);
     await user.click(create);
     expect(await within(dialog).findByText(en.spiffeIdTaken)).toBeTruthy();
     await user.click(create);
@@ -1087,8 +1089,10 @@ describe("the page of a client", () => {
     expect(within(dialog).getByLabelText(en.spiffeIdLabel)).toBeTruthy();
     await user.click(within(dialog).getByRole("radio", { name: en.linkerdIdentityLabel }));
     expect(within(dialog).queryByLabelText(en.spiffeIdLabel)).toBeNull();
-    await user.type(within(dialog).getByLabelText(en.linkerdIdentityLabel), LINKERD);
-    await user.type(within(dialog).getByLabelText(en.principalServiceAccountLabel), EXPORT);
+    await user.click(within(dialog).getByLabelText(en.linkerdIdentityLabel));
+    await user.paste(LINKERD);
+    await user.click(within(dialog).getByLabelText(en.principalServiceAccountLabel));
+    await user.paste(EXPORT);
     await user.click(within(dialog).getByRole("switch", { name: en.certificateBoundLabel }));
     const save = within(dialog).getByRole("button", { name: en.saveClient });
     await user.click(save);
