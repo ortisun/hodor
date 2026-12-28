@@ -52,8 +52,8 @@ SERVER = f"http://localhost:{PORT}"
 # issuer starts with: publicUrl in hodor-values.yaml.
 INSIDE = "http://hodor.hodor.svc:8080"
 
-ISTIO_VERSION = "1.30.8"
-ISTIO_CHARTS = "https://istio-release.storage.googleapis.com/charts"
+ISTIO_VERSION = "1.32.2"
+ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 SPIRE_DOMAIN = "workloads.example.org"
 OTHER_DOMAIN = "elsewhere.example.org"
 MESH_DOMAIN = "cluster.local"

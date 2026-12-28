@@ -178,7 +178,10 @@ fn leaf(names: Vec<SanType>) -> (CertificateParams, KeyPair) {
         ExtendedKeyUsagePurpose::ClientAuth,
         ExtendedKeyUsagePurpose::ServerAuth,
     ];
-    (params, KeyPair::generate().expect("key"))
+    (
+        params,
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key"),
+    )
 }
 
 fn uri(value: &str) -> SanType {
@@ -373,7 +376,7 @@ async fn a_certificate_below_it_for_a_name_outside_its_trust_domains_fails_verif
         permitted_subtrees: vec![GeneralSubtree::DnsName(PROD.to_owned())],
         excluded_subtrees: Vec::new(),
     });
-    let mesh_key = KeyPair::generate().expect("key");
+    let mesh_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
     let (mesh_der, mesh_issuer) = signed_by_authority(&world, &authority, mesh, &mesh_key).await;
     let mesh_issuer = rcgen::Issuer::new(mesh_issuer, mesh_key);
     let intermediates = vec![mesh_der];
@@ -565,7 +568,7 @@ async fn an_intermediate_asks_for_its_certificate_and_takes_only_one_that_fits()
     let mut tenant_root = CertificateParams::default();
     tenant_root.distinguished_name = subject("Example root");
     tenant_root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    let tenant_root_key = KeyPair::generate().expect("key");
+    let tenant_root_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
     let tenant_root =
         rcgen::CertifiedIssuer::self_signed(tenant_root, tenant_root_key).expect("root");
     let (holds, _) = remembering(&authority.key().public_key);
@@ -593,7 +596,7 @@ async fn an_intermediate_asks_for_its_certificate_and_takes_only_one_that_fits()
     // rcgen writes no URI subtrees, so each refused certificate is refused
     // before its URIs are looked at, and the one that fits is written with
     // a URI subtree by Hodor's own writer below.
-    let other_key = KeyPair::generate().expect("key");
+    let other_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
     for (pem, reason) in [
         (issue(constraints(&[PROD]), true, &other_key), "key"),
         (issue(constraints(&[PROD]), false, &holds), "authority"),
