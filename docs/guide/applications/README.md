@@ -1,23 +1,44 @@
 # Applications
 
-An application is a web site, a single-page application, a mobile application or a service that asks Hodor who someone is. Hodor is its OAuth 2.0 authorization server and its OpenID Provider: it signs people in for the application, gives the application tokens, and lets the application's own interfaces check those tokens. This guide is for the developer who connects an application and the administrator who registers it in a tenant.
+An application is a website, browser application, mobile application, service or device that uses Hodor. Hodor acts as its OAuth 2.0 authorization server and OpenID Provider. The application redirects people to Hodor for sign-in, obtains tokens, and presents access tokens to its own resource servers.
 
-![What applications do with Hodor: on the left, your applications (web applications, single-page applications, mobile applications and services); in the middle, Hodor at the tenant's address, the authorization server and OpenID Provider; on the right, your interfaces, the resource servers](../../images/diagrams/applications-context.svg)
+This guide is for developers who integrate an application and tenant administrators who register it.
 
-1. Your applications ask Hodor: they send people to sign in, get tokens, and read who the person is.
-2. Your applications call your own interfaces with the access tokens Hodor gave them.
-3. Your interfaces check those tokens with the tenant's published keys, or ask Hodor whether a token is still good.
+![Applications send people to Hodor, receive tokens, and present access tokens to their resource servers](../../images/diagrams/applications-context.svg)
 
-**Topics**
+## Choose the right workflow
+
+| You are building | Client type | Start with |
+|---|---|---|
+| Server-rendered web application | Confidential | Authorization code, PKCE and a client credential |
+| Single-page application | Public | Authorization code and PKCE, with exact allowed origins |
+| Native or mobile application | Public | Authorization code and PKCE, with an application redirect URI |
+| Service-to-service caller | Confidential | Client credentials and a resource audience |
+| Television, terminal or constrained device | Public or confidential | Device authorization |
+| Broker or automation platform | Confidential | Token exchange with a trusted assertion issuer |
+
+Read [concepts](concepts.md) when you need help choosing client type, grant, authentication method, redirect address or scope.
+
+## First integration
+
+1. [Register the application and complete a web sign-in](getting-started.md).
+2. Publish or identify the resource server audience and scopes that the access token is for.
+3. Configure the client with exact redirect addresses, grants, scopes and authentication method.
+4. At every resource server, validate the token signature, issuer, audience, expiry and required scopes.
+5. Test sign-in, refresh, revocation, logout and error paths before production.
+
+The tenant's discovery document is at `https://<host>/t/<slug>/.well-known/openid-configuration`. Use it to discover endpoints and supported capabilities instead of constructing endpoint paths in application code.
+
+## Task guides
 
 - [How applications work](how-it-works.md)
-- [Concepts](concepts.md)
-- [Getting started: register a web application and sign a person in](getting-started.md)
+- [Concepts of applications](concepts.md)
+- [Getting started with a web application](getting-started.md)
 - [Register a client](register-a-client.md)
-- [Rotate a client's secret](rotate-a-client-secret.md)
 - [Configure a client](configure-a-client.md)
+- [Rotate a client's secret](rotate-a-client-secret.md)
 - [Add claims to a client's tokens](add-claims-to-tokens.md)
-- [Sign a person in on a device without a keyboard](sign-in-on-a-device.md)
+- [Sign in on a device without a keyboard](sign-in-on-a-device.md)
 - [Trade an assertion for an access token](trade-an-assertion-for-a-token.md)
 - [Ask for exactly what an application needs](ask-for-authorization-details.md)
 - [Let clients register themselves](let-clients-register-themselves.md)
@@ -27,68 +48,55 @@ An application is a web site, a single-page application, a mobile application or
 - [Quotas and limits](quotas.md)
 - [Troubleshooting](troubleshooting.md)
 
-This guide has no monitoring page yet: the audit events of applications are listed in [security](security.md#logging-and-audit).
-
 ## Features of applications
 
-**Sign-in with the authorization code grant and PKCE**
-:   A person signs in on the tenant's hosted pages, and the application gets a code it redeems for tokens, protected by PKCE. [How applications work](how-it-works.md#signing-a-person-in)
+**Standards-based sign-in**
+:   Authorization code with PKCE signs a person in. OpenID Connect provides an ID token, UserInfo, discovery and logout.
 
-**OpenID Connect**
-:   The application gets an ID token that says who signed in, reads the person's claims at UserInfo, and finds every endpoint in the tenant's discovery document. [Tokens and their lifetimes](concepts.md#tokens-and-their-lifetimes)
+**Short-lived access and ID tokens**
+:   The tenant signs JSON Web Tokens with its current keys. Resource servers verify them locally with the published key set.
 
-**Refresh tokens that move at every use**
-:   An application stays signed in with a refresh token that is replaced at every use; a token used twice ends its whole family. [Refresh tokens](how-it-works.md#keeping-a-person-signed-in)
+**Rotating refresh tokens**
+:   Every refresh replaces the token. Reuse ends the family, which limits the value of a stolen token.
 
-**Tokens for services**
-:   A service gets an access token for itself with the client credentials grant, with nobody signed in. [How a service calls another](how-it-works.md#a-service-calling-another-service)
+**Workload tokens**
+:   A confidential client can obtain an access token through client credentials. Hodor supports secrets, signed assertions, mutual TLS and forwarded workload identities as configured for the client.
 
-**Consent**
-:   People are asked before a third-party application gets access to their account, and what they agreed to is remembered until it expires or is withdrawn. [Applications](concepts.md#application)
+**Resource-specific authorization**
+:   A client names the intended resource. The resulting access token carries the audience and granted scopes for that resource server.
 
-**Many ways for a client to prove who it is**
-:   A secret, a key that signs an assertion, a certificate in mutual TLS, or the identity a service mesh gives a workload. [Client authentication methods](concepts.md#client-authentication-methods)
+**Fine-grained requests**
+:   Rich authorization requests describe a particular payment, file or tool in `authorization_details`. A registered type validates the detail before it reaches consent or a token.
 
-**Applications that run in a browser**
-:   A single-page application calls the token endpoint, the revocation endpoint and UserInfo from its own origin, which its client lists among its allowed origins. [Allowed origin](concepts.md#allowed-origin)
+**Token exchange**
+:   A tenant can trust assertions from an external issuer and exchange a valid assertion for an access token under an explicit subject rule.
 
-**Devices without a keyboard**
-:   A television or a command-line tool shows a short code, and the person types it on their phone after signing in. [Sign a person in on a device](sign-in-on-a-device.md)
+**Browser clients**
+:   A client lists exact allowed origins before browser code can call the token, revocation or UserInfo endpoints.
 
-**Assertions of issuers the tenant trusts**
-:   A client trades a JSON Web Token signed by a partner's token service, a system of the tenant or a platform of continuous integration for an access token for the person or the workload it names. [Trade an assertion for an access token](trade-an-assertion-for-a-token.md)
+**Client lifecycle controls**
+:   Administrators can disable clients, rotate secrets with an overlap, manage keys and claim mappers, and constrain grants, scopes, redirect addresses and token lifetimes.
 
-**Rich authorization requests**
-:   An application asks for exactly one payment, one file or one tool with `authorization_details`, which the person reads in the tenant's words before allowing it and the resource server reads in the token. [Ask for exactly what an application needs](ask-for-authorization-details.md)
+## Production checklist
 
-**Revocation and introspection**
-:   An application ends a token before it expires, and a resource server asks whether a token is still good. [Checking a token](how-it-works.md#a-service-calling-another-service)
+- Register every redirect address exactly. Avoid broad patterns and development addresses in production.
+- Use PKCE for every authorization code flow.
+- Store confidential client credentials in a secret manager and rotate them with a bounded overlap.
+- Keep access tokens out of URLs, logs and browser storage that application scripts can read.
+- Check the `iss` and `aud` claims before accepting a token. A valid signature alone does not establish that the token belongs to your API.
+- Cache the published key set with a refresh strategy that handles key rotation and an unknown `kid`.
+- Use `state` to bind an authorization response to the browser request and `nonce` to bind an ID token to the sign-in.
+- Handle OAuth errors explicitly and preserve no sensitive response in logs.
 
-**Three ways to register**
-:   The administration console, the administration interface and `hodor-cli` register applications and clients, and a tenant may let clients register themselves. [Register a client](register-a-client.md), [let clients register themselves](let-clients-register-themselves.md)
-
-**Encrypted answers and request objects**
-:   A client that holds an encryption key may ask for its ID tokens, UserInfo answers, authorization answers and introspection answers encrypted to that key, and may encrypt its request objects to the tenant. [Encrypted answers](../../architecture/contexts/oauth.md#encrypted-answers)
-
-## Common uses
-
-- Sign people in to a web site that runs on a server and keeps a secret.
-- Sign people in to a single-page application or a mobile application, which cannot keep a secret and uses PKCE alone.
-- Let a service call another service's interface with a token of its own.
-- Let your interface accept only tokens that were issued for it, with the scopes it defines.
-- Give a partner's application access to some of a person's data, once the person agrees.
-- Let a person allow one payment of a given amount to a given merchant, and nothing more.
+See [security of applications](security.md) for the complete threat-oriented guidance.
 
 ## What is not built yet
 
-- Removing a client: an administrator disables it; only a client that registered itself removes itself. Not scheduled.
-
-## How to start
-
-Read [how applications work](how-it-works.md), then follow [getting started](getting-started.md).
+An administrator disables a client when it must stop. Deletion by an administrator is not implemented. A dynamically registered client may remove itself through its registration access token.
 
 ## Related
 
 - [How Hodor works](../how-hodor-works.md)
-- [The OAuth context](../../architecture/contexts/oauth.md), which specifies everything this guide describes
-- [The administration interface: applications, clients and resource servers](../../api/admin-api.md#applications-clients-and-resource-servers)
+- [Authorization](../authorization/README.md)
+- [OAuth architecture](../../architecture/contexts/oauth.md)
+- [Applications, clients and resource servers in the administration interface](../../api/admin-api.md#applications-clients-and-resource-servers)

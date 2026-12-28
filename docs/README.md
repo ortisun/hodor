@@ -1,8 +1,25 @@
-# Hodor — Architecture and Product Documentation
+# Hodor documentation
 
-This directory holds the *First Assignment* (section 28 of the specification): the complete design of Hodor before any implementation.
+This directory is the source of truth for Hodor's product, user guidance, architecture, security, interfaces and operations. It describes the implementation in the current 0.7+ line as well as work designed for later releases. Use the [progress report](product/progress.md) to tell implemented behavior from planned behavior, and the [changelog](https://github.com/ortisun/hodor/blob/develop/CHANGELOG.md) to see what each release contains.
 
-Start with the [critical review](architecture/critical-review.md): it lists where this design departs from the original specification and why.
+Hodor is a multi-tenant identity, authentication and authorization server written in Rust. A company runs one installation and gives each customer, product or environment an isolated tenant with its own people, applications, providers, keys, policies and audit log.
+
+## Start with your goal
+
+| Goal | Start here |
+|---|---|
+| Learn what Hodor does | [What is Hodor](guide/README.md), then [how Hodor works](guide/how-hodor-works.md) |
+| Run a development environment | [Quick-start](operations/quick-start.md) |
+| Install on one machine | [Install with Docker](operations/install-with-docker.md) |
+| Install on Kubernetes | [Install with Helm](operations/install-on-kubernetes.md) |
+| Connect an application | [Applications guide](guide/applications/README.md) |
+| Configure authorization | [Authorization guide](guide/authorization/README.md) |
+| Operate a tenant | [Tenant](guide/tenants/README.md), [administration](guide/administration/README.md) and [audit](guide/audit/README.md) guides |
+| Understand the architecture and security model | [Architecture overview](architecture/overview.md) and [threat model](security/threat-model.md) |
+| Contribute code or documentation | [Local setup](development/local-setup.md) and [working conventions](development/conventions.md) |
+| Check what is built | [Progress](product/progress.md) and the [roadmap](product/roadmap.md) |
+
+The [critical architecture review](architecture/critical-review.md) records where Hodor's design departs from the original specification and why.
 
 ## User guide
 
@@ -10,16 +27,18 @@ The user guide explains Hodor to the people who use it, one capability at a time
 
 | Guide | Pages |
 |---|---|
-| [Applications](guide/applications/README.md): applications that sign people in with OAuth 2.0 and OpenID Connect | [How it works](guide/applications/how-it-works.md), [concepts](guide/applications/concepts.md), [getting started](guide/applications/getting-started.md), [register a client](guide/applications/register-a-client.md), [rotate a client's secret](guide/applications/rotate-a-client-secret.md), [configure a client](guide/applications/configure-a-client.md), [add claims to a client's tokens](guide/applications/add-claims-to-tokens.md), [let clients register themselves](guide/applications/let-clients-register-themselves.md), [set the tenant's OAuth settings](guide/applications/set-the-oauth-settings.md), [trust authorities for client certificates](guide/applications/trust-authorities-for-client-certificates.md), [security](guide/applications/security.md), [quotas](guide/applications/quotas.md), [troubleshooting](guide/applications/troubleshooting.md) |
+| [Applications](guide/applications/README.md): applications that sign people in with OAuth 2.0 and OpenID Connect | [How it works](guide/applications/how-it-works.md), [concepts](guide/applications/concepts.md), [getting started](guide/applications/getting-started.md), [register a client](guide/applications/register-a-client.md), [rotate a client's secret](guide/applications/rotate-a-client-secret.md), [configure a client](guide/applications/configure-a-client.md), [add claims to a client's tokens](guide/applications/add-claims-to-tokens.md), [sign in on a device](guide/applications/sign-in-on-a-device.md), [trade an assertion for a token](guide/applications/trade-an-assertion-for-a-token.md), [ask for authorization details](guide/applications/ask-for-authorization-details.md), [let clients register themselves](guide/applications/let-clients-register-themselves.md), [set the tenant's OAuth settings](guide/applications/set-the-oauth-settings.md), [trust authorities for client certificates](guide/applications/trust-authorities-for-client-certificates.md), [security](guide/applications/security.md), [quotas](guide/applications/quotas.md), [troubleshooting](guide/applications/troubleshooting.md) |
 | [Authorization](guide/authorization/README.md): roles, permissions, access control lists and policies that decide what people and clients may do in an application's interface | [Define roles and permissions](guide/authorization/define-roles-and-permissions.md), [give a role](guide/authorization/give-a-role.md), [grant access to one resource](guide/authorization/grant-access-to-one-resource.md), [draft and test a policy](guide/authorization/draft-and-test-a-policy.md), [read the record of decisions](guide/authorization/read-the-record-of-decisions.md) |
 | [Tenants](guide/tenants/README.md): the tenants of an installation, their domains, routing people to their organization's provider, their brand, their own host, and deleting one | [Verify a domain](guide/tenants/verify-a-domain.md), [route people to their provider](guide/tenants/route-people-to-their-provider.md), [brand a tenant](guide/tenants/brand-a-tenant.md), [serve a tenant on its own host](guide/tenants/serve-a-tenant-on-its-own-host.md), [delete a tenant](guide/tenants/delete-a-tenant.md) |
-| [People and their accounts](guide/people/README.md): an administrator manages the people of a tenant, and people their own address and password | [Manage a person](guide/people/manage-a-person.md), [withdraw a person's consent](guide/people/withdraw-a-consent.md), [change an email address](guide/people/change-an-email-address.md), [give a temporary password](guide/people/give-a-temporary-password.md), [set the policies for people](guide/people/set-the-policies-for-people.md), [give people custom attributes](guide/people/give-people-custom-attributes.md), [offer codes by text message and HOTP tokens](guide/people/offer-codes-by-text-message-and-hotp-tokens.md), [security](guide/people/security.md), [troubleshooting](guide/people/troubleshooting.md) |
-| [Identity providers](guide/identity-providers/README.md): people sign in through Apple, Microsoft, Google, GitHub, Facebook, GitLab, LinkedIn, a directory or a SAML identity provider | [Add Sign in with Apple](guide/identity-providers/add-sign-in-with-apple.md), [add Microsoft accounts of any organization](guide/identity-providers/add-microsoft-accounts.md), [add Facebook](guide/identity-providers/add-facebook.md), [add GitLab](guide/identity-providers/add-gitlab.md), [add LinkedIn](guide/identity-providers/add-linkedin.md), [link people's existing accounts](guide/identity-providers/link-existing-accounts.md) |
+| [People and their accounts](guide/people/README.md): an administrator manages the people of a tenant, and people manage their own accounts | [Manage a person](guide/people/manage-a-person.md), [withdraw a person's consent](guide/people/withdraw-a-consent.md), [change an email address](guide/people/change-an-email-address.md), [give a temporary password](guide/people/give-a-temporary-password.md), [set the policies for people](guide/people/set-the-policies-for-people.md), [give people custom attributes](guide/people/give-people-custom-attributes.md), [offer codes by text message and HOTP tokens](guide/people/offer-codes-by-text-message-and-hotp-tokens.md), [answer a data request](guide/people/answer-a-request-about-a-persons-data.md), [manage your own account](guide/people/manage-your-own-account.md), [security](guide/people/security.md), [troubleshooting](guide/people/troubleshooting.md) |
+| [Identity providers](guide/identity-providers/README.md): people sign in through Apple, Microsoft, Google, GitHub, Facebook, GitLab, LinkedIn, a directory or a SAML identity provider | [Add Sign in with Apple](guide/identity-providers/add-sign-in-with-apple.md), [add Microsoft accounts of any organization](guide/identity-providers/add-microsoft-accounts.md), [add Facebook](guide/identity-providers/add-facebook.md), [add GitLab](guide/identity-providers/add-gitlab.md), [add LinkedIn](guide/identity-providers/add-linkedin.md), [link existing accounts](guide/identity-providers/link-existing-accounts.md), [keep people up to date](guide/identity-providers/keep-people-up-to-date.md), [disable a provider](guide/identity-providers/disable-a-provider.md) |
 | [The audit log](guide/audit/README.md): searched, kept for the tenant's time, exported and streamed | [How it works](guide/audit/how-it-works.md), [search the audit log](guide/audit/search-the-audit-log.md), [export and verify the audit log](guide/audit/export-and-verify-the-audit-log.md), [keep records for a time](guide/audit/keep-records-for-a-time.md), [stream the audit log](guide/audit/stream-the-audit-log.md), [troubleshooting](guide/audit/troubleshooting.md) |
 | [Administration](guide/administration/README.md): how the admin console protects itself, administrators' sessions, recent sign-ins and security keys, break-glass accounts, support grants, the security posture and alerts | [Protect the console](guide/administration/protect-the-console.md), [keep break-glass accounts](guide/administration/keep-break-glass-accounts.md), [grant support access](guide/administration/grant-support-access.md), [read the security posture](guide/administration/read-the-security-posture.md), [receive security alerts](guide/administration/receive-security-alerts.md), [troubleshooting](guide/administration/troubleshooting.md) |
 | [Keys and certificates](guide/keys/README.md): the tenant's signing and encryption keys, and its certificate authority | [Rotate and revoke signing keys](guide/keys/rotate-and-revoke-signing-keys.md), [run the tenant's certificate authority](guide/keys/run-a-certificate-authority.md) |
 
-## Deliverable map
+## Complete documentation map
+
+The numbered rows preserve the original product specification's deliverables. The additional rows cover material added as Hodor grew from its design into the 0.7+ implementation.
 
 | # | Deliverable | Document |
 |---|---|---|
@@ -61,7 +80,7 @@ The user guide explains Hodor to the people who use it, one capability at a time
 | — | Installing with Docker: Hodor on one machine, with passwords of your own, PostgreSQL and HTTPS | [operations/install-with-docker.md](operations/install-with-docker.md) |
 | — | Installing on Kubernetes: the Helm chart, what it creates and what it expects to find | [operations/install-on-kubernetes.md](operations/install-on-kubernetes.md) |
 | — | Keys in OpenBao: the tenants' signing keys made and used in OpenBao, how to prepare it, and what that means | [operations/keys-in-openbao.md](operations/keys-in-openbao.md) |
-| — | Service meshes: Istio, Linkerd, Consul and Envoy Gateway checking Hodor's tokens, asking its decisions, giving workloads their identity at Hodor and running Hodor inside, with what was tried and what was not | [operations/service-mesh.md](operations/service-mesh.md) |
+| — | Service meshes: Istio, Linkerd, Consul, Kuma and Envoy Gateway checking Hodor's tokens, asking its decisions, giving workloads their identity at Hodor and running Hodor inside, with what was tried and what was not | [operations/service-mesh.md](operations/service-mesh.md) |
 | — | Envoy's external authorization: `hodor-ext-authz`, which lets a service mesh's proxies ask Hodor's decisions | [operations/hodor-ext-authz.md](operations/hodor-ext-authz.md) |
 | — | cert-manager's issuer: `hodor-cert-manager-issuer`, which keeps the meshes' intermediates signed by the tenant's certificate authority | [operations/hodor-cert-manager-issuer.md](operations/hodor-cert-manager-issuer.md) |
 | — | Quick-start: from a clean checkout to a tenant people sign in to, and the demonstration of Milestone 1 | [operations/quick-start.md](operations/quick-start.md) |
@@ -83,6 +102,8 @@ The user guide explains Hodor to the people who use it, one capability at a time
 
 ## Working on Hodor
 
+Use these pages before changing the repository. The local setup includes the configuration reference and the checks continuous integration runs.
+
 | Page | What it answers |
 |---|---|
 | [development/conventions.md](development/conventions.md) | The rules: documentation first, how docs are written and organized, commits, branches, pull requests, definition of done |
@@ -93,9 +114,12 @@ The user guide explains Hodor to the people who use it, one capability at a time
 
 ## Conventions
 
-- Documentation comes first: the code follows these pages. See the [working conventions](development/conventions.md).
-
+- Documentation comes first. A behavior change starts in the page that specifies it and the code follows. See the [working conventions](development/conventions.md).
 - Diagrams are drawn with D2 from a source versioned next to the text. See [the documentation site](development/documentation-site.md#diagrams).
 - Requirements, threats and issues have stable identifiers made of whole words (`Requirement-Tenancy-01`, `Threat-OAuth-02`, `Issue-07`), referenced by epics and tests.
 - Words are written in full: no letter codes and no abbreviations. See the [working conventions](development/conventions.md#3-words-not-abbreviations).
 - Every decision that constrains the design becomes a decision record in `docs/decisions/`.
+
+## Building the documentation site
+
+These pages are published at <https://ortisun.github.io/hodor/>. [The documentation site](development/documentation-site.md) explains the pinned MkDocs environment, local preview, strict link and anchor checks, D2 diagrams and publication from `develop`. Add every new page to this map and to `site/mkdocs.yml` in the same change.
