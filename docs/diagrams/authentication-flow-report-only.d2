@@ -1,0 +1,31 @@
+# How report-only records what a version would have decided beside what the
+# flow in force did: a person signs in on the version in force, the sign-in
+# ends and is answered, and only then does the engine work out what the
+# version in report-only would have asked and record it; an administrator
+# reads the records. The numbers are the steps of the numbered list under
+# the diagram. Shown in docs/architecture/contexts/authentication.md, section
+# "Report-only", and docs/guide/people/edit-the-sign-in-flow.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+person: Person's browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+administrator: Administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  engine: Sign-in engine {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  interface: Administration interface {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  tenant: Acme {
+    class: tenant-area
+    direction: down
+    versions: Flow versions {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+    records: Report-only records {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  }
+}
+
+person <-> hodor.engine: ① ③ ④ {class: step}
+hodor.engine -> hodor.tenant.versions: ② {class: step}
+hodor.engine -> hodor.tenant.records: ⑤ {class: step}
+administrator -> hodor.interface: ⑥ {class: step}
+hodor.interface -> hodor.tenant.records: ⑦ {class: step}

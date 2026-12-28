@@ -128,6 +128,14 @@ pub enum Permission {
     /// Changing the tenant's brand and setting or removing its logo
     /// (Decision 0129).
     BrandingWrite,
+    /// Seeing the tenant's sign-in flow: the version in force, the
+    /// versions and their reports, the publications and the records of
+    /// report-only.
+    FlowsRead,
+    /// Drafting, changing and removing versions of the sign-in flow,
+    /// simulating them, putting one in report-only, publishing and rolling
+    /// back (Decision 0135).
+    FlowsWrite,
     /// Seeing the tenant's versions of the message templates and its
     /// sender.
     MessagesRead,
@@ -139,7 +147,7 @@ pub enum Permission {
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 52] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -188,6 +196,8 @@ impl Permission {
         Self::UsersExport,
         Self::BrandingRead,
         Self::BrandingWrite,
+        Self::FlowsRead,
+        Self::FlowsWrite,
         Self::MessagesRead,
         Self::MessagesWrite,
     ];
@@ -244,6 +254,8 @@ impl Permission {
             Self::UsersExport => "users:export",
             Self::BrandingRead => "branding:read",
             Self::BrandingWrite => "branding:write",
+            Self::FlowsRead => "flows:read",
+            Self::FlowsWrite => "flows:write",
             Self::MessagesRead => "messages:read",
             Self::MessagesWrite => "messages:write",
         }
@@ -391,6 +403,7 @@ impl Role {
                 Permission::SupportGrantsRead,
                 Permission::DomainsRead,
                 Permission::BrandingRead,
+                Permission::FlowsRead,
                 Permission::MessagesRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
@@ -482,7 +495,7 @@ mod tests {
             .filter(|permission| permission.is_grantable_to_support())
             .map(Permission::as_str)
             .collect();
-        assert_eq!(grantable.len(), 21);
+        assert_eq!(grantable.len(), 22);
         assert!(grantable.iter().all(|name| name.ends_with(":read")));
         assert!(!grantable.contains(&"tenants:read"));
         assert!(!grantable.contains(&"support-grants:read"));
@@ -490,6 +503,7 @@ mod tests {
         assert!(grantable.contains(&"audit:read"));
         assert!(grantable.contains(&"domains:read"));
         assert!(grantable.contains(&"branding:read"));
+        assert!(grantable.contains(&"flows:read"));
         assert!(grantable.contains(&"messages:read"));
     }
 

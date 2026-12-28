@@ -13,6 +13,7 @@ import { ptBRTenant, ptBRTenantInvalid } from "./pt-BR-tenant";
 import { ptBRProviders, ptBRProvidersInvalid } from "./pt-BR-providers";
 import { ptBRAlerts, ptBRAlertsInvalid } from "./pt-BR-alerts";
 import { ptBRRouting, ptBRRoutingInvalid } from "./pt-BR-routing";
+import { ptBRFlow, ptBRFlowInvalid } from "./pt-BR-flow";
 import { ptBRMessages, ptBRMessagesInvalid } from "./pt-BR-messages";
 
 export const ptBR: Messages = {
@@ -27,6 +28,7 @@ export const ptBR: Messages = {
   ...ptBRProviders,
   ...ptBRAlerts,
   ...ptBRRouting,
+  ...ptBRFlow,
   ...ptBRMessages,
   locale: "pt-BR",
 
@@ -1153,6 +1155,7 @@ export const ptBR: Messages = {
     ...ptBRProvidersInvalid,
     ...ptBRAlertsInvalid,
     ...ptBRRoutingInvalid,
+    ...ptBRFlowInvalid,
     ...ptBRMessagesInvalid,
   },
 };

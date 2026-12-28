@@ -115,6 +115,7 @@ fn world() -> World {
         authenticator: key.to_owned(),
         requirement: Requirement::Required,
         substitutes: Vec::new(),
+        options: Vec::new(),
     };
     let flow = AuthFlow {
         name: "under-test".to_owned(),
@@ -161,7 +162,14 @@ impl World {
             fields: Vec::new(),
         };
         self.engine
-            .challenge(&self.tenant, &self.flow, transaction, &asked, START)
+            .challenge(
+                &self.tenant,
+                &self.flow,
+                transaction,
+                &asked,
+                Assurance::SingleFactor,
+                START,
+            )
             .await
     }
 

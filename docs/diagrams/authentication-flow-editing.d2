@@ -1,0 +1,29 @@
+# How an administrator edits a tenant's sign-in flow: a draft written in the
+# console and kept by the administration interface with its report, a
+# simulation against a person that keeps and sends nothing, and a publication
+# checked against every rule and against locking every administrator out.
+# The numbers are the steps of the numbered list under the diagram. Shown in
+# docs/architecture/contexts/authentication.md, section "Editing a tenant's flow",
+# and docs/guide/people/edit-the-sign-in-flow.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+administrator: Administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  console: Admin console {class: hodor; icon: ../../site/diagrams/icons/admin-console.svg}
+  interface: Administration interface {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  tenant: Acme {
+    class: tenant-area
+    direction: down
+    versions: Flow versions {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+    people: People and their factors {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+  }
+}
+
+administrator -> hodor.console: ① ④ ⑦ {class: step}
+hodor.console -> hodor.interface: ② ⑤ ⑧ {class: step}
+hodor.interface -> hodor.tenant.versions: ③ ⑩ {class: step}
+hodor.interface -> hodor.tenant.people: ⑥ ⑨ {class: step}

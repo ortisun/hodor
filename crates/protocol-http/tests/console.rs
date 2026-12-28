@@ -362,6 +362,7 @@ async fn world() -> World {
     let tenant_messages =
         hodor_notification::testing::tenant_messages::InMemoryTenantMessages::default();
     let administration = AdminState {
+        flows: None,
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),

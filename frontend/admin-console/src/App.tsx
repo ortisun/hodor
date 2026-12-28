@@ -53,6 +53,7 @@ import {
   Users,
   UsersRound,
   Webhook,
+  Workflow,
 } from "lucide-react";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { accountPath, isIdentifier, pathOf, type Place, type Screen, securityPath, signInPath } from "./address";
@@ -136,6 +137,12 @@ const SECTIONS: { title: (text: Messages) => string; entries: Entry[] }[] = [
         label: (text) => text.routingRules,
         icon: Signpost,
         needs: "identity-providers:read",
+      },
+      {
+        screen: { name: "flow" },
+        label: (text) => text.flowNavigation,
+        icon: Workflow,
+        needs: "flows:read",
       },
       {
         screen: { name: "applications" },

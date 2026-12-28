@@ -66,6 +66,12 @@ describe("placeOf", () => {
     expect(placeOf("/tenants/acme/console/policies/0")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
     expect(placeOf("/tenants/acme/console/policies/012")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
     expect(placeOf("/tenants/acme/console/policies/draft")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
+    expect(placeOf("/tenants/acme/console/flow/versions/0")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
+    expect(placeOf("/console/flow/versions/5", "id.example.com")).toEqual({
+      tenant: "id.example.com",
+      base: "",
+      screen: { name: "flowVersion", number: "5" },
+    });
     expect(placeOf("/tenants/acme/console/resource-servers/https%3A%2F%2Fapi")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
     expect(placeOf("/tenants/acme/console/posture/findings")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
     expect(placeOf("/tenants/acme/console/audit/042")).toEqual({ tenant: "acme", base: "/tenants/acme", screen: null });
@@ -168,6 +174,8 @@ describe("pathOf", () => {
       { name: "posture" },
       { name: "auditRecord", number: "42" },
       { name: "auditRecord", number: "9223372036854775807" },
+      { name: "flow" },
+      { name: "flowVersion", number: "5" },
     ] as const;
     for (const screen of screens) {
       expect(placeOf(pathOf("/tenants/acme", screen))).toEqual({ tenant: "acme", base: "/tenants/acme", screen });
