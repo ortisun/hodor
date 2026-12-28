@@ -20,7 +20,7 @@ function consoleAddresses(): Plugin {
     configureServer(development) {
       development.middlewares.use((request, _response, next) => {
         const path = (request.url ?? "").split("?")[0] ?? "";
-        if (/^\/t\/[^/]+\/console(\/(?!api(\/|$)).*)?$/.test(path)) {
+        if (/^\/tenants\/[^/]+\/console(\/(?!api(\/|$)).*)?$/.test(path)) {
           request.url = "/admin-console/index.html";
         }
         next();
@@ -64,7 +64,7 @@ export default defineConfig({
     port: 4175,
     fs: { allow: [".", theme] },
     proxy: {
-      "^/t/[^/]+/(console/api|interaction|account)": { target: server, changeOrigin: false },
+      "^/tenants/[^/]+/(console/api|interaction|account)": { target: server, changeOrigin: false },
       "^/auth-ui/": { target: server, changeOrigin: false },
     },
   },

@@ -349,7 +349,7 @@ fn basic(client: &Credentials) -> String {
 /// An access token for the Authorization API, with `scope`.
 async fn access_token(server: &Server, slug: &str, client: &Credentials, scope: &str) -> String {
     let response = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("authorization", basic(client))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
@@ -385,7 +385,7 @@ async fn ask(
 ) -> Answer {
     let mut request = reqwest::Client::new()
         .post(format!(
-            "{}/t/{slug}/api/v1/authorization/{route}",
+            "{}/tenants/{slug}/api/v1/authorization/{route}",
             server.base
         ))
         .json(body);
@@ -590,7 +590,7 @@ async fn an_application_asks_about_its_own_resources() {
 
     // The document of the API is served without a token.
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/api/v1/authorization/openapi.json",
+        "{}/tenants/acme/api/v1/authorization/openapi.json",
         server.base
     ))
     .await
@@ -768,7 +768,7 @@ async fn only_a_good_token_of_the_tenant_with_the_scope_may_ask() {
         StatusCode::OK
     );
     let revoked = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/revoke", server.base))
+        .post(format!("{}/tenants/acme/oauth2/revoke", server.base))
         .header("authorization", basic(&acme.evaluator))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(

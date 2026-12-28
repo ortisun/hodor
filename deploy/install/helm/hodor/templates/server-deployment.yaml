@@ -60,11 +60,16 @@ spec:
             - name: HODOR_LISTEN_ADDR
               value: "0.0.0.0:8080"
             {{- include "hodor.sharedEnvironment" . | nindent 12 }}
+            {{- if .Values.mcp.enabled }}
+            - name: HODOR_MCP_ENABLED
+              value: "true"
+            {{- end }}
             - name: HODOR_PUBLIC_URL
               value: {{ include "hodor.publicUrl" . | quote }}
             {{- include "hodor.secretEnvironment" (list . "HODOR_DATABASE_URL" .Values.secret.keys.serverDatabaseUrl) | nindent 12 }}
             {{- include "hodor.secretEnvironment" (list . "HODOR_SECRET_KEYS" .Values.secret.keys.secretKeys) | nindent 12 }}
             {{- include "hodor.keyProviderEnvironment" . | nindent 12 }}
+            {{- include "hodor.opaEnvironment" . | nindent 12 }}
             {{- with include "hodor.certificateAuthorityEnvironment" . }}
             {{- . | nindent 12 }}
             {{- end }}

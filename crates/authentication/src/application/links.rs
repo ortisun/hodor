@@ -7,7 +7,7 @@
 use hodor_kernel::TenantContext;
 
 /// Where every address of the tenant `slug` starts at the address `tenant`
-/// was reached at: `{public_url}/t/{slug}` on the installation's address,
+/// was reached at: `{public_url}/tenants/{slug}` on the installation's address,
 /// the host's origin on the tenant's own host, answered at `host_port`.
 pub(crate) fn address_of(
     public_url: &str,
@@ -17,7 +17,7 @@ pub(crate) fn address_of(
 ) -> String {
     match tenant.host() {
         Some(host) => hodor_tenant::api::origin_of(host, host_port),
-        None => format!("{}/t/{slug}", public_url.trim_end_matches('/')),
+        None => format!("{}/tenants/{slug}", public_url.trim_end_matches('/')),
     }
 }
 
@@ -31,7 +31,7 @@ mod tests {
         let installation = TenantContext::assume(TenantId::generate());
         assert_eq!(
             address_of("https://id.example.com/", 443, &installation, "acme"),
-            "https://id.example.com/t/acme"
+            "https://id.example.com/tenants/acme"
         );
         let host = installation.at_host(Some("login.acme.example".to_owned()));
         assert_eq!(

@@ -50,7 +50,7 @@ const AUDIENCE: &str = "https://api.payroll.example.com";
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 
 fn issuer(slug: &str) -> String {
-    format!("http://localhost:8080/t/{slug}")
+    format!("http://localhost:8080/tenants/{slug}")
 }
 
 struct Tenant {
@@ -291,7 +291,7 @@ async fn code_with(
         .navigate(
             Method::GET,
             &format!(
-                "/t/{slug}/oauth2/authorize?{}",
+                "/tenants/{slug}/oauth2/authorize?{}",
                 authorize_query(client_id, extra)
             ),
             None,
@@ -319,7 +319,7 @@ async fn token(
     pairs: &[(&str, &str)],
 ) -> Answer {
     let mut request = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -382,7 +382,7 @@ async fn an_application_gets_an_access_token_anyone_can_check() {
         .to_owned();
 
     // Checked with a library of its own against the published key set.
-    let key_set: JwkSet = reqwest::get(format!("{}/t/acme/oauth2/jwks", server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/acme/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -410,7 +410,7 @@ async fn an_application_gets_an_access_token_anyone_can_check() {
     assert!(claims["auth_time"].as_i64().is_some());
 
     // The token is checked against Globex's key set: refused.
-    let globex_keys: JwkSet = reqwest::get(format!("{}/t/globex/oauth2/jwks", server.base))
+    let globex_keys: JwkSet = reqwest::get(format!("{}/tenants/globex/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -608,13 +608,13 @@ async fn a_confidential_client_proves_who_it_is_its_own_way() {
 
     // Only a form, and only POST.
     let not_a_form = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/token", server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", server.base))
         .json(&json!({"grant_type": "authorization_code"}))
         .send()
         .await
         .expect("response");
     assert_eq!(not_a_form.status(), StatusCode::BAD_REQUEST);
-    let get = reqwest::get(format!("{}/t/acme/oauth2/token", server.base))
+    let get = reqwest::get(format!("{}/tenants/acme/oauth2/token", server.base))
         .await
         .expect("response");
     assert_eq!(get.status(), StatusCode::METHOD_NOT_ALLOWED);
@@ -622,7 +622,7 @@ async fn a_confidential_client_proves_who_it_is_its_own_way() {
 
 /// Checks `token` against the tenant's published key set, for `AUDIENCE`.
 async fn checked(server: &Server, slug: &str, token: &str) -> Value {
-    let key_set: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -876,7 +876,7 @@ async fn ask_about(
         pairs.push(("client_id", id));
     }
     let mut request = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/{endpoint}", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/{endpoint}", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -916,7 +916,7 @@ async fn is_active(server: &Server, slug: &str, client: (&str, Option<&str>), to
 
 async fn userinfo_status(server: &Server, slug: &str, token: &str) -> StatusCode {
     reqwest::Client::new()
-        .get(format!("{}/t/{slug}/oauth2/userinfo", server.base))
+        .get(format!("{}/tenants/{slug}/oauth2/userinfo", server.base))
         .bearer_auth(token)
         .send()
         .await
@@ -1227,7 +1227,7 @@ async fn a_person_deprovisioned_through_scim_loses_sessions_and_tokens_at_once()
     let directory = scim_token(&server, &acme, "acme").await;
     let found: Value = reqwest::Client::new()
         .get(format!(
-            "{}/t/acme/scim/v2/Users?filter=userName%20eq%20%22ana%40example.com%22",
+            "{}/tenants/acme/scim/v2/Users?filter=userName%20eq%20%22ana%40example.com%22",
             server.base
         ))
         .bearer_auth(&directory)
@@ -1242,7 +1242,7 @@ async fn a_person_deprovisioned_through_scim_loses_sessions_and_tokens_at_once()
         .expect("Ana")
         .to_owned();
     let patched = reqwest::Client::new()
-        .patch(format!("{}/t/acme/scim/v2/Users/{ana}", server.base))
+        .patch(format!("{}/tenants/acme/scim/v2/Users/{ana}", server.base))
         .bearer_auth(&directory)
         .header("content-type", "application/scim+json")
         .body(
@@ -1639,7 +1639,7 @@ async fn introspect_accepting(
 ) -> (StatusCode, reqwest::header::HeaderMap, String) {
     let (id, secret) = client;
     let mut request = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/introspect", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/introspect", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .header(
             "authorization",
@@ -1673,7 +1673,7 @@ async fn checked_introspection(
     let header = decode_header(answer).expect("a JSON Web Token");
     assert_eq!(header.typ.as_deref(), Some("token-introspection+jwt"));
     assert_eq!(header.alg, algorithm);
-    let keys: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+    let keys: JwkSet = reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()

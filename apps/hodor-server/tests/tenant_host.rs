@@ -44,7 +44,7 @@ const ACME_HOST: &str = "login.acme.example";
 /// The issuer at Acme's host.
 const HOST_ISSUER: &str = "https://login.acme.example:8443";
 /// The issuer at the installation's address.
-const INSTALLATION_ISSUER: &str = "http://localhost:8080/t/acme";
+const INSTALLATION_ISSUER: &str = "http://localhost:8080/tenants/acme";
 const AUDIENCE: &str = "https://api.acme.example";
 
 /// A tenant with a signing key and a service that gets tokens for itself.
@@ -343,19 +343,19 @@ async fn a_tenant_is_answered_at_its_host_under_an_issuer_of_its_own() {
         &server,
         None,
         reqwest::Method::GET,
-        &format!("/t/acme{discovery}"),
+        &format!("/tenants/acme{discovery}"),
     ))
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(installation["issuer"], INSTALLATION_ISSUER);
     assert!(installation.get("mtls_endpoint_aliases").is_some());
 
-    // A path under /t/ is not found at the host, whatever slug it names.
+    // A path under /tenants/ is not found at the host, whatever slug it names.
     let (status, problem) = json(at(
         &server,
         Some(ACME_HOST),
         reqwest::Method::GET,
-        &format!("/t/acme{discovery}"),
+        &format!("/tenants/acme{discovery}"),
     ))
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -381,7 +381,7 @@ async fn a_tenant_is_answered_at_its_host_under_an_issuer_of_its_own() {
         &server,
         Some("elsewhere.example"),
         reqwest::Method::GET,
-        &format!("/t/acme{discovery}"),
+        &format!("/tenants/acme{discovery}"),
     ))
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -432,7 +432,7 @@ async fn the_cookies_of_a_host_are_its_own() {
         &server,
         None,
         reqwest::Method::POST,
-        "/t/acme/interaction/sign-in",
+        "/tenants/acme/interaction/sign-in",
     )
     .send()
     .await
@@ -441,7 +441,7 @@ async fn the_cookies_of_a_host_are_its_own() {
     assert!(
         set.iter()
             .any(|cookie| cookie.starts_with("__Secure-hodor_signin=")
-                && cookie.contains("Path=/t/acme")),
+                && cookie.contains("Path=/tenants/acme")),
         "{set:?}"
     );
 }
@@ -458,15 +458,15 @@ async fn a_token_is_good_only_at_the_address_it_was_issued_at() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     let at_host = answer["access_token"].as_str().expect("token").to_owned();
     assert_eq!(claims_of(&at_host)["iss"], HOST_ISSUER);
-    let (status, answer) = token(&server, None, "/t/acme", &acme).await;
+    let (status, answer) = token(&server, None, "/tenants/acme", &acme).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let at_installation = answer["access_token"].as_str().expect("token").to_owned();
     assert_eq!(claims_of(&at_installation)["iss"], INSTALLATION_ISSUER);
 
     // Each is active at its own address, and unknown at the other.
     assert!(is_active(&server, Some(ACME_HOST), "", &acme, &at_host).await);
-    assert!(!is_active(&server, None, "/t/acme", &acme, &at_host).await);
-    assert!(is_active(&server, None, "/t/acme", &acme, &at_installation).await);
+    assert!(!is_active(&server, None, "/tenants/acme", &acme, &at_host).await);
+    assert!(is_active(&server, None, "/tenants/acme", &acme, &at_installation).await);
     assert!(!is_active(&server, Some(ACME_HOST), "", &acme, &at_installation).await);
     let userinfo = |host: Option<&'static str>, path: &'static str, token: String| {
         let request = at(
@@ -479,7 +479,7 @@ async fn a_token_is_good_only_at_the_address_it_was_issued_at() {
         async move { request.send().await.expect("response").status() }
     };
     assert_eq!(
-        userinfo(None, "/t/acme", at_host.clone()).await,
+        userinfo(None, "/tenants/acme", at_host.clone()).await,
         StatusCode::UNAUTHORIZED
     );
 

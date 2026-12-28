@@ -62,7 +62,7 @@ class Console:
         self.passkey = None
 
     def raw(self, method, path, body=None):
-        return self.browser.call(method, f"/t/{self.tenant}/console/api{path}", body)
+        return self.browser.call(method, f"/tenants/{self.tenant}/console/api{path}", body)
 
     def me(self):
         """`GET /me`, which also gives the browser its session's CSRF token."""
@@ -79,7 +79,7 @@ class Console:
         if answer.status not in (200, 201):
             raise Failed(f"the step-up could not start: {answer.status} {answer.text}")
         steps = []
-        base = f"/t/{self.tenant}/interaction/sign-in/steps"
+        base = f"/tenants/{self.tenant}/interaction/sign-in/steps"
         while answer.json().get("status") == "pending":
             kind = answer.json()["step"]
             steps.append(kind)
@@ -263,8 +263,8 @@ def the_idle_limit(console, ana):
     check(idle.status == 401 and idle.code == "console.reauthentication_required",
           "the console is refused: 401 console.reauthentication_required")
     check(console.me()["console_session"]["state"] == "reauthentication_required", "and GET /me says so")
-    own = console.browser.call("GET", f"/t/{tenant}/interaction/session")
-    listed = console.browser.call("GET", f"/t/{tenant}/interaction/sessions")
+    own = console.browser.call("GET", f"/tenants/{tenant}/interaction/session")
+    listed = console.browser.call("GET", f"/tenants/{tenant}/interaction/sessions")
     check(own.status == 200 and own.json().get("user_id") == ana and listed.status == 200,
           "while her account pages still answer her session")
     steps = console.step_up()
@@ -292,10 +292,10 @@ def a_passkey_required(console):
           "no step-up can reach the rule without one: 409 console.step_up_unreachable")
     console.me()
     passkey = Passkey(SERVER)
-    begun = console.browser.call("POST", f"/t/{tenant}/interaction/webauthn/registrations", {"passkey": True})
+    begun = console.browser.call("POST", f"/tenants/{tenant}/interaction/webauthn/registrations", {"passkey": True})
     check(begun.status == 201, "on her account's security routes, she begins registering a passkey")
     finished = console.browser.call(
-        "POST", f"/t/{tenant}/interaction/webauthn/registrations/{begun.json()['registration_id']}",
+        "POST", f"/tenants/{tenant}/interaction/webauthn/registrations/{begun.json()['registration_id']}",
         passkey.register(begun.json()["public_key"]))
     check(finished.status == 201, "and registers it")
     console.passkey = passkey
@@ -380,14 +380,14 @@ def break_glass(console, operator, team, ids, suffix):
 
 def through_grant(platform, tenant, grant, method, path):
     headers = {**platform.headers, "Hodor-Support-Grant": grant}
-    return request(method, f"{SERVER}/t/{tenant}/api/v1/admin{path}", None, headers)
+    return request(method, f"{SERVER}/tenants/{tenant}/api/v1/administration{path}", None, headers)
 
 
 def a_support_grant(console, operator, ana, other, suffix):
     step("A support grant")
     tenant = console.tenant
     platform, _ = bootstrap("system", f"platform-{suffix}@example.com")
-    alone = request("GET", f"{SERVER}/t/{tenant}/api/v1/admin/users", None, platform.headers)
+    alone = request("GET", f"{SERVER}/tenants/{tenant}/api/v1/administration/users", None, platform.headers)
     check(alone.status == 401 and alone.code == "admin.not_authenticated",
           "a platform administrator's token is not authenticated at the tenant")
     nothing = through_grant(platform, tenant, str(uuid.uuid4()), "GET", "/users")
@@ -569,7 +569,7 @@ def tenants_apart(console, other_operator, ids, other):
     stranger.cookies = dict(console.browser.cookies)
     stranger.csrf_token = console.browser.csrf_token
     for method, path in [("GET", "/me"), ("GET", "/users"), ("POST", "/step-up")]:
-        answer = stranger.call(method, f"/t/{other}/console/api{path}")
+        answer = stranger.call(method, f"/tenants/{other}/console/api{path}")
         check(answer.status == 401 and answer.code == "console.not_authenticated",
               f"Ana's console cookie at {other}'s console, {method} {path}: 401 console.not_authenticated")
     theirs = {finding["check"] for finding in other_operator.call("GET", "/posture/findings")["items"]}

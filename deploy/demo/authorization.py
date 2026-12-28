@@ -46,7 +46,7 @@ class Administrator:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def call(self, method, path, body=None, expected=(200, 201, 202, 204)):
-        answer = request(method, f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, self.headers)
+        answer = request(method, f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, self.headers)
         if answer.status not in expected:
             raise Failed(f"{method} {path} answered {answer.status}: {answer.text}")
         return answer.json() if answer.text else {}
@@ -54,11 +54,11 @@ class Administrator:
     def replace(self, path, body):
         """Replaces a document that requires If-Match: reads its ETag, then
         puts the body with it, so a change made in between is refused."""
-        read = request("GET", f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", None, self.headers)
+        read = request("GET", f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", None, self.headers)
         if read.status != 200:
             raise Failed(f"GET {path} answered {read.status}: {read.text}")
         headers = {**self.headers, "If-Match": read.headers.get("ETag", "")}
-        answer = request("PUT", f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, headers)
+        answer = request("PUT", f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, headers)
         if answer.status != 200:
             raise Failed(f"PUT {path} answered {answer.status}: {answer.text}")
         return answer.json()
@@ -67,7 +67,7 @@ class Administrator:
 def token_for(tenant, client, scope):
     """An access token for the Authorization API, by client credentials."""
     basic = base64.b64encode(f"{client['id']}:{client['secret']}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{tenant}/oauth2/token",
+    answer = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token",
                        {"grant_type": "client_credentials", "resource": API, "scope": scope},
                        {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, f"the client gets a token for the Authorization API (answered {answer.status})")
@@ -75,7 +75,7 @@ def token_for(tenant, client, scope):
 
 
 def evaluate(tenant, token, subject, action, resource):
-    answer = request("POST", f"{SERVER}/t/{tenant}/api/v1/authorization/evaluate", {
+    answer = request("POST", f"{SERVER}/tenants/{tenant}/api/v1/authorization/evaluate", {
         "subject": subject,
         "resource": resource,
         "action": action,
@@ -261,7 +261,7 @@ def a_condition(admin, tenant, token, payroll_server, ana):
         "permissions": [{"name": "invoice:approve", "condition": "resource.attributes.amount <= 1000"}],
         "includes": [{"namespace": PAYROLL, "name": "clerk"}],
     })
-    refused = request("PUT", f"{SERVER}/t/{tenant}/api/v1/admin/resource-servers/{payroll_server}/roles/approver",
+    refused = request("PUT", f"{SERVER}/tenants/{tenant}/api/v1/administration/resource-servers/{payroll_server}/roles/approver",
                       {"permissions": [{"name": "invoice:approve", "condition": "resource.attributes.amount <="}]},
                       admin.headers)
     check(refused.status == 422 and refused.code == "authorization.condition_invalid",

@@ -171,8 +171,8 @@ test("registers a type on a resource server, allows it to a client, and the cons
       },
     ]),
   });
-  await page.goto(`/t/${administrator.tenant}/oauth2/authorize?${query.toString()}`);
-  await expect(page).toHaveURL(new RegExp(`/t/${administrator.tenant}/account/consent$`));
+  await page.goto(`/tenants/${administrator.tenant}/oauth2/authorize?${query.toString()}`);
+  await expect(page).toHaveURL(new RegExp(`/tenants/${administrator.tenant}/account/consent$`));
   await expect(page.getByRole("heading", { name: pages.consentTitle("Payments app") })).toBeVisible();
 
   // The detail, a card of its own: the type's words, and the application's values set apart and never markup.

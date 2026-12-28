@@ -24,8 +24,8 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 ```
 
 ```text
-created development enabled http://provider:9400 http://localhost:8080/t/acme/account/providers/development/callback
-register this address at the provider: http://localhost:8080/t/acme/account/providers/development/callback
+created development enabled http://provider:9400 http://localhost:8080/tenants/acme/account/providers/development/callback
+register this address at the provider: http://localhost:8080/tenants/acme/account/providers/development/callback
 ```
 
 The second line is the address to register at a real provider as the place it sends people back to. The development provider accepts any.
@@ -43,8 +43,8 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 ```
 
 ```text
-created corp enabled urn:hodor:development-saml-provider http://localhost:8080/t/acme/interaction/sign-in/providers/corp/saml/metadata
-give this metadata to the identity provider: http://localhost:8080/t/acme/interaction/sign-in/providers/corp/saml/metadata
+created corp enabled urn:hodor:development-saml-provider http://localhost:8080/tenants/acme/interaction/sign-in/providers/corp/saml/metadata
+give this metadata to the identity provider: http://localhost:8080/tenants/acme/interaction/sign-in/providers/corp/saml/metadata
 ```
 
 The metadata address is what a real SAML identity provider is given: Hodor's entity identifier and where to post responses. Open it to see it.
@@ -56,12 +56,12 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 ```
 
 ```text
-corp enabled urn:hodor:development-saml-provider http://localhost:8080/t/acme/interaction/sign-in/providers/corp/saml/metadata
-development enabled http://provider:9400 http://localhost:8080/t/acme/account/providers/development/callback
+corp enabled urn:hodor:development-saml-provider http://localhost:8080/tenants/acme/interaction/sign-in/providers/corp/saml/metadata
+development enabled http://provider:9400 http://localhost:8080/tenants/acme/account/providers/development/callback
 directory enabled ldap://directory:389 -
 ```
 
-The sign-in page of the tenant, <http://localhost:8080/t/acme/account/sign-in>, now offers the three under the form for a password:
+The sign-in page of the tenant, <http://localhost:8080/tenants/acme/account/sign-in>, now offers the three under the form for a password:
 
 ![The sign-in page of the tenant acme: an email address or username, then a button for each identity provider](../images/sign-in.png)
 
@@ -69,7 +69,7 @@ Two settings of the stack make the development providers usable, and neither bel
 
 ## 2. Sign in through OpenID Connect
 
-If you are signed in from the quick-start, sign out first: <http://localhost:8080/t/acme/account> has the button.
+If you are signed in from the quick-start, sign out first: <http://localhost:8080/tenants/acme/account> has the button.
 
 1. On the sign-in page, choose **Continue with Development provider**. The browser goes to the provider, with a request that carries a `state`, a `nonce` and a PKCE challenge.
 2. The provider asks who you would like to be: a subject, an address, whether it vouches for the address, and a name. Keep what it suggests and choose **Sign in**.
@@ -101,13 +101,13 @@ Sign out, then:
 Get an administrator's token, as in step 4 of the [quick-start](../operations/quick-start.md#4-make-an-administrator), and list the users:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users -H 'Authorization: Bearer <the token>'
 ```
 
 Each sign-in through a new subject created one user: *Development Person* (`person@example.com`), *Dora Directory* (`dora@example.org`) and *Development SAML Person* (`saml-person@example.com`), next to the person who registered with a password. The audit log has, for each, `identity.user_created`, `federation.identity_linked`, `session.started` and `authentication.succeeded`, among others:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/audit-records -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/audit-records -H 'Authorization: Bearer <the token>'
 ```
 
 The admin console shows the same, under **Identity providers** and **Audit records**.
@@ -121,7 +121,7 @@ The stack has no stand-in for GitHub, so trying it takes an OAuth app registered
 1. At GitHub, open **Settings → Developer settings → OAuth Apps → New OAuth App**. Give it a name, `http://localhost:8080` as the homepage, and this as the **Authorization callback URL**:
 
     ```text
-    http://localhost:8080/t/acme/account/providers/github/callback
+    http://localhost:8080/tenants/acme/account/providers/github/callback
     ```
 
 2. GitHub shows a client identifier. Generate a client secret beside it.
@@ -133,8 +133,8 @@ The stack has no stand-in for GitHub, so trying it takes an OAuth app registered
     ```
 
     ```text
-    created github enabled https://github.com http://localhost:8080/t/acme/account/providers/github/callback
-    register this address at the provider: http://localhost:8080/t/acme/account/providers/github/callback
+    created github enabled https://github.com http://localhost:8080/tenants/acme/account/providers/github/callback
+    register this address at the provider: http://localhost:8080/tenants/acme/account/providers/github/callback
     ```
 
 4. The sign-in page offers **Continue with GitHub**, which sends the browser to `https://github.com/login/oauth/authorize` with the app's client identifier and the scopes `read:user user:email`.

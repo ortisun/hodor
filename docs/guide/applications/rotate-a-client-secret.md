@@ -42,7 +42,7 @@ expires 2027-12-03T11:01:17.413196Z
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/clients/01a23b90-69da-722c-a168-2ef7f6f49692/secrets -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"lifetime_days": 365, "keep_previous_days": 7}' | python3 -m json.tool
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b90-69da-722c-a168-2ef7f6f49692/secrets -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"lifetime_days": 365, "keep_previous_days": 7}' | python3 -m json.tool
 ```
 
 ```json
@@ -68,7 +68,7 @@ Both members of the body are optional.
 The client's secrets, by identifier and expiry, never the secret itself:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/clients/01a23b90-69da-722c-a168-2ef7f6f49692 -H "Authorization: Bearer <the token>" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["secrets"], indent=4))'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b90-69da-722c-a168-2ef7f6f49692 -H "Authorization: Bearer <the token>" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["secrets"], indent=4))'
 ```
 
 ```json
@@ -89,7 +89,7 @@ curl -s http://localhost:8080/t/acme/api/v1/admin/clients/01a23b90-69da-722c-a16
 The previous secret now expires seven days after the rotation. To end it at once, in the console choose **End secret** beside it and type the client's name; or:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://localhost:8080/t/acme/api/v1/admin/clients/01a23b90-69da-722c-a168-2ef7f6f49692/secrets/01a23b90-d5f6-71da-85ce-46b375221788 -H "Authorization: Bearer <the token>"
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b90-69da-722c-a168-2ef7f6f49692/secrets/01a23b90-d5f6-71da-85ce-46b375221788 -H "Authorization: Bearer <the token>"
 ```
 
 ```text

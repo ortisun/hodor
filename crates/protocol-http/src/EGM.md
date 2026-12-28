@@ -19,12 +19,13 @@ the set of re-exports in `lib.rs`.
 
 | Symbol | Source | What it is |
 | --- | --- | --- |
+| `mcp_routes(state)` | `mcp.rs` | Opt-in OAuth protected resource with two caller-scoped tools and stateless HTTP transport. See `docs/operations/mcp.md`. |
 | `public_router(resolver, tenant_routes, site_routes, limits)` | `server.rs` | Builds the router for the public listener. |
 | `serve(listener, router, shutdown)` | `server.rs` | Serves with `ConnectInfo<SocketAddr>` until `shutdown` resolves, then stops accepting and waits for in-flight requests (`with_graceful_shutdown`). |
-| `Limits` | `server.rs` | `max_body_bytes` (default 64 KiB), `max_saml_response_bytes` (default `2 * hodor_federation::api::MAX_SAML_POSTED_BYTES`), `max_policy_agent_report_bytes` (default 1 MiB), `max_scim_bulk_bytes` (default twice `hodor_provisioning::api::MAX_BULK_BYTES`, for `POST /t/{slug}/scim/v2/Bulk` only), `max_logo_bytes` (default `hodor_tenant::api::LARGEST_LOGO_BYTES`, 256 KiB, for the `PUT` of a logo only, Decision 0129), `request_timeout` (default 30 seconds). |
+| `Limits` | `server.rs` | `max_body_bytes` (default 64 KiB), `max_saml_response_bytes` (default `2 * hodor_federation::api::MAX_SAML_POSTED_BYTES`), `max_policy_agent_report_bytes` (default 1 MiB), `max_scim_bulk_bytes` (default twice `hodor_provisioning::api::MAX_BULK_BYTES`, for `POST /tenants/{slug}/scim/v2/Bulk` only), `max_logo_bytes` (default `hodor_tenant::api::LARGEST_LOGO_BYTES`, 256 KiB, for the `PUT` of a logo only, Decision 0129), `request_timeout` (default 30 seconds). |
 | `ops_router(health)`, `Health`, `ReadinessCheck` | `health.rs` | Operations listener. `Health::new(checks)`, `begin_draining`, `is_draining`. `ReadinessCheck` has `name()` and `async check() -> Result<(), String>`. |
 | `TenantResolver`, `ResolvedTenant`, `TenantSlug`, `TenantStatus` | `tenant.rs` | `TenantResolver::resolve(slug) -> Result<Option<ResolvedTenant>, DomainError>`. `ResolvedTenant` holds a `TenantContext` and a `TenantStatus` (`Active` or `Suspended`). `TenantSlug(pub String)` is the slug as it appears in the path. |
-| `RequestAddress` | `address.rs` | The address a request reached, left beside the `TenantContext` by the resolution of the tenant: `installation(slug)` or `tenant_host(slug, name, origin)`. `issuer(public_url)` is `{public_url}/t/{slug}` or the host's origin; `base()` is `/t/{slug}` or `""`; `url`, `origin`, `reached`, `cookie_name` (`__Secure-` written `__Host-` on a host), `cookie_path` (always `/` on a host) and `sign_in_address` for the federation context. A request reached a host when `route_by_host` (`tenant.rs`) found its `Host`, never `X-Forwarded-Host`, in `TenantResolver::resolve_host`; its path is routed under `/t/{slug}`, a path under `/t/` is `404` `route.not_found` there, and only its `__Host-` cookies are read, under their `__Secure-` names (Decision 0131). |
+| `RequestAddress` | `address.rs` | The address a request reached, left beside the `TenantContext` by the resolution of the tenant: `installation(slug)` or `tenant_host(slug, name, origin)`. `issuer(public_url)` is `{public_url}/tenants/{slug}` or the host's origin; `base()` is `/tenants/{slug}` or `""`; `url`, `origin`, `reached`, `cookie_name` (`__Secure-` written `__Host-` on a host), `cookie_path` (always `/` on a host) and `sign_in_address` for the federation context. A request reached a host when `route_by_host` (`tenant.rs`) found its `Host`, never `X-Forwarded-Host`, in `TenantResolver::resolve_host`; its path is routed under `/tenants/{slug}`, a path under `/tenants/` is `404` `route.not_found` there, and only its `__Host-` cookies are read, under their `__Secure-` names (Decision 0131). |
 | `Problem` | `problem.rs` | Error response body, `application/problem+json`. `Problem::new(status, code, detail)`, `status()`, `impl From<DomainError>`, `impl IntoResponse`. |
 | `ClientAddress(pub Option<IpAddr>)` | `request.rs` | The address of the connection, or the one a trusted proxy forwarded, inserted as a request extension; `request_context` also runs the rest of the request inside `hodor_kernel::origin::with_address`, so every event the request causes carries it. |
 | `TrustedProxies`, `AddressRange`, `ForwardedHeader`, `parse_ranges`, `public_router_behind` | `client_address.rs`, `server.rs` | The proxies whose forwarded header is read (`HODOR_TRUSTED_PROXIES`) and that header (`HODOR_FORWARDED_HEADER`: `XForwardedFor`, `Forwarded`, or `None`, which reads no address). `TrustedProxies::with_identity_header(Option<IdentityHeader>)` names the header of the caller's identity those proxies write, and `identity_header()` answers it. `parse_gateways` reads `HODOR_GATEWAY_IDENTITIES` into `WorkloadIdentity` values, SPIFFE identifiers or Linkerd identities, refusing one that does not read with `InvalidGateway`; `TrustedProxies::with_gateways(identities, Arc<dyn CertificateCheck>)` reads the forwarded header only from a caller that is one of them, the check reading a forwarded certificate's names, and `gateways()` answers them. `Resolved::ignored` says why a forwarded header that was there was not read: `Ignored::NoIdentity` or `Ignored::NotAGateway`. |
@@ -33,7 +34,7 @@ the set of re-exports in `lib.rs`.
 | `interaction_routes(state)`, `InteractionState` | `interaction.rs` | The interaction interface: browser sign-in, sessions and the applications signed in with them, linked identities (`interaction/links.rs`), the person's data (`interaction/data.rs`), registration and password recovery. |
 | `PersonalData` | `personal_data.rs` | What the export of a person's data reads, each part from its own context: `identity`, `groups`, `organizations`, `factors`, `sessions`, `consents` (optional), `federation` (optional), `audit` and `clock`. Given to `InteractionState` and `AdminState`. |
 | `authorization_routes(state)`, `AuthorizationState` | `authorize.rs` | The OAuth authorization endpoint: checks a request, its request object first when it has one (`AuthorizationCodeService::check` with the tenant's issuer), issues a code to a signed-in browser whose methods that count (`max_age`) reach the tenant level `acr_values` asks for, starts a step-up of the session when they do not (`AuthenticationService::start_step_up`, giving the browser the sign-in cookie; `unmet_authentication_requirements` when it cannot be reached), or keeps the request while the person signs in, sending them to `/account/sign-in?continue=authorization` with the request's `login_hint`, `domain_hint` and `ui_locales`, or for `prompt=create` to `/account/register?continue=authorization` with `ui_locales` (Issue-125). Once the request passes `check`, `prompt=create` is refused with `invalid_request` when the tenant's registration policy is closed, and `AuthorizationCodeService::check_hint` checks `id_token_hint`; both refusals are answered in the request's response mode. A session whose person `hint_names` does not name counts as none (`login_required` with `prompt=none`), and at the resume a person other than the hint's gets `login_required`. A session of another person than the `sub` the request asked for through `claims` is treated as none as well (`AuthorizationCodeService::names_another`), and after a sign-in that is still another person the answer is `access_denied`; the code is issued with `ConsentService::consented_scopes`, so that its grant gives the claims of the `claims` parameter a consented scope covers (`issue_code_consented`). The code carries the `acr` of the tenant's levels the counted methods reach. What is made is the request's response type's (`AuthorizationCodeService::answer`): a code, an access token signed by `TokenService::browser_access_token` for a marked client, answered with `token_type` `Bearer`, `expires_in` and `scope`, an ID token signed by `TokenService::browser_id_token` with the `at_hash` of that access token, any of them together, or nothing for `none`; before anything is made, `AuthorizationCodeService::still_answerable` refuses a kept request whose client lost its mark; the answer and every error at the redirect address go in the request's response mode (`answer_at`). Without `id_tokens` a type that returns an ID token is answered `server_error`. In a tenant that turns session management on (Decision 0088), every answer of `/authorize` and `/authorize/resume` keeps, sets or forgets the browser state as `AuthorizationCodeService::browser_state` says (`Answering`), and every answer at an `https://` or `http://` redirect address to a request of `openid` read in full, error or not, ends with `session_state` (`refuse`, `issue`); a refusal of the checks carries none. `AuthorizationState { authorization: AuthorizationCodeService, consents, sessions, authentication: AuthenticationService, tenants: TenantService, public_url, id_tokens: Option<TokenService> }`. |
-| `check_session`, `check_session_origin`, `BROWSER_STATE_COOKIE`, `CHECK_SESSION_CONTENT_SECURITY_POLICY` | `check_session.rs`, `check_session.js` | Session management through the browser, routed by `authorization_routes`. `GET /oauth2/check-session` is the page of the iframe: one script, `check_session.js`, named by its SHA-256 in a policy of `default-src 'none'`, `connect-src 'self'` and `frame-ancestors https:`, with no `X-Frame-Options` (`MayBeFramed`), `no-store` and `no-referrer`. `GET /oauth2/check-session/origin?client_id=…&origin=…` answers `{"registered": true\|false}` (`AuthorizationCodeService::is_client_origin`) with no header that lets another site read it, `400` `oauth.check_session_request_invalid` unless each is given once. Both answer `404` `route.not_found` while the tenant does not turn session management on. The cookie `__Secure-hodor_browser_state` (`Secure`, `SameSite=None`, `Path=/t/{slug}`, not `HttpOnly`) is written by `browser_state_cookie` and forgotten by `forget_browser_state`, which the interaction interface calls at every completed sign-in and sign-out and the end-session endpoint when it ends a session, only when the request carried the cookie. |
+| `check_session`, `check_session_origin`, `BROWSER_STATE_COOKIE`, `CHECK_SESSION_CONTENT_SECURITY_POLICY` | `check_session.rs`, `check_session.js` | Session management through the browser, routed by `authorization_routes`. `GET /oauth2/check-session` is the page of the iframe: one script, `check_session.js`, named by its SHA-256 in a policy of `default-src 'none'`, `connect-src 'self'` and `frame-ancestors https:`, with no `X-Frame-Options` (`MayBeFramed`), `no-store` and `no-referrer`. `GET /oauth2/check-session/origin?client_id=…&origin=…` answers `{"registered": true\|false}` (`AuthorizationCodeService::is_client_origin`) with no header that lets another site read it, `400` `oauth.check_session_request_invalid` unless each is given once. Both answer `404` `route.not_found` while the tenant does not turn session management on. The cookie `__Secure-hodor_browser_state` (`Secure`, `SameSite=None`, `Path=/tenants/{slug}`, not `HttpOnly`) is written by `browser_state_cookie` and forgotten by `forget_browser_state`, which the interaction interface calls at every completed sign-in and sign-out and the end-session endpoint when it ends a session, only when the request carried the cookie. |
 | `with_cross_origin(routes, applications)`, `PREFLIGHT_MAX_AGE_SECONDS` | `cross_origin.rs` | Calls from a browser on another origin (Decision 0106): a layer over the routes mounted at `/oauth2` that acts only at `/token`, `/revoke` and `/userinfo`. A request without `Origin` passes untouched; otherwise `ApplicationService::is_allowed_origin` says whether an enabled client of an enabled application of the tenant lists it. A preflight (`OPTIONS` with `Access-Control-Request-Method`) is answered `204` before the handler, with `Access-Control-Allow-Origin`, `-Methods`, `-Headers: Authorization, Content-Type, DPoP` and `-Max-Age: 600` for a registered origin; an answer gets `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: WWW-Authenticate, DPoP-Nonce`; both always `Vary: Origin`; never `Access-Control-Allow-Credentials`. An `Origin` sent twice is no origin. |
 | `consent_routes(state)`, `ConsentState` | `consent.rs` | The consent routes of the interaction interface, merged with `interaction_routes` under `/interaction`, behind the origin check: `GET` and `POST /consent` (what the waiting request asks for, with `registered` and, for a client that registered itself, its own name and the addresses it named; the answer; `404 oauth.consent_request_not_found` for any request that is not this browser's, this person's and this session's, or was answered), `GET /consents`, `GET /consents/history` (`history`: `{ "entries": [{ "client_id", "application", "action", "scopes", "by", "at" }] }`, the person's latest entries, newest first, through `ConsentService::history`) and `DELETE /consents/{client_id}` (`404 oauth.consent_not_found`). The two that change something need the session's CSRF token. `ConsentState { consents, sessions, digest, public_url, organizations, branding }`; when the request names an organization, `GET /consent` answers `organization: { name, logo }`, its name from `OrganizationService::get` and the path of its logo from `BrandingService::logo`, or `null`, and leaves it out for an organization since removed (Decision 0129); each consent listed carries `sign_in_uri`, the client's login initiation address with `iss`, the tenant's issuer, added to its query (`sign_in_uri`), when it has one. |
 | `tenant_description_routes(state)`, `branding_routes(state)`, `BrandingState { branding }`, `logo_address`, `theme_address`, `LOGO_CONTENT_SECURITY_POLICY`, `BRANDING_CACHE_CONTROL` | `branding.rs` | Decision 0129. `tenant_description_routes`, merged under `/interaction`: `GET /tenant` answers anyone `{ "name", "registration": "open"|"closed", "default_language", "sign_in_message", "logo", "theme" }`, the last two paths of this host or `null`, with `Cache-Control: no-cache` (`BrandingService::describe`). `branding_routes`, merged under the tenant: `GET /branding/logos/{sha256}.png` (`BrandingService::logo_png`) as `image/png` with `Content-Security-Policy: default-src 'none'; sandbox`, and `GET /branding/theme/{tag}.css` (`BrandingService::theme_sheet`) as `text/css; charset=utf-8`, both with `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: public, max-age=31536000, immutable`; a name or tag that is not the tenant's current one, of another tenant's or of another form is `404 route.not_found`. |
@@ -58,7 +59,7 @@ the set of re-exports in `lib.rs`.
 | `policy_agent_routes(bundles: BundleService)` | `policy_agent.rs` | Mounted at the root, for Open Policy Agent instances, each by its bearer credential: `GET /opa/bundles/{name}` (`application/gzip`, `ETag`, `304` for a matching `If-None-Match`, `Cache-Control: no-store`; `404 authorization.bundle_not_found` for anything the instance may not pull), `POST /opa/status` and `POST /opa/logs` (`204`; a body with `Content-Encoding: gzip` is expanded). A missing, unknown or disabled credential is `401` with `WWW-Authenticate: Bearer`. |
 | `Pages` | `pages.rs` | A static application read from a directory: `load` (hosted pages, with the signed-out page), `load_console` (admin console, without it), `with_front_channel(FrontChannel)` (the signed-out page's frames are read through it; without it the page allows no frame), `page_routes`, `asset_routes`. |
 | `PAGE_PATHS`, `PROVIDER_CALLBACK_PAGE`, `PAGE_ASSETS_PATH`, `CONSOLE_PATHS`, `CONSOLE_ASSETS_PATH`, `PAGES_CONTENT_SECURITY_POLICY`, `CONSOLE_CONTENT_SECURITY_POLICY` | `pages.rs` | Paths and the content security policies of the static applications: the hosted pages' allows images from any HTTPS address, for a registered client's logo; the console's loads nothing from elsewhere, and allows frames of this server alone (`frame-src 'self'`), for the preview of a message. |
-| `FrontChannel { service: FrontChannelLogoutService, public_url }`, `SIGNED_OUT_PAGE` | `signed_out.rs` | Front-channel logout at the HTTP layer: its use cases and the address the tenants' issuers start with, given to `InteractionState`, `LogoutState` and `Pages::with_front_channel`; and the signed-out page's path under `/t/{slug}`, `/account/signed-out`. |
+| `FrontChannel { service: FrontChannelLogoutService, public_url }`, `SIGNED_OUT_PAGE` | `signed_out.rs` | Front-channel logout at the HTTP layer: its use cases and the address the tenants' issuers start with, given to `InteractionState`, `LogoutState` and `Pages::with_front_channel`; and the signed-out page's path under `/tenants/{slug}`, `/account/signed-out`. |
 
 `InteractionState` holds `authentication: AuthenticationService`,
 `accounts: AccountService` (both `hodor_authentication::api`),
@@ -175,7 +176,7 @@ in `ADMIN_CHANGES_WITHOUT_A_READ`; a version is answered `{ "template",
 "display_name", "address", "domain", "in_use", "not_in_use_because",
 "changed_at" }` and a preview `{ "subject", "text", "html" }`, with
 `html_address`, `{base}/console/api/message-previews/{preview_id}` with the
-`RequestAddress`'s base, `/t/{slug}` or nothing on the tenant's host, only
+`RequestAddress`'s base, `/tenants/{slug}` or nothing on the tenant's host, only
 through the console, which keeps the preview for the person who asked; the
 links of a preview start at `LinkBase::at(RequestAddress::issuer(public_url))`,
 where the administrator is, Decision 0131),
@@ -271,7 +272,7 @@ calls. The mount points of the interaction, administration and console
 routers are the ones their documentation comments name; the mounting itself
 happens in the composition root, outside this crate.
 
-`public_router` (`server.rs`): `.nest("/t/{tenant}", tenant_routes)`,
+`public_router` (`server.rs`): `.nest("/tenants/{tenant}", tenant_routes)`,
 `.merge(site_routes)`, and a `route_not_found` fallback on both the tenant
 routes and the whole router.
 
@@ -284,7 +285,7 @@ routes and the whole router.
 | GET | `/startupz` | `startupz` |
 
 `interaction_routes` (`interaction.rs`), documented mount point
-`/t/{slug}/interaction`:
+`/tenants/{slug}/interaction`:
 
 | Method | Path | Handler |
 | --- | --- | --- |
@@ -344,7 +345,7 @@ routes and the whole router.
 | GET | `/sign-in/providers/{alias}/saml/metadata` | `saml_metadata` (`application/samlmetadata+xml`) |
 
 `authorization_routes` (`authorize.rs`), documented mount point
-`/t/{slug}/oauth2`:
+`/tenants/{slug}/oauth2`:
 
 | Method | Path | Handler |
 | --- | --- | --- |
@@ -369,10 +370,10 @@ Hodor's own page `oauth.authorization_response_unsigned` and sends nothing
 to the client. Errors go through `redirect_error(state, tenant, slug,
 error)`, signed for the client `AuthorizationError::client_id` names. Every
 other answer is a `302`. The issuer sent as `iss` is
-`{public_url}/t/{slug}`. The cookie `__Secure-hodor_authorization` is
-`Path=/t/{slug}`, `SameSite=Strict`, ten minutes; a completed sign-in of
+`{public_url}/tenants/{slug}`. The cookie `__Secure-hodor_authorization` is
+`Path=/tenants/{slug}`, `SameSite=Strict`, ten minutes; a completed sign-in of
 the interaction interface adds `"continue":
-"/t/{slug}/oauth2/authorize/resume"` to its answer while the browser
+"/tenants/{slug}/oauth2/authorize/resume"` to its answer while the browser
 holds it (`authorize::waiting`). When the session is enough, `proceed`
 asks `ConsentService::must_ask`: a request that must ask is kept with
 `ConsentService::hold` and the browser sent to `/account/consent` (with
@@ -397,7 +398,7 @@ require-trusted-types-for 'script'; trusted-types 'none'`, without
 `form-action`, which browsers check again at the redirects after the post.
 
 `token_routes` (`token.rs`), merged with `authorization_routes` under the
-same mount point `/t/{slug}/oauth2`:
+same mount point `/tenants/{slug}/oauth2`:
 
 | Method | Path | Handler |
 | --- | --- | --- |
@@ -412,7 +413,7 @@ another scheme `invalid_request`. `invalid_client` is `401`, with
 `server_error` and a failure of storage or signing are `500`; every other
 refusal is `400`. Every answer carries `Cache-Control: no-store` and
 `Pragma: no-cache`. The reason of a refusal is logged at `info`, never
-sent. The issuer is `{public_url}/t/{slug}` and the token endpoint
+sent. The issuer is `{public_url}/tenants/{slug}` and the token endpoint
 `{issuer}/oauth2/token`.
 
 Administration and console handlers, shared by both routers
@@ -543,7 +544,7 @@ requirement (`approval_demand`: the request's `acr_values` read as the
 authorization endpoint reads them, and the tenant's `approval_assurance`),
 answering `{ status: "approved" | "denied" }`; otherwise it starts a step-up
 with `AuthenticationService::start_step_up` and answers `{ status:
-"step_up", continue: "/t/{slug}/account/sign-in?continue=account" }` with
+"step_up", continue: "/tenants/{slug}/account/sign-in?continue=account" }` with
 the sign-in cookie, or `403` `oauth.backchannel_assurance_unreachable`.
 A client's JSON carries `backchannel_token_delivery_mode`,
 `backchannel_client_notification_endpoint` (ping and push, Issue-156) and
@@ -666,9 +667,9 @@ A client's secret is written only by `create_client` (`client_secret` in
 `CreatedClientBody`) and `rotate_secret` (`NewSecretBody`); neither type is
 `Debug`, and `ClientBody` names secrets by identifier and expiry only.
 
-`admin_routes` (documented mount point `/t/{slug}/api/v1/admin`) adds
+`admin_routes` (documented mount point `/tenants/{slug}/api/v1/administration`) adds
 `GET /openapi.json` (`openapi`, no authentication). `console_routes`
-(documented mount point `/t/{slug}/console/api`) adds `GET /me` (`me`),
+(documented mount point `/tenants/{slug}/console/api`) adds `GET /me` (`me`),
 `POST /step-up` (`step_up`) and `GET /message-previews/{preview}`
 (`messages::read_preview`). That read is authorized by `authorize_as` with
 the permission of `POST /message-templates/{template}/{language}:preview`,
@@ -682,7 +683,7 @@ SAMEORIGIN`; any other preview is `404 notification.preview_not_found`.
 
 `Pages::page_routes` answers `GET` with the in-memory `index.html` on every
 path of `PAGE_PATHS` plus `PROVIDER_CALLBACK_PAGE` (hosted pages) or of
-`CONSOLE_PATHS` (console), to be mounted under `/t/{slug}`. The account
+`CONSOLE_PATHS` (console), to be mounted under `/tenants/{slug}`. The account
 pages in `PAGE_PATHS` include `/account/sessions`,
 `/account/identities`, `/account/data` and `/account/device`. The hosted pages
 also answer `SIGNED_OUT_PAGE` with `signed_out_page` (`signed_out.rs`).
@@ -694,7 +695,7 @@ root, outside any tenant.
 
 ### Tenant resolution (`tenant.rs`)
 
-- The tenant comes only from the path prefix `/t/{slug}`, never from a
+- The tenant comes only from the path prefix `/tenants/{slug}`, never from a
   header, query parameter or body (module documentation). `resolve_tenant`
   reads the slug from `OriginalUri`.
 - A slug must be 2 to 63 characters of lowercase letters, digits and
@@ -733,12 +734,12 @@ root, outside any tenant.
   counted by `hodor.http.forwarded_address.ignored`, by `reason`.
 - `limit_bodies` refuses a body over the limit with
   `413 request.body_too_large`, whether or not it declares its length.
-  `POST /t/.../interaction/sign-in/providers/.../saml` gets
+  `POST /tenants/.../interaction/sign-in/providers/.../saml` gets
   `max_saml_response_bytes` (`posts_a_saml_response`); `POST /opa/status`
   and `POST /opa/logs` get `max_policy_agent_report_bytes`, 1 mebibyte
-  (`posts_a_policy_agent_report`); `PUT /t/{slug}/api/v1/admin/branding/logo`
+  (`posts_a_policy_agent_report`); `PUT /tenants/{slug}/api/v1/administration/branding/logo`
   and `.../organizations/{organization_id}/logo`, and the same under
-  `/t/{slug}/console/api`, get `max_logo_bytes` (`sets_a_logo`); every other
+  `/tenants/{slug}/console/api`, get `max_logo_bytes` (`sets_a_logo`); every other
   request gets `max_body_bytes`. Requests longer than `request_timeout` get 408
   (`TimeoutLayer`).
 - Unknown routes get `404 route.not_found` (`route_not_found`).
@@ -773,15 +774,15 @@ root, outside any tenant.
 - Handlers translate between HTTP and the authentication context and
   "decide nothing about a sign-in themselves" (module documentation).
 - Cookies: `__Secure-hodor_signin` holds `{transaction_id}.{secret}`, with
-  `Path=/t/{slug}/interaction; Max-Age=600; HttpOnly; Secure; SameSite=Strict`,
+  `Path=/tenants/{slug}/interaction; Max-Age=600; HttpOnly; Secure; SameSite=Strict`,
   and is cleared when a sign-in fails, completes or is cancelled.
   `__Secure-hodor_session` holds the session token, with
-  `Path=/t/{slug}; HttpOnly; Secure; SameSite=Lax` and a `Max-Age` equal to
+  `Path=/tenants/{slug}; HttpOnly; Secure; SameSite=Lax` and a `Max-Age` equal to
   the time left until the session's absolute expiry; it is set when a
   sign-in completes and cleared on sign-out or when the current session is
   ended.
   `__Secure-hodor_signed_out` holds the handle of a sign-out's frames, with
-  `Path=/t/{slug}; Max-Age=120; HttpOnly; Secure; SameSite=Lax`
+  `Path=/tenants/{slug}; Max-Age=120; HttpOnly; Secure; SameSite=Lax`
   (`FRAMES_LIFETIME`); it is set, or cleared when there is no frame, on
   sign-out, when the current session is ended through
   `/sessions/{session_id}`, when one application is signed out of the
@@ -820,7 +821,7 @@ root, outside any tenant.
   `ExternalSignIn::keep_saml_response` only when the relay state is a plain
   token of 1 to 80 letters, digits, `-` or `_` (`is_plain_token`) and the
   alias parses, then always answers `303` to
-  `/t/{slug}/account/providers/{alias}/callback?binding=saml`, adding
+  `/tenants/{slug}/account/providers/{alias}/callback?binding=saml`, adding
   `state` and `receipt` when a response was kept.
 - Registration and recovery requests answer `202 {"status":"accepted"}`
   whether or not the address has an account (`accepted`).
@@ -904,7 +905,7 @@ root, outside any tenant.
   `sign_out` and `end_session` of the current session (`keep_frames`), and
   the end-session endpoint ending the session at once (`sign_out_frames`),
   each after the session has ended. The issuer given is
-  `{public_url}/t/{slug}`. A failure to make them is logged with its code
+  `{public_url}/tenants/{slug}`. A failure to make them is logged with its code
   and counts as no frame: the session has ended all the same.
 - `keep_application_frame` makes the one frame of one application signed
   out of the browser's own session, through

@@ -125,12 +125,12 @@ The credentials in the Compose file and in `deploy/docker/postgres-init.sql` are
 
 ### What works today
 
-A person can register, sign in, sign out and recover a forgotten password, in a browser. With the stack running and a tenant created with open registration (see [creating your first tenant](#creating-your-first-tenant)), `hodor-server` serves [the hosted pages](../architecture/hosted-pages.md) under `/t/{slug}/account` and [the interaction interface](../api/interaction-api.md) they call under `/t/{slug}/interaction`. The worker delivers the messages to the development mail server, where they can be read at <http://localhost:8025>.
+A person can register, sign in, sign out and recover a forgotten password, in a browser. With the stack running and a tenant created with open registration (see [creating your first tenant](#creating-your-first-tenant)), `hodor-server` serves [the hosted pages](../architecture/hosted-pages.md) under `/tenants/{slug}/account` and [the interaction interface](../api/interaction-api.md) they call under `/tenants/{slug}/interaction`. The worker delivers the messages to the development mail server, where they can be read at <http://localhost:8025>.
 
 What is still missing around it:
 
 - The pages cover registering, signing in, signing out and recovering a password. Seeing and ending one's sessions is in the interaction interface but has no page yet.
-- [The administration interface](../api/admin-api.md) is served under `/t/{slug}/api/v1/admin`. Its first administrator and their access token come from `hodor-cli admin bootstrap`; see [the first administrator](#the-first-administrator).
+- [The administration interface](../api/admin-api.md) is served under `/tenants/{slug}/api/v1/administration`. Its first administrator and their access token come from `hodor-cli admin bootstrap`; see [the first administrator](#the-first-administrator).
 - The session cookie is marked `Secure`. Chromium and Firefox accept that on `http://localhost`; Safari does not, and over plain HTTP on any other host name no browser does. Use `localhost` throughout, not `127.0.0.1`: the links in messages point at `localhost`, and a browser keeps the cookies of the two apart.
 
 See [progress](../product/progress.md) for the full picture.
@@ -269,11 +269,11 @@ With the development stack running:
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server tenant create --slug acme --name "Acme" --open-registration
 ```
 
-The tenant's pages are then at <http://localhost:8080/t/acme/account>. `--open-registration` lets anyone register in it; without it only administrators create users, through [the administration interface](../api/admin-api.md).
+The tenant's pages are then at <http://localhost:8080/tenants/acme/account>. `--open-registration` lets anyone register in it; without it only administrators create users, through [the administration interface](../api/admin-api.md).
 
 ### Registering your first person
 
-1. Open <http://localhost:8080/t/acme/account/register> and give an address, for example `ana@example.com`.
+1. Open <http://localhost:8080/tenants/acme/account/register> and give an address, for example `ana@example.com`.
 2. Open the development mail server at <http://localhost:8025>, read the message and follow its link.
 3. Choose a password of 12 characters or more.
 4. Sign in with the address and the password.
@@ -290,7 +290,7 @@ Add it to a tenant:
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor -e HODOR_PROVIDER_CLIENT_SECRET=development-client-secret server provider add --tenant acme --alias development --name "Development provider" --issuer http://provider:9400 --client-id hodor
 ```
 
-The sign-in page of the tenant, <http://localhost:8080/t/acme/account/sign-in>, then offers "Continue with Development provider".
+The sign-in page of the tenant, <http://localhost:8080/tenants/acme/account/sign-in>, then offers "Continue with Development provider".
 
 Two things in the Compose file make this work, and neither belongs anywhere real:
 
@@ -331,7 +331,7 @@ Add it to a tenant:
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server provider add --tenant acme --alias corp --kind saml --name "Development SAML provider" --issuer urn:hodor:development-saml-provider --sign-on-address http://localhost:9500/sso --certificate "$(cat deploy/dev-saml-provider/certificate.pem)" --trust-email
 ```
 
-The sign-in page then offers "Continue with Development SAML provider". The Compose file names `localhost:9500` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets its single sign-on address be plain HTTP; that does not belong anywhere real either. Hodor's metadata for it is at <http://localhost:8080/t/acme/interaction/sign-in/providers/corp/saml/metadata>.
+The sign-in page then offers "Continue with Development SAML provider". The Compose file names `localhost:9500` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets its single sign-on address be plain HTTP; that does not belong anywhere real either. Hodor's metadata for it is at <http://localhost:8080/tenants/acme/interaction/sign-in/providers/corp/saml/metadata>.
 
 ### The development receiver of webhooks
 
@@ -381,7 +381,7 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 Use the token it prints to call the administration interface, for example to list the tenant's users:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users -H 'Authorization: Bearer <the token>'
 ```
 
 The token lives for an hour. Running the command again gives a new one.

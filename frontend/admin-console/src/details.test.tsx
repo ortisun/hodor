@@ -83,7 +83,7 @@ async function paste(user: UserEvent, field: HTMLElement, value: string) {
 
 describe("the types of authorization details of a resource server", () => {
   it("are listed with their names and summaries in each language and their schema, and an auditor may only check", async () => {
-    show(`/t/acme/console/resource-servers/${SERVER}`, page(READS));
+    show(`/tenants/acme/console/resource-servers/${SERVER}`, page(READS));
     const types = await section();
     expect(await within(types).findByText("payment_initiation")).toBeTruthy();
     expect(within(types).getByText(en.detailsWordsIn("English", "Payment"))).toBeTruthy();
@@ -101,14 +101,14 @@ describe("the types of authorization details of a resource server", () => {
   });
 
   it("says when a resource server has none", async () => {
-    show(`/t/acme/console/resource-servers/${SERVER}`, page(WRITES, { [`GET ${TYPES}`]: [json(200, { items: [] })] }));
+    show(`/tenants/acme/console/resource-servers/${SERVER}`, page(WRITES, { [`GET ${TYPES}`]: [json(200, { items: [] })] }));
     const types = await section();
     expect(await within(types).findByText(en.noDetailsTypes)).toBeTruthy();
   });
 
   it("registers a type, saying what the form and the server refuse, with the place the server names", async () => {
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`GET ${TYPES}`]: [json(200, { items: [] }), json(200, { items: [typeBody()] })],
         [`POST ${TYPES}`]: [
@@ -176,7 +176,7 @@ describe("the types of authorization details of a resource server", () => {
   it("changes a type from what it reads when the form opens, with that read's tag, and never its type", async () => {
     const english = { en: { name: "Payment", summary: "Pay {/instructedAmount/amount}" } };
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`GET ${TYPES}`]: [json(200, { items: [typeBody()] }), json(200, { items: [typeBody({ display: english })] })],
         [`GET ${ONE}`]: [tagged(200, typeBody(), "type-1")],
@@ -208,7 +208,7 @@ describe("the types of authorization details of a resource server", () => {
 
   it("checks a sample detail, showing the summary as the consent page would, or the first failure by its place", async () => {
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(READS, {
         [`POST ${ONE}:check`]: [
           json(200, {
@@ -264,7 +264,7 @@ describe("the types of authorization details of a resource server", () => {
 
   it("removes a type after reading it, saying every client allowed it loses it", async () => {
     const { sent, user } = show(
-      `/t/acme/console/resource-servers/${SERVER}`,
+      `/tenants/acme/console/resource-servers/${SERVER}`,
       page(WRITES, {
         [`GET ${TYPES}`]: [json(200, { items: [typeBody()] }), json(200, { items: [] })],
         [`GET ${ONE}`]: [tagged(200, typeBody(), "type-1")],
@@ -319,7 +319,7 @@ describe("the types of authorization details a client may ask for", () => {
 
   it("are chosen among the tenant's types, gathered from its resource servers, and replaced whole", async () => {
     const { sent, user } = show(
-      `/t/acme/console/clients/${WEB}`,
+      `/tenants/acme/console/clients/${WEB}`,
       opened(
         { authorization_details_types: ["https://scheme.example.org/files"] },
         { [`PATCH ${CLIENT}`]: [json(200, clientBody({ authorization_details_types: ["payment_initiation"] }))] },
@@ -342,7 +342,7 @@ describe("the types of authorization details a client may ask for", () => {
 
   it("are left as they are when nothing is chosen and the client had none", async () => {
     const { sent, user } = show(
-      `/t/acme/console/clients/${WEB}`,
+      `/tenants/acme/console/clients/${WEB}`,
       opened({}, { [`PATCH ${CLIENT}`]: [json(200, clientBody())] }),
     );
     await user.click(await screen.findByRole("button", { name: en.changeSettings }));
@@ -354,7 +354,7 @@ describe("the types of authorization details a client may ask for", () => {
   });
 
   it("say so when the tenant has none", async () => {
-    const { user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { user } = show(`/tenants/acme/console/clients/${WEB}`, {
       ...opened({}),
       "GET /console/api/resource-servers": [json(200, { items: [] })],
     });
@@ -364,7 +364,7 @@ describe("the types of authorization details a client may ask for", () => {
   });
 
   it("are not offered to a client that registered itself", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, opened({ registered: true }));
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, opened({ registered: true }));
     await user.click(await screen.findByRole("button", { name: en.changeSettings }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText(en.clientNameLabel)).toBeTruthy();

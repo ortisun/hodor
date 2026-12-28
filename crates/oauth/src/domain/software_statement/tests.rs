@@ -321,7 +321,7 @@ fn a_statements_claims_take_the_place_of_the_bodys_members_but_its_own() {
         "software_statement": "eyJ…",
     });
     let mut said = claims();
-    said["aud"] = json!("https://login.example.com/t/acme");
+    said["aud"] = json!("https://login.example.com/tenants/acme");
     said["jti"] = json!("once");
     said["nbf"] = json!(1);
     said["software_statement"] = json!("nested");

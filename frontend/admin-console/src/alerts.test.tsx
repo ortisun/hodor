@@ -62,7 +62,7 @@ const failingBody = (more: Record<string, unknown> = {}) =>
 
 describe("the security alerts screen", () => {
   it("shows the contacts and each alert, on or off, and offers no change without webhooks:write", async () => {
-    show("/t/acme/console/alerts", {
+    show("/tenants/acme/console/alerts", {
       "GET /console/api/me": [json(200, meBody(["webhooks:read"]))],
       "GET /console/api/alerts": [tagged(200, alertsBody(), "alerts-1")],
     });
@@ -75,7 +75,7 @@ describe("the security alerts screen", () => {
   });
 
   it("says that alerts reach only the endpoints and the audit log while the tenant has no contact", async () => {
-    show("/t/acme/console/alerts", {
+    show("/tenants/acme/console/alerts", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/alerts": [tagged(200, alertsBody({ security_contacts: [], updated_at: null }), "alerts-1")],
     });
@@ -84,7 +84,7 @@ describe("the security alerts screen", () => {
   });
 
   it("replaces the contacts and the alerts turned off, with the tag of the read and the tenant's slug typed", async () => {
-    const { sent, user } = show("/t/acme/console/alerts", {
+    const { sent, user } = show("/tenants/acme/console/alerts", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/alerts": [tagged(200, alertsBody(), "alerts-1")],
       "PUT /console/api/alerts": [
@@ -116,14 +116,15 @@ describe("the security alerts screen", () => {
   });
 
   it("refuses more than ten contacts before asking", async () => {
-    const { sent, user } = show("/t/acme/console/alerts", {
+    const { sent, user } = show("/tenants/acme/console/alerts", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/alerts": [tagged(200, alertsBody({ security_contacts: [] }), "alerts-1")],
     });
     await user.click(await screen.findByRole("button", { name: en.changeAlerts }));
     const dialog = await screen.findByRole("dialog");
     const eleven = Array.from({ length: 11 }, (_, index) => `team${index}@acme.example`).join("\n");
-    await user.type(within(dialog).getByLabelText(en.securityContactsLabel), eleven);
+    await user.click(within(dialog).getByLabelText(en.securityContactsLabel));
+    await user.paste(eleven);
     expect(within(dialog).getByText(en.securityContactsTooMany)).toBeTruthy();
     await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
     expect(within(dialog).getByRole("button", { name: en.saveAlerts }).getAttribute("aria-disabled")).toBe("true");
@@ -131,7 +132,7 @@ describe("the security alerts screen", () => {
   });
 
   it("says a refused contact in words, and keeps what was typed", async () => {
-    const { user } = show("/t/acme/console/alerts", {
+    const { user } = show("/tenants/acme/console/alerts", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/alerts": [tagged(200, alertsBody(), "alerts-1")],
       "PUT /console/api/alerts": [problem(422, "webhooks.security_contacts_invalid")],
@@ -152,7 +153,7 @@ describe("the security alerts screen", () => {
 
 describe("the audit streams screens", () => {
   it("lists the streams, a failing one marked with since when", async () => {
-    show("/t/acme/console/audit-streams", {
+    show("/tenants/acme/console/audit-streams", {
       "GET /console/api/me": [json(200, meBody(["webhooks:read"]))],
       "GET /console/api/audit-streams": [json(200, { items: [streamBody(), failingBody()] })],
     });
@@ -165,7 +166,7 @@ describe("the audit streams screens", () => {
   });
 
   it("makes a syslog stream with its certificate authority, at level 2, and opens it without a secret", async () => {
-    const { go, sent, user } = show("/t/acme/console/audit-streams", {
+    const { go, sent, user } = show("/tenants/acme/console/audit-streams", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/audit-streams": [json(200, { items: [] })],
       "POST /console/api/audit-streams": [json(201, { audit_stream: streamBody(), secret: null })],
@@ -192,7 +193,7 @@ describe("the audit streams screens", () => {
   });
 
   it("shows the secret of a stream of JSON lines once, and sends no certificate authority with it", async () => {
-    const { go, sent, user } = show("/t/acme/console/audit-streams", {
+    const { go, sent, user } = show("/tenants/acme/console/audit-streams", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/audit-streams": [json(200, { items: [] })],
       "POST /console/api/audit-streams": [json(201, { audit_stream: failingBody({ status: "delivering" }), secret: "whsec_stream" })],
@@ -219,7 +220,7 @@ describe("the audit streams screens", () => {
   });
 
   it("shows a failing stream with its last error, and tries it now with the tag of its read", async () => {
-    const { sent, user } = show(`/t/acme/console/audit-streams/${FAILING}`, {
+    const { sent, user } = show(`/tenants/acme/console/audit-streams/${FAILING}`, {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       [`GET /console/api/audit-streams/${FAILING}`]: [tagged(200, failingBody(), "stream-1")],
       [`POST /console/api/audit-streams/${FAILING}:retry`]: [
@@ -240,7 +241,7 @@ describe("the audit streams screens", () => {
   });
 
   it("rotates a stream's secret with an overlap, the new one shown once, and offers no rotation for syslog", async () => {
-    const { sent, user } = show(`/t/acme/console/audit-streams/${FAILING}`, {
+    const { sent, user } = show(`/tenants/acme/console/audit-streams/${FAILING}`, {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       [`GET /console/api/audit-streams/${FAILING}`]: [tagged(200, failingBody(), "stream-1")],
       [`POST /console/api/audit-streams/${FAILING}:rotate-secret`]: [
@@ -263,7 +264,7 @@ describe("the audit streams screens", () => {
     expect(rotate?.ifMatch).toBe('"stream-1"');
     cleanup();
 
-    show(`/t/acme/console/audit-streams/${STREAM}`, {
+    show(`/tenants/acme/console/audit-streams/${STREAM}`, {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       [`GET /console/api/audit-streams/${STREAM}`]: [tagged(200, streamBody(), "stream-1")],
     });
@@ -273,7 +274,7 @@ describe("the audit streams screens", () => {
   });
 
   it("removes a stream after its address is typed, and goes back to the list", async () => {
-    const { go, sent, user } = show(`/t/acme/console/audit-streams/${STREAM}`, {
+    const { go, sent, user } = show(`/tenants/acme/console/audit-streams/${STREAM}`, {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       [`GET /console/api/audit-streams/${STREAM}`]: [tagged(200, streamBody(), "stream-1")],
       [`DELETE /console/api/audit-streams/${STREAM}`]: [empty(204)],
@@ -290,7 +291,7 @@ describe("the audit streams screens", () => {
   });
 
   it("says a sixth stream is refused in words", async () => {
-    const { user } = show("/t/acme/console/audit-streams", {
+    const { user } = show("/tenants/acme/console/audit-streams", {
       "GET /console/api/me": [json(200, meBody(WEBHOOKS))],
       "GET /console/api/audit-streams": [json(200, { items: [streamBody()] })],
       "POST /console/api/audit-streams": [problem(409, "webhooks.too_many_audit_streams")],

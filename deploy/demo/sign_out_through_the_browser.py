@@ -66,7 +66,7 @@ class BrowserApplication(SectorApplication):
             "scope": "openid", "state": encode(secrets.token_bytes(12)), "nonce": encode(secrets.token_bytes(12)),
             "code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256", **extra,
         }
-        answer = browser.call("GET", f"/t/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+        answer = browser.call("GET", f"/tenants/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
         back = answer_at(answer, self.redirect_uri)
         check(back.get("state") == parameters["state"], f"{self.name} gets its state back")
         return back, parameters, verifier
@@ -77,7 +77,7 @@ class BrowserApplication(SectorApplication):
         back, parameters, verifier = self.ask(browser)
         check("code" in back, f"{self.name} gets a code at once: the session is enough and the application is "
               "the tenant's own")
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                            {"grant_type": "authorization_code", "code": back["code"],
                             "redirect_uri": self.redirect_uri, "code_verifier": verifier}, self.basic())
         check(answer.status == 200, f"{self.name} redeems the code (answered {answer.status})")
@@ -105,7 +105,7 @@ def iframe_answer(application, session_state, browser):
 
 
 def origin_registered(tenant, application, origin):
-    answer = request("GET", f"{SERVER}/t/{tenant}/oauth2/check-session/origin?"
+    answer = request("GET", f"{SERVER}/tenants/{tenant}/oauth2/check-session/origin?"
                      + urllib.parse.urlencode({"client_id": application.client_id, "origin": origin}))
     check(answer.status == 200, f"the iframe's question about {origin} is answered (answered {answer.status})")
     return answer.json().get("registered")
@@ -114,12 +114,12 @@ def origin_registered(tenant, application, origin):
 def signed_out_frames(tenant, browser):
     """The frames the tenant's signed-out page is given for the browser, and
     the sites its policy lets it frame."""
-    page = browser.call("GET", f"/t/{tenant}/account/signed-out")
+    page = browser.call("GET", f"/tenants/{tenant}/account/signed-out")
     check(page.status == 200, f"the signed-out page of {tenant} is served (answered {page.status})")
     policy = page.headers.get("Content-Security-Policy", "")
     frame_src = next((part.strip()[len("frame-src "):] for part in policy.split(";")
                       if part.strip().startswith("frame-src ")), None)
-    listed = browser.call("GET", f"/t/{tenant}/interaction/signed-out")
+    listed = browser.call("GET", f"/tenants/{tenant}/interaction/signed-out")
     check(listed.status == 200, f"the signed-out route of {tenant} answers (answered {listed.status})")
     return listed.json().get("frames", []), frame_src
 
@@ -160,18 +160,18 @@ def two_tenants_and_a_person(tenant, other, suffix, ana):
 def session_management_turned_on(admin):
     step("The administrator turns session management on")
     tenant = admin.tenant
-    said = request("GET", f"{SERVER}/t/{tenant}/.well-known/openid-configuration").json()
+    said = request("GET", f"{SERVER}/tenants/{tenant}/.well-known/openid-configuration").json()
     check("check_session_iframe" not in said, "discovery names no iframe while the tenant has not turned it on")
-    check(request("GET", f"{SERVER}/t/{tenant}/oauth2/check-session").status == 404, "and the iframe answers 404")
+    check(request("GET", f"{SERVER}/tenants/{tenant}/oauth2/check-session").status == 404, "and the iframe answers 404")
     policy = admin.call("PUT", "/session-management", {"enabled": True})
     check(policy.get("enabled") is True, "the tenant's session management policy is on")
-    said = request("GET", f"{SERVER}/t/{tenant}/.well-known/openid-configuration").json()
+    said = request("GET", f"{SERVER}/tenants/{tenant}/.well-known/openid-configuration").json()
     shown(f"check_session_iframe: {said.get('check_session_iframe')}")
-    check(said.get("check_session_iframe") == f"{SERVER}/t/{tenant}/oauth2/check-session",
+    check(said.get("check_session_iframe") == f"{SERVER}/tenants/{tenant}/oauth2/check-session",
           "discovery now names the iframe")
     check(said.get("frontchannel_logout_supported") is True and said.get("frontchannel_logout_session_supported") is True,
           "and says front-channel logout, with iss and sid")
-    iframe = request("GET", f"{SERVER}/t/{tenant}/oauth2/check-session")
+    iframe = request("GET", f"{SERVER}/tenants/{tenant}/oauth2/check-session")
     check(iframe.status == 200 and "X-Frame-Options" not in iframe.headers
           and "frame-ancestors https:" in iframe.headers.get("Content-Security-Policy", ""),
           "the iframe is served, framable by any site over HTTPS")
@@ -234,12 +234,12 @@ def signed_out_at_notes(tenant, travel, notes, payroll, browser, answers, identi
     step("She signs out at Notes")
     payroll_before = len(logout_tokens(payroll))
     hint = identities["Notes"]["id_token"]
-    ended = browser.call("GET", f"/t/{tenant}/oauth2/logout?" + urllib.parse.urlencode({"id_token_hint": hint}))
+    ended = browser.call("GET", f"/tenants/{tenant}/oauth2/logout?" + urllib.parse.urlencode({"id_token_hint": hint}))
     location = ended.headers.get("Location", "")
     shown(f"the end-session endpoint sends the browser to {location}")
-    check(ended.status in (302, 303) and location == f"/t/{tenant}/account/signed-out?continue=logout",
+    check(ended.status in (302, 303) and location == f"/tenants/{tenant}/account/signed-out?continue=logout",
           "her session ends at once, and Hodor sends the browser to its signed-out page")
-    check(browser.call("GET", f"/t/{tenant}/interaction/session").status != 200, "her session has ended")
+    check(browser.call("GET", f"/tenants/{tenant}/interaction/session").status != 200, "her session has ended")
     frames, frame_src = signed_out_frames(tenant, browser)
     shown(f"frame-src {frame_src}; frames {frames}")
     check(frame_src == travel.origin, "the page's policy lets it frame Travel's site, and no other")
@@ -264,7 +264,7 @@ def ended_by_the_administrator(admin, tenant, address, person, travel, notes, pa
     sessions = admin.call("GET", f"/users/{person}/sessions")["items"]
     session = max(sessions, key=lambda session: session["started_at"])["session_id"]
     admin.call("DELETE", f"/sessions/{session}")
-    check(browser.call("GET", f"/t/{tenant}/interaction/session").status != 200,
+    check(browser.call("GET", f"/tenants/{tenant}/interaction/session").status != 200,
           "her administrator ended the session from the administration interface")
     claims = a_new_logout_token(payroll, payroll_before, identities["Payroll"])
     shown(f"Payroll got a logout token for sid {claims.get('sid')}")
@@ -284,11 +284,11 @@ def tenants_apart(other, notes, browser):
     """`browser` holds what the first tenant's sign-out gave it."""
     check(SIGNED_OUT_COOKIE in browser.cookies, "the browser still holds the handle of its sign-out at the first tenant")
     step("Nothing of one tenant's sign-outs is anything at another")
-    said = request("GET", f"{SERVER}/t/{other}/.well-known/openid-configuration").json()
+    said = request("GET", f"{SERVER}/tenants/{other}/.well-known/openid-configuration").json()
     check("check_session_iframe" not in said, f"{other}, whose session management is off, names no iframe")
     for path in ["/oauth2/check-session", "/oauth2/check-session/origin?"
                  + urllib.parse.urlencode({"client_id": notes.client_id, "origin": notes.origin})]:
-        check(request("GET", f"{SERVER}/t/{other}{path}").status == 404, f"{other} answers 404 at {path.split('?')[0]}")
+        check(request("GET", f"{SERVER}/tenants/{other}{path}").status == 404, f"{other} answers 404 at {path.split('?')[0]}")
     frames, frame_src = signed_out_frames(other, browser)
     check(frames == [] and frame_src is None, f"{other}'s signed-out route gives the browser no frame of the first's")
 

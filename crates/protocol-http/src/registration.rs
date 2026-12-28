@@ -33,7 +33,7 @@ pub struct RegistrationState {
     /// The tenant's registration settings and initial access tokens.
     pub registration: ClientRegistrationService,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
     /// SHA-256, for the hash of the client address.
     pub digest: Arc<dyn Digest>,

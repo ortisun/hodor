@@ -5,7 +5,7 @@
 //! tenant's host when it has one (Decision 0131). A preview's sample links
 //! follow the same rule from the address the administrator is at: the
 //! tenant's base on the installation's address,
-//! `https://login.example.com/t/acme`, or the tenant's own host.
+//! `https://login.example.com/tenants/acme`, or the tenant's own host.
 
 use crate::domain::template::Template;
 
@@ -15,14 +15,17 @@ pub struct LinkBase(String);
 
 impl LinkBase {
     /// The tenant's base on the installation's address: its public URL,
-    /// then `/t/{slug}`.
+    /// then `/tenants/{slug}`.
     #[must_use]
     pub fn installation(public_url: &str, slug: &str) -> Self {
-        Self(format!("{}/t/{slug}", public_url.trim_end_matches('/')))
+        Self(format!(
+            "{}/tenants/{slug}",
+            public_url.trim_end_matches('/')
+        ))
     }
 
     /// The base `address` a request reached, as the protocol layer writes
-    /// it: the installation's `{public_url}/t/{slug}`, or a tenant's host's
+    /// it: the installation's `{public_url}/tenants/{slug}`, or a tenant's host's
     /// origin.
     #[must_use]
     pub fn at(address: impl Into<String>) -> Self {
@@ -75,14 +78,14 @@ mod tests {
     #[test]
     fn a_link_starts_from_the_tenants_base() {
         let base = LinkBase::installation("https://login.example.com/", "acme");
-        assert_eq!(base.as_str(), "https://login.example.com/t/acme");
+        assert_eq!(base.as_str(), "https://login.example.com/tenants/acme");
         assert_eq!(
             base.account_page(Some("reset-password"), Some("abc")),
-            "https://login.example.com/t/acme/account/reset-password#token=abc"
+            "https://login.example.com/tenants/acme/account/reset-password#token=abc"
         );
         assert_eq!(
             base.account_page(None, None),
-            "https://login.example.com/t/acme/account"
+            "https://login.example.com/tenants/acme/account"
         );
     }
 }

@@ -15,7 +15,7 @@ const logoBody = (sha256 = LOGO) => ({
   sha256,
   width: 192,
   height: 48,
-  address: `/t/acme/branding/logos/${sha256}.png`,
+  address: `/tenants/acme/branding/logos/${sha256}.png`,
   changed_at: "2026-12-05T10:00:00Z",
 });
 
@@ -82,7 +82,7 @@ async function pasteInto(user: ReturnType<typeof show>["user"], field: HTMLEleme
 describe("the tenant's brand", () => {
   it("is a card of the settings, for a person who reads only the brand", async () => {
     const { sent } = show(
-      "/t/acme/console/settings",
+      "/tenants/acme/console/settings",
       settings(["branding:read"], {
         "GET /console/api/branding": [
           tagged(200, brandBody({ theme: THEME, logo: logoBody(), default_language: "pt-BR" }), "brand-1"),
@@ -101,7 +101,7 @@ describe("the tenant's brand", () => {
     expect(samples).toEqual(["#0b5cad", "#ffffff", "#0b5cad", "#4d9be6", "#0f1114", "#8cc0f2"]);
     expect(card.querySelector("[style]")).toBeNull();
     const logo = within(card).getByRole("img", { name: en.logoOf("Acme") });
-    expect(logo.getAttribute("src")).toBe(`/t/acme/branding/logos/${LOGO}.png`);
+    expect(logo.getAttribute("src")).toBe(`/tenants/acme/branding/logos/${LOGO}.png`);
     expect(within(card).getByText(en.logoSize(192, 48))).toBeTruthy();
     for (const label of [en.oauthChange, en.chooseLogo, en.removeLogo]) {
       expect(within(card).queryByRole("button", { name: label })).toBeNull();
@@ -110,7 +110,7 @@ describe("the tenant's brand", () => {
   });
 
   it("is not read by a person without branding:read", async () => {
-    const { sent } = show("/t/acme/console/settings", {
+    const { sent } = show("/tenants/acme/console/settings", {
       "GET /console/api/me": [json(200, meBody(["audit:read"]))],
       "GET /console/api/retention": [
         tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "retention-1"),
@@ -129,7 +129,7 @@ describe("the tenant's brand", () => {
       theme: THEME,
     });
     const { sent, user } = show(
-      "/t/acme/console/settings",
+      "/tenants/acme/console/settings",
       settings(BRANDING, { "PUT /console/api/branding": [tagged(200, changed, "brand-2")] }),
     );
     const card = await brandCard();
@@ -187,7 +187,7 @@ describe("the tenant's brand", () => {
 
   it("goes back to Hodor's colors with a theme of null", async () => {
     const { sent, user } = show(
-      "/t/acme/console/settings",
+      "/tenants/acme/console/settings",
       settings(BRANDING, {
         "GET /console/api/branding": [tagged(200, brandBody({ theme: THEME }), "brand-1")],
         "PUT /console/api/branding": [tagged(200, brandBody(), "brand-2")],
@@ -212,7 +212,7 @@ describe("the tenant's brand", () => {
     const detail =
       "in the light appearance, accent_text #7fb2c0 on the background #ffffff has a contrast of 2.32 to 1, below 4.5 to 1";
     const { user } = show(
-      "/t/acme/console/settings",
+      "/tenants/acme/console/settings",
       settings(BRANDING, {
         "GET /console/api/branding": [tagged(200, brandBody({ theme: THEME }), "brand-1")],
         "PUT /console/api/branding": [
@@ -241,7 +241,7 @@ describe("the tenant's brand", () => {
 
   it("sets a logo from a PNG file at level 1, sent as it is, and removes it", async () => {
     const { sent, user } = show(
-      "/t/acme/console/settings",
+      "/tenants/acme/console/settings",
       settings(BRANDING, {
         "GET /console/api/branding": [
           tagged(200, brandBody(), "brand-1"),
@@ -279,7 +279,7 @@ describe("the tenant's brand", () => {
 
     card = await brandCard();
     const shown = await within(card).findByRole("img", { name: en.logoOf("Acme") });
-    expect(shown.getAttribute("src")).toBe(`/t/acme/branding/logos/${LOGO}.png`);
+    expect(shown.getAttribute("src")).toBe(`/tenants/acme/branding/logos/${LOGO}.png`);
     await user.click(within(card).getByRole("button", { name: en.removeLogo }));
     dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(en.removeLogoLead)).toBeTruthy();
@@ -308,7 +308,7 @@ describe("an organization's logo", () => {
   });
 
   it("is shown in its read, set from a PNG file and removed, with organizations:write", async () => {
-    const { sent, user } = show(`/t/acme/console/organizations/${ACME}`, {
+    const { sent, user } = show(`/tenants/acme/console/organizations/${ACME}`, {
       ...page(MEMBERSHIPS, [
         tagged(200, namedBody(ACME, "Acme Corporation", { logo: null }), "organization-1"),
         tagged(200, namedBody(ACME, "Acme Corporation", { logo: logoBody(OTHER_LOGO) }), "organization-2"),
@@ -332,7 +332,7 @@ describe("an organization's logo", () => {
     });
 
     const shown = await screen.findByRole("img", { name: en.logoOf("Acme Corporation") });
-    expect(shown.getAttribute("src")).toBe(`/t/acme/branding/logos/${OTHER_LOGO}.png`);
+    expect(shown.getAttribute("src")).toBe(`/tenants/acme/branding/logos/${OTHER_LOGO}.png`);
     await user.click(screen.getByRole("button", { name: en.removeLogo }));
     dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: en.removeLogo }));
@@ -345,7 +345,7 @@ describe("an organization's logo", () => {
   });
 
   it("is only shown to a person who may read the organization", async () => {
-    show(`/t/acme/console/organizations/${ACME}`, {
+    show(`/tenants/acme/console/organizations/${ACME}`, {
       ...page(["users:read", "organizations:read"], [
         json(200, namedBody(ACME, "Acme Corporation", { logo: logoBody(OTHER_LOGO) })),
       ]),

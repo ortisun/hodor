@@ -109,10 +109,10 @@ test("a branded tenant's sign-in page shows its name, logo and message in its ac
   await expect(page).toHaveTitle(`${en.signInTitle} · Acme Brand`);
   await expect(page.getByText("Use your Acme account.")).toBeVisible();
   await expectLoaded(page, "img.auth-brand-logo");
-  await expect(page.locator("img.auth-brand-logo")).toHaveAttribute("src", new RegExp(`^/t/${tenant}/branding/logos/[0-9a-f]{64}\\.png$`));
+  await expect(page.locator("img.auth-brand-logo")).toHaveAttribute("src", new RegExp(`^/tenants/${tenant}/branding/logos/[0-9a-f]{64}\\.png$`));
 
   // The theme is a sheet of Hodor's, under the tenant, added with a link.
-  const sheet = page.locator(`link[rel="stylesheet"][href^="/t/${tenant}/branding/theme/"]`);
+  const sheet = page.locator(`link[rel="stylesheet"][href^="/tenants/${tenant}/branding/theme/"]`);
   await expect(sheet).toHaveCount(1);
   await expect(page.getByRole("button", { name: en.continue })).toHaveCSS("background-color", "rgb(11, 92, 173)");
   await expect(page.getByRole("link", { name: en.register })).toBeVisible();
@@ -155,7 +155,7 @@ test("the consent page names the organization a person signs in for, with its lo
   const tenant = brandedTenant();
   const address = newAddress();
   await registerSignedIn(page, address, undefined, tenant);
-  const session = await page.evaluate(async (path) => (await fetch(path)).json() as Promise<{ user_id: string }>, `/t/${tenant}/interaction/session`);
+  const session = await page.evaluate(async (path) => (await fetch(path)).json() as Promise<{ user_id: string }>, `/tenants/${tenant}/interaction/session`);
 
   const organization = /^created (\S+) Acme Corporation$/m.exec(
     operator("organization", "create", "--tenant", tenant, "--name", "Acme Corporation"),
@@ -206,7 +206,7 @@ test("the consent page names the organization a person signs in for, with its lo
     code_challenge: createHash("sha256").update(randomBytes(32).toString("base64url")).digest("base64url"),
     code_challenge_method: "S256",
   });
-  await page.goto(`/t/${tenant}/oauth2/authorize?${query.toString()}`);
+  await page.goto(`/tenants/${tenant}/oauth2/authorize?${query.toString()}`);
 
   await expect(page).toHaveURL(new RegExp(`${at("consent", tenant)}$`));
   await expect(page.getByRole("heading", { name: en.consentTitle("Portal") })).toBeVisible();
@@ -214,7 +214,7 @@ test("the consent page names the organization a person signs in for, with its lo
   // The tenant's logo above its name, and the organization's beside its own.
   await expect(page.locator("img.auth-brand-logo")).toHaveCount(2);
   const organizationLogo = page.locator(".auth-consent-organization img.auth-brand-logo");
-  await expect(organizationLogo).toHaveAttribute("src", new RegExp(`^/t/${tenant}/branding/logos/[0-9a-f]{64}\\.png$`));
+  await expect(organizationLogo).toHaveAttribute("src", new RegExp(`^/tenants/${tenant}/branding/logos/[0-9a-f]{64}\\.png$`));
   await expectLoaded(page, ".auth-consent-organization img.auth-brand-logo");
   await expectAccessible(page);
 });

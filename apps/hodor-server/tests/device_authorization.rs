@@ -193,7 +193,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -239,7 +242,10 @@ impl World {
         pairs: &[(&str, &str)],
     ) -> (StatusCode, HeaderMap, Value) {
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
                 form_urlencoded::Serializer::new(String::new())
@@ -304,7 +310,7 @@ impl World {
         let (_, signed_in) = browser.sign_in("acme", email, PASSWORD).await;
         assert_eq!(signed_in["status"], "completed", "{signed_in}");
         let (status, _) = browser
-            .send(Method::GET, "/t/acme/interaction/session", None)
+            .send(Method::GET, "/tenants/acme/interaction/session", None)
             .await;
         assert_eq!(status, StatusCode::OK);
         browser
@@ -327,7 +333,7 @@ async fn look_up(browser: &mut Browser, user_code: &str) -> (StatusCode, Value) 
     browser
         .send(
             Method::POST,
-            "/t/acme/interaction/device",
+            "/tenants/acme/interaction/device",
             Some(json!({ "user_code": user_code })),
         )
         .await
@@ -337,7 +343,7 @@ async fn answer(browser: &mut Browser, user_code: &str, decision: &str) -> (Stat
     browser
         .send(
             Method::POST,
-            "/t/acme/interaction/device/answer",
+            "/tenants/acme/interaction/device/answer",
             Some(json!({ "user_code": user_code, "decision": decision })),
         )
         .await
@@ -363,11 +369,11 @@ async fn a_device_gets_its_tokens_once_after_the_person_allows_it_on_the_device_
     assert_eq!(device_code.len(), 43);
     assert_eq!(
         asked["verification_uri"],
-        "http://localhost:8080/t/acme/account/device"
+        "http://localhost:8080/tenants/acme/account/device"
     );
     assert_eq!(
         asked["verification_uri_complete"],
-        format!("http://localhost:8080/t/acme/account/device?user_code={user_code}")
+        format!("http://localhost:8080/tenants/acme/account/device?user_code={user_code}")
     );
     assert_eq!(asked["expires_in"], 600);
     assert_eq!(asked["interval"], 5);
@@ -441,7 +447,7 @@ async fn a_device_gets_its_tokens_once_after_the_person_allows_it_on_the_device_
 async fn discovery_names_the_endpoint_and_the_grant() {
     let world = world().await;
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         world.server.base
     ))
     .await
@@ -451,7 +457,7 @@ async fn discovery_names_the_endpoint_and_the_grant() {
     .expect("JSON");
     assert_eq!(
         document["device_authorization_endpoint"],
-        "http://localhost:8080/t/acme/oauth2/device-authorization"
+        "http://localhost:8080/tenants/acme/oauth2/device-authorization"
     );
     let grants = document["grant_types_supported"]
         .as_array()
@@ -618,7 +624,7 @@ async fn the_device_page_needs_a_session_its_token_and_a_body_it_reads() {
         let (status, refused) = browser
             .send(
                 Method::POST,
-                "/t/acme/interaction/device/answer",
+                "/tenants/acme/interaction/device/answer",
                 Some(body.clone()),
             )
             .await;
@@ -673,7 +679,7 @@ async fn codes_typed_from_one_address_are_limited_to_twenty_a_minute() {
     );
     // The rest of the interaction interface is counted apart.
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
 }

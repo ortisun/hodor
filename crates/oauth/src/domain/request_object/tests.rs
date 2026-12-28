@@ -18,7 +18,7 @@ use hodor_kernel::random::testing::FakeDigest;
 use serde_json::json;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const OTHER_REDIRECT: &str = "https://payroll.example.com/other";
 const AUDIENCE: &str = "https://api.payroll.example.com";

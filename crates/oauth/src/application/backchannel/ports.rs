@@ -132,7 +132,7 @@ pub trait DueLogoutDeliveries: Send + Sync {
     ) -> Result<Vec<(TenantContext, LogoutDeliveryId)>, DomainError>;
 }
 
-/// The issuer of a tenant, `{public address}/t/{slug}`, or its host's when
+/// The issuer of a tenant, `{public address}/tenants/{slug}`, or its host's when
 /// the context names one, for the worker, which has no request to read it
 /// from.
 #[async_trait::async_trait]

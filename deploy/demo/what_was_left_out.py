@@ -76,13 +76,13 @@ class SectorApplication(Application):
             "scope": "openid", "state": encode(secrets.token_bytes(12)), "nonce": encode(secrets.token_bytes(12)),
             "code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256",
         }
-        answer = browser.call("GET", f"/t/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+        answer = browser.call("GET", f"/tenants/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
         location = answer.headers.get("Location", "")
         back = query_of(location)
         check(answer.status in (302, 303) and location.startswith(self.redirect_uri)
               and back.get("state") == parameters["state"] and "code" in back,
               f"{self.name} gets a code at once: the session is enough and the application is the tenant's own")
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                            {"grant_type": "authorization_code", "code": back["code"],
                             "redirect_uri": self.redirect_uri, "code_verifier": verifier}, self.basic())
         check(answer.status == 200, f"{self.name} redeems the code (answered {answer.status})")
@@ -111,7 +111,7 @@ def a_person(admin, address, name, waits_for=None):
     The recovery ends signed in, or, when the sign-in it begins still asks
     for a step, `waits_for`, at that step, with nobody signed in."""
     person = admin.call("POST", "/users", {"email": address, "display_name": name})["id"]
-    asked = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/recovery", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{admin.tenant}/interaction/recovery", {"email": address})
     check(asked.status == 202, f"{address} asks for a link to choose a password")
     _, token = link_from_message(address, admin.tenant)
     browser, done = from_the_link(admin.tenant, "recovery", token, PASSWORD)
@@ -220,7 +220,7 @@ def the_same_person_by_two_subs(tenant, address, person, travel, payroll):
     again = signed_in(tenant, address)
     _, later = travel.signed_in(again)
     check(later["sub"] == at_travel["sub"], "signed in again, Travel is given the same sub")
-    answer = request("GET", f"{SERVER}/t/{tenant}/oauth2/userinfo",
+    answer = request("GET", f"{SERVER}/tenants/{tenant}/oauth2/userinfo",
                      headers={"Authorization": f"Bearer {travel_tokens['access_token']}"})
     check(answer.status == 200 and answer.json().get("sub") == at_travel["sub"],
           "UserInfo answers Travel with the sub of its ID token")
@@ -231,7 +231,7 @@ def a_claim_mapper(admin, travel, browser, person):
     step("A claim mapper puts a group into the ID token")
     finance = admin.call("POST", "/groups", {"name": "finance"})["id"]
     admin.call("POST", f"/groups/{finance}/members", {"kind": "user", "id": person})
-    mappers = f"{SERVER}/t/{admin.tenant}/api/v1/admin/clients/{travel.client_id}/claim-mappers"
+    mappers = f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/clients/{travel.client_id}/claim-mappers"
     reserved = request("POST", mappers, {"claim": "sub", "targets": ["id_token"], "source": {"kind": "groups"}},
                        admin.headers)
     refused(reserved, 422, "oauth.claim_mapper_name_reserved", "a mapper that would name sub is refused")
@@ -244,7 +244,7 @@ def a_claim_mapper(admin, travel, browser, person):
     tokens, identity = travel.signed_in(browser)
     shown(f"teams {identity.get('teams')}")
     check(identity.get("teams") == [finance], "the ID token carries her group, finance, by its identifier")
-    answer = request("GET", f"{SERVER}/t/{admin.tenant}/oauth2/userinfo",
+    answer = request("GET", f"{SERVER}/tenants/{admin.tenant}/oauth2/userinfo",
                      headers={"Authorization": f"Bearer {tokens['access_token']}"})
     check(answer.status == 200 and answer.json().get("teams") == [finance], "and UserInfo the same")
     return finance, mapper["id"], identity
@@ -253,11 +253,11 @@ def a_claim_mapper(admin, travel, browser, person):
 def logout_tokens(tenant, applications, browser, identities):
     step("Signed out at Hodor: each application receives a logout token")
     check(receiver_answers(), f"the stack's receiver answers at {RECEIVER}")
-    session = browser.call("GET", f"/t/{tenant}/interaction/session")
+    session = browser.call("GET", f"/tenants/{tenant}/interaction/session")
     check(session.status == 200, "the person is signed in")
-    ended = browser.call("DELETE", f"/t/{tenant}/interaction/session")
+    ended = browser.call("DELETE", f"/tenants/{tenant}/interaction/session")
     check(ended.status == 204, "she signs out at Hodor, as the account page does")
-    check(browser.call("GET", f"/t/{tenant}/interaction/session").status != 200, "her session has ended")
+    check(browser.call("GET", f"/tenants/{tenant}/interaction/session").status != 200, "her session has ended")
     for application in applications:
         path = f"/{tenant}/{application.name.lower()}"
         delivery = until(f"the logout token of {application.name}", lambda path=path: received(path))[0]
@@ -281,9 +281,9 @@ def by_email(tenant, address, person):
     step("A code, then a link, sent by email")
     said = cli("tenant", "email-sign-in", "--slug", tenant, "--code", "on", "--link", "on")
     check(said.endswith("email-sign-in code on link on"), f"{tenant} lets people sign in with a code or a link")
-    offered = Browser().call("GET", f"/t/{tenant}/interaction/sign-in/alternatives").json().get("alternatives", [])
+    offered = Browser().call("GET", f"/tenants/{tenant}/interaction/sign-in/alternatives").json().get("alternatives", [])
     check({"email_code", "email_link"} <= set(offered), f"the sign-in page is told it may offer both: {offered}")
-    base = f"/t/{tenant}/interaction/sign-in"
+    base = f"/tenants/{tenant}/interaction/sign-in"
 
     def ask(browser, kind):
         before = set(message_ids(address))
@@ -299,7 +299,7 @@ def by_email(tenant, address, person):
     shown(f"the message holds the code {code}")
     done = browser.call("POST", f"{base}/steps/email_code", {"code": code})
     check(completed(done), "the code signs her in")
-    who = browser.call("GET", f"/t/{tenant}/interaction/session").json()
+    who = browser.call("GET", f"/tenants/{tenant}/interaction/session").json()
     check(who.get("user_id") == person and who.get("methods") == ["email_code"],
           f"the session is hers, by {who.get('methods')}")
     again = Browser()
@@ -309,7 +309,7 @@ def by_email(tenant, address, person):
 
     browser = Browser()
     before = ask(browser, "email_link")
-    token = a_new_message(address, before, r"https?://\S+/t/" + re.escape(tenant) + r"/account/sign-in-link#token=([0-9a-f]{64})")
+    token = a_new_message(address, before, r"https?://\S+/tenants/" + re.escape(tenant) + r"/account/sign-in-link#token=([0-9a-f]{64})")
     shown("the message holds a link to /account/sign-in-link")
     elsewhere = Browser()
     elsewhere.call("POST", base)
@@ -318,7 +318,7 @@ def by_email(tenant, address, person):
           "opened in another browser, the link signs nothing in")
     done = browser.call("POST", f"{base}/steps/email_link", {"token": token})
     check(completed(done), "in the browser that asked, the link signs her in")
-    who = browser.call("GET", f"/t/{tenant}/interaction/session").json()
+    who = browser.call("GET", f"/tenants/{tenant}/interaction/session").json()
     check(who.get("user_id") == person and who.get("methods") == ["email_link"],
           f"the session is hers, by {who.get('methods')}")
     again = Browser()
@@ -333,14 +333,14 @@ def enrolled_during_the_sign_in(admin, address, travel):
     said = cli("tenant", "second-factor", "--slug", tenant, "--policy", "required")
     check(said.endswith("second-factor required"), f"{tenant} now requires a second factor")
     bob = a_person(admin, address, "Bob", waits_for="enrollment")
-    base = f"/t/{tenant}/interaction/sign-in"
+    base = f"/tenants/{tenant}/interaction/sign-in"
 
     abandoned = Browser()
     waiting = abandoned.sign_in(tenant, address, PASSWORD)
     check(waiting.status == 200 and waiting.json().get("status") == "pending"
           and waiting.json().get("step") == "enrollment",
           "the password is right, and the sign-in waits for a second factor to be set up")
-    check(abandoned.call("GET", f"/t/{tenant}/interaction/session").status != 200
+    check(abandoned.call("GET", f"/tenants/{tenant}/interaction/session").status != 200
           and "__Secure-hodor_session" not in abandoned.cookies,
           "leaving it there signs nobody in")
 
@@ -359,7 +359,7 @@ def enrolled_during_the_sign_in(admin, address, travel):
     codes = done.json().get("recovery_codes", [])
     check(completed(done) and len(codes) == 10,
           "the code the application shows confirms it and finishes the sign-in, with ten recovery codes")
-    who = browser.call("GET", f"/t/{tenant}/interaction/session").json()
+    who = browser.call("GET", f"/tenants/{tenant}/interaction/session").json()
     check(who.get("methods") == ["password", "enrollment"] and who.get("assurance") == "multi_factor",
           f"the session holds {who.get('methods')}, at {who.get('assurance')}")
     _, identity = travel.signed_in(browser)
@@ -387,7 +387,7 @@ def a_document_shared_with_a_group(admin, finance, member, someone_else):
         "allowed_scopes": ["authz:evaluate"],
     })
     basic = base64.b64encode(f"{client['id']}:{client['client_secret']}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{tenant}/oauth2/token",
+    answer = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token",
                        {"grant_type": "client_credentials", "resource": API, "scope": "authz:evaluate"},
                        {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, f"the back end gets a token for the Authorization API ({answer.status})")
@@ -413,10 +413,10 @@ def a_document_shared_with_a_group(admin, finance, member, someone_else):
 def tenants_apart(other_admin, travel, mapper, entry):
     step("Tenants apart")
     other = other_admin.tenant
-    found = request("GET", f"{SERVER}/t/{other}/api/v1/admin/clients/{travel.client_id}/claim-mappers/{mapper}",
+    found = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/clients/{travel.client_id}/claim-mappers/{mapper}",
                     headers=other_admin.headers)
     refused(found, 404, "oauth.client_not_found", f"the administrator of {other} finds neither the client nor its mapper")
-    found = request("GET", f"{SERVER}/t/{other}/api/v1/admin/access-entries/{entry}", headers=other_admin.headers)
+    found = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/access-entries/{entry}", headers=other_admin.headers)
     refused(found, 404, "authorization.access_entry_not_found", "nor the entry of the access control list")
 
 

@@ -1341,7 +1341,7 @@ enum DeprovisioningArg {
 enum TenantCommand {
     /// Create and activate a tenant.
     Create {
-        /// The name used in addresses: `/t/<slug>`.
+        /// The name used in addresses: `/tenants/<slug>`.
         #[arg(long)]
         slug: String,
         /// A human-readable name.

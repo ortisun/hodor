@@ -123,7 +123,7 @@ impl Settings {
                 return Err(refused("hodor.issuer, when given, is not empty"));
             }
             Some(issuer) => issuer,
-            None => format!("{hodor_url}/t/{tenant}"),
+            None => format!("{hodor_url}/tenants/{tenant}"),
         };
         let timeout = match file.hodor.timeout_milliseconds {
             None => DEFAULT_TIMEOUT,
@@ -172,14 +172,14 @@ impl Settings {
     /// The token endpoint of the tenant.
     #[must_use]
     pub fn token_endpoint(&self) -> String {
-        format!("{}/t/{}/oauth2/token", self.hodor_url, self.tenant)
+        format!("{}/tenants/{}/oauth2/token", self.hodor_url, self.tenant)
     }
 
     /// The signing operation of the tenant's certificate authority.
     #[must_use]
     pub fn signing_endpoint(&self) -> String {
         format!(
-            "{}/t/{}/api/v1/admin/certificate-authority/intermediates",
+            "{}/tenants/{}/api/v1/administration/certificate-authority/intermediates",
             self.hodor_url, self.tenant
         )
     }
@@ -228,16 +228,16 @@ mod tests {
                  "client": { "client_id": "issuer", "authentication": { "method": "forwarded" } } }"#,
         );
         assert_eq!(settings.hodor_url, "http://hodor.hodor.svc:8080");
-        assert_eq!(settings.issuer, "http://hodor.hodor.svc:8080/t/acme");
+        assert_eq!(settings.issuer, "http://hodor.hodor.svc:8080/tenants/acme");
         assert_eq!(settings.timeout, DEFAULT_TIMEOUT);
         assert_eq!(settings.authentication, Authentication::Forwarded);
         assert_eq!(
             settings.token_endpoint(),
-            "http://hodor.hodor.svc:8080/t/acme/oauth2/token"
+            "http://hodor.hodor.svc:8080/tenants/acme/oauth2/token"
         );
         assert_eq!(
             settings.signing_endpoint(),
-            "http://hodor.hodor.svc:8080/t/acme/api/v1/admin/certificate-authority/intermediates"
+            "http://hodor.hodor.svc:8080/tenants/acme/api/v1/administration/certificate-authority/intermediates"
         );
     }
 
@@ -245,7 +245,7 @@ mod tests {
     fn a_key_names_its_file_and_perhaps_its_identifier() {
         let settings = reads(
             r#"{ "hodor": { "url": "https://login.example.com", "tenant": "acme",
-                            "issuer": "https://login.example.com/t/acme", "timeout_milliseconds": 2500 },
+                            "issuer": "https://login.example.com/tenants/acme", "timeout_milliseconds": 2500 },
                  "client": { "client_id": "issuer",
                              "authentication": { "method": "private_key_jwt", "key_file": "/keys/key.pem", "key_id": "k1" } } }"#,
         );

@@ -7,7 +7,7 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_keys::testing::sample_bundle;
 use serde_json::json;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const EXPORT: &str = "spiffe://cluster.local/ns/payroll/sa/export";
 const KID: &str = "2026-11";
 
@@ -277,8 +277,8 @@ fn a_jwt_svid_of_another_trust_domain_identifier_or_audience_is_refused() {
     assert!(refused(missing).is_err());
     // Another tenant's issuer, an endpoint, or more than one audience.
     for audience in [
-        json!("https://hodor.example.com/t/globex"),
-        json!(["https://hodor.example.com/t/globex"]),
+        json!("https://hodor.example.com/tenants/globex"),
+        json!(["https://hodor.example.com/tenants/globex"]),
         json!(format!("{ISSUER}/oauth2/token")),
         json!([ISSUER, "https://api.example.com"]),
         json!([]),

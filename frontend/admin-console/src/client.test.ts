@@ -775,7 +775,7 @@ describe("the client of the console interface", () => {
               unit_ids: [],
               created_at: "2026-11-23T14:03:11Z",
               expires_at: "2026-11-30T14:03:11Z",
-              link: "https://auth.example/t/acme/account/accept-invitation#secret",
+              link: "https://auth.example/tenants/acme/account/accept-invitation#secret",
             },
           ],
         }),

@@ -32,7 +32,7 @@ use support::{Browser, MEMORY_KIBIBYTES, PASSES, start_server};
 const PASSWORD: &str = "correct horse battery staple";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const ISSUER: &str = "http://localhost:8080/t/acme";
+const ISSUER: &str = "http://localhost:8080/tenants/acme";
 
 /// A tenant with Ana, who has a password, and a first-party application
 /// with a public client and a resource server. Returns the client.
@@ -238,25 +238,25 @@ async fn an_application_gets_a_code_after_the_person_signs_in() {
     let (status, location, _) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{}", query(client_id, &[])),
+            &format!("/tenants/acme/oauth2/authorize?{}", query(client_id, &[])),
             None,
         )
         .await;
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
         location.as_deref(),
-        Some("/t/acme/account/sign-in?continue=authorization")
+        Some("/tenants/acme/account/sign-in?continue=authorization")
     );
     assert!(browser.cookies.contains_key("__Secure-hodor_authorization"));
 
     // The sign-in, as the pages do it, says where to continue.
     let (_, body) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
     assert_eq!(body["status"], "completed");
-    assert_eq!(body["continue"], "/t/acme/oauth2/authorize/resume");
+    assert_eq!(body["continue"], "/tenants/acme/oauth2/authorize/resume");
 
     // Coming back gives the client its code, with the state and the issuer.
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     let answer = sent_back(&location.expect("a redirect"));
@@ -267,7 +267,7 @@ async fn an_application_gets_a_code_after_the_person_signs_in() {
 
     // The pending request is gone: coming back again finds nothing.
     let (status, location, body) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!((status, location), (StatusCode::BAD_REQUEST, None));
     assert!(body.contains("oauth.authorization_request_not_found"));
@@ -276,7 +276,7 @@ async fn an_application_gets_a_code_after_the_person_signs_in() {
     let (status, location, _) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{}", query(client_id, &[])),
+            &format!("/tenants/acme/oauth2/authorize?{}", query(client_id, &[])),
             None,
         )
         .await;
@@ -285,7 +285,7 @@ async fn an_application_gets_a_code_after_the_person_signs_in() {
     let (status, location, _) = browser
         .navigate(
             Method::POST,
-            "/t/acme/oauth2/authorize",
+            "/tenants/acme/oauth2/authorize",
             Some(&query(client_id, &[])),
         )
         .await;
@@ -371,7 +371,7 @@ async fn a_person_signs_in_for_an_organization_only_as_a_member() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("organization", "initech")])
             ),
             None,
@@ -390,7 +390,7 @@ async fn a_person_signs_in_for_an_organization_only_as_a_member() {
             .navigate(
                 Method::GET,
                 &format!(
-                    "/t/acme/oauth2/authorize?{}",
+                    "/tenants/acme/oauth2/authorize?{}",
                     query(client_id, &[("organization", &organization)])
                 ),
                 None,
@@ -412,7 +412,7 @@ async fn a_person_signs_in_for_an_organization_only_as_a_member() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("organization", &member_of.to_string())])
             ),
             None,
@@ -444,19 +444,19 @@ async fn nothing_is_sent_to_an_address_that_is_not_trusted() {
     let refused = [
         (
             format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("client_id", "")])
             ),
             "oauth.authorization_client_unknown",
         ),
         (
             // The client of acme is unknown at globex.
-            format!("/t/globex/oauth2/authorize?{}", query(client_id, &[])),
+            format!("/tenants/globex/oauth2/authorize?{}", query(client_id, &[])),
             "oauth.authorization_client_unknown",
         ),
         (
             format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(
                     client_id,
                     &[("redirect_uri", "https://attacker.example/callback")]
@@ -466,7 +466,7 @@ async fn nothing_is_sent_to_an_address_that_is_not_trusted() {
         ),
         (
             format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("redirect_uri", "")])
             ),
             "oauth.authorization_redirect_uri_missing",
@@ -484,7 +484,7 @@ async fn nothing_is_sent_to_an_address_that_is_not_trusted() {
 
     // A form is the only body the endpoint reads.
     let (status, _, body) = browser
-        .navigate(Method::POST, "/t/acme/oauth2/authorize", None)
+        .navigate(Method::POST, "/tenants/acme/oauth2/authorize", None)
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body.contains("oauth.authorization_form_expected"));
@@ -517,7 +517,10 @@ async fn errors_go_back_to_a_trusted_address_with_the_state_and_the_issuer() {
         let (status, location, _) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/acme/oauth2/authorize?{}", query(client_id, &extra)),
+                &format!(
+                    "/tenants/acme/oauth2/authorize?{}",
+                    query(client_id, &extra)
+                ),
                 None,
             )
             .await;
@@ -544,7 +547,7 @@ async fn a_request_for_a_new_sign_in_is_not_answered_by_the_old_session() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("prompt", "login")])
             ),
             None,
@@ -553,12 +556,12 @@ async fn a_request_for_a_new_sign_in_is_not_answered_by_the_old_session() {
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
         location.as_deref(),
-        Some("/t/acme/account/sign-in?continue=authorization")
+        Some("/tenants/acme/account/sign-in?continue=authorization")
     );
 
     // Coming back without signing in again: the old session is not enough.
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     let answer = sent_back(&location.expect("a redirect"));
@@ -570,16 +573,16 @@ async fn a_request_for_a_new_sign_in_is_not_answered_by_the_old_session() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("prompt", "login")])
             ),
             None,
         )
         .await;
     let (_, body) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
-    assert_eq!(body["continue"], "/t/acme/oauth2/authorize/resume");
+    assert_eq!(body["continue"], "/tenants/acme/oauth2/authorize/resume");
     let (_, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert!(sent_back(&location.expect("a redirect")).contains_key("code"));
 }
@@ -737,7 +740,10 @@ async fn a_code_is_posted_by_a_page_of_hodor_s_own_and_nothing_else_is() {
         &mut browser,
         &server,
         Method::GET,
-        &format!("/t/acme/oauth2/authorize?{}", query(client_id, &form_post)),
+        &format!(
+            "/tenants/acme/oauth2/authorize?{}",
+            query(client_id, &form_post)
+        ),
         None,
     )
     .await;
@@ -750,7 +756,7 @@ async fn a_code_is_posted_by_a_page_of_hodor_s_own_and_nothing_else_is() {
         &mut browser,
         &server,
         Method::GET,
-        "/t/acme/oauth2/authorize/resume",
+        "/tenants/acme/oauth2/authorize/resume",
         None,
     )
     .await;
@@ -768,12 +774,15 @@ async fn a_code_is_posted_by_a_page_of_hodor_s_own_and_nothing_else_is() {
     for (method, path, form) in [
         (
             Method::GET,
-            format!("/t/acme/oauth2/authorize?{}", query(client_id, &form_post)),
+            format!(
+                "/tenants/acme/oauth2/authorize?{}",
+                query(client_id, &form_post)
+            ),
             None,
         ),
         (
             Method::POST,
-            "/t/acme/oauth2/authorize".to_owned(),
+            "/tenants/acme/oauth2/authorize".to_owned(),
             Some(query(client_id, &form_post)),
         ),
     ] {
@@ -809,7 +818,7 @@ async fn a_code_is_posted_by_a_page_of_hodor_s_own_and_nothing_else_is() {
             &server,
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("response_mode", mode)])
             ),
             None,
@@ -848,7 +857,10 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
             &mut browser,
             &server,
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{}", query(client_id, &extra)),
+            &format!(
+                "/tenants/acme/oauth2/authorize?{}",
+                query(client_id, &extra)
+            ),
             None,
         )
         .await;
@@ -873,7 +885,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
         &server,
         Method::GET,
         &format!(
-            "/t/acme/oauth2/authorize?{}",
+            "/tenants/acme/oauth2/authorize?{}",
             query(
                 client_id,
                 &[("prompt", "login"), ("response_mode", "form_post")]
@@ -887,7 +899,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
         &mut browser,
         &server,
         Method::GET,
-        "/t/acme/oauth2/authorize/resume",
+        "/tenants/acme/oauth2/authorize/resume",
         None,
     )
     .await;
@@ -902,7 +914,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
             &server,
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(client_id, &[("response_mode", mode)])
             ),
             None,
@@ -926,7 +938,7 @@ async fn errors_are_posted_in_the_mode_asked_for_and_other_modes_are_refused() {
         &server,
         Method::GET,
         &format!(
-            "/t/acme/oauth2/authorize?{}",
+            "/tenants/acme/oauth2/authorize?{}",
             query(
                 client_id,
                 &[

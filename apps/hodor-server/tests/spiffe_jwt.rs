@@ -126,7 +126,10 @@ async fn world() -> World {
 impl World {
     /// A request to the administration interface as the administrator.
     async fn admin(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -153,7 +156,10 @@ impl World {
         pairs: &[(&str, &str)],
     ) -> (StatusCode, Value) {
         let response = Client::new()
-            .post(format!("{}/t/{slug}/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/{slug}/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
                 form_urlencoded::Serializer::new(String::new())
@@ -169,7 +175,7 @@ impl World {
 
     async fn discovery(&self) -> Value {
         reqwest::get(format!(
-            "{}/t/acme/.well-known/openid-configuration",
+            "{}/tenants/acme/.well-known/openid-configuration",
             self.server.base
         ))
         .await
@@ -450,7 +456,7 @@ async fn a_jwt_svid_of_another_trust_domain_identifier_or_issuer_is_refused() {
     // Of another workload of the same trust domain.
     refused(cluster.svid(IMPORT, &issuer)).await;
     // For another tenant's issuer, or for an endpoint.
-    let globex = issuer.replace("/t/acme", "/t/globex");
+    let globex = issuer.replace("/tenants/acme", "/tenants/globex");
     refused(cluster.svid(EXPORT, &globex)).await;
     refused(cluster.svid(EXPORT, &format!("{issuer}/oauth2/token"))).await;
     // Without `client_id`.

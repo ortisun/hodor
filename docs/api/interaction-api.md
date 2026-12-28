@@ -2,7 +2,7 @@
 
 The interaction interface is how a browser signs in. It is what [the hosted pages](../architecture/hosted-pages.md) call; nothing else should. It exposes the [authentication context](../architecture/contexts/authentication.md) as a small state machine over HTTP: the pages ask which step comes next and submit what the person typed, and never decide anything themselves.
 
-All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and responses are JSON. Errors are problem documents, as everywhere ([conventions](api-spec.md#conventions-for-the-json-apis)).
+All paths are relative to the tenant: `https://{host}/tenants/{slug}`. Requests and responses are JSON. Errors are problem documents, as everywhere ([conventions](api-spec.md#conventions-for-the-json-apis)).
 
 ## The tenant's description
 
@@ -17,8 +17,8 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and re
     "en": "Use your Acme account.",
     "pt-BR": "Use a sua conta da Acme."
   },
-  "logo": "/t/acme/branding/logos/4b1c…e09a.png",
-  "theme": "/t/acme/branding/theme/9f2a61c0d4b7e318.css"
+  "logo": "/tenants/acme/branding/logos/4b1c…e09a.png",
+  "theme": "/tenants/acme/branding/theme/9f2a61c0d4b7e318.css"
 }
 ```
 
@@ -81,7 +81,7 @@ Every response about a sign-in has the same shape:
 | `step` | When `pending` or `rejected` | The step the pages should ask for next |
 | `attempts_left` | When `rejected` | How many more rejections this sign-in tolerates |
 | `csrf_token` | When `pending` or `rejected` | The value to send back in the `X-CSRF-Token` header |
-| `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/t/{slug}/oauth2/authorize/resume`, instead of the account page |
+| `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/tenants/{slug}/oauth2/authorize/resume`, instead of the account page |
 | `recovery_codes` | When the answer satisfied the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) and a new set of recovery codes was made with the factor | The codes, once: `["7K2M-QX9D-4HVN-R8TA", …]`. The pages show them before going on |
 | `link` | When `rejected` by a provider whose identity is not linked and whose address an account of the tenant has, and in `GET /interaction/sign-in` while that link waits: [a link waits](#when-a-link-waits) | The provider, `{ "provider": "google", "display_name": "Google" }` |
 
@@ -193,7 +193,7 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 
 **A code.** The page asks for the code and sends it to `POST /interaction/sign-in/steps/email_code`. The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like): `completed`, or `pending` with the next step when the person has a second factor, or `rejected`, which leaves the code good for another try.
 
-**A link.** The link opens the page `/t/{slug}/account/sign-in-link#token={token}`. The page sends the token to `POST /interaction/sign-in/steps/email_link`, with the sign-in cookie and the CSRF token of the browser it opened in, which it reads first with `GET /interaction/sign-in`. Only the browser that asked has the sign-in the link belongs to: in any other, `GET /interaction/sign-in` answers `404` and nothing is sent, or the token is rejected by the other sign-in.
+**A link.** The link opens the page `/tenants/{slug}/account/sign-in-link#token={token}`. The page sends the token to `POST /interaction/sign-in/steps/email_link`, with the sign-in cookie and the CSRF token of the browser it opened in, which it reads first with `GET /interaction/sign-in`. Only the browser that asked has the sign-in the link belongs to: in any other, `GET /interaction/sign-in` answers `404` and nothing is sent, or the token is rejected by the other sign-in.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -285,7 +285,7 @@ Beginning again replaces what was begun: a new secret, or a new registration. A 
 {
   "status": "completed",
   "recovery_codes": ["7K2M-QX9D-4HVN-R8TA", "…"],
-  "continue": "/t/acme/oauth2/authorize/resume"
+  "continue": "/tenants/acme/oauth2/authorize/resume"
 }
 ```
 
@@ -359,7 +359,7 @@ A tenant may offer [identity providers](../architecture/contexts/federation.md#s
 { "redirect": "https://accounts.example.com/authorize?response_type=code&…" }
 ```
 
-The provider sends the person back to `/t/{slug}/account/providers/{alias}/callback`, a page. The page sends what arrived in its address to `POST /interaction/sign-in/providers/{alias}/callback`, with the sign-in cookie and the CSRF token:
+The provider sends the person back to `/tenants/{slug}/account/providers/{alias}/callback`, a page. The page sends what arrived in its address to `POST /interaction/sign-in/providers/{alias}/callback`, with the sign-in cookie and the CSRF token:
 
 ```json
 { "code": "…", "state": "…" }
@@ -397,7 +397,7 @@ For a provider of the kind `saml`, choosing it answers with the identity provide
 
 - It is the one changing request that comes from another site: it needs no cookie, no CSRF token, and its `Origin` is not checked. It changes nothing but the pending authorization whose state hashes to `RelayState`, and only once: it claims that pending authorization with the hash of a new random **receipt**, if nobody claimed it before, [checks the response](../architecture/contexts/federation.md#checking-the-response) against its request, and keeps only the answer there (who the person is, or why the response was refused). Of several responses posted at once, only the one that claimed it is checked. The response itself is not stored. A body that is not base64, or a relay state no pending authorization has, is not checked at all.
 - Its body is at most 768 kibibytes, form-encoded; the response in it at most 384.
-- It answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=saml&state={RelayState}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the relay state is not a plain token of at most 80 characters. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
+- It answers `303 See Other` to `/tenants/{slug}/account/providers/{alias}/callback?binding=saml&state={RelayState}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the relay state is not a plain token of at most 80 characters. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
 
 The page then finishes as for any provider, with `POST /interaction/sign-in/providers/{alias}/callback`, the sign-in cookie and the CSRF token, and the state and the receipt from its address:
 
@@ -415,7 +415,7 @@ For a provider of the kind `apple`, choosing it answers with the address at Appl
 
 - It needs no cookie and no CSRF token, and its `Origin` is not checked. It changes nothing but the pending authorization of an Apple provider whose state hashes to `state`, and only once: it claims it with the hash of a new random receipt, exchanges the code at Apple, checks the ID token against that pending authorization's nonce, and keeps only the answer there. A `state` no pending authorization has is not checked at all, and nothing is asked of Apple for it.
 - Its body is at most the interaction interface's usual size; `user` is read only when it is JSON of at most 1024 bytes.
-- It answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the state is not a plain token of at most 80 characters. When Apple posted `error`, the answer is `303` to the same page with `error`, a plain word of at most 64 characters, and `state`, and nothing is claimed. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
+- It answers `303 See Other` to `/tenants/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the state is not a plain token of at most 80 characters. When Apple posted `error`, the answer is `303` to the same page with `error`, a plain word of at most 64 characters, and `state`, and nothing is claimed. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
 
 The page then finishes with `POST /interaction/sign-in/providers/{alias}/callback`, the state and the receipt, as for SAML.
 
@@ -489,7 +489,7 @@ A sign-in belongs to the browser that started it. Nobody else can continue it, e
 | `HttpOnly` | Yes | Scripts cannot read it |
 | `Secure` | Yes | Never sent in clear text |
 | `SameSite` | `Strict` | Not sent on requests that another site starts |
-| `Path` | `/t/{slug}/interaction` | Sent to this tenant's interaction interface only |
+| `Path` | `/tenants/{slug}/interaction` | Sent to this tenant's interaction interface only |
 | `Max-Age` | 600 seconds | A sign-in lasts ten minutes |
 
 It is removed when the sign-in completes, fails or is abandoned.
@@ -521,7 +521,7 @@ When a sign-in completes, the response sets the session cookie and the browser i
 | `HttpOnly` | Yes | Scripts cannot read it |
 | `Secure` | Yes | Never sent in clear text |
 | `SameSite` | `Lax` | Sent when the person follows a link to the tenant, not on requests another site makes in the background |
-| `Path` | `/t/{slug}` | Sent to this tenant only |
+| `Path` | `/tenants/{slug}` | Sent to this tenant only |
 | `Max-Age` | The session's absolute timeout | The browser forgets it when the session can no longer be valid |
 
 The cookie holds nothing but the token. Whether the session is still valid is decided on the server every time, never by the cookie's age.
@@ -600,7 +600,7 @@ Signing out ends one session. The person's sessions in other browsers continue.
 ```json
 {
   "frames": [
-    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme&sid=0193f1c9-…"
+    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme&sid=0193f1c9-…"
   ]
 }
 ```
@@ -1055,7 +1055,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
   "registered": false,
   "organization": {
     "name": "Acme Corporation",
-    "logo": "/t/acme/branding/logos/7d0e…41fb.png"
+    "logo": "/tenants/acme/branding/logos/7d0e…41fb.png"
   },
   "csrf_token": "5b1e…"
 }
@@ -1110,7 +1110,7 @@ Without the cookie, with a request that does not wait for consent, that is anoth
 `POST /interaction/consent` with `{ "decision": "allow" }` or `{ "decision": "deny" }`. The request must be the one `GET` describes. The answer is recorded once; it is `200` with:
 
 ```json
-{ "continue": "/t/acme/oauth2/authorize/resume" }
+{ "continue": "/tenants/acme/oauth2/authorize/resume" }
 ```
 
 The page goes there, and the authorization endpoint answers the application: with a code after `allow`, with `access_denied` after `deny`. A request that was answered already, or none, is `404` with `oauth.consent_request_not_found`; a body that is not one of the two is `422` with `request.body_invalid`.
@@ -1135,7 +1135,7 @@ The page goes there, and the authorization endpoint answers the application: wit
       "scopes": ["openid", "profile"],
       "given_at": "2026-11-18T09:40:02Z",
       "expires_at": "2027-11-18T09:40:02Z",
-      "sign_in_uri": "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+      "sign_in_uri": "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
     }
   ]
 }
@@ -1217,7 +1217,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 { "redirect": "https://accounts.example.com/authorize?response_type=code&…&state=link-…" }
 ```
 
-The state of a link starts with `link-`, so that the page the provider sends the person back to, `/t/{slug}/account/providers/{alias}/callback`, tells it from a sign-in's. The page then sends what arrived in its address to `POST /interaction/links/{alias}/callback`, the code and the state, or for SAML the state and the receipt:
+The state of a link starts with `link-`, so that the page the provider sends the person back to, `/tenants/{slug}/account/providers/{alias}/callback`, tells it from a sign-in's. The page then sends what arrived in its address to `POST /interaction/links/{alias}/callback`, the code and the state, or for SAML the state and the receipt:
 
 ```json
 { "code": "…", "state": "link-…" }
@@ -1286,7 +1286,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 |---|---|
 | `{ "status": "denied" }` | The person denied: the client's next poll gets `access_denied` |
 | `{ "status": "approved" }` | The person allowed, and the session reaches [the level of the approval](../architecture/contexts/oauth.md#the-level-of-an-approval): the client's next poll gets the tokens |
-| `{ "status": "step_up", "continue": "/t/acme/account/sign-in?continue=account" }` | The person allowed, and the session does not reach the level: a [step-up](#a-step-up) was started, and the answer sets its sign-in cookie. The page goes to `continue`, where the person gives what the session lacks, and comes back to the account page, where the request still waits to be allowed again |
+| `{ "status": "step_up", "continue": "/tenants/acme/account/sign-in?continue=account" }` | The person allowed, and the session does not reach the level: a [step-up](#a-step-up) was started, and the answer sets its sign-in cookie. The page goes to `continue`, where the person gives what the session lacks, and comes back to the account page, where the request still waits to be allowed again |
 
 | Situation | Status | Code |
 |---|---|---|

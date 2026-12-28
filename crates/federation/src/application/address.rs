@@ -1,5 +1,5 @@
 //! The addresses a provider is given: those of the address the sign-in is
-//! on, the installation's, where the tenant is named by `/t/{slug}`, or the
+//! on, the installation's, where the tenant is named by `/tenants/{slug}`, or the
 //! tenant's own host.
 //!
 //! See `docs/architecture/contexts/federation.md`, "A provider's addresses
@@ -40,7 +40,7 @@ impl<'a> SignInAddress<'a> {
     }
 
     /// Where every address of the tenant starts at this address:
-    /// `{public_url}/t/{slug}`, or the host's origin.
+    /// `{public_url}/tenants/{slug}`, or the host's origin.
     #[must_use]
     pub fn root(&self, public_url: &str) -> String {
         match self.host {
@@ -53,7 +53,7 @@ impl<'a> SignInAddress<'a> {
 /// Where every address of the tenant `slug` starts at the installation's
 /// address.
 pub(crate) fn installation_root(public_url: &str, slug: &str) -> String {
-    format!("{}/t/{slug}", public_url.trim_end_matches('/'))
+    format!("{}/tenants/{slug}", public_url.trim_end_matches('/'))
 }
 
 /// The page a provider sends people back to, under `root`.
@@ -83,10 +83,10 @@ mod tests {
         let at = SignInAddress::installation("acme");
         assert_eq!(at.host_name(), None);
         let root = at.root("https://auth.example.com/");
-        assert_eq!(root, "https://auth.example.com/t/acme");
+        assert_eq!(root, "https://auth.example.com/tenants/acme");
         assert_eq!(
             callback_address_under(&root, "corp"),
-            "https://auth.example.com/t/acme/account/providers/corp/callback"
+            "https://auth.example.com/tenants/acme/account/providers/corp/callback"
         );
     }
 

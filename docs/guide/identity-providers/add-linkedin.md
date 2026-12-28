@@ -14,7 +14,7 @@ In LinkedIn's Developer Portal:
 
 1. **Create an application**, and associate it with your organization's LinkedIn Page.
 2. **The product.** Under **Products**, request **Sign In with LinkedIn using OpenID Connect**. It gives the scopes `openid`, `profile` and `email`.
-3. **The address to come back to.** Under **Auth**, add to **Authorized redirect URLs for your app** the provider's callback address: `https://auth.example.com/t/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
+3. **The address to come back to.** Under **Auth**, add to **Authorized redirect URLs for your app** the provider's callback address: `https://auth.example.com/tenants/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
 4. **The client identifier and secret.** On the same tab, the **Client ID** and the **Primary Client Secret**.
 
 ## To add the provider
@@ -32,14 +32,14 @@ hodor-cli provider add --tenant acme --alias linkedin --kind linkedin --name "Li
 ```
 
 ```text
-created linkedin enabled https://www.linkedin.com/oauth https://auth.example.com/t/acme/account/providers/linkedin/callback
-register this address at the provider: https://auth.example.com/t/acme/account/providers/linkedin/callback
+created linkedin enabled https://www.linkedin.com/oauth https://auth.example.com/tenants/acme/account/providers/linkedin/callback
+register this address at the provider: https://auth.example.com/tenants/acme/account/providers/linkedin/callback
 ```
 
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers \
+curl -s -X POST https://auth.example.com/tenants/acme/api/v1/administration/identity-providers \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"alias": "linkedin", "kind": "linkedin", "display_name": "LinkedIn",
        "client_id": "86abcdefghij12", "client_secret": "<the Primary Client Secret>"}'

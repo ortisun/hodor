@@ -86,7 +86,7 @@ def userinfo(tenant, scheme, token, proof=None):
     headers = {"Authorization": f"{scheme} {token}"}
     if proof is not None:
         headers["DPoP"] = proof
-    return request("GET", f"{SERVER}/t/{tenant}/oauth2/userinfo", None, headers)
+    return request("GET", f"{SERVER}/tenants/{tenant}/oauth2/userinfo", None, headers)
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +178,7 @@ def what_the_profile_refuses_when_a_client_is_saved(admin, application):
         ("ID tokens signed with RS256", {"authentication_method": "private_key_jwt",
                                          "id_token_signed_response_alg": "RS256"}),
     ]:
-        answer = request("POST", f"{SERVER}/t/{admin.tenant}/api/v1/admin/applications/{application}/clients",
+        answer = request("POST", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/applications/{application}/clients",
                          {**held, **settings}, admin.headers)
         refused(answer, 422, PROFILE_UNKEPT, f"{what}, refused")
         shown(answer.json().get("detail", ""))
@@ -188,7 +188,7 @@ def what_the_profile_refuses_when_a_client_is_saved(admin, application):
     admin.call("POST", f"/clients/{created['id']}/keys", {"jwk": key.jwk})
     check(created.get("security_profile") == "fapi2_security" and created.get("require_pkce") is True,
           "with private_key_jwt and a key of its own, the client keeps the profile")
-    issuer = f"{SERVER}/t/{admin.tenant}"
+    issuer = f"{SERVER}/tenants/{admin.tenant}"
     return SigningApplication(admin.tenant, issuer, "Bank web", created["id"], key)
 
 
@@ -210,7 +210,7 @@ def pushed_signed_in_and_redeemed_with_a_proof(browser, bank, dpop):
                                                    "request_uri": pushed.json()["request_uri"]})
     back = query_of(location)
     check(back.get("iss") == bank.issuer and "code" in back, "the answer names the issuer, as the profile asks")
-    address = f"{SERVER}/t/{bank.tenant}/oauth2/token"
+    address = f"{SERVER}/tenants/{bank.tenant}/oauth2/token"
     answer = post_form(address, bank.authenticated({
         "grant_type": "authorization_code", "code": back["code"], "redirect_uri": REDIRECT_URI,
         "code_verifier": verifier}), {"DPoP": dpop.proof("POST", address)})
@@ -225,7 +225,7 @@ def pushed_signed_in_and_redeemed_with_a_proof(browser, bank, dpop):
 
 def userinfo_with_its_proof_alone(tenant, access, dpop):
     step("UserInfo with the bound token: a new proof, never Bearer, never another key")
-    address = f"{SERVER}/t/{tenant}/oauth2/userinfo"
+    address = f"{SERVER}/tenants/{tenant}/oauth2/userinfo"
     check(userinfo(tenant, "DPoP", access, dpop.proof("GET", address, access)).status == 200,
           "read with the token and a new proof of its key")
     answer = userinfo(tenant, "Bearer", access)
@@ -243,7 +243,7 @@ def userinfo_with_its_proof_alone(tenant, access, dpop):
 
 def a_refresh_token_that_stays(bank, tokens, dpop):
     step("Refreshed twice, and the refresh token stays the same")
-    address = f"{SERVER}/t/{bank.tenant}/oauth2/token"
+    address = f"{SERVER}/tenants/{bank.tenant}/oauth2/token"
     refresh = tokens.get("refresh_token")
     check(refresh is not None, "the first answer held a refresh token")
     for time_ in ("first", "second"):
@@ -269,9 +269,9 @@ def a_client_of_its_certificate(admin, application, folder):
         "tls_client_auth_subject_dn": "CN=payments.bank.example,O=Example Bank,C=GB",
         "tls_client_certificate_bound_access_tokens": True,
     })
-    discovery = request("GET", f"{SERVER}/t/{admin.tenant}/.well-known/openid-configuration").json()
+    discovery = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration").json()
     alias = discovery.get("mtls_endpoint_aliases", {}).get("token_endpoint", "")
-    check(alias == f"{MTLS}/t/{admin.tenant}/oauth2/token", f"discovery names the token endpoint at {alias}")
+    check(alias == f"{MTLS}/tenants/{admin.tenant}/oauth2/token", f"discovery names the token endpoint at {alias}")
 
     asked = {"grant_type": "client_credentials", "client_id": created["id"], "scope": "payments:initiate"}
     answer = post_at_the_alias(with_certificate(certificate, key), alias, asked)

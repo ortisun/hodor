@@ -11,7 +11,7 @@
 //     CIBA_USER_ID and the clients of CIBA_CLIENT_ID, one identifier or
 //     several joined by commas, of the tenant whose
 //     administration interface is HODOR_ADMIN_URL (such as
-//     `http://hodor:8080/t/conformance/api/v1/admin`), with the API key
+//     `http://hodor:8080/tenants/conformance/api/v1/administration`), with the API key
 //     HODOR_DEVICE_SERVICE_KEY of a service account holding
 //     `authentication_device_service`.
 //

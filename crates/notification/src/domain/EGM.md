@@ -130,7 +130,7 @@ through `crate::api`.
 
 ### `links.rs`
 
-- `LinkBase`: `installation(public_url, slug)` (`{public_url}/t/{slug}`),
+- `LinkBase`: `installation(public_url, slug)` (`{public_url}/tenants/{slug}`),
   `at(address)` (the base a request reached, the installation's or a
   tenant's host's), `as_str()`, `account_page(page, token)`
   (`/account[/page][#token=…]`), and `Template::account_page()`. It writes

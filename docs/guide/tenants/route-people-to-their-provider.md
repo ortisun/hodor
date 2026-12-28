@@ -21,7 +21,7 @@ A tenant's routing rules send each person to the right way in. The people of `ex
 ## To send a domain to its provider
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/routing-rules \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/routing-rules \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"name": "Example staff", "domains": ["example.com"], "providers": ["corporate"]}'
 ```

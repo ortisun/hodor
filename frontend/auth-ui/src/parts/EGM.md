@@ -91,7 +91,7 @@ width, accessible roles). None of them talk to the server.
 ## Invariants
 
 - `Frame` shows the brand's name and logo as text and an image, never as
-  markup; the logo's address is one `Client` kept (`/t/{tenant}/branding/`).
+  markup; the logo's address is one `Client` kept (`/tenants/{tenant}/branding/`).
 - `Frame` focuses its heading whenever `title` or the name changes, so that a
   screen reader announces the new page state (comment on `Frame`).
 - `Form` sets `noValidate`: what was typed is checked by the server, which

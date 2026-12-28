@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const REGISTERED: &str = "https://payroll.example.com/requests/";

@@ -14,7 +14,7 @@ Let people sign in to a tenant with their GitLab account, on GitLab.com, GitLab 
 
 On the instance, under **User settings**, **Applications** (or the group's **Settings**, **Applications**, or **Admin**, **Applications** for the whole instance):
 
-1. **Add an application.** Give it a name, and as **Redirect URI** the provider's callback address: `https://auth.example.com/t/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
+1. **Add an application.** Give it a name, and as **Redirect URI** the provider's callback address: `https://auth.example.com/tenants/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
 2. **Keep it confidential.** Leave **Confidential** checked: Hodor keeps the secret on the server.
 3. **The scopes.** Check `openid`, `profile` and `email`, and nothing else. Hodor needs no access to the person's projects.
 4. **The client identifier and secret.** Save, and copy the **Application ID** and the **Secret**.
@@ -33,8 +33,8 @@ hodor-cli provider add --tenant acme --alias gitlab --name "GitLab" \
 ```
 
 ```text
-created gitlab enabled https://gitlab.com https://auth.example.com/t/acme/account/providers/gitlab/callback
-register this address at the provider: https://auth.example.com/t/acme/account/providers/gitlab/callback
+created gitlab enabled https://gitlab.com https://auth.example.com/tenants/acme/account/providers/gitlab/callback
+register this address at the provider: https://auth.example.com/tenants/acme/account/providers/gitlab/callback
 ```
 
 For your own instance, `--issuer` is its issuer, such as `https://example.com/gitlab`.
@@ -42,7 +42,7 @@ For your own instance, `--issuer` is its issuer, such as `https://example.com/gi
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers \
+curl -s -X POST https://auth.example.com/tenants/acme/api/v1/administration/identity-providers \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"alias": "gitlab", "display_name": "GitLab", "issuer": "https://gitlab.com",
        "client_id": "3f1c0a7e2b9d4e6f8a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071",

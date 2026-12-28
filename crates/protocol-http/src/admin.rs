@@ -2865,7 +2865,7 @@ async fn set_backchannel_authentication(
 }
 
 /// The routes of the administration interface, to be mounted under a
-/// tenant at `/api/v1/admin`.
+/// tenant at `/api/v1/administration`.
 pub fn admin_routes(state: AdminState) -> Router {
     let shared = Shared {
         administration: state,

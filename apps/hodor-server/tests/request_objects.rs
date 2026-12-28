@@ -56,7 +56,7 @@ const AUDIENCE: &str = "https://api.payroll.example.com";
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 
 fn issuer(slug: &str) -> String {
-    format!("http://localhost:8080/t/{slug}")
+    format!("http://localhost:8080/tenants/{slug}")
 }
 
 fn seconds_now() -> u64 {
@@ -352,7 +352,7 @@ async fn authorize(
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/{slug}/oauth2/authorize?{query}"),
+            &format!("/tenants/{slug}/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -372,7 +372,7 @@ async fn token(
     pairs: &[(&str, &str)],
 ) -> (StatusCode, Value) {
     let mut request = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -496,7 +496,7 @@ async fn a_request_object_signed_by_the_client_carries_the_request_to_its_tokens
 
     // Discovery says so.
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await
@@ -599,7 +599,7 @@ async fn a_request_object_that_must_be_refused_is_refused() {
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -676,7 +676,7 @@ async fn authorize_by_reference(
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/{slug}/oauth2/authorize?{query}"),
+            &format!("/tenants/{slug}/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -765,7 +765,7 @@ async fn a_request_object_at_the_client_s_address_carries_the_request_to_its_tok
 
     // Discovery says that registered addresses are fetched.
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await
@@ -1055,7 +1055,7 @@ async fn a_client_whose_keys_are_at_its_address_signs_its_request_and_proves_who
 /// The tenant's published keys of `use` `enc`, each as `josekit` reads it,
 /// by its `alg`.
 async fn encryption_keys(server: &Server, slug: &str) -> BTreeMap<String, Jwk> {
-    let set: Value = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+    let set: Value = reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -1240,7 +1240,7 @@ async fn a_request_object_encrypted_to_the_tenant_is_decrypted_and_answers_are_e
 
     // UserInfo answers encrypted to the RSA key, as `application/jwt`.
     let response = reqwest::Client::new()
-        .get(format!("{}/t/acme/oauth2/userinfo", server.base))
+        .get(format!("{}/tenants/acme/oauth2/userinfo", server.base))
         .bearer_auth(tokens["access_token"].as_str().expect("an access token"))
         .send()
         .await

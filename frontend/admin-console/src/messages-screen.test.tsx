@@ -9,7 +9,7 @@ afterEach(cleanup);
 
 const MESSAGES = ["messages:read", "messages:write"];
 const PREVIEW = "0193f4a0-0000-7000-8000-000000000101";
-const PREVIEW_ADDRESS = `/t/acme/console/api/message-previews/${PREVIEW}`;
+const PREVIEW_ADDRESS = `/tenants/acme/console/api/message-previews/${PREVIEW}`;
 
 const templates = () => ({
   items: [
@@ -45,7 +45,7 @@ const versionBody = (more: Record<string, unknown> = {}) => ({
 
 const previewBody = (more: Record<string, unknown> = {}) => ({
   subject: "Confirm your email address for Acme",
-  text: "Hello,\n\nConfirm your address\nhttps://login.example.com/t/acme/account/verify#token=preview\n",
+  text: "Hello,\n\nConfirm your address\nhttps://login.example.com/tenants/acme/account/verify#token=preview\n",
   html: "<!DOCTYPE html><html lang=\"en\"><body>Hello</body></html>",
   html_address: PREVIEW_ADDRESS,
   ...more,
@@ -96,7 +96,7 @@ async function editor(language: string, template = "email_verification"): Promis
 
 describe("the screen of messages", () => {
   it("lists each template with the tenant's languages and Hodor's", async () => {
-    const { sent } = show("/t/acme/console/messages", messages(MESSAGES));
+    const { sent } = show("/tenants/acme/console/messages", messages(MESSAGES));
     expect(await screen.findByRole("link", { name: en.messagesTitle })).toBeTruthy();
     expect(await screen.findByText(en.messageTemplateNames["email_verification"] ?? "")).toBeTruthy();
     expect(screen.getByText(en.noTenantLanguages)).toBeTruthy();
@@ -107,7 +107,7 @@ describe("the screen of messages", () => {
   });
 
   it("is not there for a person without messages:read", async () => {
-    const { sent } = show("/t/acme/console/messages", {
+    const { sent } = show("/tenants/acme/console/messages", {
       "GET /console/api/me": [json(200, meBody(["audit:read"]))],
     });
     expect(await screen.findByText(en.notFoundTitle)).toBeTruthy();
@@ -118,7 +118,7 @@ describe("the screen of messages", () => {
   it("opens Hodor's own version, saves only what was previewed as it is, and previews again after an edit", async () => {
     const saved = versionBody({ source: "tenant", subject: "Confirm your address at {{tenant_name}}", changed_at: "2026-12-06T10:00:00Z" });
     const { sent, user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "GET /console/api/message-templates/email_verification/en": [tagged(200, versionBody(), "version-1")],
         "POST /console/api/message-templates/email_verification/en:preview": [
@@ -175,7 +175,7 @@ describe("the screen of messages", () => {
   it("shows a refusal with the line the server names, and keeps Save off", async () => {
     const detail = "line 3: an image is not allowed";
     const { user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "GET /console/api/message-templates/email_verification/en": [tagged(200, versionBody(), "version-1")],
         "POST /console/api/message-templates/email_verification/en:preview": [
@@ -204,7 +204,7 @@ describe("the screen of messages", () => {
   it("removes the tenant's version, going back to Hodor's own", async () => {
     const tenantVersion = versionBody({ language: "pt-BR", source: "tenant", changed_at: "2026-12-06T10:00:00Z" });
     const { sent, user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "GET /console/api/message-templates": [json(200, templates()), json(200, templates())],
         "GET /console/api/message-templates/email_verification/pt-BR": [
@@ -228,7 +228,7 @@ describe("the screen of messages", () => {
 
   it("opens a language nobody writes yet from what the tenant sends in English", async () => {
     const { user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "GET /console/api/message-templates/email_verification/fr-CA": [problem(404, "notification.template_not_found")],
         "GET /console/api/message-templates/email_verification/en": [tagged(200, versionBody(), "version-1")],
@@ -252,7 +252,7 @@ describe("the screen of messages", () => {
 
   it("shows a reader the versions with no way to preview, save or remove", async () => {
     const { sent, user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(["messages:read"], {
         "GET /console/api/message-sender": [tagged(200, senderBody(), "sender-1")],
         "GET /console/api/message-templates/email_verification/pt-BR": [
@@ -274,7 +274,7 @@ describe("the screen of messages", () => {
 describe("the sender", () => {
   it("says why a sender is not in use", async () => {
     show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "GET /console/api/message-sender": [
           tagged(200, senderBody({ in_use: false, not_in_use_because: "domain_not_verified" }), "sender-1"),
@@ -287,7 +287,7 @@ describe("the sender", () => {
 
   it("is set at level 1, and a domain the tenant does not hold verified is refused", async () => {
     const { sent, user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "PUT /console/api/message-sender": [
           problem(422, "notification.sender_domain_not_verified"),
@@ -316,7 +316,7 @@ describe("the sender", () => {
 
   it("is removed with the tag of its read", async () => {
     const { sent, user } = show(
-      "/t/acme/console/messages",
+      "/tenants/acme/console/messages",
       messages(MESSAGES, {
         "GET /console/api/message-sender": [tagged(200, senderBody(), "sender-1")],
         "DELETE /console/api/message-sender": [empty(204)],

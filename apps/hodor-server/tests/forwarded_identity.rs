@@ -164,7 +164,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -242,7 +245,10 @@ impl World {
         headers: &[(&str, String)],
     ) -> (StatusCode, Value) {
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
                 form_urlencoded::Serializer::new(String::new())
@@ -271,7 +277,7 @@ impl World {
     async fn discovery(&self) -> Value {
         Client::new()
             .get(format!(
-                "{}/t/acme/.well-known/openid-configuration",
+                "{}/tenants/acme/.well-known/openid-configuration",
                 self.server.base
             ))
             .send()
@@ -897,7 +903,7 @@ async fn a_workload_certificate_under_the_tenants_authority_proves_a_client_with
     // a certificate for it and a token.
     let published: Value = Client::new()
         .get(format!(
-            "{}/t/acme/certificate-authority/bundle",
+            "{}/tenants/acme/certificate-authority/bundle",
             world.server.base
         ))
         .send()
@@ -992,7 +998,10 @@ async fn admin_as(
     path: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let url = format!("{}/t/acme/api/v1/admin{path}", world.server.base);
+    let url = format!(
+        "{}/tenants/acme/api/v1/administration{path}",
+        world.server.base
+    );
     let mut request = Client::new().request(method, url).bearer_auth(bearer);
     if let Some(body) = body {
         request = request.json(&body);
@@ -1431,7 +1440,7 @@ async fn a_bound_request_without_a_certificate_is_refused_wherever_it_arrives() 
     assert!(!issuer.contains("mtls.hodor.example"), "the issuer stays");
     assert_eq!(
         discovery["mtls_endpoint_aliases"]["token_endpoint"],
-        "https://mtls.hodor.example/t/acme/oauth2/token"
+        "https://mtls.hodor.example/tenants/acme/oauth2/token"
     );
     for endpoint in [
         "pushed_authorization_request_endpoint",
@@ -1444,7 +1453,7 @@ async fn a_bound_request_without_a_certificate_is_refused_wherever_it_arrives() 
             .as_str()
             .unwrap_or_else(|| panic!("{endpoint}: {discovery}"));
         assert!(
-            alias.starts_with("https://mtls.hodor.example/t/acme/oauth2/"),
+            alias.starts_with("https://mtls.hodor.example/tenants/acme/oauth2/"),
             "{alias}"
         );
     }

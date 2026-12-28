@@ -38,7 +38,7 @@ const factors = (more: Record<string, unknown> = {}) => () =>
   });
 
 function biasPage(permissions: string[], users: (() => Response)[], factorAnswers: (() => Response)[], more = {}) {
-  return show(`/t/acme/console/users/${BIA}`, {
+  return show(`/tenants/acme/console/users/${BIA}`, {
     "GET /console/api/me": [json(200, meBody(permissions))],
     [`GET /console/api/users/${BIA}`]: users.map((answer) => answer()),
     [`GET /console/api/users/${BIA}/sessions`]: [json(200, { items: [] })],

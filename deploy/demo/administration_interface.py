@@ -56,7 +56,7 @@ def bootstrap(tenant, operator):
 
 
 def admin_url(admin, path):
-    return f"{SERVER}/t/{admin.tenant}/api/v1/admin{path}"
+    return f"{SERVER}/tenants/{admin.tenant}/api/v1/administration{path}"
 
 
 def sql(statement):
@@ -163,7 +163,7 @@ def a_persons_life(admin, ivo, suffix):
     suspended = request("POST", admin_url(admin, f"/users/{ivo}:suspend"), {"reason": "on leave"},
                         {**admin.headers, "If-Match": tag})
     check(suspended.status == 200 and suspended.json()["status"] == "suspended", "Ivo is suspended")
-    check(browser.call("GET", f"/t/{admin.tenant}/interaction/session").status == 401, "his session ended with it")
+    check(browser.call("GET", f"/tenants/{admin.tenant}/interaction/session").status == 401, "his session ended with it")
     check(not completed(Browser().sign_in(admin.tenant, address, PASSWORD)), "and he cannot sign in")
     suspended_list = admin.call("GET", "/users?filter[status]=suspended")["items"]
     check([item["id"] for item in suspended_list] == [ivo], "the list of suspended people names him alone")
@@ -179,7 +179,7 @@ def a_persons_life(admin, ivo, suffix):
     check(not completed(Browser().sign_in(admin.tenant, new_address, PASSWORD)), "and the new one does not")
     _, token = link_from_message(new_address, admin.tenant)
     shown("a message with a link reached the new address")
-    confirmed = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/email/confirm", {"token": token})
+    confirmed = request("POST", f"{SERVER}/tenants/{admin.tenant}/interaction/email/confirm", {"token": token})
     check(confirmed.status == 200 and confirmed.json().get("email") == new_address, "following it proves the address")
     primary = [item for item in admin.call("GET", f"/users/{ivo}")["identifiers"] if item["kind"] == "email"]
     check([(item["value"], item["verified"], item["primary"]) for item in primary] == [(new_address, True, True)],
@@ -196,14 +196,14 @@ def a_persons_life(admin, ivo, suffix):
     waiting = browser.sign_in(admin.tenant, new_address, temporary)
     check(waiting.status == 200 and waiting.json().get("step") == "new_password",
           "signed in with it, the sign-in waits for a password of his own before any session")
-    base = f"/t/{admin.tenant}/interaction/sign-in/steps/new_password"
+    base = f"/tenants/{admin.tenant}/interaction/sign-in/steps/new_password"
     same = browser.call("POST", base, {"password": temporary})
     check(same.status == 422, f"the temporary one is refused: {same.code}")
     check(completed(browser.call("POST", base, {"password": chosen})), "his own completes the sign-in")
 
     removed = request("DELETE", admin_url(admin, f"/users/{ivo}"), None, admin.headers)
     check(removed.status == 204, "the administrator removes him")
-    check(browser.call("GET", f"/t/{admin.tenant}/interaction/session").status == 401, "his session ended")
+    check(browser.call("GET", f"/tenants/{admin.tenant}/interaction/session").status == 401, "his session ended")
     check(rejected(Browser().sign_in(admin.tenant, new_address, chosen)) or not completed(
         Browser().sign_in(admin.tenant, new_address, chosen)), "and he signs in no more")
     kept = admin.call("GET", f"/users/{ivo}")
@@ -314,7 +314,7 @@ def a_tenant_deleted(doomed, other, suffix):
     a_person(doomed_admin, f"umi-{suffix}@example.net", "Umi")
     said = cli("tenant", "delete", "--slug", doomed, "--grace-days", "1")
     check(said.startswith(f"{doomed} pending_deletion "), f"its deletion is scheduled a day from now: {said}")
-    refused = request("GET", f"{SERVER}/t/{doomed}/.well-known/openid-configuration")
+    refused = request("GET", f"{SERVER}/tenants/{doomed}/.well-known/openid-configuration")
     check(refused.status == 403 and refused.code == "tenant.suspended", "from then on it serves nothing: 403")
     sql(f"""BEGIN;
 SELECT set_config('app.tenant_id', tenant_id::text, true) FROM platform.tenant_directory WHERE slug = '{doomed}';
@@ -323,7 +323,7 @@ COMMIT;""")
     shown("the script moves the deletion date into the past, standing in for the day of grace")
 
     def gone():
-        return request("GET", f"{SERVER}/t/{doomed}/.well-known/openid-configuration").status == 404
+        return request("GET", f"{SERVER}/tenants/{doomed}/.well-known/openid-configuration").status == 404
 
     until("the purge", gone)
     check(True, "the worker purged it: its address answers 404, as if it never existed")
@@ -342,7 +342,7 @@ COMMIT;""")
           f"the report counts {signed['rows']} rows removed, table by table over the {len(tables)} tenant tables, "
           "its people and its audit chain among them")
     check(said[-1].startswith("signature verified with key "), f"hodor-cli checks its signature: {said[-1]}")
-    check(request("GET", f"{SERVER}/t/{other}/.well-known/openid-configuration").status == 200,
+    check(request("GET", f"{SERVER}/tenants/{other}/.well-known/openid-configuration").status == 200,
           f"{other} is still answered")
 
 

@@ -757,11 +757,11 @@ The store refuses a 21st authority under a transaction-scoped advisory lock on t
 
 ## Authorization endpoint
 
-Issue-55. The authorization endpoint is where a client sends a person's browser to ask for an authorization code ([RFC 6749](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)) and, since Issue-127, for an ID token, alone or beside the code, and since Issue-128, for a marked client, for an access token, alone or beside either ([response types and modes](#response-types-and-modes)). It is at `/t/{slug}/oauth2/authorize` and answers `GET` with the parameters in the query, and `POST` with them in a form (`application/x-www-form-urlencoded`); a `POST` with another body is answered with Hodor's own page, `oauth.authorization_form_expected`. A browser does not send the session cookie with a form another site posts (the cookie is `SameSite=Lax`), so a request by `POST` always has the person sign in. Its sequence is [sequence 2](../../protocols/sequences.md#2-oauth-20-authorization-code-with-pkce).
+Issue-55. The authorization endpoint is where a client sends a person's browser to ask for an authorization code ([RFC 6749](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)) and, since Issue-127, for an ID token, alone or beside the code, and since Issue-128, for a marked client, for an access token, alone or beside either ([response types and modes](#response-types-and-modes)). It is at `/tenants/{slug}/oauth2/authorize` and answers `GET` with the parameters in the query, and `POST` with them in a form (`application/x-www-form-urlencoded`); a `POST` with another body is answered with Hodor's own page, `oauth.authorization_form_expected`. A browser does not send the session cookie with a form another site posts (the cookie is `SameSite=Lax`), so a request by `POST` always has the person sign in. Its sequence is [sequence 2](../../protocols/sequences.md#2-oauth-20-authorization-code-with-pkce).
 
-The **issuer** of the tenant is `{HODOR_PUBLIC_URL}/t/{slug}`, without a slash at the end. Every successful answer and every error sent back to a client carries it as `iss` ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), so that a client talking to several servers knows which one answered. Discovery (Issue-59) advertises the same value.
+The **issuer** of the tenant is `{HODOR_PUBLIC_URL}/tenants/{slug}`, without a slash at the end. Every successful answer and every error sent back to a client carries it as `iss` ([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), so that a client talking to several servers knows which one answered. Discovery (Issue-59) advertises the same value.
 
-**A tenant with a host has a second issuer** ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)). On its [host](tenant.md#a-tenants-host), every address of the tenant is answered without the path prefix and the issuer is `https://{host}`, with `:{HODOR_TENANT_HOST_PORT}` when that port is not 443; the installation's address keeps `{HODOR_PUBLIC_URL}/t/{slug}`. Throughout this page, "the issuer" and "the tenant's issuer" are **the issuer of the address the request reached**, and an address written `{issuer}/oauth2/…` is under it:
+**A tenant with a host has a second issuer** ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)). On its [host](tenant.md#a-tenants-host), every address of the tenant is answered without the path prefix and the issuer is `https://{host}`, with `:{HODOR_TENANT_HOST_PORT}` when that port is not 443; the installation's address keeps `{HODOR_PUBLIC_URL}/tenants/{slug}`. Throughout this page, "the issuer" and "the tenant's issuer" are **the issuer of the address the request reached**, and an address written `{issuer}/oauth2/…` is under it:
 
 - every `iss` written for a request, in a token, a redirect, a signed or encrypted answer, a logout token or a notification, is that issuer;
 - every `aud` checked, of a client assertion, a request object or a hint, must hold that issuer, and a DPoP proof's `htu` must be the address the request reached;
@@ -881,7 +881,7 @@ Issue-152. A client may encrypt its request object to the tenant, so that the br
 
 Issue-121. A client may push its request to Hodor first, over its own connection, and send the browser with nothing but a reference to it ([RFC 9126](https://www.rfc-editor.org/rfc/rfc9126)). The request then never travels through the browser, where it could be read or changed, and it is checked, with the client proven, before any browser is sent anywhere. How it is kept is [Decision 0045](../../decisions/0045-request-objects-and-pushed-requests.md): as the same pending request that waits while a person signs in.
 
-**The endpoint** is at `/t/{slug}/oauth2/par` and answers `POST` with a form (`application/x-www-form-urlencoded`) only; any other method is answered `405`, and a body that is not a form is `invalid_request`. A parameter given more than once is `invalid_request`, but for `resource`, which an authorization request may name several times.
+**The endpoint** is at `/tenants/{slug}/oauth2/par` and answers `POST` with a form (`application/x-www-form-urlencoded`) only; any other method is answered `405`, and a body that is not a form is `invalid_request`. A parameter given more than once is `invalid_request`, but for `resource`, which an authorization request may name several times.
 
 **The client proves who it is** exactly as at [the token endpoint](#how-a-client-proves-who-it-is): one method only, the one it was registered with, a JWT-SVID or an [identity forwarded by a proxy](#an-identity-forwarded-by-a-proxy) included, the same checks, and `invalid_client` with status `401`. A public client sends its `client_id` alone, which proves nothing, as RFC 9126 allows: its request is held to PKCE as at the authorization endpoint. An assertion's `aud` may also be the address of this endpoint, `{issuer}/oauth2/par`, besides the issuer and the token endpoint, as RFC 9126 asks. `client_id`, when the form gives it, must name the client that proved who it is.
 
@@ -1009,9 +1009,9 @@ The authorization endpoint starts the step-up itself, keeps the request pending 
 When the person must sign in, the request is kept and the browser is sent to the hosted pages.
 
 1. The checked request is stored as a **pending authorization request**, for ten minutes, the life of a sign-in. It is bound to the browser exactly as a sign-in is: Hodor makes a random secret of 256 bits, stores only its SHA-256 hash with the request, and gives the browser the request's identifier and the secret in a cookie.
-2. The browser is redirected to `/t/{slug}/account/sign-in?continue=authorization`. That address tells the sign-in page to start a sign-in even when the browser is signed in already, since the request asked for a new one.
-3. The person signs in with any way the tenant offers, an identity provider included. When the sign-in completes, the interaction interface sees the cookie and adds `"continue": "/t/{slug}/oauth2/authorize/resume"` to its answer ([the interaction interface](../../api/interaction-api.md#what-a-sign-in-response-looks-like)). The page goes there instead of to the account page.
-4. `GET /t/{slug}/oauth2/authorize/resume` reads the cookie, takes the pending request, which can therefore be resumed once, and removes the cookie. Without the cookie, with a wrong secret or after ten minutes, it answers with Hodor's own error page, `oauth.authorization_request_not_found`.
+2. The browser is redirected to `/tenants/{slug}/account/sign-in?continue=authorization`. That address tells the sign-in page to start a sign-in even when the browser is signed in already, since the request asked for a new one.
+3. The person signs in with any way the tenant offers, an identity provider included. When the sign-in completes, the interaction interface sees the cookie and adds `"continue": "/tenants/{slug}/oauth2/authorize/resume"` to its answer ([the interaction interface](../../api/interaction-api.md#what-a-sign-in-response-looks-like)). The page goes there instead of to the account page.
+4. `GET /tenants/{slug}/oauth2/authorize/resume` reads the cookie, takes the pending request, which can therefore be resumed once, and removes the cookie. Without the cookie, with a wrong secret or after ten minutes, it answers with Hodor's own error page, `oauth.authorization_request_not_found`.
 5. The session is checked again against the request. A request that asked for a new sign-in (`prompt=login`, `select_account` or `create`) needs a session that signed in after the request arrived; otherwise the answer is `access_denied` at the redirect address, because the person did not sign in again. A request with `id_token_hint` needs the session's person to be the one the hint names; otherwise the answer is `login_required`, as OpenID Connect suggests for a hint whose person is not signed in. A request that asked for a `sub` with a value through [`claims`](#the-claims-parameter) needs the person signed in to be the one it names; otherwise the answer is `access_denied`. Then the session must be [enough](#assurance-and-step-up): when it is, [consent](#when-a-person-is-asked) is decided and, when nobody needs to be asked, a code is issued. When it is not, after a new sign-in that did not reach the level asked for, a step-up is started as when the request arrived, and the request is kept again; when the person cannot reach the level, the answer is `unmet_authentication_requirements`. A step-up demands the level, so its completion is always enough, and the request does not go round twice.
 
 The cookie:
@@ -1022,7 +1022,7 @@ The cookie:
 | Value | The pending request's identifier and its secret | |
 | `HttpOnly`, `Secure` | Yes | As for the other cookies |
 | `SameSite` | `Strict` | It is only ever needed by requests Hodor's own pages make |
-| `Path` | `/t/{slug}` | Sent to the interaction interface, which adds `continue`, and to the resume address |
+| `Path` | `/tenants/{slug}` | Sent to the interaction interface, which adds `continue`, and to the resume address |
 | `Max-Age` | 600 seconds | |
 
 A browser has one pending authorization request per tenant at a time: a new one replaces the cookie of the one before, which then cannot be resumed.
@@ -1031,7 +1031,7 @@ A browser has one pending authorization request per tenant at a time: a new one 
 
 Issue-125. A client sends `prompt=create` when the person it sends has no account yet and should see the page that makes one rather than the sign-in page ([Initiating User Registration via OpenID Connect](https://openid.net/specs/openid-connect-prompt-create-1_0.html)). Hodor offers the value in a tenant whose [registration policy](tenant.md#registration-policy) is open, and names it in that tenant's [discovery](#discovery) only.
 
-- **In a tenant open to registration**, the request is checked and kept as for a sign-in, and the browser is sent to `/t/{slug}/account/register?continue=authorization`, with `ui_locales` when the request had it, instead of to the sign-in page. The person registers as they would from the sign-in page ([registration](authentication.md#registration)): a link by email, a password chosen on the page it opens, and a sign-in with it. That sign-in, in the browser that holds the request's cookie and within its ten minutes, goes on to the request as every sign-in does. A person who has an account already may follow the page's link to sign in instead; the specification leaves that choice to the provider.
+- **In a tenant open to registration**, the request is checked and kept as for a sign-in, and the browser is sent to `/tenants/{slug}/account/register?continue=authorization`, with `ui_locales` when the request had it, instead of to the sign-in page. The person registers as they would from the sign-in page ([registration](authentication.md#registration)): a link by email, a password chosen on the page it opens, and a sign-in with it. That sign-in, in the browser that holds the request's cookie and within its ten minutes, goes on to the request as every sign-in does. A person who has an account already may follow the page's link to sign in instead; the specification leaves that choice to the provider.
 - **`create` counts as asking for a new sign-in**: the request goes on only with a session that signed in after it arrived, so a browser signed in already is not taken for the account just made. With `none`, `create` is refused, as `none` with any other value is. With `consent`, the person is asked for consent after the sign-in.
 - **In a tenant closed to registration**, the value is not supported, and the answer is `invalid_request` at the redirect address, whose description names `prompt=create` ([section 4.1](https://openid.net/specs/openid-connect-prompt-create-1_0.html#section-4.1)). Hodor does not show the sign-in page instead, so a client learns at once that the tenant will not make the account.
 - **The client learns of a new account only from the code**: the specification forbids a client to assume an account was made without a successful answer, and Hodor tells it nothing else. Whether the person registered or signed in to an account they had is not said.
@@ -1230,7 +1230,7 @@ All three are tenant tables under row-level security. The request and the code r
 
 ## Token endpoint and client authentication
 
-Issue-56 builds the token endpoint, the four ways a client proves who it is there, and the access token issued for a code. Issue-57 adds [refresh tokens](#refresh-tokens) and [client credentials](#client-credentials); the ID token is Issue-59. The endpoint is at `/t/{slug}/oauth2/token` and answers `POST` with a form (`application/x-www-form-urlencoded`) only ([RFC 6749, section 3.2](https://www.rfc-editor.org/rfc/rfc6749#section-3.2)).
+Issue-56 builds the token endpoint, the four ways a client proves who it is there, and the access token issued for a code. Issue-57 adds [refresh tokens](#refresh-tokens) and [client credentials](#client-credentials); the ID token is Issue-59. The endpoint is at `/tenants/{slug}/oauth2/token` and answers `POST` with a form (`application/x-www-form-urlencoded`) only ([RFC 6749, section 3.2](https://www.rfc-editor.org/rfc/rfc6749#section-3.2)).
 
 ### The request
 
@@ -1468,7 +1468,7 @@ Issue-144. A client may bind its tokens to a key it holds by sending a proof of 
 
 Issue-146. A browser that is asked for a client certificate may show a person a choice they cannot make sense of, so the web server in front of Hodor should ask for one only where clients of mutual TLS call. RFC 8705, section 5, lets a server name such addresses in `mtls_endpoint_aliases` ([Decision 0087](../../decisions/0087-certificates-of-clients-that-are-not-workloads.md)).
 
-- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection, UserInfo and device authorization endpoints, and the backchannel authentication endpoint when the tenant's discovery names it ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), under `{HODOR_MTLS_PUBLIC_URL}/t/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`. On a [tenant's host](tenant.md#a-tenants-host) discovery names no aliases: the host's regular endpoints take a certificate the trusted proxy forwards, as the first address does, when the operator's web server asks for one there.
+- **`HODOR_MTLS_PUBLIC_URL`**, empty by default, is the second address, written as `HODOR_PUBLIC_URL` is: a scheme, a host and a port, no path. When it is set, [discovery](#discovery) names, in `mtls_endpoint_aliases`, the token, pushed request, revocation, introspection, UserInfo and device authorization endpoints, and the backchannel authentication endpoint when the tenant's discovery names it ([Decision 0103](../../decisions/0103-what-the-fapi-plans-asked-of-hodor.md)), under `{HODOR_MTLS_PUBLIC_URL}/tenants/{slug}/oauth2`. The issuer, and every other address, stays under `HODOR_PUBLIC_URL`. On a [tenant's host](tenant.md#a-tenants-host) discovery names no aliases: the host's regular endpoints take a certificate the trusted proxy forwards, as the first address does, when the operator's web server asks for one there.
 - **Hodor does not tell the two addresses apart.** Both reach the same server, which reads a certificate only from the header a trusted proxy writes. The web server asks for a certificate at the second address and forwards it, and at the first asks for none and removes the header a client could send: [the web server in front](../../operations/install-with-docker.md#clients-of-mutual-tls) says how.
 - **A request without a certificate** is answered as at any address: a client of mutual TLS is `invalid_client`, and a client that asked for [certificate-bound access tokens](#certificate-bound-access-tokens) is refused with `invalid_request`.
 - **A client assertion** may name the token endpoint at the second address, or the endpoint it was sent to there, in its `aud` ([checking a client assertion](#checking-a-client-assertion)).
@@ -1857,11 +1857,11 @@ The check is the tenant's, not the client's. A preflight, below, names no client
 
 | Endpoint | Methods | Answered to a registered origin |
 |---|---|---|
-| Token, `/t/{slug}/oauth2/token` | `POST` | Yes |
-| Revocation, `/t/{slug}/oauth2/revoke` | `POST` | Yes |
-| UserInfo, `/t/{slug}/oauth2/userinfo` | `GET`, `POST` | Yes |
-| Discovery, `/t/{slug}/.well-known/openid-configuration` and `/t/{slug}/.well-known/oauth-authorization-server` | `GET` | To any origin, `Access-Control-Allow-Origin: *`: the document is the same for everyone |
-| The key set, `/t/{slug}/oauth2/jwks` | `GET` | To any origin, `Access-Control-Allow-Origin: *`: public keys, which a page may use to check an ID token itself |
+| Token, `/tenants/{slug}/oauth2/token` | `POST` | Yes |
+| Revocation, `/tenants/{slug}/oauth2/revoke` | `POST` | Yes |
+| UserInfo, `/tenants/{slug}/oauth2/userinfo` | `GET`, `POST` | Yes |
+| Discovery, `/tenants/{slug}/.well-known/openid-configuration` and `/tenants/{slug}/.well-known/oauth-authorization-server` | `GET` | To any origin, `Access-Control-Allow-Origin: *`: the document is the same for everyone |
+| The key set, `/tenants/{slug}/oauth2/jwks` | `GET` | To any origin, `Access-Control-Allow-Origin: *`: public keys, which a page may use to check an ID token itself |
 | Introspection, pushed requests, backchannel authentication, registration | — | Never: they are called by servers |
 
 The same holds at the [endpoints for mutual TLS](#the-endpoints-for-mutual-tls).
@@ -1973,7 +1973,7 @@ A tenant may rename them, leave out the first, and add a level for `phishing_res
 
 ### UserInfo
 
-UserInfo is at `/t/{slug}/oauth2/userinfo` and answers `GET` and `POST` ([section 5.3](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo)). The access token comes in one of two ways:
+UserInfo is at `/tenants/{slug}/oauth2/userinfo` and answers `GET` and `POST` ([section 5.3](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo)). The access token comes in one of two ways:
 
 - **In the `Authorization` header** as `Bearer` ([RFC 6750, section 2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)), with either method.
 - **In the `Authorization` header** as `DPoP`, with a proof of its key in the `DPoP` header (Issue-144, [RFC 9449, section 7](https://www.rfc-editor.org/rfc/rfc9449#section-7)), with either method: the way, and the only way, for a token [bound to a key](#dpop). The proof is checked as [DPoP](#dpop) says, with `htu` the address of UserInfo, `htm` the request's method and `ath` the hash of the token, before the token is read.
@@ -2095,10 +2095,10 @@ The authorization endpoint already checks and keeps these parameters ([checking 
 
 ### Discovery
 
-The tenant describes itself at two addresses, with the same document, under each of its addresses: `/t/{slug}` on the installation's, and nothing on its [host](tenant.md#a-tenants-host), where the document names the host's issuer and the host's endpoints:
+The tenant describes itself at two addresses, with the same document, under each of its addresses: `/tenants/{slug}` on the installation's, and nothing on its [host](tenant.md#a-tenants-host), where the document names the host's issuer and the host's endpoints:
 
-- `/t/{slug}/.well-known/openid-configuration`, where [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html) looks for it, the issuer followed by the well-known path;
-- `/t/{slug}/.well-known/oauth-authorization-server`, for OAuth clients that look for [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata after the issuer the same way.
+- `/tenants/{slug}/.well-known/openid-configuration`, where [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html) looks for it, the issuer followed by the well-known path;
+- `/tenants/{slug}/.well-known/oauth-authorization-server`, for OAuth clients that look for [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata after the issuer the same way.
 
 It names only what is built:
 
@@ -2172,7 +2172,7 @@ The document may be kept by caches for five minutes and carries `Access-Control-
 
 ## Logout initiated by the relying party
 
-Issue-60. An application that signed a person in through Hodor can send their browser to Hodor to sign out there too ([OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)). The **end-session endpoint** is at `/t/{slug}/oauth2/logout`, advertised in [discovery](#discovery) as `end_session_endpoint`. It answers `GET` with the parameters in the query and `POST` with them in a form.
+Issue-60. An application that signed a person in through Hodor can send their browser to Hodor to sign out there too ([OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)). The **end-session endpoint** is at `/tenants/{slug}/oauth2/logout`, advertised in [discovery](#discovery) as `end_session_endpoint`. It answers `GET` with the parameters in the query and `POST` with them in a form.
 
 ### The parameters
 
@@ -2223,19 +2223,19 @@ The person is asked whenever the request does not prove that it comes from the s
 
 **Ending the session** is what signing out does ([the interaction interface](../../api/interaction-api.md#routes-for-a-signed-in-person)): the session is revoked, with the reason `relying_party_logout` in its event and so in the audit log, and the browser is told to forget the session cookie. With it ends every refresh token family made in that session without `offline_access` (Issue-57). Access tokens already issued live out their few minutes; revoking them is Issue-58. Grants are not revoked: access the person gave with `offline_access` goes on. Every client the person signed in to with the session, the one that asked included, is then told through [back-channel logout](#back-channel-logout) if it has an address for it, and through [front-channel logout](#front-channel-logout) if it has an address for that. The browser is told to forget its [browser state](#the-browser-state) too, so that the `check_session_iframe` of every client answers `changed`.
 
-**When the session ends at once** and a client of the session has a front-channel logout address, the browser is not sent back yet: the return address and `state` are kept in the cookie `__Secure-hodor_logout`, as when the person is [asked](#asking-the-person), and the browser is sent to the [signed-out page](#the-signed-out-page), `/t/{slug}/account/signed-out?continue=logout`, with `ui_locales` when the request had it. The page loads the frames and then goes on to the [finish](#finishing). When no client has such an address, the request finishes at once, as before.
+**When the session ends at once** and a client of the session has a front-channel logout address, the browser is not sent back yet: the return address and `state` are kept in the cookie `__Secure-hodor_logout`, as when the person is [asked](#asking-the-person), and the browser is sent to the [signed-out page](#the-signed-out-page), `/tenants/{slug}/account/signed-out?continue=logout`, with `ui_locales` when the request had it. The page loads the frames and then goes on to the [finish](#finishing). When no client has such an address, the request finishes at once, as before.
 
 ### Asking the person
 
-1. The checked request is kept in the cookie `__Secure-hodor_logout`: the client, the return address and `state`. It holds nothing secret; it only says where to go afterwards, and it is checked again when it is used. It is `HttpOnly`, `Secure`, `SameSite=Strict`, with `Path=/t/{slug}` and a `Max-Age` of 600 seconds.
-2. The browser is sent to the hosted pages, `/t/{slug}/account/sign-out`, with `ui_locales` when the request had it.
+1. The checked request is kept in the cookie `__Secure-hodor_logout`: the client, the return address and `state`. It holds nothing secret; it only says where to go afterwards, and it is checked again when it is used. It is `HttpOnly`, `Secure`, `SameSite=Strict`, with `Path=/tenants/{slug}` and a `Max-Age` of 600 seconds.
+2. The browser is sent to the hosted pages, `/tenants/{slug}/account/sign-out`, with `ui_locales` when the request had it.
 3. The page asks who is signed in. When nobody is, it goes on to the [finish](#finishing) at once. Otherwise it asks "Sign out of {tenant}?", with two buttons:
    - **Sign out** ends the session through the interaction interface, as the account page does, and goes on to the finish: through the [signed-out page](#the-signed-out-page) with `continue=logout`, which loads the frames of [front-channel logout](#front-channel-logout), when the server kept some for the sign-out, and straight there otherwise.
    - **Stay signed in** goes to the account page. The application is not told: the person stays signed in to Hodor and can sign in to the application again.
 
 ### Finishing
 
-`GET /t/{slug}/oauth2/logout/finish` is where a request that was asked about ends, and one that ended the session at once while clients were told through the browser; any other request ends the same way without it.
+`GET /tenants/{slug}/oauth2/logout/finish` is where a request that was asked about ends, and one that ended the session at once while clients were told through the browser; any other request ends the same way without it.
 
 - The cookie is read and removed. Its client must still be a client of the tenant, enabled, and its return address still one of the client's post-logout redirect addresses; otherwise the return address is dropped.
 - When the browser still has a valid session, the person chose to stay or came here some other way: the browser is sent to the account page.
@@ -2335,7 +2335,7 @@ Sending follows the webhooks context, rule for rule ([leases, and one slow endpo
 - **At least once, not in order.** If a worker stops after the client took a token and before that was recorded, the delivery is sent again when its lease ends, with a new token.
 - **Without `HODOR_SECRET_KEYS` or `HODOR_PUBLIC_URL`**, a worker sends nothing: it cannot sign, or cannot name the issuer. Deliveries are still made, and wait.
 
-The issuer of a token is `{HODOR_PUBLIC_URL}/t/{slug}`, as the server names it: the worker is given the same public address as the server, and reads the tenant's slug through the tenant context. A delivery made for a session on the tenant's [host](tenant.md#a-tenants-host) records the host, and its token's issuer is `https://{host}`.
+The issuer of a token is `{HODOR_PUBLIC_URL}/tenants/{slug}`, as the server names it: the worker is given the same public address as the server, and reads the tenant's slug through the tenant context. A delivery made for a session on the tenant's [host](tenant.md#a-tenants-host) records the host, and its token's issuer is `https://{host}`.
 
 ### Bounds
 
@@ -2368,7 +2368,7 @@ It goes to the audit log. It carries no address and no token, and it is not in [
 | `SessionClients` | The clients issued a code with `openid` in a session, from the tenant's grants |
 | `LogoutDeliveryStore` | Store a tenant's deliveries, unique per event and client; hold a client while its leases are counted; take a delivery for a lease, skipping one another worker holds; count a client's leased deliveries; record what an attempt did |
 | `DueLogoutDeliveries` | Find the deliveries that are due, across tenants. Not bound to a tenant; only the worker is given it |
-| `TenantIssuer` | The issuer of a tenant at the address a delivery records, for the worker, which has no request to read it from: `{HODOR_PUBLIC_URL}/t/{slug}`, or `https://{host}` for a delivery made on the tenant's [host](tenant.md#a-tenants-host) |
+| `TenantIssuer` | The issuer of a tenant at the address a delivery records, for the worker, which has no request to read it from: `{HODOR_PUBLIC_URL}/tenants/{slug}`, or `https://{host}` for a delivery made on the tenant's [host](tenant.md#a-tenants-host) |
 | `ClientStore`, `ApplicationStore` | Whether a client has an address, and whether it and its application are enabled |
 | `KeyService` | Signs the logout token with the tenant's key, making the first key of an algorithm when there is none, as the token endpoint does |
 | `HttpClient` (kernel) | Sends the token; the guarded client |
@@ -2436,7 +2436,7 @@ The client's front-channel logout address, with two parameters added to its quer
 
 | Parameter | Value |
 |---|---|
-| `iss` | The tenant's issuer at the address the session is at, `{HODOR_PUBLIC_URL}/t/{slug}` or `https://{host}`, as in the client's ID tokens |
+| `iss` | The tenant's issuer at the address the session is at, `{HODOR_PUBLIC_URL}/tenants/{slug}` or `https://{host}`, as in the client's ID tokens |
 | `sid` | The session as that client knows it: the session's identifier, or for a [pairwise client](#pairwise-subject-identifiers) the pairwise identifier of the session, the `sid` of the client's ID tokens |
 
 Both are always there, whether or not the client set front-channel logout session required. A frame never carries the `sid` another client knows the session by.
@@ -2446,7 +2446,7 @@ Both are always there, whether or not the client set front-channel logout sessio
 The frames are made by the server, once, when the session ends, and **never taken from the browser**:
 
 1. The server makes a **handle** of 32 random bytes and keeps the frames' addresses in `oauth.frontchannel_logout`, under the SHA-256 of the handle, for 120 seconds.
-2. The browser gets the handle, in base64url, in the cookie `__Secure-hodor_signed_out`: `HttpOnly`, `Secure`, `SameSite=Lax`, with `Path=/t/{slug}` and a `Max-Age` of 120 seconds. `Lax` and not `Strict`, because the signed-out page is reached by a redirect that a request from the application's site started, and the page needs the cookie to be sent with it.
+2. The browser gets the handle, in base64url, in the cookie `__Secure-hodor_signed_out`: `HttpOnly`, `Secure`, `SameSite=Lax`, with `Path=/tenants/{slug}` and a `Max-Age` of 120 seconds. `Lax` and not `Strict`, because the signed-out page is reached by a redirect that a request from the application's site started, and the page needs the cookie to be sent with it.
 3. The [signed-out page](#the-signed-out-page) and `GET /interaction/signed-out` read the row by the hash of the handle the cookie holds, in the tenant the address names. A handle that is unknown, expired, of another tenant or not a handle at all finds no row, and the page loads no frame.
 
 A session that ends with no client to frame keeps no row, and its answer tells the browser to forget a cookie of an earlier sign-out. The row is not removed when it is read: the page may be loaded again during its life, which tells the clients again of a logout they already know of. [The cleanup](../../operations/deployment.md#cleanup) removes it once it has expired (`frontchannel_logouts`).
@@ -2455,7 +2455,7 @@ A session that ends with no client to frame keeps no row, and its answer tells t
 
 ### The signed-out page
 
-`/t/{slug}/account/signed-out` is a page of [the hosted pages](../hosted-pages.md#the-pages).
+`/tenants/{slug}/account/signed-out` is a page of [the hosted pages](../hosted-pages.md#the-pages).
 
 - The browser comes to it only when there are frames to load: the end-session endpoint sends it there when it kept some, and the account page and the sign-out page ask `GET /interaction/signed-out` first and go on without it when the answer is empty.
 - It asks `GET /interaction/signed-out` for its frames, and loads each address in a frame of its own. A frame is invisible, takes no clicks (`pointer-events: none`) and is sandboxed with `allow-scripts allow-same-origin` only: the client's page may run its script and reach its own cookies, but may not navigate Hodor's page, open a window or submit a form.
@@ -2559,7 +2559,7 @@ The browser state is a value of 32 random bytes the browser keeps in a cookie of
 |---|---|---|
 | Name | `__Secure-hodor_browser_state` | The prefix that Hodor's other cookies carry: a browser accepts the cookie only over HTTPS |
 | Value | 32 random bytes in base64url, 43 characters | Anything else is read as no browser state |
-| `Path` | `/t/{slug}` | One per tenant: the browser sends it only to the tenant's own addresses, the iframe among them |
+| `Path` | `/tenants/{slug}` | One per tenant: the browser sends it only to the tenant's own addresses, the iframe among them |
 | `Max-Age` | Up to the session's absolute end | The cookie never outlives the session it was made for |
 | `SameSite` | `None` | The iframe reads it in a frame of another site |
 | `Secure` | Always | |
@@ -2602,10 +2602,10 @@ The text is encoded as UTF-8. The value holds no space, as the specification req
 
 ### The `check_session_iframe`
 
-`GET /t/{slug}/oauth2/check-session` answers a page of Hodor's with one script, which waits for messages:
+`GET /tenants/{slug}/oauth2/check-session` answers a page of Hodor's with one script, which waits for messages:
 
 1. **It reads the message**, a text of the client's identifier, one space and a `session_state`, split at the last space; the salt is what follows the last `.` of the `session_state`. A message that is not text, or that has no space, no `.` or an empty part, is answered `error`.
-2. **It checks the caller's origin**, the origin the browser gives the message, against the client: it asks `GET /t/{slug}/oauth2/check-session/origin` with the parameters `client_id` and `origin`, once for each pair while the page is loaded. A caller that is not the client's, or an answer that fails, is answered `error`, and nothing is computed for it.
+2. **It checks the caller's origin**, the origin the browser gives the message, against the client: it asks `GET /tenants/{slug}/oauth2/check-session/origin` with the parameters `client_id` and `origin`, once for each pair while the page is loaded. A caller that is not the client's, or an answer that fails, is answered `error`, and nothing is computed for it.
 3. **It computes** the same SHA-256 the server did, with the browser's SubtleCrypto, from the client's identifier, the caller's origin, the browser state its cookie holds now, or the empty text, and the salt.
 4. **It answers** the caller, at the caller's origin, `unchanged` when the result equals the `session_state`, and `changed` otherwise.
 
@@ -2626,7 +2626,7 @@ Every other page of Hodor's refuses to be framed; this one holds nothing else, a
 
 ### Whether an origin is the client's
 
-`GET /t/{slug}/oauth2/check-session/origin?client_id=…&origin=…` answers the iframe:
+`GET /tenants/{slug}/oauth2/check-session/origin?client_id=…&origin=…` answers the iframe:
 
 ```json
 { "registered": true }
@@ -2796,9 +2796,9 @@ A request that must ask, with `prompt=none`, is answered `consent_required` at t
 Asking uses the same pending request as signing in ([signing in and coming back](#signing-in-and-coming-back)), with the person it is for:
 
 1. The checked request is stored as a pending authorization request that **waits for consent**, with the user and the session it is for, and the browser gets the `__Secure-hodor_authorization` cookie as for a sign-in.
-2. The browser is sent to the consent page, `/t/{slug}/account/consent`, of [the hosted pages](../hosted-pages.md#asking-for-consent).
-3. The page reads what to show from `GET /t/{slug}/interaction/consent` and sends the person's answer to `POST /t/{slug}/interaction/consent` ([the interaction interface](../../api/interaction-api.md#consent)). Both need the browser's cookie and its session to be the one the request waits for; the answer needs the session's CSRF token and passes the origin check.
-4. The answer is recorded on the pending request, once: a second answer is refused. Agreeing records the consent at once. The interface answers `{"continue": "/t/{slug}/oauth2/authorize/resume"}` either way.
+2. The browser is sent to the consent page, `/tenants/{slug}/account/consent`, of [the hosted pages](../hosted-pages.md#asking-for-consent).
+3. The page reads what to show from `GET /tenants/{slug}/interaction/consent` and sends the person's answer to `POST /tenants/{slug}/interaction/consent` ([the interaction interface](../../api/interaction-api.md#consent)). Both need the browser's cookie and its session to be the one the request waits for; the answer needs the session's CSRF token and passes the origin check.
+4. The answer is recorded on the pending request, once: a second answer is refused. Agreeing records the consent at once. The interface answers `{"continue": "/tenants/{slug}/oauth2/authorize/resume"}` either way.
 5. The resume address takes the pending request as for a sign-in. A request that waits for consent is answered by its answer: agreed, a code is issued; refused or never answered, `access_denied` at the redirect address. The person must still be signed in with the same session; another session, or none, is `access_denied` as well.
 
 When the person must sign in first, they sign in, the request is resumed, and only then is the question decided: the request is kept again, waiting for consent, for the person who signed in.
@@ -2824,11 +2824,11 @@ The account page's list of consents names a registered client by its own name to
 
 ### The history a person reads
 
-A person reads their own history on the account page, through `GET /t/{slug}/interaction/consents/history` ([the interaction interface](../../api/interaction-api.md#the-persons-consents)): their latest 100 entries, newest first, each with the client named as the list of consents names it, what happened, the scopes, by whom and when (Issue-176). The audiences are not shown. Only their own entries, of the tenant of the address, are read; the history is not changed by reading it.
+A person reads their own history on the account page, through `GET /tenants/{slug}/interaction/consents/history` ([the interaction interface](../../api/interaction-api.md#the-persons-consents)): their latest 100 entries, newest first, each with the client named as the list of consents names it, what happened, the scopes, by whom and when (Issue-176). The audiences are not shown. Only their own entries, of the tenant of the address, are read; the history is not changed by reading it.
 
 ### Withdrawing a consent
 
-A consent is withdrawn by the person, at `DELETE /t/{slug}/interaction/consents/{client_id}`, or by an administrator of the tenant, at `DELETE /api/v1/admin/users/{user_id}/consents/{client_id}` ([the administration interface](../../api/admin-api.md#consents)).
+A consent is withdrawn by the person, at `DELETE /tenants/{slug}/interaction/consents/{client_id}`, or by an administrator of the tenant, at `DELETE /api/v1/administration/users/{user_id}/consents/{client_id}` ([the administration interface](../../api/admin-api.md#consents)).
 
 Withdrawing a consent **revokes every active grant of the person for that client**, with the reason `consent_withdrawn`. A refresh token family stops working when its grant is revoked ([what ends a family](#what-ends-a-family)), so no refresh token of those grants is accepted again; and an access token whose grant is revoked is no longer in force, so introspection answers it inactive and UserInfo refuses it ([the register of access tokens](#revocation-introspection-and-metadata)). A resource server that checks tokens on its own, without introspection, accepts one until it expires, five minutes unless the client's policy says otherwise.
 
@@ -3202,7 +3202,7 @@ Before either, every request to the endpoint, whatever its outcome, is counted b
   "logo_uri": "https://portal.partner.example/logo.png",
   "initiate_login_uri": "https://portal.partner.example/start",
   "registration_access_token": "hodor_rat_…",
-  "registration_client_uri": "https://id.example.com/t/acme/oauth2/register/0193f1d0-7c2e-7b1a-9a3e-5f6d7e8f9a0b"
+  "registration_client_uri": "https://id.example.com/tenants/acme/oauth2/register/0193f1d0-7c2e-7b1a-9a3e-5f6d7e8f9a0b"
 }
 ```
 
@@ -3418,7 +3418,7 @@ A client is checked against these rules whenever it is saved, by the administrat
 
 ### The backchannel authentication endpoint
 
-The endpoint is at `/t/{slug}/oauth2/bc-authorize` and answers `POST` with a form (`application/x-www-form-urlencoded`) only; any other method is answered `405`, and a body that is not a form is `invalid_request`. A parameter given more than once is `invalid_request`, but for `resource`.
+The endpoint is at `/tenants/{slug}/oauth2/bc-authorize` and answers `POST` with a form (`application/x-www-form-urlencoded`) only; any other method is answered `405`, and a body that is not a form is `invalid_request`. A parameter given more than once is `invalid_request`, but for `resource`.
 
 **The client proves who it is** exactly as at [the token endpoint](#how-a-client-proves-who-it-is), with the same checks and `invalid_client` with status `401`. An assertion's `aud` may also be the address of this endpoint, `{issuer}/oauth2/bc-authorize`, besides the issuer and the token endpoint, as at the [pushed request endpoint](#pushed-authorization-requests). A client held to a security profile that it no longer keeps is `unauthorized_client`, as everywhere it proves who it is. `client_secret`, `client_assertion` and `client_assertion_type` prove who the client is and are not parameters of the request; `client_id`, when the form gives it, must name the client that proved who it is.
 
@@ -3590,7 +3590,7 @@ A tenant that has its own application on people's telephones reaches them throug
 When a request is stored, the person is told in up to two ways, besides the account page they may open themselves:
 
 - **The webhook.** `oauth.backchannel_authentication_requested` is in [the catalog of webhooks](webhooks.md#which-events-are-published). It names the request, the client, the person by identifier and when it expires; never the hint, the binding message or `auth_req_id`.
-- **The email**, when the tenant turns it on in its policy. A message `backchannel_authentication_request` ([templates](notification.md#templates)) goes to the person's primary email address, if it is verified, in the person's language, else in English: the tenant's name, the application's name, when the request expires, and a link to the tenant's account page, `{public URL}/t/{slug}/account`. It carries no credential, and neither the hint, the binding message nor `auth_req_id`: the person signs in on the account page as anywhere else and reads the binding message there. The binding message stays out of the email because the client's operator writes it, and a message the tenant's own address sends must not carry a client's words. It is enqueued in the unit of work that stores the request, so a request and its message stand or fall together, and it expires with the request. A person with no verified address is sent nothing.
+- **The email**, when the tenant turns it on in its policy. A message `backchannel_authentication_request` ([templates](notification.md#templates)) goes to the person's primary email address, if it is verified, in the person's language, else in English: the tenant's name, the application's name, when the request expires, and a link to the tenant's account page, `{public URL}/tenants/{slug}/account`. It carries no credential, and neither the hint, the binding message nor `auth_req_id`: the person signs in on the account page as anywhere else and reads the binding message there. The binding message stays out of the email because the client's operator writes it, and a message the tenant's own address sends must not carry a client's words. It is enqueued in the unit of work that stores the request, so a request and its message stand or fall together, and it expires with the request. A person with no verified address is sent nothing.
 
 ### Ping and push
 
@@ -3821,7 +3821,7 @@ No setting of the tenant turns it on or off: discovery names the endpoint and th
 
 ### The device authorization endpoint
 
-The endpoint is at `/t/{slug}/oauth2/device-authorization` and answers `POST` with a form only, as the token endpoint does: any other method is answered `405`, a body that is not a form is `invalid_request`, and a parameter given more than once, but `resource`, is `invalid_request`.
+The endpoint is at `/tenants/{slug}/oauth2/device-authorization` and answers `POST` with a form only, as the token endpoint does: any other method is answered `405`, a body that is not a form is `invalid_request`, and a parameter given more than once, but `resource`, is `invalid_request`.
 
 **The client proves who it is** exactly as at [the token endpoint](#how-a-client-proves-who-it-is), `invalid_client` with `401` otherwise; a public client sends `client_id`. An assertion's `aud` may also be the address of this endpoint. A client held to a security profile it no longer keeps is `unauthorized_client`, as everywhere.
 
@@ -3839,8 +3839,8 @@ The endpoint is at `/t/{slug}/oauth2/device-authorization` and answers `POST` wi
 {
   "device_code": "GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS",
   "user_code": "WDJB-MJHT",
-  "verification_uri": "https://id.example.com/t/acme/account/device",
-  "verification_uri_complete": "https://id.example.com/t/acme/account/device?user_code=WDJB-MJHT",
+  "verification_uri": "https://id.example.com/tenants/acme/account/device",
+  "verification_uri_complete": "https://id.example.com/tenants/acme/account/device?user_code=WDJB-MJHT",
   "expires_in": 600,
   "interval": 5
 }
@@ -3867,7 +3867,7 @@ The endpoint is at `/t/{slug}/oauth2/device-authorization` and answers `POST` wi
 
 ### The device page
 
-The page where the person types the code is a page of [the hosted pages](../hosted-pages.md#the-device-page), `/t/{slug}/account/device`. It works through two routes of [the interaction interface](../../api/interaction-api.md#a-devices-code), each only for a browser with a session, each counted as the limited endpoint `device_verification`, 20 requests a minute per address and 6,000 per tenant:
+The page where the person types the code is a page of [the hosted pages](../hosted-pages.md#the-device-page), `/tenants/{slug}/account/device`. It works through two routes of [the interaction interface](../../api/interaction-api.md#a-devices-code), each only for a browser with a session, each counted as the limited endpoint `device_verification`, 20 requests a minute per address and 6,000 per tenant:
 
 | Route | What it does |
 |---|---|
@@ -4067,7 +4067,7 @@ The assertion is checked in this order. The first rule it breaks is answered `in
 | 3. Issuer | Its `iss` is not an issuer of assertions of this tenant, or the issuer does not list the client |
 | 4. Header | `alg` is not one of the issuer's algorithms; it holds `crit`; or `typ` is `at+jwt` or `application/at+jwt`, an access token. `jku`, `jwk`, `x5u` and `x5c` are never read: no key comes from the assertion |
 | 5. Key and signature | As for [a client's assertion](#checking-a-client-assertion): the header names a `kid` the issuer does not have, or none while more than one of its keys fits the algorithm; the key does not fit the algorithm; or the signature does not verify over the first two parts, exactly as they arrived |
-| 6. `aud` | It is not one value, a text or an array of one, or that value is neither the tenant's issuer nor its token endpoint, `{issuer}/oauth2/token`, nor the token endpoint at [the address for mutual TLS](#the-endpoints-for-mutual-tls) when the operator gives one. The issuer is that of the address the request reached: `https://{host}` at [the tenant's host](tenant.md#a-tenants-host), the installation's `/t/{slug}` issuer otherwise, so that an assertion made for one address is refused at the other. Compared exactly |
+| 6. `aud` | It is not one value, a text or an array of one, or that value is neither the tenant's issuer nor its token endpoint, `{issuer}/oauth2/token`, nor the token endpoint at [the address for mutual TLS](#the-endpoints-for-mutual-tls) when the operator gives one. The issuer is that of the address the request reached: `https://{host}` at [the tenant's host](tenant.md#a-tenants-host), the installation's `/tenants/{slug}` issuer otherwise, so that an assertion made for one address is refused at the other. Compared exactly |
 | 7. Times | `exp` is missing or in the past; `iat` is missing or in the future; `exp` minus `iat` is more than the issuer's most lifetime; `nbf` is in the future. Each is a whole number of seconds since 1970, and 60 seconds are allowed for clocks |
 | 8. Claims | `jti` or `sub` is missing, is not text or is longer than 255 characters; `client_id`, when present, is not the client's identifier; `scope`, when present, is not text |
 | 9. Used once | Its `jti` was seen before for this issuer in this tenant |
@@ -4391,7 +4391,7 @@ Migration 0203 adds `authorization_details` (`jsonb`, null when there are none, 
 | The access token in the query at UserInfo ([RFC 6750, section 2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)) | Not planned: an address with a token ends up in logs and histories |
 | The default max age, default assurance levels and requiring the time of the sign-in from the command-line tool and the console: the administration interface sets them | With the console pages of clients |
 | Filling in the registration page's address from `login_hint` when an application sends `prompt=create` | When an application asks for it |
-| The metadata at the address RFC 8414 prefers for an issuer with a path, `/.well-known/oauth-authorization-server/t/{slug}`: it is outside the tenant's addresses, so only the address after the issuer is served | When a client needs it |
+| The metadata at the address RFC 8414 prefers for an issuer with a path, `/.well-known/oauth-authorization-server/tenants/{slug}`: it is outside the tenant's addresses, so only the address after the issuer is served | When a client needs it |
 | More than one `resource` in a refresh or client credentials request: a parameter may be given once | With resource indicators given more than once at the token endpoint |
 | Client assertions, request objects and JWT-SVIDs signed with `ES384` or `EdDSA`, which client keys on P-384 and Ed25519 would need. The kernel's signature checking covers `EdDSA` since Issue-130, for the tenant's own signatures; no header of another's is read as `EdDSA` yet | When a client needs it; `ES384` when the kernel's signature checking covers it |
 | Choosing a client's ID token and UserInfo algorithms from the console | With the console pages of clients |
@@ -4453,7 +4453,7 @@ Migration 0203 adds `authorization_details` (`jsonb`, null when there are none, 
 | Assertions signed with `ES384` or `EdDSA`, encrypted assertions, and SAML 2.0 assertions as a grant ([RFC 7522](https://www.rfc-editor.org/rfc/rfc7522)) | When a tenant needs them |
 | The Identity Assertion JWT Authorization Grant, assertions typed `oauth-id-jag+jwt` from a person's enterprise identity provider, an Internet-Draft | When it is a standard and a tenant needs it |
 | A limit of requests per issuer of assertions | When a tenant needs it |
-| The device page at a shorter address than `/t/{slug}/account/device`, for a person who types it | When a tenant needs it |
+| The device page at a shorter address than `/tenants/{slug}/account/device`, for a person who types it | When a tenant needs it |
 | The backchannel authentication policy and a client's backchannel settings in the admin console: they are set through the administration interface and the command-line tool; the console offers the grant | With the console pages of clients and of the tenant's settings |
 | DPoP, security profiles for FAPI, and encryption | 0.6.0, [Milestones 17 to 19](../../product/epics.md#milestone-17-fapi-20-security-profile) ([Decision 0044](../../decisions/0044-what-0.5.0-and-0.6.0-hold.md)) |
 | A member named twice in one object of `authorization_details` inside a request object or a signed backchannel request: the object's claims are read as JSON before the details are, so the details never see the member twice. The parameter in a form or a query is refused | When a client needs it |

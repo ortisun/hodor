@@ -40,12 +40,12 @@ function page(script: Parameters<typeof scripted>[0]) {
   const leave = vi.fn();
   const props = {
     tenant: "acme",
-    base: "/t/acme",
+    base: "/tenants/acme",
     client,
     text: en,
     go,
     leave,
-    path: (name: PageName) => pathOf("/t/acme", name),
+    path: (name: PageName) => pathOf("/tenants/acme", name),
   };
   return { props, sent, go, leave, user: userEvent.setup() };
 }
@@ -465,7 +465,7 @@ describe("registration and recovery for an organization's people", () => {
 
       expect(await screen.findByText(en.organizationOwnProvider)).toBeTruthy();
       const main = screen.getByRole("main");
-      expect(within(main).getByRole("link", { name: en.goToSignIn }).getAttribute("href")).toBe("/t/acme/account/sign-in");
+      expect(within(main).getByRole("link", { name: en.goToSignIn }).getAttribute("href")).toBe("/tenants/acme/account/sign-in");
       expect(screen.queryByRole("heading", { name: en.checkMailboxTitle })).toBeNull();
       cleanup();
     }

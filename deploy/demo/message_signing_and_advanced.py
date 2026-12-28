@@ -144,7 +144,7 @@ def a_client_of_message_signing(admin, application):
     admin.call("POST", f"/clients/{created['id']}/keys", {"jwk": key.jwk})
     check(created.get("security_profile") == "fapi2_message_signing",
           "a client of private_key_jwt with a key of its own keeps the profile")
-    return SigningApplication(admin.tenant, f"{SERVER}/t/{admin.tenant}", "Bank signing", created["id"], key)
+    return SigningApplication(admin.tenant, f"{SERVER}/tenants/{admin.tenant}", "Bank signing", created["id"], key)
 
 
 def a_request_object_of_seventy_minutes(bank):
@@ -173,7 +173,7 @@ def a_good_one_answered_in_jarm(browser, bank, dpop):
           and answer.get("state") == parameters["state"] and "code" in answer and "exp" in answer,
           "it names the tenant, the client and the state, and holds the code")
     shown(f"the answer: iss {answer['iss']}, aud {answer['aud']}, exp {answer['exp']}")
-    address = f"{SERVER}/t/{bank.tenant}/oauth2/token"
+    address = f"{SERVER}/tenants/{bank.tenant}/oauth2/token"
     redeemed = post_form(address, bank.authenticated({
         "grant_type": "authorization_code", "code": answer["code"], "redirect_uri": REDIRECT_URI,
         "code_verifier": verifier}), {"DPoP": dpop.proof("POST", address)})
@@ -191,7 +191,7 @@ def a_resource_server_introspects(admin, application, bank, access, dpop):
         "introspection_signed_response_alg": "ES256",
     })
     basic = base64.b64encode(f"{server['id']}:{server['client_secret']}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{admin.tenant}/oauth2/introspect", {"token": access},
+    answer = post_form(f"{SERVER}/tenants/{admin.tenant}/oauth2/introspect", {"token": access},
                        {"Authorization": f"Basic {basic}", "Accept": INTROSPECTION_JWT})
     check(answer.status == 200 and answer.headers.get("Content-Type", "").startswith(INTROSPECTION_JWT),
           f"answered {INTROSPECTION_JWT}" + ("" if answer.status == 200 else f" (answered {answer.status})"))
@@ -220,7 +220,7 @@ def a_client_of_fapi1_advanced(admin, application):
     key = Key("advanced-1")
     admin.call("POST", f"/clients/{created['id']}/keys", {"jwk": key.jwk})
     check(created.get("security_profile") == "fapi1_advanced", "the client keeps the profile")
-    return SigningApplication(admin.tenant, f"{SERVER}/t/{admin.tenant}", "Bank advanced", created["id"], key)
+    return SigningApplication(admin.tenant, f"{SERVER}/tenants/{admin.tenant}", "Bank advanced", created["id"], key)
 
 
 def hybrid_sign_in(browser, bank):
@@ -247,9 +247,9 @@ def signed_in_with_code_id_token(browser, bank, folder):
     parameters, verifier, back = hybrid_sign_in(browser, bank)
     hashes_checked(bank.checked(back["id_token"], "the ID token of the fragment"), back, parameters)
     certificate, key = a_certificate(folder)
-    discovery = request("GET", f"{SERVER}/t/{bank.tenant}/.well-known/openid-configuration").json()
+    discovery = request("GET", f"{SERVER}/tenants/{bank.tenant}/.well-known/openid-configuration").json()
     alias = discovery.get("mtls_endpoint_aliases", {}).get("token_endpoint", "")
-    check(alias == f"{MTLS}/t/{bank.tenant}/oauth2/token", f"discovery names the token endpoint at {alias}")
+    check(alias == f"{MTLS}/tenants/{bank.tenant}/oauth2/token", f"discovery names the token endpoint at {alias}")
     fields = {"grant_type": "authorization_code", "code": back["code"], "redirect_uri": REDIRECT_URI,
               "code_verifier": verifier}
     without = post_at_the_alias(with_certificate(None, None), alias, bank.authenticated(fields))

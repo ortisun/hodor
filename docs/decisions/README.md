@@ -1,8 +1,26 @@
-# Architecture Decision Records
+# Architecture decision records
 
-Format: context, decision, consequences, alternatives considered. A decision record is immutable once accepted; a change of mind is a new decision record that supersedes the old one.
+This directory records choices that constrain Hodor's architecture, security model, interfaces, releases or operations. Each record keeps its context, decision, consequences and alternatives together so that later work can recover the reason behind the current design.
 
-All records below are **Proposed** unless marked otherwise: they become Accepted when the design review signs them off.
+## Lifecycle and editing rules
+
+- A new record starts as **Proposed**.
+- Design review may change its status to **Accepted**.
+- An accepted record is historical. A later change gets a new record that names and supersedes the earlier one.
+- Records are never renumbered or reused. Gaps in the sequence are intentional.
+- An implementation may lag a decision. Check the [progress report](../product/progress.md) and the specification pages linked from the record before relying on the behavior.
+
+## Adding a decision
+
+1. Follow the headings and tone of a recent record in the same area.
+2. Use the next unused four-digit number and a short lowercase filename.
+3. Explain the forces behind the choice, the chosen behavior, its consequences and the alternatives considered.
+4. Link the record from this index and from every specification page it constrains.
+5. Add or update tests when the decision describes behavior already implemented.
+
+The [working conventions](../development/conventions.md) define the documentation-first workflow. The `Status` line inside each record is authoritative. Some index entries also show **Accepted** for quick scanning.
+
+## Decision index
 
 | # | Decision |
 |---|---|

@@ -1,7 +1,7 @@
 //! Tenant resolution from the URL.
 //!
 //! The tenant of a request comes from the host it reached, when that host
-//! is a tenant's own, and otherwise from the path prefix `/t/{slug}`; never
+//! is a tenant's own, and otherwise from the path prefix `/tenants/{slug}`; never
 //! from another header, a query parameter or a body. See
 //! `docs/architecture/multi-tenancy.md` and
 //! `docs/architecture/contexts/tenant.md`, "How a request finds its
@@ -106,10 +106,12 @@ fn is_valid_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
-/// Extracts the slug from a path of the form `/t/{slug}[/...]`.
+/// Extracts the slug from a path of the form `/tenants/{slug}[/...]`.
 fn slug_of(path: &str) -> Option<&str> {
     let mut segments = path.split('/').skip(1);
-    (segments.next()? == "t").then(|| segments.next()).flatten()
+    (segments.next()? == "tenants")
+        .then(|| segments.next())
+        .flatten()
 }
 
 /// The host of a request: the authority of its target in HTTP/2, or its
@@ -144,11 +146,38 @@ fn is_shared_file(path: &str) -> bool {
         || path.starts_with(crate::pages::CONSOLE_ASSETS_PATH)
 }
 
+/// RFC 9728 and RFC 8414 put the well-known prefix *before* the
+/// issuer path. Reuse normal tenant resolution, including suspensions.
+/// A verified tenant host already has pathless issuer discovery.
+async fn installation(mut request: Request, next: Next) -> Response {
+    if matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) {
+        let path = request.uri().path();
+        let alias = path
+            .strip_prefix("/.well-known/oauth-protected-resource/tenants/")
+            .and_then(|tail| tail.strip_suffix("/mcp"))
+            .map(|slug| (slug, "oauth-protected-resource/mcp"))
+            .or_else(|| {
+                path.strip_prefix("/.well-known/oauth-authorization-server/tenants/")
+                    .map(|slug| (slug, "oauth-authorization-server"))
+            });
+        if let Some((slug, suffix)) = alias.filter(|(slug, _)| is_valid_slug(slug))
+            && let Ok(uri) = format!("/tenants/{slug}/.well-known/{suffix}").parse::<Uri>()
+        {
+            *request.uri_mut() = uri.clone();
+            request.extensions_mut().insert(OriginalUri(uri));
+        }
+    }
+    next.run(request).await
+}
+
 /// Outermost middleware of routing: a request that reached a tenant's own
 /// host is answered as that tenant, every address without the path prefix.
-/// Its path is given to the router under `/t/{slug}`, where the tenant's
+/// Its path is given to the router under `/tenants/{slug}`, where the tenant's
 /// routes are, and the tenant found is kept for [`resolve_tenant`]. A path
-/// that starts with `/t/` there is not found, whatever slug it names. Any
+/// that starts with `/tenants/` there is not found, whatever slug it names. Any
 /// other host is the installation's, and its request goes on unchanged.
 pub(crate) async fn route_by_host(
     State(resolver): State<Arc<dyn TenantResolver>>,
@@ -156,21 +185,21 @@ pub(crate) async fn route_by_host(
     next: Next,
 ) -> Response {
     let Some(name) = host_of(&request) else {
-        return next.run(request).await;
+        return installation(request, next).await;
     };
     let hosted = match resolver.resolve_host(&name).await {
         Ok(Some(hosted)) => hosted,
-        Ok(None) => return next.run(request).await,
+        Ok(None) => return installation(request, next).await,
         Err(error) => return Problem::from(error).into_response(),
     };
     let path = request.uri().path().to_owned();
-    if path == "/t" || path.starts_with("/t/") {
+    if path == "/tenants" || path.starts_with("/tenants/") {
         return route_not_found();
     }
     if !is_shared_file(&path) {
         let routed = match request.uri().query() {
-            Some(query) => format!("/t/{}{path}?{query}", hosted.slug),
-            None => format!("/t/{}{path}", hosted.slug),
+            Some(query) => format!("/tenants/{}{path}?{query}", hosted.slug),
+            None => format!("/tenants/{}{path}", hosted.slug),
         };
         let Ok(uri) = routed.parse::<Uri>() else {
             return route_not_found();
@@ -239,7 +268,7 @@ fn route_not_found() -> Response {
     .into_response()
 }
 
-/// Middleware for everything under `/t/{slug}`: resolves the tenant and
+/// Middleware for everything under `/tenants/{slug}`: resolves the tenant and
 /// makes its [`TenantContext`] available to handlers as a request
 /// extension, with the [`RequestAddress`] the request reached.
 pub(crate) async fn resolve_tenant(
@@ -343,11 +372,11 @@ mod tests {
     }
 
     #[test]
-    fn slug_is_the_second_path_segment_after_t() {
-        assert_eq!(slug_of("/t/acme"), Some("acme"));
-        assert_eq!(slug_of("/t/acme/oauth2/token"), Some("acme"));
+    fn slug_follows_the_tenants_prefix() {
+        assert_eq!(slug_of("/tenants/acme"), Some("acme"));
+        assert_eq!(slug_of("/tenants/acme/oauth2/token"), Some("acme"));
         assert_eq!(slug_of("/x/acme"), None);
-        assert_eq!(slug_of("/t"), None);
+        assert_eq!(slug_of("/tenants"), None);
         assert_eq!(slug_of("/"), None);
     }
 

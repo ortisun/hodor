@@ -37,7 +37,7 @@ declared https://api.example.com#invoice:approve
 #### With the administration interface
 
 ```bash
-curl -s -X PUT "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/permissions/invoice:approve" \
+curl -s -X PUT "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/permissions/invoice:approve" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"description": "Approve an invoice"}'
 ```
@@ -76,7 +76,7 @@ The command prints `not declared` when there was no such permission.
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE \
-  "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/permissions/invoice:approve" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/permissions/invoice:approve" \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -127,7 +127,7 @@ A condition is written `<permission>=<expression>`, for a permission the role ho
 Read the role first, if it exists, and keep its `ETag`:
 
 ```bash
-curl -s -i "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/roles/approver" \
+curl -s -i "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/roles/approver" \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -140,7 +140,7 @@ etag: "k7Qw2mZ9pL0xR4tV8yB1cN6dF3gH5jS2aE0uI9oP7qW"
 Then send the whole role with that tag:
 
 ```bash
-curl -s -X PUT "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/roles/approver" \
+curl -s -X PUT "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/roles/approver" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "k7Qw2mZ9pL0xR4tV8yB1cN6dF3gH5jS2aE0uI9oP7qW"' \
   -d '{
@@ -200,7 +200,7 @@ removed
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE \
-  "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/roles/approver" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/roles/approver" \
   -H "Authorization: Bearer <the token>" \
   -H 'If-Match: "k7Qw2mZ9pL0xR4tV8yB1cN6dF3gH5jS2aE0uI9oP7qW"'
 ```
@@ -251,12 +251,12 @@ The engine is `native` or `open-policy-agent`. Repeat `--fail-open` for each act
 Read the binding, if there is one, and send its tag back:
 
 ```bash
-curl -s -i "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/binding" \
+curl -s -i "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/binding" \
   -H "Authorization: Bearer <the token>"
 ```
 
 ```bash
-curl -s -X PUT "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/binding" \
+curl -s -X PUT "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/binding" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag read>"' \
   -d '{"engine": "native", "time_limit_milliseconds": 200, "sensitive": false,
@@ -302,7 +302,7 @@ unbound
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE \
-  "http://localhost:8080/t/acme/api/v1/admin/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/binding" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/resource-servers/0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80/binding" \
   -H "Authorization: Bearer <the token>" \
   -H 'If-Match: "<the tag read>"'
 ```

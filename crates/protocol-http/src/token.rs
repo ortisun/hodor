@@ -39,7 +39,7 @@ pub struct TokenState {
     /// The tenant's settings: how long a pushed request lives.
     pub tenants: TenantService,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
 }
 

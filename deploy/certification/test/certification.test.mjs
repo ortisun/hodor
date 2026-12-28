@@ -51,13 +51,13 @@ function standIn(statePath, faults = {}) {
     if (message !== null) {
       return answer(response, 200, { Text: state.mail.find((candidate) => candidate.id === message[1]).text });
     }
-    const route = /^\/t\/([^/]+)(\/.*)$/.exec(url.pathname);
+    const route = /^\/tenants\/([^/]+)(\/.*)$/.exec(url.pathname);
     if (route === null) {
       return answer(response, 404, { code: "route.not_found" });
     }
     const [, slug, path] = route;
     if (slug === "system" && path === "/.well-known/openid-configuration") {
-      return answer(response, 200, { issuer: `${base}/t/system` });
+      return answer(response, 200, { issuer: `${base}/tenants/system` });
     }
     const tenant = state.tenants[slug];
     if (tenant === undefined) {
@@ -66,7 +66,7 @@ function standIn(statePath, faults = {}) {
     if (tenant.status === "suspended") {
       return answer(response, 403, { code: "tenant.suspended" });
     }
-    const issuer = `${base}/t/${slug}`;
+    const issuer = `${base}/tenants/${slug}`;
     if (path === "/.well-known/openid-configuration") {
       // As Hodor names them: front-channel logout always, the iframe and
       // the registration endpoint while the tenant has them on.
@@ -84,7 +84,7 @@ function standIn(statePath, faults = {}) {
         keys: tenant.keys.filter((key) => key.status !== "revoked").map((key) => ({ kid: key.id, alg: key.algorithm })),
       });
     }
-    if (path === "/api/v1/admin/users") {
+    if (path === "/api/v1/administration/users") {
       const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       if (tenant.admins[token] === undefined) {
         return answer(response, 401, { code: "auth.unauthorized" });
@@ -265,7 +265,7 @@ describe("the certification script, as plans.json stands", () => {
       assert.match(configuration.description, new RegExp(`^Hodor 0\\.5\\.0-test, ${entry.profile}`));
       const discovery = await fetch(configuration.server.discoveryUrl);
       assert.equal(discovery.status, 200, configuration.server.discoveryUrl);
-      assert.equal(configuration.server.discoveryUrl, `${stand.base}/t/${plan.tenant}/.well-known/openid-configuration`);
+      assert.equal(configuration.server.discoveryUrl, `${stand.base}/tenants/${plan.tenant}/.well-known/openid-configuration`);
       assert.deepEqual(
         Object.keys(configuration).sort(),
         ["alias", "description", "server", ...Object.keys(plan.configuration ?? {}),

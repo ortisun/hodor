@@ -19,7 +19,7 @@ A tenant's hosted pages, where its people sign in, register, consent and manage 
 ## To set the name, the message, the language and the theme
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/branding \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/branding \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{
     "name": "Acme",
@@ -76,7 +76,7 @@ In the console, **Settings** shows the brand in a card of its own: **Change** op
 ## To set the logo
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/branding/logo \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/branding/logo \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: image/png' \
   --data-binary @acme-logo.png
 ```
@@ -88,7 +88,7 @@ The answer is the logo Hodor keeps:
   "sha256": "4b1c…e09a",
   "width": 192,
   "height": 48,
-  "address": "/t/acme/branding/logos/4b1c…e09a.png",
+  "address": "/tenants/acme/branding/logos/4b1c…e09a.png",
   "changed_at": "2026-12-05T10:00:00Z"
 }
 ```
@@ -102,7 +102,7 @@ From the command line, `hodor-cli tenant logo --slug acme --png acme-logo.png` s
 When an application [signs a person in for an organization](../../architecture/contexts/oauth.md#the-organization-of-a-sign-in), its consent page says "For Acme Corporation" with the organization's logo, when it has one:
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/organizations/<organization id>/logo \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/organizations/<organization id>/logo \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: image/png' \
   --data-binary @acme-corporation.png
 ```
@@ -130,7 +130,7 @@ When the tenant does not accept registrations, its pages say so on their own: th
 | `422` `tenant.logo_invalid` | Not a PNG, a PNG that does not decode, such as a truncated file, or one wider or higher than 1024 pixels | Export the logo again as PNG, at most 1024 pixels on each side |
 | `413` `request.body_too_large` | The file is larger than 256 kibibytes | Export it smaller, or with fewer colors |
 | The pages still show the old logo or colors | A page opened before the change | Open the page again: the description is read at every page |
-| The pages show the slug instead of the name | The page could not read the tenant's description | Check that `GET /t/acme/interaction/tenant` answers; the pages fall back to the slug and Hodor's colors |
+| The pages show the slug instead of the name | The page could not read the tenant's description | Check that `GET /tenants/acme/interaction/tenant` answers; the pages fall back to the slug and Hodor's colors |
 
 ## Related
 

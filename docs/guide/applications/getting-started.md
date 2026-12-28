@@ -75,14 +75,14 @@ CHALLENGE=$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl bas
 Print the address of the authorization request:
 
 ```bash
-echo "http://localhost:8080/t/acme/oauth2/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=http%3A%2F%2F127.0.0.1%3A3000%2Fcallback&scope=openid%20email&state=af0ifjsldkj&nonce=n-0S6_WzA2Mj&code_challenge=$CHALLENGE&code_challenge_method=S256"
+echo "http://localhost:8080/tenants/acme/oauth2/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=http%3A%2F%2F127.0.0.1%3A3000%2Fcallback&scope=openid%20email&state=af0ifjsldkj&nonce=n-0S6_WzA2Mj&code_challenge=$CHALLENGE&code_challenge_method=S256"
 ```
 
 Then:
 
 1. Open the address it prints in the browser.
 2. Sign in with the email address and password you registered in the quick-start. If the browser is still signed in to `acme`, Hodor does not ask again and goes on to the next step at once.
-3. The browser is sent to `http://127.0.0.1:3000/callback?code=…&state=af0ifjsldkj&iss=http%3A%2F%2Flocalhost%3A8080%2Ft%2Facme`. Nothing listens there, so the browser says it cannot connect: that is expected.
+3. The browser is sent to `http://127.0.0.1:3000/callback?code=…&state=af0ifjsldkj&iss=http%3A%2F%2Flocalhost%3A8080%2Ftenants%2Facme`. Nothing listens there, so the browser says it cannot connect: that is expected.
 4. Copy the value of `code` from the address bar, up to the `&`.
 
 ```bash
@@ -97,7 +97,7 @@ CODE=<the code from the address bar>
 Send the code, the redirect address and the verifier to the token endpoint, with the client's identifier and secret in the `Authorization: Basic` header:
 
 ```bash
-curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=authorization_code -d "code=$CODE" --data-urlencode redirect_uri=http://127.0.0.1:3000/callback -d "code_verifier=$VERIFIER" http://localhost:8080/t/acme/oauth2/token | tee tokens.json | python3 -m json.tool
+curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=authorization_code -d "code=$CODE" --data-urlencode redirect_uri=http://127.0.0.1:3000/callback -d "code_verifier=$VERIFIER" http://localhost:8080/tenants/acme/oauth2/token | tee tokens.json | python3 -m json.tool
 ```
 
 ```json
@@ -119,7 +119,7 @@ Read who signed in at UserInfo, with the access token:
 
 ```bash
 ACCESS_TOKEN=$(python3 -c 'import json; print(json.load(open("tokens.json"))["access_token"])')
-curl -s http://localhost:8080/t/acme/oauth2/userinfo -H "Authorization: Bearer $ACCESS_TOKEN"
+curl -s http://localhost:8080/tenants/acme/oauth2/userinfo -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ```json
@@ -143,14 +143,14 @@ python3 -c 'import base64, json; part = json.load(open("tokens.json"))["id_token
   "auth_time": 1796295667,
   "exp": 1796295967,
   "iat": 1796295667,
-  "iss": "http://localhost:8080/t/acme",
+  "iss": "http://localhost:8080/tenants/acme",
   "nonce": "n-0S6_WzA2Mj",
   "sid": "01a23b90-af55-75fa-8e73-5b9a4ad797a4",
   "sub": "01a23b90-8fc0-7370-8ee1-8214dfbbfbfe"
 }
 ```
 
-`aud` is your client, `nonce` is the one you sent, `sub` is the same person UserInfo named, and `amr` and `acr` say the person signed in with a password alone. This decodes the token without checking its signature: a real application checks it with the keys at `http://localhost:8080/t/acme/oauth2/jwks` before it trusts anything in it.
+`aud` is your client, `nonce` is the one you sent, `sub` is the same person UserInfo named, and `amr` and `acr` say the person signed in with a password alone. This decodes the token without checking its signature: a real application checks it with the keys at `http://localhost:8080/tenants/acme/oauth2/jwks` before it trusts anything in it.
 
 ## Clean up
 

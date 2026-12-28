@@ -240,14 +240,14 @@ A preview writes a subject and a body that are not saved, with sample values, an
 |---|---|
 | `tenant_name` | The tenant's name |
 | `application_name`, `organization_name` | `Example` |
-| `link` | The address of the page of the tenant's account the template's link opens, with the token `preview`, starting where the administrator is, as a message's link starts where the person was ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)): `https://login.example.com/t/acme/account/complete-registration#token=preview` on the installation's address, `https://login.acme.example/account/complete-registration#token=preview` on the tenant's own host. The command-line tool starts it at the installation's address |
+| `link` | The address of the page of the tenant's account the template's link opens, with the token `preview`, starting where the administrator is, as a message's link starts where the person was ([Decision 0131](../../decisions/0131-a-tenants-own-host.md)): `https://login.example.com/tenants/acme/account/complete-registration#token=preview` on the installation's address, `https://login.acme.example/account/complete-registration#token=preview` on the tenant's own host. The command-line tool starts it at the installation's address |
 | `code` | `123456` |
 | `expires_at`, `due_at`, `occurred_at` | One hour from now, written as messages write moments |
 | `alert`, `severity`, `alert_id` | A sample alert of severity `medium` |
 
 **The console saves only what it previewed.** Its **Save** is enabled once the subject and the body on the screen were previewed as they are. The administration interface and `hodor-cli` do not require a preview.
 
-**The console shows the HTML in a frame of its own.** Its preview is kept for five minutes, for the person who asked, in [`notification.message_preview`](#notificationmessage_preview), and served at `GET /t/{slug}/console/api/message-previews/{preview_id}`, or `GET /console/api/message-previews/{preview_id}` on the tenant's own host, as `text/html` with:
+**The console shows the HTML in a frame of its own.** Its preview is kept for five minutes, for the person who asked, in [`notification.message_preview`](#notificationmessage_preview), and served at `GET /tenants/{slug}/console/api/message-previews/{preview_id}`, or `GET /console/api/message-previews/{preview_id}` on the tenant's own host, as `text/html` with:
 
 | Header | Value |
 |---|---|

@@ -188,7 +188,7 @@ mod tests {
     fn the_form_post_address_is_the_providers_own() {
         assert_eq!(
             form_post_address("https://auth.example.com/", "acme", "apple"),
-            "https://auth.example.com/t/acme/interaction/sign-in/providers/apple/form-post"
+            "https://auth.example.com/tenants/acme/interaction/sign-in/providers/apple/form-post"
         );
     }
 }

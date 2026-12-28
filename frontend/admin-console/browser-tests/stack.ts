@@ -16,7 +16,7 @@ for a stack started under another project.`;
 export default async function checkTheStack(): Promise<void> {
   // The system tenant is always there; its console page is served when the
   // server was told where the console is.
-  const page = `${SERVER}/t/system/console`;
+  const page = `${SERVER}/tenants/system/console`;
   const answers = await Promise.all(
     [page, `${MAIL}/api/v1/info`].map((address) =>
       fetch(address).then(

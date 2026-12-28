@@ -56,7 +56,7 @@ const statusBody = {
 
 describe("the policies", () => {
   it("show what is published, each instance, and the versions newest first", async () => {
-    show("/t/acme/console/policies", {
+    show("/tenants/acme/console/policies", {
       "GET /console/api/me": [json(200, meBody(["policies:read"], ["tenant_auditor"]))],
       "GET /console/api/policy-status": [json(200, statusBody)],
       "GET /console/api/policy-versions": [
@@ -70,7 +70,7 @@ describe("the policies", () => {
     expect(screen.getByText(en.instanceError("bundle download failed"))).toBeTruthy();
     const links = screen.getAllByRole("link", { name: /^Version \d$/ });
     expect(links.map((link) => link.textContent)).toEqual(["Version 3", "Version 2"]);
-    expect(links[0]?.getAttribute("href")).toBe("/t/acme/console/policies/3");
+    expect(links[0]?.getAttribute("href")).toBe("/tenants/acme/console/policies/3");
     expect(screen.getByText(en.writers["operator"] ?? "")).toBeTruthy();
     expect(screen.getByText(en.policyStates["tested"] ?? "")).toBeTruthy();
     // Only the command line publishes; an auditor drafts nothing.
@@ -79,7 +79,7 @@ describe("the policies", () => {
   });
 
   it("are drafted in an editor whose Tab inserts two spaces, and the draft's page opens", async () => {
-    const { sent, go, user } = show("/t/acme/console/policies", {
+    const { sent, go, user } = show("/tenants/acme/console/policies", {
       "GET /console/api/me": [json(200, meBody(EVERYTHING))],
       "GET /console/api/policy-status": [json(200, { instances: [], pending_activation: false })],
       "GET /console/api/policy-versions": [json(200, { items: [] })],
@@ -130,7 +130,7 @@ describe("a policy version", () => {
         tests: [],
       },
     });
-    const { sent, user } = show("/t/acme/console/policies/3", {
+    const { sent, user } = show("/tenants/acme/console/policies/3", {
       "GET /console/api/me": [json(200, meBody(EVERYTHING))],
       "GET /console/api/policy-versions/3": [
         tagged(200, versionBody(3), "read-1"),
@@ -171,7 +171,7 @@ describe("a policy version", () => {
         ],
       },
     });
-    show("/t/acme/console/policies/3", {
+    show("/tenants/acme/console/policies/3", {
       "GET /console/api/me": [json(200, meBody(EVERYTHING))],
       "GET /console/api/policy-versions/3": [tagged(200, tested, "read-1")],
     });
@@ -202,7 +202,7 @@ describe("a policy version", () => {
       ],
       done_at: "2026-11-28T10:40:30Z",
     };
-    const { sent, user } = show("/t/acme/console/policies/3", {
+    const { sent, user } = show("/tenants/acme/console/policies/3", {
       "GET /console/api/me": [json(200, meBody(EVERYTHING))],
       "GET /console/api/policy-versions/3": [
         tagged(200, versionBody(3, { state: "tested" }), "read-1"),
@@ -239,7 +239,7 @@ describe("a policy version", () => {
   });
 
   it("is the start of a new draft, the editor filled with its files", async () => {
-    const { user } = show("/t/acme/console/policies/3", {
+    const { user } = show("/tenants/acme/console/policies/3", {
       "GET /console/api/me": [json(200, meBody(EVERYTHING))],
       "GET /console/api/policy-versions/3": [tagged(200, versionBody(3), "read-1")],
     });
@@ -271,7 +271,7 @@ describe("the record of decisions", () => {
 
   it("is filtered, paged, and shows a record whole", async () => {
     const filtered = `GET /console/api/decisions?limit=50&from=2026-11-28T00%3A00%3A00Z&effect=deny&namespace=${encodeURIComponent(PAYROLL)}&subject_kind=user&subject_id=${ANA}`;
-    const { user } = show("/t/acme/console/decisions", {
+    const { user } = show("/tenants/acme/console/decisions", {
       "GET /console/api/me": [json(200, meBody(["decisions:read", "applications:read"], ["tenant_auditor"]))],
       "GET /console/api/decision-log": [tagged(200, settings, "log-1")],
       "GET /console/api/resource-servers": [json(200, { items: [serverBody] })],
@@ -306,7 +306,7 @@ describe("the record of decisions", () => {
   });
 
   it("has its settings changed at level 2, read when the form opens, and told when someone changed them since", async () => {
-    const { sent, user } = show("/t/acme/console/decisions", {
+    const { sent, user } = show("/tenants/acme/console/decisions", {
       "GET /console/api/me": [json(200, meBody(EVERYTHING))],
       "GET /console/api/decision-log": [
         tagged(200, settings, "log-1"),
@@ -378,7 +378,7 @@ describe("the audit log's filters", () => {
 
   it("narrow the records, newest first, and the next page keeps them", async () => {
     const filtered = `GET /console/api/audit-records?limit=50&filter%5Bactor%5D=user%3A${ANA}&filter%5Baction%5D=identity.*&filter%5Baddress%5D=203.0.113.0%2F24&sort=-sequence`;
-    const { user } = show("/t/acme/console/audit", {
+    const { user } = show("/tenants/acme/console/audit", {
       "GET /console/api/me": [json(200, meBody(["audit:read"], ["tenant_auditor"]))],
       "GET /console/api/audit-records?limit=50": [json(200, { items: [] })],
       [filtered]: [json(200, { items: [record], next_cursor: "41" })],

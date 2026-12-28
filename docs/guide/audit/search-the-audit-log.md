@@ -28,7 +28,7 @@ Find the records of one person, one client, one address or one kind of event, ov
 Ask for the records of one actor and one context, newest first:
 
 ```bash
-curl -s -G http://localhost:8080/t/acme/api/v1/admin/audit-records \
+curl -s -G http://localhost:8080/tenants/acme/api/v1/administration/audit-records \
   -H "Authorization: Bearer <the token>" \
   --data-urlencode "filter[actor]=user:0193f1c2-7d1e-7c55-a4f2-5be0a3c1d9e4" \
   --data-urlencode "filter[action]=identity.*" \

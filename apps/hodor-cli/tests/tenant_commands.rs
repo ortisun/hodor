@@ -1694,7 +1694,7 @@ async fn a_version_of_a_template_is_printed_previewed_saved_and_removed() {
     let text = std::fs::read_to_string(preview.join("message.txt")).expect("text");
     assert!(
         text.contains(
-            "https://login.example.com/t/acme/account/complete-registration#token=preview"
+            "https://login.example.com/tenants/acme/account/complete-registration#token=preview"
         ),
         "{text}"
     );

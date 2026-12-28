@@ -36,8 +36,8 @@ use time::Duration;
 
 const REDIRECT: &str = "https://shop.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
 const PAYMENTS: &str = "https://api.payments.example.com";
 const PAYROLL: &str = "https://api.payroll.example.com";
 

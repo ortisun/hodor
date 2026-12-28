@@ -30,6 +30,7 @@ mod interaction;
 mod invitations;
 mod key_set;
 mod logout;
+mod mcp;
 mod openid;
 mod pages;
 mod personal_data;
@@ -76,6 +77,7 @@ pub use interaction::{InteractionState, interaction_routes};
 pub use invitations::{InvitationState, invitation_routes};
 pub use key_set::key_set_routes;
 pub use logout::{LogoutState, logout_routes};
+pub use mcp::mcp_routes;
 pub use openid::{DiscoveryState, UserInfoState, discovery_routes, userinfo_routes};
 pub use pages::{
     CONSOLE_ASSETS_PATH, CONSOLE_CONTENT_SECURITY_POLICY, CONSOLE_PATHS, PAGE_ASSETS_PATH,

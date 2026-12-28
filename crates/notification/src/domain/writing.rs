@@ -381,7 +381,7 @@ mod tests {
     }
 
     const LINK_VALUE: &str =
-        "https://login.example.com/t/acme/account/complete-registration#token=a&b";
+        "https://login.example.com/tenants/acme/account/complete-registration#token=a&b";
 
     #[test]
     fn the_text_alternative_puts_each_address_on_a_line_of_its_own() {
@@ -418,7 +418,7 @@ mod tests {
         );
         assert!(!html.contains("<script"));
         assert!(html.contains(
-            "href=\"https://login.example.com/t/acme/account/complete-registration#token=a&amp;b\""
+            "href=\"https://login.example.com/tenants/acme/account/complete-registration#token=a&amp;b\""
         ));
         assert!(html.contains("background-color:#007b92;color:#ffffff;"));
         assert!(html.contains(">Acme &amp; Sons</p>"));

@@ -3,11 +3,11 @@
   "info": {
     "title": "Hodor administration interface",
     "version": "1.0.0",
-    "description": "Users, their sessions and second factors, the audit log, the identity providers, the keys, the applications, the assurance levels, the roles and their permissions, the bindings of resource servers to engines, the policy versions, the record of decisions and the webhooks of a tenant, for the people who run it. Paths are relative to https://{host}/t/{slug}/api/v1/admin. Every operation needs an access token whose user holds a role with the permission named in `x-hodor-permission`. A platform administrator reads a tenant only through a support grant the tenant approved: with their access token of the system tenant and the header `Hodor-Support-Grant` naming the grant, for a `GET` whose permission is in the grant's scope; a refusal of the grant is `403` with `admin.support_grant_not_in_force`, and each read is recorded in the tenant's audit log before it is answered, or answered `500` with `admin.support_read_not_recorded`."
+    "description": "Users, their sessions and second factors, the audit log, the identity providers, the keys, the applications, the assurance levels, the roles and their permissions, the bindings of resource servers to engines, the policy versions, the record of decisions and the webhooks of a tenant, for the people who run it. Paths are relative to https://{host}/tenants/{slug}/api/v1/administration. Every operation needs an access token whose user holds a role with the permission named in `x-hodor-permission`. A platform administrator reads a tenant only through a support grant the tenant approved: with their access token of the system tenant and the header `Hodor-Support-Grant` naming the grant, for a `GET` whose permission is in the grant's scope; a refusal of the grant is `403` with `admin.support_grant_not_in_force`, and each read is recorded in the tenant's audit log before it is answered, or answered `500` with `admin.support_read_not_recorded`."
   },
   "servers": [
     {
-      "url": "/t/{slug}/api/v1/admin",
+      "url": "/tenants/{slug}/api/v1/administration",
       "variables": {
         "slug": {
           "default": "acme",
@@ -33440,7 +33440,7 @@
           },
           "address": {
             "type": "string",
-            "description": "Where Hodor serves it: `/t/{slug}/branding/logos/{sha256}.png`."
+            "description": "Where Hodor serves it: `/tenants/{slug}/branding/logos/{sha256}.png`."
           },
           "changed_at": {
             "type": "string",

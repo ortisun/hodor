@@ -183,7 +183,7 @@ async fn checked(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )

@@ -161,7 +161,7 @@ export const enRouting = {
   // The tenant's host
   hostTitle: "The tenant's host",
   hostLead:
-    "One verified domain may be the tenant's host, where every address of the tenant is answered without /t/ and its slug, and the issuer is the host itself.",
+    "One verified domain may be the tenant's host, where every address of the tenant is answered without /tenants/ and its slug, and the issuer is the host itself.",
   hostNone: "The tenant has no host. Make one from the page of a verified domain.",
   hostsNotOffered: "This installation offers no hosts of their own to tenants.",
   hostNameLabel: "Host",

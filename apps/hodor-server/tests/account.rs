@@ -60,7 +60,7 @@ async fn post(browser: &mut Browser, path: &str, body: serde_json::Value) -> Sta
     browser
         .send(
             Method::POST,
-            &format!("/t/acme/interaction/{path}"),
+            &format!("/tenants/acme/interaction/{path}"),
             Some(body),
         )
         .await
@@ -86,7 +86,7 @@ async fn a_person_registers_signs_in_and_recovers_a_forgotten_password() {
     assert_eq!(template, "email_verification");
     assert!(
         link.as_deref()
-            .is_some_and(|link| link.contains("/t/acme/account/complete-registration#token="))
+            .is_some_and(|link| link.contains("/tenants/acme/account/complete-registration#token="))
     );
     let finished = post(
         &mut browser,
@@ -96,7 +96,7 @@ async fn a_person_registers_signs_in_and_recovers_a_forgotten_password() {
     .await;
     assert_eq!(finished, StatusCode::OK, "signed in at the end");
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
 
@@ -104,7 +104,7 @@ async fn a_person_registers_signs_in_and_recovers_a_forgotten_password() {
     let (_, body) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
     assert_eq!(body["status"], "completed");
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
 
@@ -139,14 +139,14 @@ async fn a_person_registers_signs_in_and_recovers_a_forgotten_password() {
     .await;
     assert_eq!(reset, StatusCode::OK, "signed in at the end");
     let (status, _) = forgetful
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
 
     // The browser that was signed in no longer is; the old password no
     // longer works and the new one does.
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (_, body) = Browser::new(&server)
@@ -194,7 +194,7 @@ async fn the_running_server_refuses_registration_where_it_is_closed() {
     let (status, body) = Browser::new(&server)
         .send(
             Method::POST,
-            "/t/acme/interaction/registration",
+            "/tenants/acme/interaction/registration",
             Some(serde_json::json!({ "email": "ana@example.com" })),
         )
         .await;

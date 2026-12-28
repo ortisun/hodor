@@ -37,7 +37,7 @@ test("writes a version of a template, previews it in a sandboxed frame and saves
 
   const frame = editor.locator("iframe");
   await expect(frame).toHaveAttribute("sandbox", "");
-  await expect(frame).toHaveAttribute("src", new RegExp(`^/t/${administrator.tenant}/console/api/message-previews/`));
+  await expect(frame).toHaveAttribute("src", new RegExp(`^/tenants/${administrator.tenant}/console/api/message-previews/`));
   // The HTML Hodor wrote, in the frame: the tenant's name at its top, the button to the link.
   const inside = page.frameLocator(`iframe[title="${en.previewFrameTitle}"]`);
   await expect(inside.getByText("Initech").first()).toBeVisible();

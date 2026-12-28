@@ -124,13 +124,13 @@ async fn newest(database: &TestDatabase, tenant: &TenantContext, variable: &str)
 async fn asked(server: &Server, step: &str) -> Browser {
     let mut browser = Browser::new(server);
     let (status, _) = browser
-        .send(Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(Method::POST, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(status, StatusCode::CREATED);
     let (status, body) = browser
         .send(
             Method::POST,
-            &format!("/t/acme/interaction/sign-in/steps/{step}/send"),
+            &format!("/tenants/acme/interaction/sign-in/steps/{step}/send"),
             Some(serde_json::json!({ "email": ANA })),
         )
         .await;
@@ -147,7 +147,7 @@ async fn present(
     browser
         .send(
             Method::POST,
-            &format!("/t/acme/interaction/sign-in/steps/{step}"),
+            &format!("/tenants/acme/interaction/sign-in/steps/{step}"),
             Some(serde_json::json!({ field: value })),
         )
         .await
@@ -163,7 +163,7 @@ async fn a_person_signs_in_with_a_code_then_with_a_link_and_each_is_refused_the_
     let (_, offered) = lookout
         .send(
             Method::GET,
-            "/t/acme/interaction/sign-in/alternatives",
+            "/tenants/acme/interaction/sign-in/alternatives",
             None,
         )
         .await;
@@ -179,7 +179,7 @@ async fn a_person_signs_in_with_a_code_then_with_a_link_and_each_is_refused_the_
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "completed", "{body}");
     let (_, who) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(who["user_id"], ana.to_string());
     assert_eq!(who["methods"], serde_json::json!(["email_code"]));
@@ -189,7 +189,7 @@ async fn a_person_signs_in_with_a_code_then_with_a_link_and_each_is_refused_the_
     assert_eq!(status, StatusCode::NOT_FOUND);
     let mut again = Browser::new(&server);
     again
-        .send(Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(Method::POST, "/tenants/acme/interaction/sign-in", None)
         .await;
     let (_, body) = present(&mut again, "email_code", "code", &code).await;
     assert_eq!(body["status"], "rejected");
@@ -198,11 +198,14 @@ async fn a_person_signs_in_with_a_code_then_with_a_link_and_each_is_refused_the_
     let mut browser = asked(&server, "email_link").await;
     let link = newest(&database, &tenant, "link").await;
     let (page, token) = link.split_once("#token=").expect("a token");
-    assert!(page.ends_with("/t/acme/account/sign-in-link"), "{page}");
+    assert!(
+        page.ends_with("/tenants/acme/account/sign-in-link"),
+        "{page}"
+    );
     let (_, body) = present(&mut browser, "email_link", "token", token).await;
     assert_eq!(body["status"], "completed", "{body}");
     let (_, who) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(who["methods"], serde_json::json!(["email_link"]));
     let (status, _) = present(&mut browser, "email_link", "token", token).await;
@@ -242,7 +245,7 @@ async fn a_link_opened_in_another_browser_does_not_sign_that_browser_in() {
     // sends nothing; were it sent, it would be refused all the same.
     let mut elsewhere = Browser::new(&server);
     let (status, body) = elsewhere
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "authentication.transaction_not_found");
@@ -250,7 +253,7 @@ async fn a_link_opened_in_another_browser_does_not_sign_that_browser_in() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     // A browser in the middle of a sign-in of its own is rejected.
     elsewhere
-        .send(Method::POST, "/t/acme/interaction/sign-in", None)
+        .send(Method::POST, "/tenants/acme/interaction/sign-in", None)
         .await;
     let (_, body) = present(&mut elsewhere, "email_link", "token", &token).await;
     assert_eq!(body["status"], "rejected");
@@ -259,7 +262,7 @@ async fn a_link_opened_in_another_browser_does_not_sign_that_browser_in() {
     // The browser that asked reads its sign-in, as the page does, and
     // finishes it.
     let (status, body) = asking
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["step"], "identifier");
@@ -278,13 +281,13 @@ async fn asking_answers_the_same_and_wrong_codes_lock_the_password_out_too() {
     for address in [ANA, "nobody@example.com", "not an address"] {
         let mut browser = Browser::new(&server);
         browser
-            .send(Method::POST, "/t/acme/interaction/sign-in", None)
+            .send(Method::POST, "/tenants/acme/interaction/sign-in", None)
             .await;
         answers.push(
             browser
                 .send(
                     Method::POST,
-                    "/t/acme/interaction/sign-in/steps/email_code/send",
+                    "/tenants/acme/interaction/sign-in/steps/email_code/send",
                     Some(serde_json::json!({ "email": address })),
                 )
                 .await,

@@ -621,7 +621,7 @@ mod tests {
             (
                 Template::SignInLink,
                 "link",
-                "https://example.com/t/acme/account/sign-in-link#token=0a1b",
+                "https://example.com/tenants/acme/account/sign-in-link#token=0a1b",
             ),
         ] {
             let message = Message::enqueue(

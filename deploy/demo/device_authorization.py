@@ -45,7 +45,7 @@ class Television:
         self.client_id = client_id
 
     def post(self, endpoint, fields):
-        return post_form(f"{SERVER}/t/{self.tenant}/oauth2/{endpoint}", {"client_id": self.client_id, **fields})
+        return post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/{endpoint}", {"client_id": self.client_id, **fields})
 
     def ask(self):
         return self.post("device-authorization", {"scope": "openid offline_access"})
@@ -97,7 +97,7 @@ def two_tenants_and_their_people(tenant, other, suffix, ana, bruno):
 
 def discovery_names_it(tenant):
     step("Discovery names the endpoint and the grant")
-    issuer = request("GET", f"{SERVER}/t/{tenant}/.well-known/openid-configuration").json()
+    issuer = request("GET", f"{SERVER}/tenants/{tenant}/.well-known/openid-configuration").json()
     check(issuer.get("device_authorization_endpoint") == f"{issuer['issuer']}/oauth2/device-authorization",
           "device_authorization_endpoint is the tenant's own")
     check(DEVICE_CODE in issuer["grant_types_supported"], f"{DEVICE_CODE} is among the grants")
@@ -107,7 +107,7 @@ def a_television_asks_and_polls(admin, application):
     step("A television's client asks for a code, and polls")
     television = a_client(admin, application, "Living-room television", [DEVICE_CODE, "refresh_token"])
     codes = asked(television, "the television is given a device code and a user code of two groups of four letters")
-    check(codes["verification_uri"].endswith(f"/t/{admin.tenant}/account/device")
+    check(codes["verification_uri"].endswith(f"/tenants/{admin.tenant}/account/device")
           and codes["verification_uri_complete"] == f"{codes['verification_uri']}?user_code={codes['user_code']}"
           and codes["interval"] == 5 and codes["expires_in"] == 600,
           "with the device page, the page with the code filled in, an interval of 5 seconds and ten minutes to live")
@@ -140,17 +140,17 @@ def another_client_polls(admin, application, codes):
 def ana_types_the_code(tenant, ana, other, bruno, codes):
     step("Ana types the code on her phone")
     browser = signed_in(tenant, ana)
-    browser.call("GET", f"/t/{tenant}/interaction/session")
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
     typed = codes["user_code"].lower().replace("-", "")
-    waiting = browser.call("POST", f"/t/{tenant}/interaction/device", {"user_code": typed})
+    waiting = browser.call("POST", f"/tenants/{tenant}/interaction/device", {"user_code": typed})
     body = waiting.json()
     check(waiting.status == 200 and body.get("user_code") == codes["user_code"]
           and body.get("application") == "Films" and body.get("offline_access") is True
           and [scope["scope"] for scope in body.get("scopes", [])] == ["openid"],
           "typed in small letters without the hyphen, it names the application, its scopes and offline access")
     elsewhere = signed_in(other, bruno)
-    elsewhere.call("GET", f"/t/{other}/interaction/session")
-    unknown = elsewhere.call("POST", f"/t/{other}/interaction/device", {"user_code": codes["user_code"]})
+    elsewhere.call("GET", f"/tenants/{other}/interaction/session")
+    unknown = elsewhere.call("POST", f"/tenants/{other}/interaction/device", {"user_code": codes["user_code"]})
     check(unknown.status == 404 and unknown.code == "oauth.user_code_unknown",
           f"Bruno, typing the same code in {other}, finds nothing: oauth.user_code_unknown")
     return browser, typed
@@ -158,9 +158,9 @@ def ana_types_the_code(tenant, ana, other, bruno, codes):
 
 def she_allows(tenant, browser, typed):
     step("She allows, and the code is used")
-    approved = browser.call("POST", f"/t/{tenant}/interaction/device/answer", {"user_code": typed, "decision": "allow"})
+    approved = browser.call("POST", f"/tenants/{tenant}/interaction/device/answer", {"user_code": typed, "decision": "allow"})
     check(approved.status == 200 and approved.json() == {"status": "approved"}, "her answer approves the request")
-    again = browser.call("POST", f"/t/{tenant}/interaction/device", {"user_code": typed})
+    again = browser.call("POST", f"/tenants/{tenant}/interaction/device", {"user_code": typed})
     check(again.status == 404 and again.code == "oauth.user_code_unknown",
           "the same code typed again is oauth.user_code_unknown")
 
@@ -185,7 +185,7 @@ def the_television_gets_its_tokens(television, console, codes, ana_id):
 def a_request_denied(tenant, television, browser):
     step("A request denied")
     codes = asked(television, "the television asks again")
-    denied = browser.call("POST", f"/t/{tenant}/interaction/device/answer",
+    denied = browser.call("POST", f"/tenants/{tenant}/interaction/device/answer",
                           {"user_code": codes["user_code"], "decision": "deny"})
     check(denied.status == 200 and denied.json() == {"status": "denied"}, "Ana denies it on her phone")
     answer = television.poll(codes["device_code"])
@@ -201,14 +201,14 @@ def guessing_is_limited(other_admin, other, bruno):
     check(in_force[("device_verification", "address")] == 5,
           f"{other} takes 5 codes a minute from an address on the device page")
     browser = signed_in(other, bruno)
-    browser.call("GET", f"/t/{other}/interaction/session")
+    browser.call("GET", f"/tenants/{other}/interaction/session")
     in_a_window_of_its_own()
     for guess in range(5):
         code = "".join(secrets.choice(sorted(ALPHABET)) for _ in range(8))
-        answer = browser.call("POST", f"/t/{other}/interaction/device", {"user_code": code})
+        answer = browser.call("POST", f"/tenants/{other}/interaction/device", {"user_code": code})
         check(answer.status == 404 and answer.code == "oauth.user_code_unknown",
               f"guess {guess + 1} is oauth.user_code_unknown")
-    sixth = browser.call("POST", f"/t/{other}/interaction/device", {"user_code": "BCDF-GHJK"})
+    sixth = browser.call("POST", f"/tenants/{other}/interaction/device", {"user_code": "BCDF-GHJK"})
     check(sixth.status == 429 and sixth.code == "request.too_many_requests" and sixth.headers.get("Retry-After"),
           f"the sixth is answered 429, to try again in {sixth.headers.get('Retry-After')} seconds")
 

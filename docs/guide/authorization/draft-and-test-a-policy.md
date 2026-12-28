@@ -54,7 +54,7 @@ The columns are the version's number, its state, who wrote it, when it last chan
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/policy-versions \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/policy-versions \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" \
   -d '{"files": [{"path": "resource_servers/r<namespace>/policy.rego",
@@ -112,12 +112,12 @@ Each command waits up to a minute for the worker's report; `--wait 0` does not w
 Read the version, then ask with its tag:
 
 ```bash
-curl -s -i http://localhost:8080/t/acme/api/v1/admin/policy-versions/3 \
+curl -s -i http://localhost:8080/tenants/acme/api/v1/administration/policy-versions/3 \
   -H "Authorization: Bearer <the token>"
 ```
 
 ```bash
-curl -s -X POST "http://localhost:8080/t/acme/api/v1/admin/policy-versions/3:validate" \
+curl -s -X POST "http://localhost:8080/tenants/acme/api/v1/administration/policy-versions/3:validate" \
   -H "Authorization: Bearer <the token>" \
   -H 'If-Match: "<the tag read>"' \
   -H "Idempotency-Key: $(uuidgen)"
@@ -165,7 +165,7 @@ hodor-cli policy simulate --tenant acme --version 3 \
 #### With the administration interface
 
 ```bash
-curl -s -X POST "http://localhost:8080/t/acme/api/v1/admin/policy-versions/3/simulations" \
+curl -s -X POST "http://localhost:8080/tenants/acme/api/v1/administration/policy-versions/3/simulations" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" \
   -d "{\"resource_server_id\": \"0193f0b2-4c1d-7a8e-9f20-3b4c5d6e7f80\", \"inputs\": $(cat inputs.json)}"
@@ -174,7 +174,7 @@ curl -s -X POST "http://localhost:8080/t/acme/api/v1/admin/policy-versions/3/sim
 The answer is `202` with the simulation `waiting` and its `simulation_id`. Read it until it is `done`:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/policy-simulations/0193f4b0-2a1c-7d3e-9f5a-6b7c8d9e0f1a \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/policy-simulations/0193f4b0-2a1c-7d3e-9f5a-6b7c8d9e0f1a \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -265,7 +265,7 @@ acme-opa-1	own	4	2026-11-28T10:41:15Z
 #### With the administration interface
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/policy-status \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/policy-status \
   -H "Authorization: Bearer <the token>"
 ```
 

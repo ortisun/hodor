@@ -21,7 +21,7 @@ A tenant can write its own words for every message Hodor sends its people, the v
 ## To read what is sent today
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/message-templates/email_verification/en \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/message-templates/email_verification/en \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -47,7 +47,7 @@ Preview it first:
 
 ```bash
 curl -s -X POST \
-  "http://localhost:8080/t/acme/api/v1/admin/message-templates/email_verification/pt-BR:preview" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/message-templates/email_verification/pt-BR:preview" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile body verification.pt-BR.md \
         '{subject: "Confirme seu endereço em {{tenant_name}}", body: $body}')"
@@ -90,7 +90,7 @@ A message is written in the person's language. Hodor tries, in order, the person
 ## To send from your own address
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/message-sender \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/message-sender \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{ "display_name": "Acme", "address": "no-reply@acme.example" }'
 ```

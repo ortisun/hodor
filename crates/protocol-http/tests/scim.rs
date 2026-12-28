@@ -133,7 +133,7 @@ struct Reply {
 }
 
 fn issuer(slug: &str) -> (String, String) {
-    let issuer = format!("{PUBLIC_URL}/t/{slug}");
+    let issuer = format!("{PUBLIC_URL}/tenants/{slug}");
     let endpoint = format!("{issuer}/oauth2/token");
     (issuer, endpoint)
 }
@@ -562,7 +562,7 @@ async fn every_route_refuses_a_token_that_is_not_good_here() {
         .await;
     let of_globex = world.scim_token(&world.globex).await;
     for (method, path, body) in routes() {
-        let path = format!("/t/acme/scim/v2{path}");
+        let path = format!("/tenants/acme/scim/v2{path}");
         let body = body.map(|body| (SCIM_MEDIA_TYPE, body.to_string()));
         let missing = world.send(method.clone(), &path, None, body.clone()).await;
         assert_scim_error(&missing, StatusCode::UNAUTHORIZED, None);
@@ -594,7 +594,7 @@ async fn every_route_refuses_a_token_that_is_not_good_here() {
 async fn a_revoked_token_is_refused_at_once() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let path = "/t/acme/scim/v2/Users";
+    let path = "/tenants/acme/scim/v2/Users";
     assert_eq!(
         world.scim(Method::GET, path, &token, None).await.status,
         StatusCode::OK
@@ -610,7 +610,7 @@ async fn a_revoked_token_is_refused_at_once() {
 async fn the_discovery_documents_say_what_is_supported() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let config = world
         .scim(
             Method::GET,
@@ -695,7 +695,7 @@ async fn the_discovery_documents_say_what_is_supported() {
 async fn users_are_created_read_replaced_and_listed() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let created = world
         .scim(
             Method::POST,
@@ -795,7 +795,7 @@ async fn users_are_created_read_replaced_and_listed() {
 async fn the_standard_claims_scim_names_are_the_persons_and_the_others_are_kept() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let created = world
         .scim(
             Method::POST,
@@ -923,7 +923,7 @@ async fn the_standard_claims_scim_names_are_the_persons_and_the_others_are_kept(
 async fn refusals_are_scim_errors_of_their_own_type() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let ana = json!({ "schemas": [USER], "userName": "ana" });
     world
         .scim(
@@ -1044,7 +1044,7 @@ async fn refusals_are_scim_errors_of_their_own_type() {
 async fn groups_are_created_with_members_replaced_listed_and_deleted() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let ana = world
         .scim(
             Method::POST,
@@ -1144,7 +1144,7 @@ async fn another_tenants_resources_are_answered_as_ones_that_do_not_exist() {
     let user = world
         .scim(
             Method::POST,
-            "/t/acme/scim/v2/Users",
+            "/tenants/acme/scim/v2/Users",
             &acme,
             Some(json!({ "schemas": [USER], "userName": "ana" })),
         )
@@ -1156,7 +1156,7 @@ async fn another_tenants_resources_are_answered_as_ones_that_do_not_exist() {
     let group = world
         .scim(
             Method::POST,
-            "/t/acme/scim/v2/Groups",
+            "/tenants/acme/scim/v2/Groups",
             &acme,
             Some(json!({ "schemas": [GROUP], "displayName": "finance" })),
         )
@@ -1181,27 +1181,32 @@ async fn another_tenants_resources_are_answered_as_ones_that_do_not_exist() {
         (Method::DELETE, format!("/Groups/{group}"), None),
     ] {
         let missing = world
-            .scim(method, &format!("/t/globex/scim/v2{path}"), &globex, body)
+            .scim(
+                method,
+                &format!("/tenants/globex/scim/v2{path}"),
+                &globex,
+                body,
+            )
             .await;
         assert_scim_error(&missing, StatusCode::NOT_FOUND, None);
     }
     let refused = world
         .scim(
             Method::POST,
-            "/t/globex/scim/v2/Groups",
+            "/tenants/globex/scim/v2/Groups",
             &globex,
             Some(json!({ "schemas": [GROUP], "displayName": "finance", "members": [{ "value": user }] })),
         )
         .await;
     assert_scim_error(&refused, StatusCode::BAD_REQUEST, Some("invalidValue"));
     let listed = world
-        .scim(Method::GET, "/t/globex/scim/v2/Users", &globex, None)
+        .scim(Method::GET, "/tenants/globex/scim/v2/Users", &globex, None)
         .await;
     assert_eq!(listed.body["totalResults"], 0);
     let still = world
         .scim(
             Method::GET,
-            &format!("/t/acme/scim/v2/Groups/{group}"),
+            &format!("/tenants/acme/scim/v2/Groups/{group}"),
             &acme,
             None,
         )
@@ -1270,7 +1275,7 @@ fn operations(operations: Value) -> Value {
 async fn versions_guard_changes_and_answer_reads_that_changed_nothing() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let created = world
         .scim(
             Method::POST,
@@ -1401,7 +1406,7 @@ async fn versions_guard_changes_and_answer_reads_that_changed_nothing() {
 async fn deleting_a_user_deprovisions_them_and_they_are_gone_from_scim() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let created = world
         .scim(
             Method::POST,
@@ -1434,7 +1439,7 @@ async fn deleting_a_user_deprovisions_them_and_they_are_gone_from_scim() {
 async fn a_bulk_request_resolves_references_in_order_and_is_bounded() {
     let world = world().await;
     let token = world.scim_token(&world.acme).await;
-    let base = "/t/acme/scim/v2";
+    let base = "/tenants/acme/scim/v2";
     let bulk = |operations: Value, fail_on_errors: Option<u64>| {
         let mut body = json!({ "schemas": [BULK], "Operations": operations });
         if let Some(limit) = fail_on_errors {

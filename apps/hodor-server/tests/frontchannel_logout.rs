@@ -291,7 +291,7 @@ async fn id_token(
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 query(&[
                     ("response_type", "code"),
                     ("client_id", &id),
@@ -307,7 +307,7 @@ async fn id_token(
     assert_eq!(status, StatusCode::FOUND, "{body}");
     let code = query_of(&location.expect("a redirect"))["code"].clone();
     let tokens: Value = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/token", server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(query(&[
             ("grant_type", "authorization_code"),
@@ -336,7 +336,7 @@ async fn signed_in_everywhere(
     assert_eq!(answer["status"], "completed", "{answer}");
     // As the pages do, for the session's CSRF token.
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let (payroll, hint) = id_token(browser, server, clients.payroll, PAYROLL).await;
@@ -361,7 +361,7 @@ async fn signed_out_page(browser: &mut Browser, server: &Server) -> (Vec<String>
         .collect::<Vec<_>>()
         .join("; ");
     let page = reqwest::Client::new()
-        .get(format!("{}/t/acme/account/signed-out", server.base))
+        .get(format!("{}/tenants/acme/account/signed-out", server.base))
         .header("cookie", &cookies)
         .send()
         .await
@@ -374,7 +374,7 @@ async fn signed_out_page(browser: &mut Browser, server: &Server) -> (Vec<String>
     assert_eq!(page.headers()["cache-control"], "no-store");
     assert_eq!(page.text().await.expect("body"), INDEX);
     let (status, body) = browser
-        .send(Method::GET, "/t/acme/interaction/signed-out", None)
+        .send(Method::GET, "/tenants/acme/interaction/signed-out", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let frames = body["frames"]
@@ -414,7 +414,7 @@ async fn signing_out_of_two_applications_frames_both_with_the_iss_and_sid_each_k
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/logout?{}",
+                "/tenants/acme/oauth2/logout?{}",
                 query(&[
                     ("id_token_hint", &hint),
                     ("post_logout_redirect_uri", OUT),
@@ -428,7 +428,7 @@ async fn signing_out_of_two_applications_frames_both_with_the_iss_and_sid_each_k
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
         location.as_deref(),
-        Some("/t/acme/account/signed-out?continue=logout&ui_locales=pt-BR")
+        Some("/tenants/acme/account/signed-out?continue=logout&ui_locales=pt-BR")
     );
     assert!(browser.cookies.contains_key("__Secure-hodor_signed_out"));
     assert!(browser.cookies.contains_key("__Secure-hodor_logout"));
@@ -477,7 +477,7 @@ async fn signing_out_of_two_applications_frames_both_with_the_iss_and_sid_each_k
     // The page goes on to the finish, which sends the person back with the
     // state.
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/logout/finish", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/logout/finish", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(location, Some(format!("{OUT}?state=af0ifjsldkj")));
@@ -495,7 +495,7 @@ async fn signing_out_of_two_applications_frames_both_with_the_iss_and_sid_each_k
     let (status, body) = forger
         .send(
             Method::GET,
-            "/t/acme/interaction/signed-out?frames=https%3A%2F%2Fevil.example.net%2F",
+            "/tenants/acme/interaction/signed-out?frames=https%3A%2F%2Fevil.example.net%2F",
             None,
         )
         .await;
@@ -514,7 +514,7 @@ async fn signing_out_on_the_account_page_frames_the_clients_and_a_session_ended_
     let mut browser = Browser::not_following(&server);
     let (payroll, _, _) = signed_in_everywhere(&mut browser, &server, &clients).await;
     let (status, _) = browser
-        .send(Method::DELETE, "/t/acme/interaction/session", None)
+        .send(Method::DELETE, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (frames, policy) = signed_out_page(&mut browser, &server).await;
@@ -537,10 +537,10 @@ async fn signing_out_on_the_account_page_frames_the_clients_and_a_session_ended_
     let (_, answer) = here.sign_in("acme", "ana@example.com", PASSWORD).await;
     assert_eq!(answer["status"], "completed");
     let (_, sessions) = here
-        .send(Method::GET, "/t/acme/interaction/sessions", None)
+        .send(Method::GET, "/tenants/acme/interaction/sessions", None)
         .await;
     let (_, current) = here
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     let other = sessions["sessions"]
         .as_array()
@@ -556,7 +556,7 @@ async fn signing_out_on_the_account_page_frames_the_clients_and_a_session_ended_
     let (status, _) = here
         .send(
             Method::DELETE,
-            &format!("/t/acme/interaction/sessions/{other}"),
+            &format!("/tenants/acme/interaction/sessions/{other}"),
             None,
         )
         .await;
@@ -571,7 +571,7 @@ async fn signing_out_on_the_account_page_frames_the_clients_and_a_session_ended_
         "a session ended without its browser makes no frame"
     );
     let (status, _) = elsewhere
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "that session ended");
     let (frames, _) = signed_out_page(&mut elsewhere, &server).await;
@@ -580,7 +580,7 @@ async fn signing_out_on_the_account_page_frames_the_clients_and_a_session_ended_
     // A sign-out of a session that reached no client with an address frames
     // nothing, and tells the browser to forget an older cookie.
     let (status, _) = here
-        .send(Method::DELETE, "/t/acme/interaction/session", None)
+        .send(Method::DELETE, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(!here.cookies.contains_key("__Secure-hodor_signed_out"));
@@ -598,12 +598,12 @@ async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_t
     let mut browser = Browser::not_following(&server);
     let (payroll, _, _) = signed_in_everywhere(&mut browser, &server, &clients).await;
     let (_, current) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     let session = current["session_id"].as_str().expect("session").to_owned();
     let applications_of = async |browser: &mut Browser| -> Vec<String> {
         let (status, body) = browser
-            .send(Method::GET, "/t/acme/interaction/sessions", None)
+            .send(Method::GET, "/tenants/acme/interaction/sessions", None)
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let mine = body["sessions"]
@@ -634,7 +634,7 @@ async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_t
     assert_eq!(applications_of(&mut browser).await, all);
 
     let path = format!(
-        "/t/acme/interaction/sessions/{session}/applications/{}",
+        "/tenants/acme/interaction/sessions/{session}/applications/{}",
         clients.payroll
     );
     let (status, body) = browser.send(Method::DELETE, &path, None).await;
@@ -663,7 +663,7 @@ async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_t
     left.sort();
     assert_eq!(applications_of(&mut browser).await, left);
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let recorded: i64 = sqlx::query_scalar(
@@ -683,7 +683,7 @@ async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_t
         .send(
             Method::DELETE,
             &format!(
-                "/t/acme/interaction/sessions/{}/applications/{}",
+                "/tenants/acme/interaction/sessions/{}/applications/{}",
                 TenantId::generate(),
                 clients.reports
             ),
@@ -698,7 +698,7 @@ async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_t
     );
     let forged = reqwest::Client::new()
         .delete(format!(
-            "{}/t/acme/interaction/sessions/{session}/applications/{}",
+            "{}/tenants/acme/interaction/sessions/{session}/applications/{}",
             server.base, clients.reports
         ))
         .header("cookie", cookie)
@@ -714,7 +714,7 @@ async fn signing_one_application_out_of_this_session_frames_it_alone_and_keeps_t
         .send(
             Method::DELETE,
             &format!(
-                "/t/acme/interaction/sessions/{session}/applications/{}",
+                "/tenants/acme/interaction/sessions/{session}/applications/{}",
                 clients.billing
             ),
             None,

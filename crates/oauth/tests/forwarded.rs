@@ -40,8 +40,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
 const WEB: &str = "spiffe://cluster.local/ns/shop/sa/web";
 const LINKERD_WEB: &str = "web.shop.serviceaccount.identity.linkerd.cluster.local";
 

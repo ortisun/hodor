@@ -45,7 +45,7 @@ Each line is the time, the decision, the effect, the reason, the subject, the ac
 #### With the administration interface
 
 ```bash
-curl -s -G http://localhost:8080/t/acme/api/v1/admin/decisions \
+curl -s -G http://localhost:8080/tenants/acme/api/v1/administration/decisions \
   -H "Authorization: Bearer <the token>" \
   --data-urlencode "effect=deny" \
   --data-urlencode "subject_kind=user" \
@@ -141,14 +141,14 @@ retention_days 90
 Read the settings and keep their `ETag`:
 
 ```bash
-curl -s -i http://localhost:8080/t/acme/api/v1/admin/decision-log \
+curl -s -i http://localhost:8080/tenants/acme/api/v1/administration/decision-log \
   -H "Authorization: Bearer <the token>"
 ```
 
 Then replace them all, with that tag:
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/decision-log \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/decision-log \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag read>"' \
   -d '{"mode": "sampled", "allow_sample_percent": 10,

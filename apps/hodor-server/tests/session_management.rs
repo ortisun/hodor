@@ -205,7 +205,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -226,7 +229,7 @@ impl World {
 
     async fn get(&self, path: &str) -> reqwest::Response {
         Client::new()
-            .get(format!("{}/t/acme{path}", self.server.base))
+            .get(format!("{}/tenants/acme{path}", self.server.base))
             .send()
             .await
             .expect("response")
@@ -273,7 +276,7 @@ async fn answered(browser: &mut Browser, query: &str) -> BTreeMap<String, String
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -360,7 +363,7 @@ async fn the_browser_state_follows_the_session_and_session_state_follows_the_bro
         .expect("JSON");
     assert_eq!(
         discovery["check_session_iframe"],
-        format!("{PUBLIC_URL}/t/acme/oauth2/check-session")
+        format!("{PUBLIC_URL}/tenants/acme/oauth2/check-session")
     );
     let client = world.client.clone();
 
@@ -413,7 +416,7 @@ async fn the_browser_state_follows_the_session_and_session_state_follows_the_bro
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 request("openid", &[("response_mode", "form_post")], &client)
             ),
             None,
@@ -427,11 +430,11 @@ async fn the_browser_state_follows_the_session_and_session_state_follows_the_bro
 
     // Signing out forgets it: the iframe answers `changed`.
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = browser
-        .send(Method::DELETE, "/t/acme/interaction/session", None)
+        .send(Method::DELETE, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(!browser.cookies.contains_key(BROWSER_STATE_COOKIE));
@@ -501,7 +504,7 @@ async fn the_cookie_is_readable_by_script_and_ends_with_the_session() {
         .build()
         .expect("client")
         .get(format!(
-            "{}/t/acme/oauth2/authorize?{}",
+            "{}/tenants/acme/oauth2/authorize?{}",
             world.server.base,
             request("openid", &[], &world.client)
         ))
@@ -518,7 +521,7 @@ async fn the_cookie_is_readable_by_script_and_ends_with_the_session() {
         .find(|value| value.starts_with(BROWSER_STATE_COOKIE))
         .expect("the browser state");
     let attributes: Vec<&str> = written.split("; ").skip(1).collect();
-    assert!(attributes.contains(&"Path=/t/acme"), "{written}");
+    assert!(attributes.contains(&"Path=/tenants/acme"), "{written}");
     assert!(attributes.contains(&"Secure"), "{written}");
     assert!(attributes.contains(&"SameSite=None"), "{written}");
     assert!(!attributes.contains(&"HttpOnly"), "{written}");
@@ -552,7 +555,7 @@ async fn the_end_session_endpoint_forgets_the_browser_state() {
     let state = browser.cookies[BROWSER_STATE_COOKIE].clone();
     assert!(matches(&client, &answer["session_state"], &state));
     let tokens: Value = Client::new()
-        .post(format!("{}/t/acme/oauth2/token", world.server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -578,7 +581,7 @@ async fn the_end_session_endpoint_forgets_the_browser_state() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/logout?{}",
+                "/tenants/acme/oauth2/logout?{}",
                 form_urlencoded::Serializer::new(String::new())
                     .extend_pairs([("id_token_hint", hint), ("post_logout_redirect_uri", OUT)])
                     .finish()

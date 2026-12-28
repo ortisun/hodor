@@ -439,7 +439,7 @@ fn an_issuer(
     AssertionIssuer::create(
         issuer,
         &settings(clients, rule, address),
-        "https://id.example.com/t/acme",
+        "https://id.example.com/tenants/acme",
         at,
     )
     .expect("valid")

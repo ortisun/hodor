@@ -3,7 +3,7 @@
 ## Overview
 
 The source of the administration console, a React application served under
-`/t/{tenant}/console`, or under `/console` on a tenant's own host. The
+`/tenants/{tenant}/console`, or under `/console` on a tenant's own host. The
 tenant is part of every address, by its slug or by its host, and a tab never
 changes tenant on its own. `client.ts` is the only place that knows the paths,
 headers and answer shapes of the console interface; `address.ts` maps browser
@@ -56,7 +56,7 @@ component. `App.tsx` decides what a person sees from who they are
   `screens/registry.tsx:underOf` is its screen. The frame gives every screen
   `ScreenProps` with the tenant's slug.
 - `address.ts` - `ADDRESSES`, a table of each screen's name and the parts of
-  its address under `/t/{tenant}/console`, `{id}` for an identifier and
+  its address under `/tenants/{tenant}/console`, `{id}` for an identifier and
   `{number}` for a whole number of 1 to 19 digits, no leading zero, not
   past 9223372036854775807, the largest signed 64-bit integer
   (`isWholeNumber(text)`, which compares the digits as text): `home` (``), `posture`, `users`, `user`
@@ -78,7 +78,7 @@ component. `App.tsx` decides what a person sees from who they are
   from it: `{ name, id }` for an address with `{id}`, `{ name, number }`
   for one with `{number}`, the number kept as the text of the address and
   never a JavaScript number, which is exact only up to 2^53, `{ name }`
-  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/t/{tenant}`
+  otherwise. `Place` (`{ tenant, base, screen }`, `base` being `/tenants/{tenant}`
   on the installation's address and `""` on a tenant's own host, where
   `tenant` is the host's name), `placeOf(pathname, hostname = "")`
   and `pathOf(base, screen)` read and write the table; `isIdentifier(text)`,
@@ -299,7 +299,7 @@ component. `App.tsx` decides what a person sees from who they are
   | `claimDomain(name)`, `verifyDomain(id)`, `releaseDomain(id)` | `POST /domains` with `{ name }`, `POST /domains/{id}:verify` with no body, answering the domain as the check left it; `DELETE /domains/{id}` |
   | `listMessageTemplates()`, `getMessageTemplate(template, language)` | `GET /message-templates` (every template with `variables`, `required`, `languages` and `built_in_languages`), `GET /message-templates/{template}/{language}` (the tenant's version, or Hodor's own marked `source: built_in`) |
   | `saveMessageTemplate(template, language, { subject, body })`, `removeMessageTemplate(template, language)` | `PUT /message-templates/{template}/{language}` with `{ subject, body }` and the tag of its read; `DELETE` the same |
-  | `previewMessageTemplate(template, language, { subject, body })` | `POST /message-templates/{template}/{language}:preview`, answering `subject`, `text`, `html` and `htmlAddress`: the console interface's `html_address`, kept only when it is a path of this tenant's `/console/api/message-previews/` under the client's base, `/t/{slug}` or nothing on the tenant's own host, otherwise `null` |
+  | `previewMessageTemplate(template, language, { subject, body })` | `POST /message-templates/{template}/{language}:preview`, answering `subject`, `text`, `html` and `htmlAddress`: the console interface's `html_address`, kept only when it is a path of this tenant's `/console/api/message-previews/` under the client's base, `/tenants/{slug}` or nothing on the tenant's own host, otherwise `null` |
   | `getMessageSender()`, `setMessageSender(displayName, address)`, `removeMessageSender()` | `GET /message-sender`, `null` for `404` `notification.sender_not_found`; `PUT /message-sender` with `{ display_name, address }`, both trimmed; `DELETE /message-sender` |
 
 - `client.ts` types - `Failure` (`code`, `status`, `requestId`, `signedOut`,

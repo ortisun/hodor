@@ -295,7 +295,7 @@ fn authorize(client_id: ClientId, scope: &str, details: &Value) -> String {
         ("authorization_details", &details),
     ];
     format!(
-        "/t/acme/oauth2/authorize?{}",
+        "/tenants/acme/oauth2/authorize?{}",
         form_urlencoded::Serializer::new(String::new())
             .extend_pairs(pairs)
             .finish()
@@ -313,7 +313,7 @@ fn sent_back(location: &str) -> BTreeMap<String, String> {
 
 async fn token(server: &Server, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
     let response = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/token", server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -346,7 +346,7 @@ async fn a_person_agrees_to_a_payment_and_the_access_token_carries_it() {
 
     // Discovery names the types the tenant has.
     let discovery: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await
@@ -386,9 +386,9 @@ async fn a_person_agrees_to_a_payment_and_the_access_token_carries_it() {
         .navigate(Method::GET, &authorize(client_id, "openid", &payment), None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (status, question) = browser
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{question}");
     let shown = &question["authorization_details"];
@@ -410,13 +410,13 @@ async fn a_person_agrees_to_a_payment_and_the_access_token_carries_it() {
     let (status, answer) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "allow" })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     let answer = sent_back(&location.expect("a redirect"));
@@ -452,7 +452,7 @@ async fn a_person_agrees_to_a_payment_and_the_access_token_carries_it() {
         .navigate(Method::GET, &authorize(client_id, "openid", &payment), None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
 }
 
 #[tokio::test]

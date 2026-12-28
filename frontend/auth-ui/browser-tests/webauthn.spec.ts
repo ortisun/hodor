@@ -79,7 +79,7 @@ async function registerKey(page: Page, passkey = false): Promise<number> {
       }),
     });
     return finished.status;
-  }, [`/t/${TENANT}/interaction`, passkey] as const);
+  }, [`/tenants/${TENANT}/interaction`, passkey] as const);
 }
 
 test("a person with a security key signs in with the password and the key", async ({ page }) => {
@@ -102,7 +102,7 @@ test("a person with a security key signs in with the password and the key", asyn
 
   const methods = await page.evaluate(
     async (base) => (await (await fetch(`${base}/session`)).json()).methods,
-    `/t/${TENANT}/interaction`,
+    `/tenants/${TENANT}/interaction`,
   );
   expect(methods).toEqual(["password", "webauthn"]);
 });
@@ -120,7 +120,7 @@ async function registeredWithPasskey(page: Page): Promise<void> {
 async function sessionOf(page: Page): Promise<{ methods: string[]; assurance: string }> {
   return page.evaluate(
     async (base) => (await (await fetch(`${base}/session`)).json()) as { methods: string[]; assurance: string },
-    `/t/${TENANT}/interaction`,
+    `/tenants/${TENANT}/interaction`,
   );
 }
 

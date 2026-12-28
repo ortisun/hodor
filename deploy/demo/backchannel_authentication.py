@@ -70,7 +70,7 @@ class Desk:
 
     def post(self, endpoint, fields):
         basic = base64.b64encode(f"{self.client_id}:{self.secret}".encode()).decode()
-        return post_form(f"{SERVER}/t/{self.tenant}/oauth2/{endpoint}", fields,
+        return post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/{endpoint}", fields,
                          {"Authorization": f"Basic {basic}"})
 
     def ask(self, hint, **extra):
@@ -124,7 +124,7 @@ def two_tenants_and_their_people(tenant, other, suffix, ana, bruno):
 
 def the_administrator_turns_it_on(admin):
     step("The administrator turns backchannel authentication on")
-    issuer = request("GET", f"{SERVER}/t/{admin.tenant}/.well-known/openid-configuration").json()
+    issuer = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration").json()
     check("backchannel_authentication_endpoint" not in issuer and CIBA not in issuer["grant_types_supported"],
           "while it is off, discovery names neither the endpoint nor the grant")
     policy = admin.call("PUT", "/backchannel-authentication", {
@@ -133,7 +133,7 @@ def the_administrator_turns_it_on(admin):
     })
     check(policy["enabled"] and policy["approval_assurance"] == "multi_factor",
           "the policy is on: an approval must reach multi-factor")
-    issuer = request("GET", f"{SERVER}/t/{admin.tenant}/.well-known/openid-configuration").json()
+    issuer = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration").json()
     check(issuer.get("backchannel_authentication_endpoint", "").endswith("/oauth2/bc-authorize")
           and CIBA in issuer["grant_types_supported"]
           and issuer["backchannel_token_delivery_modes_supported"] == ["poll", "ping", "push"],
@@ -169,21 +169,21 @@ def ana_approves_on_her_account_page(tenant, ana, desk, auth_req_id):
     browser = signed_in(tenant, ana)
     # The account page reads the session first, and with it the token
     # every change it sends carries.
-    browser.call("GET", f"/t/{tenant}/interaction/session")
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
     authenticator, _ = an_authenticator_application(browser, tenant)
-    listed = browser.call("GET", f"/t/{tenant}/interaction/backchannel-requests").json()["requests"]
+    listed = browser.call("GET", f"/tenants/{tenant}/interaction/backchannel-requests").json()["requests"]
     check(len(listed) == 1 and listed[0]["binding_message"] == BINDING_MESSAGE
           and listed[0]["application"] == "Call centre",
           "her account page shows the request, with the application and the binding message")
-    answer = f"/t/{tenant}/interaction/backchannel-requests/{listed[0]['id']}"
+    answer = f"/tenants/{tenant}/interaction/backchannel-requests/{listed[0]['id']}"
     stepped = browser.call("POST", answer, {"decision": "allow"}).json()
     check(stepped.get("status") == "step_up",
           "a password is not the tenant's level: the page asks her to sign in again")
-    waiting = browser.call("GET", f"/t/{tenant}/interaction/sign-in").json()
+    waiting = browser.call("GET", f"/tenants/{tenant}/interaction/sign-in").json()
     check(waiting.get("step") == "totp", "the sign-in asks only for the code of her authenticator application")
-    done = browser.call("POST", f"/t/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
+    done = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
     check(done.status == 200 and done.json().get("status") == "completed", "the code raises her sign-in")
-    browser.call("GET", f"/t/{tenant}/interaction/session")
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
     approved = browser.call("POST", answer, {"decision": "allow"})
     check(approved.status == 200 and approved.json() == {"status": "approved"}, "now she approves")
     # The slow_down made the request's interval 5 seconds longer.
@@ -285,7 +285,7 @@ def fapi_ciba(admin, application, device, issuer, ana, ana_id, suffix):
                          ("requests that need not be signed",
                           {"backchannel_authentication_request_signing_alg": None}),
                          ("tokens bound to nothing", {"tls_client_certificate_bound_access_tokens": False})):
-        answer = request("POST", f"{SERVER}/t/{admin.tenant}/api/v1/admin/applications/{application}/clients",
+        answer = request("POST", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/applications/{application}/clients",
                          {"name": "Bank desk", "type": "confidential", "grant_types": [CIBA, "refresh_token"],
                           "allowed_scopes": ["openid"], **held, **broken}, admin.headers)
         check(answer.status == 422 and answer.code == "oauth.client_security_profile_unkept",
@@ -302,7 +302,7 @@ def fapi_ciba(admin, application, device, issuer, ana, ana_id, suffix):
                            "jti": encode(secrets.token_bytes(16))})
 
     def post(endpoint, fields):
-        return post_form(f"{SERVER}/t/{admin.tenant}/oauth2/{endpoint}", {
+        return post_form(f"{SERVER}/tenants/{admin.tenant}/oauth2/{endpoint}", {
             **fields, "client_id": made["id"], "client_assertion_type": ASSERTION_TYPE,
             "client_assertion": assertion()})
 

@@ -24,6 +24,8 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+#[path = "workloads/mcp.rs"]
+mod mcp;
 mod support;
 use support::{Browser, Server, start_server_with};
 
@@ -44,6 +46,10 @@ struct World {
 }
 
 async fn world() -> World {
+    configured_world(&[]).await
+}
+
+async fn configured_world(settings: &[(&str, &str)]) -> World {
     let database = TestDatabase::start().await;
     let units = || Arc::new(database.app().clone());
     let clock = Arc::new(SystemClock);
@@ -108,7 +114,9 @@ async fn world() -> World {
     )
     .await
     .expect("token");
-    let server = start_server_with(&database, &[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let mut environment = vec![("HODOR_SECRET_KEYS", ROOT_KEY)];
+    environment.extend_from_slice(settings);
+    let server = start_server_with(&database, &environment).await;
     World {
         server,
         database,
@@ -127,7 +135,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new().request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
@@ -156,7 +167,10 @@ impl World {
     ) -> (StatusCode, Value) {
         let basic = STANDARD.encode(format!("{}:{}", client.0, client.1));
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("authorization", format!("Basic {basic}"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
@@ -194,7 +208,7 @@ impl World {
     async fn evaluate(&self, token: &str, subject: &str) -> (StatusCode, Value) {
         let response = Client::new()
             .post(format!(
-                "{}/t/acme/api/v1/authorization/evaluate",
+                "{}/tenants/acme/api/v1/authorization/evaluate",
                 self.server.base
             ))
             .bearer_auth(token)
@@ -213,7 +227,7 @@ impl World {
 
     async fn userinfo(&self, token: &str) -> StatusCode {
         Client::new()
-            .get(format!("{}/t/acme/oauth2/userinfo", self.server.base))
+            .get(format!("{}/tenants/acme/oauth2/userinfo", self.server.base))
             .bearer_auth(token)
             .send()
             .await

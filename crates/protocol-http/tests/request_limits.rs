@@ -143,7 +143,7 @@ fn from(address: &str, request: axum::http::request::Builder, body: Body) -> Req
 fn token_request(slug: &str, address: &str, form: &'static str) -> Request<Body> {
     from(
         address,
-        Request::post(format!("/t/{slug}/oauth2/token"))
+        Request::post(format!("/tenants/{slug}/oauth2/token"))
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
         Body::from(form),
     )
@@ -247,7 +247,7 @@ async fn the_client_is_the_one_the_request_names_and_its_body_reaches_the_handle
     let basic = format!("Basic {}", STANDARD.encode("app:secret"));
     let first = from(
         "203.0.113.1",
-        Request::post("/t/acme/oauth2/token")
+        Request::post("/tenants/acme/oauth2/token")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::AUTHORIZATION, &basic),
         Body::from("grant_type=client_credentials"),
@@ -285,7 +285,7 @@ async fn the_client_is_the_one_the_request_names_and_its_body_reaches_the_handle
             &app,
             from(
                 "198.51.100.4",
-                Request::get("/t/acme/oauth2/authorize?client_id=web&response_type=code"),
+                Request::get("/tenants/acme/oauth2/authorize?client_id=web&response_type=code"),
                 Body::empty(),
             ),
         )
@@ -312,7 +312,7 @@ async fn the_interaction_interface_and_its_providers_are_limited_per_address() {
     let start = || {
         from(
             "2001:db8:1:2::10",
-            Request::post("/t/acme/interaction/sign-in"),
+            Request::post("/tenants/acme/interaction/sign-in"),
             Body::empty(),
         )
     };
@@ -320,7 +320,7 @@ async fn the_interaction_interface_and_its_providers_are_limited_per_address() {
     // Another address of the same IPv6 network of 64 bits is the same.
     let neighbour = from(
         "2001:db8:1:2::99",
-        Request::post("/t/acme/interaction/sign-in"),
+        Request::post("/tenants/acme/interaction/sign-in"),
         Body::empty(),
     );
     let refused = send(&app, neighbour).await;
@@ -331,7 +331,7 @@ async fn the_interaction_interface_and_its_providers_are_limited_per_address() {
     let choose = || {
         from(
             "2001:db8:1:2::10",
-            Request::post("/t/acme/interaction/sign-in/providers/github"),
+            Request::post("/tenants/acme/interaction/sign-in/providers/github"),
             Body::empty(),
         )
     };
@@ -348,7 +348,7 @@ async fn the_authorization_api_is_limited_per_address() {
     let evaluate = || {
         from(
             "192.0.2.8",
-            Request::post("/t/acme/api/v1/authorization/evaluate"),
+            Request::post("/tenants/acme/api/v1/authorization/evaluate"),
             Body::empty(),
         )
     };
@@ -365,7 +365,7 @@ async fn a_request_of_no_limited_endpoint_is_not_counted() {
         &app,
         from(
             "192.0.2.8",
-            Request::get("/t/acme/oauth2/userinfo"),
+            Request::get("/tenants/acme/oauth2/userinfo"),
             Body::empty(),
         ),
     )

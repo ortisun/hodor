@@ -114,7 +114,7 @@ Native relationship-based access control is optional. A full Zanzibar implementa
 
 The messages, in order:
 
-- **Evaluate, with an access token**: the application, the policy enforcement point, calls `POST /t/acme/api/v1/authorization/evaluate` with an access token.
+- **Evaluate, with an access token**: the application, the policy enforcement point, calls `POST /tenants/acme/api/v1/authorization/evaluate` with an access token.
 - **Authenticate the caller**: `hodor-server` authenticates the caller, requires the scope `authz:evaluate` and derives the `TenantContext`.
 - **Evaluate for the tenant**: `hodor-server` calls `Evaluate(tenant, request)` in the `authorization` context.
 - **Choose the engine**: the context validates the request and resolves the `EngineBinding` of the namespace.
@@ -221,9 +221,9 @@ What is built (Issue-79) is specified in [the authorization context](contexts/au
 
 | Endpoint | Purpose | Required scope |
 |---|---|---|
-| `POST /t/{slug}/api/v1/authorization/evaluate` | One decision | `authz:evaluate` |
-| `POST /t/{slug}/api/v1/authorization/batch` | Up to 100 decisions | `authz:evaluate` |
-| `POST /t/{slug}/api/v1/authorization/simulate` | Evaluate against a draft or a chosen version; never logged as a real decision | `authz:simulate` |
+| `POST /tenants/{slug}/api/v1/authorization/evaluate` | One decision | `authz:evaluate` |
+| `POST /tenants/{slug}/api/v1/authorization/batch` | Up to 100 decisions | `authz:evaluate` |
+| `POST /tenants/{slug}/api/v1/authorization/simulate` | Evaluate against a draft or a chosen version; never logged as a real decision | `authz:simulate` |
 
 The response contains `decision`, `decision_id`, `evaluated_at`, `engine`, `policy_version` and `reason`. `matched_policies` and trace detail are returned only to callers holding `authz:explain`; everyone else gets the stable reason code. Sensitive attributes are never echoed back. The caller, the resource server asked about and the subject's attributes are specified in [the authorization context](contexts/authorization.md#the-authorization-api).
 

@@ -19,7 +19,7 @@ const MAPPER = ["identity-providers:read", "identity-providers:write", "groups:r
 const READER = ["identity-providers:read", "identity-providers:write", "groups:read", "domains:read"];
 
 const PROVIDER = `/console/api/identity-providers/${GOOGLE}`;
-const PAGE = `/t/acme/console/identity-providers/${GOOGLE}`;
+const PAGE = `/tenants/acme/console/identity-providers/${GOOGLE}`;
 const STARTED = "2026-12-06T09:00:00Z";
 /** A distinguished name, as a directory answers `memberOf`: pasted, not typed. */
 const FINANCE_DN = "cn=finance-staff,ou=groups,ou=headquarters,dc=example,dc=com";
@@ -110,7 +110,7 @@ const list = (more: Record<string, Response[]> = {}) => ({
 
 describe("the four parts of the provider's form", () => {
   it("are each present for the kinds that take them, and absent with the sentence that says why for the others", async () => {
-    const { user } = show("/t/acme/console/identity-providers", list());
+    const { user } = show("/tenants/acme/console/identity-providers", list());
     const dialog = await adding(user);
     const every = { linking: true, precedence: true, groups: true, disable: true };
 
@@ -145,7 +145,7 @@ describe("the four parts of the provider's form", () => {
   });
 
   it("offers a row for each field GitHub gives and each custom attribute, and says when the provider replaces a person's change", async () => {
-    const { user } = show("/t/acme/console/identity-providers", list());
+    const { user } = show("/tenants/acme/console/identity-providers", list());
     const dialog = await adding(user);
     await choose(user, dialog, en.providerKindLabel, en.providerKindNames["github"] ?? "");
     for (const label of [en.precedenceName, en.claimLabel("picture"), en.claimLabel("website")]) {
@@ -168,7 +168,7 @@ describe("the four parts of the provider's form", () => {
   });
 
   it("offers a directory a row for each standard claim its attributes give, the parts of the address as one", async () => {
-    const { user } = show("/t/acme/console/identity-providers", list());
+    const { user } = show("/tenants/acme/console/identity-providers", list());
     const dialog = await adding(user);
     await choose(user, dialog, en.providerKindLabel, en.providerKindNames["ldap"] ?? "");
     expect(within(dialog).getByRole("combobox", { name: en.precedenceName })).toBeTruthy();
@@ -185,7 +185,7 @@ describe("the four parts of the provider's form", () => {
 describe("adding a provider with its lifecycle", () => {
   it("sends the domains, the precedence, the mappings and the disable policy, and marks a domain that links nothing yet", async () => {
     const { sent, go, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, lifecycleBody())] }),
     );
     const dialog = await adding(user);
@@ -230,7 +230,7 @@ describe("adding a provider with its lifecycle", () => {
 
   it("never sends group mappings for someone who may not change groups", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({
         "GET /console/api/me": [json(200, meBody(READER))],
         "POST /console/api/identity-providers": [json(201, lifecycleBody())],
@@ -262,7 +262,7 @@ describe("the page of a provider with its lifecycle", () => {
       [`PATCH ${PROVIDER}`]: [json(200, lifecycleBody())],
     });
     const finance = await screen.findByRole("link", { name: "Finance" });
-    expect(finance.getAttribute("href")).toBe(`/t/acme/console/groups/${FINANCE}`);
+    expect(finance.getAttribute("href")).toBe(`/tenants/acme/console/groups/${FINANCE}`);
     expect(screen.getByText("finance-staff")).toBeTruthy();
     expect(screen.getByRole("link", { name: "example.com" })).toBeTruthy();
     expect(screen.getByText(en.linksNothingYet).closest("li")?.textContent).toContain("partner.example.net");

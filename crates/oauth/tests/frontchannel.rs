@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://id.example.com/t/acme";
+const ISSUER: &str = "https://id.example.com/tenants/acme";
 
 struct World {
     units: InMemoryUnitOfWorkFactory,
@@ -375,11 +375,11 @@ async fn a_disabled_client_or_application_and_another_tenant_get_no_frame() {
     // only by a sign-out in its own tenant.
     let theirs = world
         .service
-        .frames_for(&other, "https://id.example.com/t/globex", session)
+        .frames_for(&other, "https://id.example.com/tenants/globex", session)
         .await
         .expect("frames");
     assert_eq!(theirs.len(), 1);
-    assert!(theirs[0].contains("iss=https%3A%2F%2Fid.example.com%2Ft%2Fglobex"));
+    assert!(theirs[0].contains("iss=https%3A%2F%2Fid.example.com%2Ftenants%2Fglobex"));
 }
 
 #[tokio::test]

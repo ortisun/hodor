@@ -64,8 +64,8 @@ INSIDE = "http://hodor.hodor.svc:8080"
 HODOR_NODE_PORT = 30080
 LEDGER_NODE_PORT = 30443
 
-ISTIO_VERSION = "1.30.8"
-ISTIO_CHARTS = "https://istio-release.storage.googleapis.com/charts"
+ISTIO_VERSION = "1.32.2"
+ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 CERT_MANAGER_VERSION = "v1.21.3"
 CERT_MANAGER_CHART = "oci://quay.io/jetstack/charts/cert-manager"
 LINKERD_VERSION = "2026.10.2"
@@ -214,7 +214,7 @@ class Forward:
 
         def answers():
             try:
-                return request("GET", f"{SERVER}/t/system/.well-known/openid-configuration").status == 200
+                return request("GET", f"{SERVER}/tenants/system/.well-known/openid-configuration").status == 200
             except Failed:
                 return False
 
@@ -323,7 +323,7 @@ class Administrator:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def answer(self, method, path, body=None):
-        return request(method, f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, self.headers)
+        return request(method, f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, self.headers)
 
     def call(self, method, path, body=None, expected=(200, 201, 202, 204)):
         answer = self.answer(method, path, body)
@@ -352,15 +352,15 @@ def mentions_the_authority(text):
 
 def the_authority_off(cluster, admin):
     step("With the authority off, nothing of it")
-    document = request("GET", f"{SERVER}/t/{admin.tenant}/api/v1/admin/openapi.json").json()
+    document = request("GET", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/openapi.json").json()
     paths = sorted(path for path in document.get("paths", {}) if mentions_the_authority(path))
     check(document.get("paths") and not paths,
           f"the administration interface's document names none of its operations, of {len(document['paths'])}")
     answer = admin.answer("POST", "/certificate-authority", {"kind": "root", "trust_domains": [EAST]})
     check(answer.status == 404, f"POST /certificate-authority is no route: {answer.status}")
-    answer = request("GET", f"{SERVER}/t/{admin.tenant}/certificate-authority/bundle")
+    answer = request("GET", f"{SERVER}/tenants/{admin.tenant}/certificate-authority/bundle")
     check(answer.status == 404, f"no bundle is published: {answer.status}")
-    discovery = request("GET", f"{SERVER}/t/{admin.tenant}/.well-known/openid-configuration")
+    discovery = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration")
     check(discovery.status == 200 and not mentions_the_authority(discovery.text),
           "the tenant's discovery document does not mention it")
     done = cluster.cli("authority", "intermediates", "--tenant", admin.tenant, allowed=(0, 1))
@@ -371,7 +371,7 @@ def the_authority_off(cluster, admin):
 def on_the_local_key_provider(cluster, forward, admin):
     step("Turned on, on the local key provider: refused")
     hodor(cluster, forward, "--set", "certificateAuthority.enabled=true")
-    document = request("GET", f"{SERVER}/t/{admin.tenant}/api/v1/admin/openapi.json").json()
+    document = request("GET", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/openapi.json").json()
     operations = [f"{method.upper()} {path}" for path, methods in document["paths"].items()
                   if mentions_the_authority(path) for method in methods]
     check(len(operations) == 8, f"the document names its eight operations now: {', '.join(operations)}")
@@ -432,7 +432,7 @@ def an_authority(cluster, admin):
     key = json.loads(cluster.bao("read", "-format=json", f"hodor-transit/keys/{name}").stdout)["data"]
     check(key["type"] == "ecdsa-p256" and key["exportable"] is False and key["allow_plaintext_backup"] is False,
           f"OpenBao holds its key, {name}: ecdsa-p256, not exportable, no plaintext backup")
-    bundle = request("GET", f"{SERVER}/t/{admin.tenant}/certificate-authority/bundle").json()
+    bundle = request("GET", f"{SERVER}/tenants/{admin.tenant}/certificate-authority/bundle").json()
     root = base64.b64decode(bundle["keys"][0]["x5c"][0])
     check(root == pem_certificates(certificate)[0],
           f"its bundle is published under the tenant's issuer, {created['bundle_endpoint']}")
@@ -487,7 +487,7 @@ def issuer(cluster, admin, client, key, url):
              "--set", f"certManagerIssuer.image.repository={repository}",
              "--set", f"certManagerIssuer.image.tag={tag}", "--set", "image.pullPolicy=Never",
              "--set", f"certManagerIssuer.tenant={admin.tenant}", "--set", f"certManagerIssuer.hodorUrl={url}",
-             "--set", f"certManagerIssuer.issuer={INSIDE}/t/{admin.tenant}",
+             "--set", f"certManagerIssuer.issuer={INSIDE}/tenants/{admin.tenant}",
              "--set", f"certManagerIssuer.clientId={client}",
              "--set", "certManagerIssuer.authentication.method=private_key_jwt",
              "--set", "certManagerIssuer.authentication.privateKeyJwt.secretName=hodor-cert-manager-issuer-key",
@@ -560,7 +560,7 @@ def linkerd_on_the_root(cluster, admin, root, state):
     shown(f"the request: {message}")
     check(cluster.secret("linkerd", "linkerd-identity-issuer", "ca.crt") == root,
           "linkerd-identity-issuer holds the tenant's root as ca.crt")
-    bundle = request("GET", f"{SERVER}/t/{admin.tenant}/certificate-authority/bundle").json()
+    bundle = request("GET", f"{SERVER}/tenants/{admin.tenant}/certificate-authority/bundle").json()
     anchors = Path(state) / "trust-anchors.pem"
     anchors.write_text(to_pem(base64.b64decode(bundle["keys"][0]["x5c"][0])))
     roots = cluster.kubectl("create", "configmap", "linkerd-identity-trust-roots", "--namespace", "linkerd",
@@ -728,7 +728,7 @@ def token_from_payroll(cluster, admin, client):
                         "--output", "/dev/null", "--write-out", "%{http_code}",
                         "--data-urlencode", "grant_type=client_credentials", "--data-urlencode", f"client_id={client}",
                         "--data-urlencode", f"resource={PAYROLL}", "--data-urlencode", "scope=payroll:read",
-                        f"{INSIDE}/t/{admin.tenant}/oauth2/token")
+                        f"{INSIDE}/tenants/{admin.tenant}/oauth2/token")
     return int(done.stdout.strip())
 
 
@@ -748,7 +748,7 @@ def withdrawal(cluster, admin, istio_intermediate):
 
 def tenants_apart(admin, other, root):
     step("Tenants apart")
-    theirs = request("GET", f"{SERVER}/t/{other.tenant}/certificate-authority/bundle").json()
+    theirs = request("GET", f"{SERVER}/tenants/{other.tenant}/certificate-authority/bundle").json()
     check(to_pem(base64.b64decode(theirs["keys"][0]["x5c"][0])) != root,
           f"{other.tenant} publishes a bundle of its own")
     names = {item["name"] for item in other.call("GET", "/trust-domains")["items"]}

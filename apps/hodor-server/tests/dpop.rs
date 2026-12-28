@@ -194,7 +194,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -258,7 +261,7 @@ impl World {
     /// The address of an OAuth endpoint of `acme`, as a proof names it:
     /// built from the public address, never from the one connected to.
     fn address(&self, endpoint: &str) -> String {
-        format!("{PUBLIC_URL}/t/acme/oauth2/{endpoint}")
+        format!("{PUBLIC_URL}/tenants/acme/oauth2/{endpoint}")
     }
 
     /// A form to an OAuth endpoint from `client`, with what `sent` says.
@@ -284,7 +287,10 @@ impl World {
         let mut form = form_urlencoded::Serializer::new(String::new());
         form.extend_pairs(pairs);
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded");
         match sent.secret {
             Some(secret) => {
@@ -345,7 +351,10 @@ impl World {
         proofs: &[String],
     ) -> (StatusCode, String, Option<String>) {
         let mut request = Client::new()
-            .request(method.clone(), format!("{}/t/acme{path}", self.server.base))
+            .request(
+                method.clone(),
+                format!("{}/tenants/acme{path}", self.server.base),
+            )
             .header("authorization", authorization);
         if method == Method::POST {
             request = request.json(&json!({}));
@@ -373,7 +382,7 @@ impl World {
     async fn discovery(&self) -> Value {
         Client::new()
             .get(format!(
-                "{}/t/acme/.well-known/openid-configuration",
+                "{}/tenants/acme/.well-known/openid-configuration",
                 self.server.base
             ))
             .send()
@@ -409,7 +418,7 @@ impl World {
         let (status, location, body) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/acme/oauth2/authorize?{query}"),
+                &format!("/tenants/acme/oauth2/authorize?{query}"),
                 None,
             )
             .await;
@@ -623,7 +632,7 @@ async fn a_proof_is_refused_when_it_does_not_fit_its_request_or_comes_again() {
         key.proof("POST", &world.address("par"), None),
         key.proof(
             "POST",
-            "https://elsewhere.example/t/acme/oauth2/token",
+            "https://elsewhere.example/tenants/acme/oauth2/token",
             None,
         ),
         key.signed(&header, &claims("POST", &address, now - 120)),
@@ -683,7 +692,7 @@ async fn a_proof_is_refused_when_it_does_not_fit_its_request_or_comes_again() {
 
     // The SCIM server takes it as DPoP with a fresh proof of its key made
     // for the address the request reached, and never as a bearer token.
-    let users = format!("{PUBLIC_URL}/t/acme/scim/v2/Users");
+    let users = format!("{PUBLIC_URL}/tenants/acme/scim/v2/Users");
     let as_dpop = format!("DPoP {access}");
     let scim_proof = key.proof("GET", &users, Some(&access));
     let (status, challenge) = world
@@ -702,7 +711,7 @@ async fn a_proof_is_refused_when_it_does_not_fit_its_request_or_comes_again() {
     );
     let groups = key.proof(
         "GET",
-        &format!("{PUBLIC_URL}/t/acme/scim/v2/Groups"),
+        &format!("{PUBLIC_URL}/tenants/acme/scim/v2/Groups"),
         Some(&access),
     );
     challenged(
@@ -855,7 +864,7 @@ async fn a_code_bound_to_a_key_is_redeemed_only_with_a_proof_of_it() {
     let (status, location, _) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -1030,7 +1039,7 @@ async fn a_tenant_that_asks_for_nonces_gives_one_with_each_refusal_and_takes_pro
     let access = tokens["access_token"].as_str().expect("a token").to_owned();
 
     // The SCIM server.
-    let users = format!("{PUBLIC_URL}/t/acme/scim/v2/Users");
+    let users = format!("{PUBLIC_URL}/tenants/acme/scim/v2/Users");
     let as_dpop = format!("DPoP {access}");
     let (status, challenge, given) = world
         .resource_with_nonce(
@@ -1063,7 +1072,7 @@ async fn a_tenant_that_asks_for_nonces_gives_one_with_each_refusal_and_takes_pro
         .await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
     let asking = tokens["access_token"].as_str().expect("a token").to_owned();
-    let evaluate = format!("{PUBLIC_URL}/t/acme/api/v1/authorization/evaluate");
+    let evaluate = format!("{PUBLIC_URL}/tenants/acme/api/v1/authorization/evaluate");
     let as_dpop = format!("DPoP {asking}");
     let (status, challenge, given) = world
         .resource_with_nonce(
@@ -1260,7 +1269,7 @@ impl World {
         pairs: &[(&str, &str)],
         holder: Option<&DpopKey>,
     ) -> (StatusCode, Value) {
-        let issuer = json!(format!("{PUBLIC_URL}/t/acme"));
+        let issuer = json!(format!("{PUBLIC_URL}/tenants/acme"));
         let proving = client.proving(&issuer);
         let mut all: Vec<(&str, &str)> = pairs.to_vec();
         all.extend(proving.iter().map(|(name, value)| (*name, value.as_str())));
@@ -1306,7 +1315,7 @@ async fn a_client_held_to_the_fapi_2_0_security_profile_keeps_its_refresh_token(
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -1330,7 +1339,7 @@ async fn a_client_held_to_the_fapi_2_0_security_profile_keeps_its_refresh_token(
     let mut form = form_urlencoded::Serializer::new(String::new());
     form.extend_pairs(&wrong);
     let refused = Client::new()
-        .post(format!("{}/t/acme/oauth2/par", world.server.base))
+        .post(format!("{}/tenants/acme/oauth2/par", world.server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form.finish())
         .send()
@@ -1421,7 +1430,10 @@ async fn with_certificate(
     form.extend_pairs(pairs);
     form.append_pair("client_id", client);
     let mut request = Client::new()
-        .post(format!("{}/t/acme/oauth2/{endpoint}", world.server.base))
+        .post(format!(
+            "{}/tenants/acme/oauth2/{endpoint}",
+            world.server.base
+        ))
         .header("content-type", "application/x-www-form-urlencoded");
     if let Some(certificate) = certificate {
         request = request.header("client-cert", format!(":{}:", STANDARD.encode(certificate)));
@@ -1472,7 +1484,7 @@ async fn a_profile_client_of_mutual_tls_is_bound_by_its_certificate_and_a_key_pr
     let certificate = company.issue(&Leaf::dns("bank.example.com"));
     let thumbprint = URL_SAFE_NO_PAD.encode(Sha256Digest.sha256(&certificate));
     let holder = DpopKey::generate();
-    let at_second = |endpoint: &str| format!("{SECOND}/t/acme/oauth2/{endpoint}");
+    let at_second = |endpoint: &str| format!("{SECOND}/tenants/acme/oauth2/{endpoint}");
     let mut browser = Browser::not_following(&world.server);
     let (status, answer) = browser.sign_in("acme", "root@example.com", PASSWORD).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1549,7 +1561,7 @@ async fn a_profile_client_of_mutual_tls_is_bound_by_its_certificate_and_a_key_pr
     // token endpoint at a third, is refused.
     for address in [
         at_second("revoke"),
-        "https://elsewhere.example/t/acme/oauth2/token".to_owned(),
+        "https://elsewhere.example/tenants/acme/oauth2/token".to_owned(),
     ] {
         let (status, answer) = with_certificate(
             &world,

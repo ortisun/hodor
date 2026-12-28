@@ -3,11 +3,11 @@
   "info": {
     "title": "Hodor Authorization API",
     "version": "1.0.0",
-    "description": "Applications ask whether a subject may do an action to one of their resources. Paths are relative to https://{host}/t/{slug}/api/v1/authorization. Every operation needs an access token of the tenant whose audience includes urn:hodor:authorization and that holds the scope in x-hodor-scope. The resource server asked about is the one of the token client's application; the body never names it, nor a tenant."
+    "description": "Applications ask whether a subject may do an action to one of their resources. Paths are relative to https://{host}/tenants/{slug}/api/v1/authorization. Every operation needs an access token of the tenant whose audience includes urn:hodor:authorization and that holds the scope in x-hodor-scope. The resource server asked about is the one of the token client's application; the body never names it, nor a tenant."
   },
   "servers": [
     {
-      "url": "/t/{slug}/api/v1/authorization",
+      "url": "/tenants/{slug}/api/v1/authorization",
       "variables": {
         "slug": {
           "default": "acme",

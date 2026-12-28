@@ -333,7 +333,7 @@ It is sent only to Apple's token endpoint, in the body (`client_secret_post`), a
 
 As for any OpenID Connect provider, with the state and the nonce, and with `response_mode=form_post`, always: Apple sends the name and the address only that way. No PKCE challenge is sent, because Apple's documentation names none; the code is redeemed only with a client secret that only the key provider can sign, the state is claimed once, and the nonce ties the token to this request.
 
-The address to come back to is the provider's **form post address**, `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post`, which is what is registered at Apple as the return address and what the administration interface shows as the provider's callback address.
+The address to come back to is the provider's **form post address**, `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/form-post`, which is what is registered at Apple as the return address and what the administration interface shows as the provider's callback address.
 
 ### When Apple's answer arrives
 
@@ -347,7 +347,7 @@ Apple makes the person's browser post its answer to the form post address, from 
 4. The route makes a new random **receipt** of 256 bits, and claims the pending authorization of this provider whose state hashes to the posted `state`, if it has not expired and nothing claimed it before, in one step, as [for a SAML response](#when-the-response-arrives).
 5. The key provider signs a [client secret](#the-client-secret).
 6. Hodor exchanges the code at Apple's token endpoint with that secret, and checks the ID token Apple answers as [every ID token](#when-the-person-comes-back) is checked, against the nonce of that pending authorization.
-7. Only the **answer** is kept on the pending authorization: who the person is, by subject, address, whether Apple vouches for it, and the name, or the reason the answer was refused. Whatever it found, the route answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, or, when Apple posted `error`, to the same page with `error={a plain word}&state={state}`. An unknown state and a known one look the same.
+7. Only the **answer** is kept on the pending authorization: who the person is, by subject, address, whether Apple vouches for it, and the name, or the reason the answer was refused. Whatever it found, the route answers `303 See Other` to `/tenants/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, or, when Apple posted `error`, to the same page with `error={a plain word}&state={state}`. An unknown state and a known one look the same.
 8. The page finishes from Hodor's own origin, with the cookie and its token, presenting the state and the receipt.
 9. Hodor takes the pending authorization once and, if the receipt is the one kept, uses the answer to sign the person in or to record why not.
 
@@ -527,8 +527,8 @@ Hodor, for each SAML provider, has:
 
 | What | Value |
 |---|---|
-| Entity identifier, which is also the address of the metadata | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/saml/metadata` |
-| Assertion consumer address, where responses are received | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/saml`, HTTP-POST binding |
+| Entity identifier, which is also the address of the metadata | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/saml/metadata` |
+| Assertion consumer address, where responses are received | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/saml`, HTTP-POST binding |
 
 Both are built from the alias, which never changes, so that a response made for one provider is never checked against another (Threat-Federation-04). The metadata is what an administrator gives the identity provider.
 
@@ -547,7 +547,7 @@ The identity provider makes the person's browser post the response to the assert
 2. It makes a **receipt**: a new random value of 256 bits.
 3. It **claims** the pending authorization of that provider whose state hashes to the `RelayState`, if it has not expired and nobody claimed it before: in one step, it writes the hash of the receipt there and reads the request back. Of several responses posted at once for one pending authorization, one claims it; the others find nothing to claim, are not checked and change nothing. A response that is not base64, or that arrives for no pending authorization, is not checked at all.
 4. The response that claimed it is **checked there and then**, against the request that pending authorization holds, as [below](#checking-the-response). Only the **answer** is kept: who the person is, by subject, address and name, or the reason the response was refused. The response itself is never stored.
-5. Whatever it found, it answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=saml&state={RelayState}&receipt={receipt}`. It says nothing else: an unknown state and a known one look the same. A relay state that is not a plain token of at most 80 characters is not written into the address, and nothing is kept for it.
+5. Whatever it found, it answers `303 See Other` to `/tenants/{slug}/account/providers/{alias}/callback?binding=saml&state={RelayState}&receipt={receipt}`. It says nothing else: an unknown state and a known one look the same. A relay state that is not a plain token of at most 80 characters is not written into the address, and nothing is kept for it.
 
 The page at that address finishes as it does for OpenID Connect, from Hodor's own origin with the cookie, presenting the state and the receipt: the pending authorization is taken once, and only then is its answer used, to sign the person in or to record why not. Checking on arrival lets nobody in by itself: only the browser that finishes does, and two things must hold, each of which stops one attack:
 
@@ -794,7 +794,7 @@ When a person chooses a provider, Hodor keeps one **pending authorization** for 
 | The provider | The answer is only ever checked against the provider the pending authorization was made for |
 | The state | Only its SHA-256 hash is kept |
 | The nonce and the PKCE verifier | The verifier is [kept encrypted](../../security/secrets-at-rest.md), for the purpose `federation.code_verifier` |
-| The address to come back to | `{public address}/t/{slug}/account/providers/{alias}/callback`: a page of Hodor, one per provider. This is the address to register at the provider. On a [tenant's host](tenant.md#a-tenants-host) it is the host's, and the pending authorization records which ([a provider's addresses on a tenant's host](#a-providers-addresses-on-a-tenants-host)) |
+| The address to come back to | `{public address}/tenants/{slug}/account/providers/{alias}/callback`: a page of Hodor, one per provider. This is the address to register at the provider. On a [tenant's host](tenant.md#a-tenants-host) it is the host's, and the pending authorization records which ([a provider's addresses on a tenant's host](#a-providers-addresses-on-a-tenants-host)) |
 | Expiry | Ten minutes, like the sign-in |
 
 **A pending authorization is used once.** Finishing takes the pending authorization away before anything is checked, so whatever the outcome, the same answer from a provider cannot be presented twice.
@@ -809,10 +809,10 @@ A tenant that has a [host](tenant.md#a-tenants-host) is signed in to at two addr
 
 | Address | At the installation's address | On the tenant's host |
 |---|---|---|
-| The address to come back to | `{public address}/t/{slug}/account/providers/{alias}/callback` | `https://{host}/account/providers/{alias}/callback` |
-| Apple's form post address | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post` | `https://{host}/interaction/sign-in/providers/{alias}/form-post` |
-| SAML's assertion consumer address | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/saml` | `https://{host}/interaction/sign-in/providers/{alias}/saml` |
-| Hodor's SAML entity identifier and metadata | `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/saml/metadata` | The same: one service provider for the identity provider, whose metadata names an assertion consumer at each address |
+| The address to come back to | `{public address}/tenants/{slug}/account/providers/{alias}/callback` | `https://{host}/account/providers/{alias}/callback` |
+| Apple's form post address | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/form-post` | `https://{host}/interaction/sign-in/providers/{alias}/form-post` |
+| SAML's assertion consumer address | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/saml` | `https://{host}/interaction/sign-in/providers/{alias}/saml` |
+| Hodor's SAML entity identifier and metadata | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/saml/metadata` | The same: one service provider for the identity provider, whose metadata names an assertion consumer at each address |
 
 - **The pending authorization records the host** of the sign-in, or none for the installation's address (migration 0193), so that the code is exchanged with the redirect address it was sent with, and an answer that arrives at the other address finds no pending authorization.
 - **The administrator registers both addresses at the provider**, or the host's alone when people sign in only there. The administration interface shows the host's as `host_callback_address` beside `callback_address` ([the administration interface](../../api/admin-api.md#identity-providers)).

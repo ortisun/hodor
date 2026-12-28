@@ -48,7 +48,7 @@ hodor-cli client add --tenant acme --application 01a23b99-b1f7-7211-ba5c-f78b3e9
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications/01a23b99-b1f7-7211-ba5c-f78b3e9aba09/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Living-room television", "type": "public", "grant_types": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"], "allowed_scopes": ["openid", "offline_access"]}'
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/applications/01a23b99-b1f7-7211-ba5c-f78b3e9aba09/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Living-room television", "type": "public", "grant_types": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"], "allowed_scopes": ["openid", "offline_access"]}'
 ```
 
 A client with a principal, a client held to a security profile and a client that registered itself cannot have the grant.
@@ -58,15 +58,15 @@ A client with a principal, a client held to a security profile and a client that
 1. **Ask for the codes.** Post a form to the device authorization endpoint, which the tenant's discovery document names as `device_authorization_endpoint`:
 
    ```bash
-   curl -s -X POST http://localhost:8080/t/acme/oauth2/device-authorization -d client_id=0193f3a1-6d2c-7c4e-9a51-2f6b8d0e4c11 -d 'scope=openid offline_access'
+   curl -s -X POST http://localhost:8080/tenants/acme/oauth2/device-authorization -d client_id=0193f3a1-6d2c-7c4e-9a51-2f6b8d0e4c11 -d 'scope=openid offline_access'
    ```
 
    ```json
    {
      "device_code": "GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS",
      "user_code": "WDJB-MJHT",
-     "verification_uri": "http://localhost:8080/t/acme/account/device",
-     "verification_uri_complete": "http://localhost:8080/t/acme/account/device?user_code=WDJB-MJHT",
+     "verification_uri": "http://localhost:8080/tenants/acme/account/device",
+     "verification_uri_complete": "http://localhost:8080/tenants/acme/account/device?user_code=WDJB-MJHT",
      "expires_in": 600,
      "interval": 5
    }
@@ -76,7 +76,7 @@ A client with a principal, a client held to a security profile and a client that
 3. **Poll the token endpoint**, waiting at least `interval` seconds between two requests:
 
    ```bash
-   curl -s -X POST http://localhost:8080/t/acme/oauth2/token -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=0193f3a1-6d2c-7c4e-9a51-2f6b8d0e4c11 -d device_code=GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS
+   curl -s -X POST http://localhost:8080/tenants/acme/oauth2/token -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=0193f3a1-6d2c-7c4e-9a51-2f6b8d0e4c11 -d device_code=GmRhmhcxhwAzkoEqiMEg_DnyEysNkuNhszIySk9eS
    ```
 
    | Answer | What to do |

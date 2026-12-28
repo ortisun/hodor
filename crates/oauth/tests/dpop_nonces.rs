@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use time::Duration;
 
-const TOKEN_ENDPOINT: &str = "https://id.example.com/t/acme/oauth2/token";
+const TOKEN_ENDPOINT: &str = "https://id.example.com/tenants/acme/oauth2/token";
 
 /// The tenants that ask for nonces.
 #[derive(Default)]
@@ -191,7 +191,7 @@ async fn a_proof_that_fails_another_check_is_refused_for_it_not_for_its_nonce() 
     world.asking.ask(&acme);
     let elsewhere = world.key.signed(&json!({
         "htm": "POST",
-        "htu": "https://id.example.com/t/acme/oauth2/par",
+        "htu": "https://id.example.com/tenants/acme/oauth2/par",
         "iat": world.clock.now().unix_timestamp(),
         "jti": "one",
     }));

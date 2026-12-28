@@ -7,7 +7,7 @@ use hodor_kernel::random::testing::{CountingRandom, FakeDigest};
 use hodor_kernel::{PublicKey, SignatureAlgorithm, Timestamp};
 use serde_json::json;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const KEY_ID: &str = "0193a0b2-0000-7000-8000-000000000001";
 const OUT: &str = "https://payroll.example.com/signed-out";
 
@@ -148,7 +148,7 @@ fn a_hint_that_is_not_this_tenants_id_token_is_refused() {
         ),
         (
             "another issuer",
-            with_claims(&|c| c["iss"] = json!("https://hodor.example.com/t/globex")),
+            with_claims(&|c| c["iss"] = json!("https://hodor.example.com/tenants/globex")),
         ),
         (
             "two audiences",

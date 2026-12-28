@@ -18,7 +18,7 @@ use hodor_notification::testing::{InMemoryMessages, RecordingSender};
 use std::sync::Arc;
 use time::Duration;
 
-const LINK: &str = "https://login.example.com/t/acme/account/reset-password#token=0a1b2c";
+const LINK: &str = "https://login.example.com/tenants/acme/account/reset-password#token=0a1b2c";
 
 struct World {
     units_of_work: Arc<InMemoryUnitOfWorkFactory>,
@@ -383,7 +383,7 @@ async fn a_preview_writes_sample_values_records_nothing_and_is_kept_only_for_the
         .expect("previewed");
     assert_eq!(preview.subject, "Welcome to Initech");
     assert!(preview.text.contains(
-        "Confirm your address\nhttps://login.example.com/t/acme/account/complete-registration#token=preview\n"
+        "Confirm your address\nhttps://login.example.com/tenants/acme/account/complete-registration#token=preview\n"
     ));
     assert!(preview.html.contains("background-color:#112233;"));
     assert!(preview.text.contains(" UTC."));

@@ -67,7 +67,7 @@ test("registers an application and a confidential client, whose secret is shown 
   const clientId = (await identifier.locator(".console-identifier").getAttribute("title")) ?? "";
   expect(clientId).not.toBe("");
   const introspect = (password: string) =>
-    fetch(`${SERVER}/t/${administrator.tenant}/oauth2/introspect`, {
+    fetch(`${SERVER}/tenants/${administrator.tenant}/oauth2/introspect`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -104,7 +104,7 @@ test("registers a confidential client of the JWT bearer grant, which the server 
   await expect(page.getByText(en.grants[jwtBearer] ?? "")).toBeVisible();
 
   // Discovery names the grant in every tenant.
-  const discovery = await fetch(`${SERVER}/t/${administrator.tenant}/.well-known/openid-configuration`);
+  const discovery = await fetch(`${SERVER}/tenants/${administrator.tenant}/.well-known/openid-configuration`);
   expect(((await discovery.json()) as { grant_types_supported: string[] }).grant_types_supported).toContain(jwtBearer);
 });
 

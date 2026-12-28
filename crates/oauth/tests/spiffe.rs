@@ -38,11 +38,11 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const OTHER_ISSUER: &str = "https://hodor.example.com/t/globex";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const REVOCATION: &str = "https://hodor.example.com/t/acme/oauth2/revoke";
-const INTROSPECTION: &str = "https://hodor.example.com/t/acme/oauth2/introspect";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const OTHER_ISSUER: &str = "https://hodor.example.com/tenants/globex";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const REVOCATION: &str = "https://hodor.example.com/tenants/acme/oauth2/revoke";
+const INTROSPECTION: &str = "https://hodor.example.com/tenants/acme/oauth2/introspect";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 const EXPORT: &str = "spiffe://cluster.local/ns/payroll/sa/export";
 const IMPORT: &str = "spiffe://cluster.local/ns/payroll/sa/import";
