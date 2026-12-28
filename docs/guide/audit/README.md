@@ -1,16 +1,28 @@
 # The audit log
 
-The audit log is the record of everything that happens in a tenant: who signed in, who changed what, which client asked, from which address, and when. Hodor writes it for every event of every part of the tenant, chains its records with SHA-256 so that a changed or removed record is found, and lets the tenant's administrators search it, keep it for the time they choose and export it for an auditor who has no access to Hodor. This guide is for the administrators of a tenant, the auditors who read the log, and the operators who protect it.
+The audit log records security and administrative events in a tenant. Each record names the actor, action, target, client, address and time, with event-specific details. Records are hash-chained so that alteration, removal, insertion or reordering can be detected.
 
-![How the latest hash of each chain leaves the database and is checked: inside Hodor, the audit log, hodor-worker and hodor-server; outside the database, the hashes kept outside, an export and hodor-cli audit verify](../../images/diagrams/audit-kept-hashes.svg)
+This guide is for tenant administrators, auditors, incident responders and platform operators.
 
-1. `hodor-worker` reads the end of every tenant's chain.
-2. It writes the latest hash of each outside the database, where the operator chose.
-3. An administrator exports a part of the tenant's log from the administration interface.
-4. `hodor-cli audit verify` checks the export on any machine, without the database.
-5. It also checks the export, or the log in the database, against the hashes written outside, which shows a log cut short or rewritten whole.
+![The worker anchors the current audit-chain hash outside the database, while exports can be verified independently](../../images/diagrams/audit-kept-hashes.svg)
 
-**Topics**
+The integrity model has two layers.
+
+1. Every record carries the previous record's hash, which detects a change inside an exported or stored chain.
+2. The worker can keep the current chain head outside PostgreSQL, which helps detect truncation or a replacement of the complete database history.
+
+## Start an investigation
+
+1. Define the time window and the user, client, action, target or address you are investigating.
+2. [Search the audit log](search-the-audit-log.md) with the narrowest filters available.
+3. Open the full records and preserve their sequence numbers and hashes.
+4. [Export the relevant continuous range](export-and-verify-the-audit-log.md).
+5. Verify the export on a separate machine and compare it with the externally kept chain head when available.
+6. Preserve the export, verification output and incident notes according to your evidence policy.
+
+Searches and exports do not change the audit records. Access to them is itself authorized and relevant administrative activity is recorded.
+
+## Task guides
 
 - [How the audit log works](how-it-works.md)
 - [Search the audit log](search-the-audit-log.md)
@@ -19,46 +31,59 @@ The audit log is the record of everything that happens in a tenant: who signed i
 - [Stream the audit log](stream-the-audit-log.md)
 - [Troubleshooting](troubleshooting.md)
 
-This guide has no page of concepts, getting started, security, quotas or monitoring of its own yet: the terms are defined in [how it works](how-it-works.md), the limits and the threats in [the audit context](../../architecture/contexts/audit.md) and [the threat model](../../security/threat-model.md#general-stride), and the worker's metrics in [the hashes kept outside](../../operations/deployment.md#the-hashes-of-the-audit-log-kept-outside).
-
 ## Features of the audit log
 
-**Every event, recorded once**
-:   Every change and every sign-in of every part of Hodor becomes one record, in the transaction that delivers its event: never lost, never twice. [How a record comes to exist](../../architecture/contexts/audit.md#how-a-record-comes-to-exist)
+**Transactional event capture**
+:   Domain changes and their events commit together. The worker turns each event into one audit record through the outbox, with retry-safe handling.
 
-**Tampering shows**
-:   Each record carries the hash of the one before it, so a changed, removed, inserted or reordered record breaks the chain. [The chain](../../architecture/contexts/audit.md#the-chain)
+**Per-tenant chain**
+:   Each tenant has its own monotonically ordered sequence and hash chain. One tenant cannot read another tenant's records.
 
-**Search**
-:   By actor, event type, target, client, address and time, a page at a time, never reaching another tenant. [Search the audit log](search-the-audit-log.md)
+**Focused search**
+:   Administrators can filter by actor, event type, target, client, address and time, and can order records from newest or oldest.
 
-**Export that verifies anywhere**
-:   A part of the log as NDJSON, with every hash, checked with `hodor-cli audit verify --file` on a machine with no access to Hodor. [Export and verify](export-and-verify-the-audit-log.md)
+**Portable export**
+:   An NDJSON export carries the record data and hashes. `hodor-cli audit verify --file` can verify it without database access.
 
-**Kept for the tenant's time**
-:   The tenant chooses how long its records and its ended sessions are kept; the log still verifies after its oldest records are removed. [Keep records for a time](keep-records-for-a-time.md)
+**Retention with a verifiable cut**
+:   A tenant chooses how long records remain. Removing the oldest eligible records leaves an anchor so the retained chain still verifies from its new beginning.
 
-**Streamed to a security event management system**
-:   Every record, as it is written and in order, as syslog over TLS or JSON lines over HTTPS; a receiver that fails gets everything it missed when it recovers. [Stream the audit log](stream-the-audit-log.md)
+**External streams**
+:   Records can be delivered in order as syslog over TLS or signed JSON lines over HTTPS. A failed destination resumes from its last confirmed place.
 
-**Hashes kept outside the database**
-:   The worker writes the latest hash of every chain to a file or a service the operator names, so a log cut short or rewritten whole is found. [Hashes kept outside](../../architecture/contexts/audit.md#hashes-kept-outside)
+**External chain heads**
+:   The worker can periodically write the latest hash outside the database. Operators should protect that destination separately from PostgreSQL.
+
+## Retention and evidence
+
+Set retention from legal, privacy, contractual and incident-response requirements. Longer retention increases investigative history and data exposure. Shorter retention reduces available evidence.
+
+Before lowering retention, confirm whether an export, external stream or legal hold is required. The cleanup worker removes eligible records after the configured period. A later increase cannot recover records already removed.
+
+The audit chain proves consistency of the records it covers. It does not make a compromised runtime trustworthy by itself. Independent storage of chain heads and streamed records strengthens the evidence.
+
+## Operational checklist
+
+- Restrict `audit:read` and export access to the people who need it.
+- Synchronize system time on Hodor, PostgreSQL and external receivers.
+- Configure external chain-head storage in a separate trust boundary.
+- Alert when the audit worker, anchor destination or stream remains unhealthy.
+- Test verification and receiver recovery before an incident.
+- Protect exports as sensitive data. They may contain identifiers, addresses and administrative details.
+- Keep a documented retention decision per tenant.
+- Verify the database chain and representative exports on a schedule.
 
 ## Common uses
 
-- Find everything one administrator did last week, or everything done to one person.
-- See which addresses a client's tokens were asked from.
-- Hand an auditor a month of the log, and let them check it on their own machine.
-- Keep a year of records and remove the rest, as the tenant's privacy policy says.
-
-## How to start
-
-1. Get an administrator's access token or sign in to the console, as the [quick-start](../../operations/quick-start.md) shows.
-2. [Search the audit log](search-the-audit-log.md) for what you did.
-3. [Export a part of it and verify it](export-and-verify-the-audit-log.md).
+- Reconstruct an administrator's actions during an incident.
+- Find sign-ins or token activity from an address or client.
+- Give an auditor a bounded export that can be checked offline.
+- Forward records to a security information and event management system.
+- Demonstrate that retained records still form the chain Hodor produced.
 
 ## Related
 
-- [The audit context](../../architecture/contexts/audit.md): what a record is, the chain, retention and the export, exactly
-- [The administration interface](../../api/admin-api.md#the-audit-log)
-- [Decision 0112](../../decisions/0112-the-audit-log-searched-kept-and-exported.md)
+- [Audit context](../../architecture/contexts/audit.md)
+- [Audit log in the administration interface](../../api/admin-api.md#the-audit-log)
+- [Deployment controls for external chain heads](../../operations/deployment.md#the-hashes-of-the-audit-log-kept-outside)
+- [Threat model](../../security/threat-model.md)
