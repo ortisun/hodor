@@ -474,7 +474,7 @@ function PreviewShown({ preview, stale, text }: { preview: MessagePreview | null
             <iframe className="console-message-frame" sandbox="" src={preview.htmlAddress} title={text.previewFrameTitle} />
           )}
           <Text type="label">{text.previewText}</Text>
-          <pre className="console-code console-message-text" aria-label={text.previewText}>
+          <pre tabIndex={0} className="console-code console-message-text" aria-label={text.previewText}>
             {preview.text}
           </pre>
         </>
