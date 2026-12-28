@@ -467,7 +467,7 @@ const fn effect_name(effect: Effect) -> &'static str {
 
 /// The answer to the caller. The policies that decided are shown only to a
 /// caller that may see explanations; the subject's attributes never are.
-fn answer(decision: &AuthorizationDecision, explain: bool) -> Map<String, Value> {
+pub(crate) fn answer(decision: &AuthorizationDecision, explain: bool) -> Map<String, Value> {
     let mut body = Map::new();
     body.insert("decision".into(), json!(effect_name(decision.effect)));
     body.insert(

@@ -1,10 +1,10 @@
 "use strict";
 (function () {
   var known = {};
-  // Under /t/ the page is at the installation's address; anywhere else it
+  // Under /tenants/ the page is at the installation's address; anywhere else it
   // is at a tenant's own host, where the cookie has the __Host- prefix.
   var named =
-    location.pathname.indexOf("/t/") === 0
+    location.pathname.indexOf("/tenants/") === 0
       ? "__Secure-hodor_browser_state="
       : "__Host-hodor_browser_state=";
   function browserState() {

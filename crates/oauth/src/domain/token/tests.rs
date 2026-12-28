@@ -9,8 +9,8 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{PublicKey, UserId};
 use hodor_session::api::SessionId;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)

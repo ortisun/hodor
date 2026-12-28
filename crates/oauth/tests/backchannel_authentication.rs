@@ -31,9 +31,9 @@ use hodor_session::api::{Assurance, SessionId};
 use std::sync::{Arc, Mutex};
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/bc-authorize";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/bc-authorize";
 const ISSUER_OF: Issuer<'static> = Issuer {
     issuer: ISSUER,
     token_endpoint: TOKEN_ENDPOINT,

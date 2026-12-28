@@ -54,7 +54,7 @@ pub struct AuthorizationState {
     /// The tenant's assurance levels.
     pub tenants: TenantService,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
     /// Signs the ID tokens that come through the browser, and the signed
     /// answers of JWT Secured Authorization Response Mode. Without it, as

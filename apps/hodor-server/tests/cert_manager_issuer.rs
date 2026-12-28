@@ -194,7 +194,10 @@ impl World {
         body: Option<Value>,
         headers: &[(&str, String)],
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new().request(method, url).bearer_auth(bearer);
         if let Some(body) = body {
             request = request.json(&body);
@@ -295,7 +298,7 @@ impl World {
                 // not where the tests reach it.
                 "hodor": {
                     "url": self.server.base, "tenant": "acme",
-                    "issuer": "http://localhost:8080/t/acme"
+                    "issuer": "http://localhost:8080/tenants/acme"
                 },
                 "client": { "client_id": client_id, "authentication": authentication }
             })
@@ -312,7 +315,7 @@ impl World {
             client["client_secret"].as_str().expect("a secret")
         ));
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/token", self.server.base))
+            .post(format!("{}/tenants/acme/oauth2/token", self.server.base))
             .header("authorization", format!("Basic {basic}"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
@@ -492,7 +495,7 @@ async fn the_issuers_client_signs_with_its_key_and_hodor_trusts_the_intermediate
         }))
         .await;
     let response = Client::new()
-        .post(format!("{}/t/acme/oauth2/token", world.server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .header(
             "client-cert",
@@ -601,7 +604,7 @@ async fn the_issuers_client_signs_with_its_mesh_identity_alone() {
     // Its tokens are bound to the sidecar's certificate: one presented
     // without it is not good at the signing operation.
     let response = through_sidecar(&certificate)
-        .post(format!("{}/t/acme/oauth2/token", world.server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -662,7 +665,7 @@ async fn sign_as_dpop(
 ) -> (StatusCode, Value, Option<String>) {
     let mut request = Client::new()
         .post(format!(
-            "{}/t/acme/api/v1/admin/certificate-authority/intermediates",
+            "{}/tenants/acme/api/v1/administration/certificate-authority/intermediates",
             world.server.base
         ))
         .header("authorization", format!("DPoP {token}"))
@@ -689,8 +692,8 @@ async fn a_signing_token_bound_to_a_key_signs_as_dpop_with_a_proof_of_it() {
         .await;
     let key = DpopKey::generate();
     // The addresses a proof names are built from the public address.
-    let token_endpoint = "http://localhost:8080/t/acme/oauth2/token";
-    let signing = "http://localhost:8080/t/acme/api/v1/admin/certificate-authority/intermediates";
+    let token_endpoint = "http://localhost:8080/tenants/acme/oauth2/token";
+    let signing = "http://localhost:8080/tenants/acme/api/v1/administration/certificate-authority/intermediates";
     let basic = STANDARD.encode(format!(
         "{}:{}",
         client["id"].as_str().expect("id"),
@@ -700,7 +703,7 @@ async fn a_signing_token_bound_to_a_key_signs_as_dpop_with_a_proof_of_it() {
         let (world, basic, key) = (&world, basic.clone(), &key);
         async move {
             let response = Client::new()
-                .post(format!("{}/t/acme/oauth2/token", world.server.base))
+                .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
                 .header("authorization", format!("Basic {basic}"))
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header(

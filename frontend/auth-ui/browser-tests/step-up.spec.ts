@@ -85,7 +85,7 @@ test("an application asks for more in the middle of a session and gets it after 
     code_challenge_method: "S256",
     acr_values: MULTI_FACTOR,
   });
-  await page.goto(`/t/${TENANT}/oauth2/authorize?${query}`);
+  await page.goto(`/tenants/${TENANT}/oauth2/authorize?${query}`);
   await expect(page).toHaveURL(new RegExp(`${at("sign-in")}\\?continue=authorization$`));
   const code = page.getByLabel(en.totpLabel);
   await expect(code).toBeFocused();
@@ -99,7 +99,7 @@ test("an application asks for more in the middle of a session and gets it after 
   await page.waitForURL((address) => address.href.startsWith(REDIRECT_URI));
   const back = new URL(page.url());
   expect(back.searchParams.get("state")).toBe(state);
-  const answer = await fetch(`${SERVER}/t/${TENANT}/oauth2/token`, {
+  const answer = await fetch(`${SERVER}/tenants/${TENANT}/oauth2/token`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",

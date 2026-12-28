@@ -45,7 +45,7 @@ hodor-cli provider disable --tenant acme --alias corporate --policy end_sessions
 or:
 
 ```bash
-curl -s -X POST 'http://localhost:8080/t/acme/api/v1/admin/identity-providers/<the provider identifier>:disable' \
+curl -s -X POST 'http://localhost:8080/tenants/acme/api/v1/administration/identity-providers/<the provider identifier>:disable' \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"policy": "end_sessions"}'
 ```

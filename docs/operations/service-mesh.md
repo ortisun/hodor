@@ -34,7 +34,7 @@ The demonstration of Milestone 11 ([Issue-114](../product/epics.md#slice-inside-
 
 ## What every mesh needs in Hodor
 
-The examples use the tenant `acme`, whose issuer is `https://login.example.com/t/acme`, Hodor installed by [its chart](install-on-kubernetes.md) in the namespace `hodor` as the release `hodor`, and an application Orders whose workload runs in the namespace `shop` as the Kubernetes service account `orders`. Each tenant is one issuer with its own key set, at `https://login.example.com/t/acme/oauth2/jwks`.
+The examples use the tenant `acme`, whose issuer is `https://login.example.com/tenants/acme`, Hodor installed by [its chart](install-on-kubernetes.md) in the namespace `hodor` as the release `hodor`, and an application Orders whose workload runs in the namespace `shop` as the Kubernetes service account `orders`. Each tenant is one issuer with its own key set, at `https://login.example.com/tenants/acme/oauth2/jwks`.
 
 - **To ask decisions**, the tenant opens the Authorization API, gives `hodor-ext-authz` a service account and one client per protected application, all bound to the adapter's mesh identity, and Orders a resource server whose roles decide. [Setting it up in Hodor](hodor-ext-authz.md#setting-it-up-in-hodor) lists each step.
 - **To give workloads their identity**, the tenant trusts the mesh's trust domain ([trust domains](../architecture/contexts/keys.md#trust-domains)), and each workload's service account has a client bound to its identity, with no secret:
@@ -66,11 +66,11 @@ Hodor reaches a bundle endpoint through its guarded outbound client, which refus
 The workload asks the SPIRE agent for a JWT-SVID and sends it as its client assertion:
 
 ```bash
-spire-agent api fetch jwt -audience https://login.example.com/t/acme
+spire-agent api fetch jwt -audience https://login.example.com/tenants/acme
 ```
 
 ```http
-POST /t/acme/oauth2/token
+POST /tenants/acme/oauth2/token
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&client_id=…&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-spiffe&client_assertion=<the JWT-SVID>
@@ -101,8 +101,8 @@ spec:
     matchLabels:
       app: orders
   jwtRules:
-    - issuer: https://login.example.com/t/acme
-      jwksUri: https://login.example.com/t/acme/oauth2/jwks
+    - issuer: https://login.example.com/tenants/acme
+      jwksUri: https://login.example.com/tenants/acme/oauth2/jwks
       audiences:
         - https://orders.example.com
       forwardOriginalToken: true
@@ -144,8 +144,8 @@ spec:
     matchLabels:
       istio: ingressgateway
   jwtRules:
-    - issuer: https://login.example.com/t/acme
-      jwksUri: https://login.example.com/t/acme/oauth2/jwks
+    - issuer: https://login.example.com/tenants/acme
+      jwksUri: https://login.example.com/tenants/acme/oauth2/jwks
       forwardOriginalToken: true
 ```
 
@@ -277,8 +277,8 @@ spec:
       group: ""
       name: orders
   jwtRules:
-    - issuer: https://login.example.com/t/acme
-      jwksUri: https://login.example.com/t/acme/oauth2/jwks
+    - issuer: https://login.example.com/tenants/acme
+      jwksUri: https://login.example.com/tenants/acme/oauth2/jwks
       audiences:
         - https://orders.example.com
       forwardOriginalToken: true
@@ -357,7 +357,7 @@ The command prints `added <identity>` and `removed <identity>` against the file 
 **Between workloads, fine-grained: the application asks.** The application reads `l5d-client-id`, which its own proxy wrote, and asks the Authorization API about that identity with a token of its own client:
 
 ```http
-POST /t/acme/api/v1/authorization/evaluate
+POST /tenants/acme/api/v1/authorization/evaluate
 Authorization: Bearer <a token of Orders' client with authz:evaluate>
 Content-Type: application/json
 
@@ -449,11 +449,11 @@ spec:
   jwt:
     providers:
       - name: hodor
-        issuer: https://login.example.com/t/acme
+        issuer: https://login.example.com/tenants/acme
         audiences:
           - https://orders.example.com
         remoteJWKS:
-          uri: https://login.example.com/t/acme/oauth2/jwks
+          uri: https://login.example.com/tenants/acme/oauth2/jwks
   extAuth:
     grpc:
       backendRefs:

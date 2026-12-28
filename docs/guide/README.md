@@ -43,7 +43,7 @@ Choose the path that matches your work.
 
 ## How Hodor keeps a tenant separate
 
-The tenant appears in every public path as `/t/{slug}` or uses a verified custom host. Hodor resolves it before processing credentials. Database row-level security also binds every transaction to one tenant, and each tenant has separate signing keys, sessions, policies and audit chains.
+The tenant appears in every public path as `/tenants/{slug}` or uses a verified custom host. Hodor resolves it before processing credentials. Database row-level security also binds every transaction to one tenant, and each tenant has separate signing keys, sessions, policies and audit chains.
 
 Tenant administrators work only inside their tenant. Installation-wide operations such as creating a tenant, applying database migrations and configuring the key provider belong to platform operators and `hodor-cli`.
 

@@ -36,7 +36,7 @@ async function keptCodes(page: Page): Promise<string[]> {
 }
 
 async function sessionOf(page: Page, tenant: string): Promise<{ status: number; methods?: string[]; assurance?: string }> {
-  const answer = await page.request.get(`/t/${tenant}/interaction/session`);
+  const answer = await page.request.get(`/tenants/${tenant}/interaction/session`);
   if (answer.status() !== 200) {
     return { status: answer.status() };
   }

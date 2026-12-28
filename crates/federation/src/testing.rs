@@ -1182,7 +1182,7 @@ pub async fn run_contract(ports: Ports<'_>) {
         state_hash: [7; 32],
         nonce: nonce.to_owned(),
         code_verifier: SealedSecret::from_stored(vec![0, 255, 128]),
-        redirect_uri: "https://hodor.example.com/t/acme/account/providers/google/callback"
+        redirect_uri: "https://hodor.example.com/tenants/acme/account/providers/google/callback"
             .to_owned(),
         host: None,
         expires_at: later,

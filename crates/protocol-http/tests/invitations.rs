@@ -237,7 +237,7 @@ impl World {
     ) -> Reply {
         let mut request = Request::builder()
             .method(Method::POST)
-            .uri(format!("/t/acme/interaction/invitations/{path}"))
+            .uri(format!("/tenants/acme/interaction/invitations/{path}"))
             .header(header::HOST, HOST)
             .header(header::CONTENT_TYPE, "application/json");
         if let Some((cookie, csrf)) = session {

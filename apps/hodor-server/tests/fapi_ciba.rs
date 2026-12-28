@@ -37,7 +37,7 @@ const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 const CIBA: &str = "urn:openid:params:grant-type:ciba";
 const ANA: &str = "ana@example.com";
 const PASSWORD: &str = "correct horse battery staple";
-const ISSUER: &str = "http://localhost:8080/t/acme";
+const ISSUER: &str = "http://localhost:8080/tenants/acme";
 const NOTIFY: &str = "https://desk.example.com/ciba/notify";
 
 struct World {
@@ -280,7 +280,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new().request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
@@ -346,7 +349,10 @@ impl World {
         );
         form.append_pair("client_assertion", &desk.assertion());
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded");
         if certificate {
             request = request.header(

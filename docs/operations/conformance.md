@@ -200,7 +200,7 @@ The variants of client credentials whose tokens are bound to a certificate need 
 
 - it is reached at `https://mtls.hodor.localhost:8454/fapi-resource/accounts`, through the stack's web server, which asks for a certificate and forwards the one presented in `Client-Cert`, and drops any a client sent under that name;
 - it takes `GET` and `POST`, with or without a body, which it does not read;
-- it introspects the token of `Authorization: Bearer` at `http://hodor:8080/t/conformance-fapi/oauth2/introspect`, with HTTP Basic, as a confidential client of the clients' application, whose resource server `Accounts` the token is for; the script makes that client, `FAPI resource server`, once a run;
+- it introspects the token of `Authorization: Bearer` at `http://hodor:8080/tenants/conformance-fapi/oauth2/introspect`, with HTTP Basic, as a confidential client of the clients' application, whose resource server `Accounts` the token is for; the script makes that client, `FAPI resource server`, once a run;
 - it refuses, with `401` and `WWW-Authenticate: Bearer error="invalid_token"`, a request without a token, a token Hodor answers as not active, a token with no `cnf.x5t#S256`, and a request whose certificate is missing or is not the one whose SHA-256 that is;
 - otherwise it answers `200` with `{"client_id": …, "scope": …}`; every answer carries `x-fapi-interaction-id`, the client's own when it sent a UUID, a new one otherwise.
 
@@ -237,7 +237,7 @@ The suite is given the scopes `openid`, `profile`, `email` and `offline_access`,
 
 | Name | What answers |
 |---|---|
-| `https://hodor.localhost:8453` | Hodor. The issuer is `https://hodor.localhost:8453/t/conformance` |
+| `https://hodor.localhost:8453` | Hodor. The issuer is `https://hodor.localhost:8453/tenants/conformance` |
 | `https://mtls.hodor.localhost:8454` | Hodor's second address, `HODOR_MTLS_PUBLIC_URL`, where the web server asks for client certificates: discovery names its endpoints as `mtls_endpoint_aliases` (Issue-147) |
 | `https://localhost.emobix.co.uk:8443` | The suite. The name is the suite's own: a public name that points to `127.0.0.1`. Inside the stack, `suite-for-hodor`, below |
 

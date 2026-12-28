@@ -25,7 +25,7 @@ use std::sync::Arc;
 /// The cookie that names the frames kept for the signed-out page.
 pub(crate) const SIGNED_OUT_COOKIE: &str = "__Secure-hodor_signed_out";
 
-/// The signed-out page, under `/t/{slug}`.
+/// The signed-out page, under `/tenants/{slug}`.
 pub const SIGNED_OUT_PAGE: &str = "/account/signed-out";
 
 /// What front-channel logout needs at the HTTP layer: its use cases, and
@@ -263,7 +263,7 @@ mod tests {
         let cookie = signed_out_cookie(&RequestAddress::installation("acme"), "handle", 120);
         assert_eq!(
             cookie,
-            "__Secure-hodor_signed_out=handle; Path=/t/acme; Max-Age=120; HttpOnly; Secure; \
+            "__Secure-hodor_signed_out=handle; Path=/tenants/acme; Max-Age=120; HttpOnly; Secure; \
              SameSite=Lax"
         );
     }

@@ -2,11 +2,11 @@
 
 The administration interface is how the people who run a tenant, and the programs they write, manage it: its users, their sessions, its audit log, its identity providers and its keys. It is the first part of the Admin API outlined in the [API specification](api-spec.md#admin-api); this page specifies what is built.
 
-All paths are relative to the tenant: `https://{host}/t/{slug}/api/v1/admin`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
+All paths are relative to the tenant: `https://{host}/tenants/{slug}/api/v1/administration`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents.
 
 Every operation follows [the conventions of the interface](admin-conventions.md): the read of a resource answers its version in `ETag`, a change sent with `If-Match` is made only on that version and refused with `412` otherwise, and every `POST` takes an `Idempotency-Key` that makes a repeat answer the first answer. `PUT /assurance-levels`, `PUT /request-limits` and `PUT /client-registration` require `If-Match`. The lists of users, groups, organizations, applications, clients, service accounts, agents and identity providers are [filtered, searched and sorted](admin-conventions.md#lists) with `filter[<field>]`, `search` and `sort`, and read a page at a time.
 
-The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/admin/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
+The same interface is described for programs in an OpenAPI document, served at `GET /api/v1/administration/openapi.json` without authentication. The document and this page must say the same thing; a test checks that every route the server answers is in the document and that every route in the document is answered.
 
 ## Who may call it
 
@@ -654,7 +654,7 @@ The tenant's second factor policy does not refuse an administrator's removal, an
 `GET /audit-records` answers the tenant's [audit records](../architecture/contexts/audit.md) in the order of the chain, oldest first unless asked otherwise, narrowed by [filters](../architecture/contexts/audit.md#searching):
 
 ```
-GET /t/acme/api/v1/admin/audit-records?filter[actor]=user:0193f1c2-…&filter[action]=identity.*&filter[since]=2026-11-01T00:00:00Z&sort=-sequence&limit=50
+GET /tenants/acme/api/v1/administration/audit-records?filter[actor]=user:0193f1c2-…&filter[action]=identity.*&filter[since]=2026-11-01T00:00:00Z&sort=-sequence&limit=50
 ```
 
 ```json
@@ -915,7 +915,7 @@ An identity provider:
   "on_disable": "keep",
   "policy_run": null,
   "status": "enabled",
-  "callback_address": "https://auth.example.com/t/acme/account/providers/google/callback",
+  "callback_address": "https://auth.example.com/tenants/acme/account/providers/google/callback",
   "created_at": "2026-11-21T14:03:11Z",
   "updated_at": "2026-11-21T14:03:11Z"
 }
@@ -948,7 +948,7 @@ A provider of the kind `saml`, a [SAML identity provider](../architecture/contex
   "name_attribute": "name",
   "claim_attributes": { "given_name": "firstName", "family_name": "lastName" }
 },
-"metadata_address": "https://auth.example.com/t/acme/interaction/sign-in/providers/corp/saml/metadata"
+"metadata_address": "https://auth.example.com/tenants/acme/interaction/sign-in/providers/corp/saml/metadata"
 ```
 
 For a SAML provider, `issuer` is the identity provider's entity identifier, `client_id` is empty and there is no client secret. `metadata_address` is what to give the identity provider: Hodor's entity identifier and where responses are posted. `callback_address` is `null`.
@@ -959,7 +959,7 @@ A provider of the kind `apple`, [Sign in with Apple](../architecture/contexts/fe
 "apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" }
 ```
 
-For Apple, `issuer` is `https://appleid.apple.com`, `client_id` the Services ID, and `client_secret` the private key Apple gave, the `.p8` file in PEM, which is [handed to the key provider](../architecture/contexts/federation.md#apples-private-key) and never answered. `callback_address` is the provider's form post address, `{public address}/t/{slug}/interaction/sign-in/providers/{alias}/form-post`, the return address to register at Apple. [Add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) has the steps.
+For Apple, `issuer` is `https://appleid.apple.com`, `client_id` the Services ID, and `client_secret` the private key Apple gave, the `.p8` file in PEM, which is [handed to the key provider](../architecture/contexts/federation.md#apples-private-key) and never answered. `callback_address` is the provider's form post address, `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/form-post`, the return address to register at Apple. [Add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md) has the steps.
 
 A provider of the kind `microsoft`, [Microsoft accounts of any organization](../architecture/contexts/federation.md#microsoft-accounts-of-any-organization), also has `microsoft`; every other kind has it `null`:
 
@@ -1197,7 +1197,7 @@ The tenant's certificate authority, specified in [the keys context](../architect
   "not_after": "…",
   "certificate_sha256": "9a1e…",
   "chain": [],
-  "bundle_endpoint": "https://id.example.com/t/acme/certificate-authority/bundle",
+  "bundle_endpoint": "https://id.example.com/tenants/acme/certificate-authority/bundle",
   "created_at": "…",
   "activated_at": "…",
   "updated_at": "…"
@@ -1916,7 +1916,7 @@ From the system tenant, a platform administrator who holds `support-grants:write
 | `scope` | 1 to 20 permissions, each one the tenant auditor role holds but `tenants:read` and `support-grants:read`: `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `domains:read` and `branding:read`. Answered sorted, each once |
 | `minutes` | 15 to 480: how long the grant lasts once approved |
 
-The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/t/system/api/v1/admin`, as [the deletion of a tenant](#tenants) is.
+The answer is `201` with the grant, `requested`; the grant is written in the tenant, and `tenant.support_grant_requested` recorded in the tenant's audit log, with the platform administrator as the actor, by their identifier in the system tenant. `GET /tenants/{slug}/support-grants` and `GET /tenants/{slug}/support-grants/{grant_id}` read the grants asked of the tenant as the tenant reads them. `POST /tenants/{slug}/support-grants/{grant_id}:withdraw` ends a grant that is `requested` or `active`, recorded as `tenant.support_grant_ended`. These routes are served only under `/tenants/system/api/v1/administration`, as [the deletion of a tenant](#tenants) is.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -1932,7 +1932,7 @@ The answer is `201` with the grant, `requested`; the grant is written in the ten
 The platform administrator reads at the tenant's own address and paths, with their access token of the system tenant and the grant's identifier:
 
 ```
-GET /t/acme/api/v1/admin/users/0193f1c2-…
+GET /tenants/acme/api/v1/administration/users/0193f1c2-…
 Authorization: Bearer hodor_at_9e41…
 Hodor-Support-Grant: 0193f3a0-…
 ```
@@ -2489,7 +2489,7 @@ How the tenant's [hosted pages](../architecture/hosted-pages.md#the-tenants-bran
     "sha256": "4b1c…e09a",
     "width": 256,
     "height": 64,
-    "address": "/t/acme/branding/logos/4b1c…e09a.png",
+    "address": "/tenants/acme/branding/logos/4b1c…e09a.png",
     "changed_at": "2026-12-05T10:00:00Z"
   }
 }
@@ -2555,7 +2555,7 @@ The domains a tenant claims and proves with a DNS `TXT` record, specified in [th
 
 ### The host
 
-The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/t/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)). Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
+The tenant's own host: one of its verified domains, on which Hodor answers every address of the tenant without `/tenants/{slug}`, under the issuer `https://{host}`, while the installation's address goes on answering it as before. Specified in [the tenant context](../architecture/contexts/tenant.md#a-tenants-host) ([Decision 0131](../decisions/0131-a-tenants-own-host.md)). Reading the host needs `domains:read`, which the tenant auditor holds; making and removing it need `domains:write`. `GET /host` answers:
 
 ```json
 {
@@ -2574,7 +2574,7 @@ The tenant's own host: one of its verified domains, on which Hodor answers every
 
 - `host` is `null` while the tenant has none.
 - `target` is the name to point the host at with a DNS `CNAME` record, `HODOR_TENANT_HOST_TARGET` of the installation, or `null` when the installation offers no hosts.
-- `issuer` is the tenant's issuer on the host, with `:{port}` when the operator's web server answers hosts at another port than 443. The issuer at the installation's address, `{HODOR_PUBLIC_URL}/t/{slug}`, does not change.
+- `issuer` is the tenant's issuer on the host, with `:{port}` when the operator's web server answers hosts at another port than 443. The issuer at the installation's address, `{HODOR_PUBLIC_URL}/tenants/{slug}`, does not change.
 
 `PUT /host` takes `{ "domain_id": "0193f4b0-…" }`, a domain of the tenant that is `verified`, and answers `200` with the host as above. It is recorded as `tenant.host_set`. When the tenant has a host already, it is replaced: the old name stops being answered at once, and the event names it. `DELETE /host` answers `204`, and is recorded as `tenant.host_removed` with the reason `removed`. Both change the tenant's issuer for every application that uses the host, so through the console both need [a recent sign-in](console-interface.md#operations-that-need-a-recent-sign-in). Releasing the domain removes the host too, and so does the domain losing its verification after its grace.
 
@@ -2590,7 +2590,7 @@ The tenant's own host: one of its verified domains, on which Hodor answers every
 
 ### Tenants
 
-The platform's administrators, the administrators of the system tenant, delete other tenants and read what their deletion removed ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), [Decision 0110](../decisions/0110-deleting-a-tenant.md)). These routes are served only under `/t/system/api/v1/admin`. In any other tenant a request is checked like any other, its token first and then its permission, and a request that passes both is answered `404` like a path that does not exist.
+The platform's administrators, the administrators of the system tenant, delete other tenants and read what their deletion removed ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge), [Decision 0110](../decisions/0110-deleting-a-tenant.md)). These routes are served only under `/tenants/system/api/v1/administration`. In any other tenant a request is checked like any other, its token first and then its permission, and a request that passes both is answered `404` like a path that does not exist.
 
 `DELETE /tenants/{slug}?grace_days=30` schedules the deletion of the tenant with that slug. `grace_days`, from 1 to 3650, is the time before the tenant is purged, 30 when it is left out. The tenant stops serving requests at once, and the answer is `202`:
 
@@ -2630,7 +2630,7 @@ The deletion is recorded as `tenant.deletion_scheduled` in the tenant's audit lo
 }
 ```
 
-`report` is what `signed_report` signs, shortened above to two tables; [the report](../architecture/contexts/tenant.md#the-report) gives every member. `signed_report` is a JSON Web Signature in compact form, made with the system tenant's ES256 key that its `kid` names: it is checked with the system tenant's key set, `/t/system/.well-known/jwks.json`, or with `hodor-cli tenant purge-report`.
+`report` is what `signed_report` signs, shortened above to two tables; [the report](../architecture/contexts/tenant.md#the-report) gives every member. `signed_report` is a JSON Web Signature in compact form, made with the system tenant's ES256 key that its `kid` names: it is checked with the system tenant's key set, `/tenants/system/.well-known/jwks.json`, or with `hodor-cli tenant purge-report`.
 
 | Situation | Status | Code |
 |---|---|---|

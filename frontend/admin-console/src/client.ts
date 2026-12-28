@@ -2841,7 +2841,7 @@ export class Client {
   readonly #activityListeners = new Set<(at: number) => void>();
   /** The tag of each read, by its path, as the server last answered it. */
   readonly #tags = new Map<string, string>();
-  /** What every path of the tenant starts with: `/t/{slug}`, or nothing on its own host. */
+  /** What every path of the tenant starts with: `/tenants/{slug}`, or nothing on its own host. */
   readonly #base: string;
   readonly #fetch: Fetch;
 

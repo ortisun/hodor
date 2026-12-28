@@ -20,7 +20,7 @@ Hodor has no application of its own on a person's telephone. It has the account 
 
 ### The request
 
-- **The endpoint** is `/t/{slug}/oauth2/bc-authorize`, `POST` with a form, authenticated as at the token endpoint. Only a confidential client allowed the grant of backchannel authentication, `urn:openid:params:grant-type:ciba`, may call it, with its registered `backchannel_token_delivery_mode`.
+- **The endpoint** is `/tenants/{slug}/oauth2/bc-authorize`, `POST` with a form, authenticated as at the token endpoint. Only a confidential client allowed the grant of backchannel authentication, `urn:openid:params:grant-type:ciba`, may call it, with its registered `backchannel_token_delivery_mode`.
 - **The person is named by one hint**: `login_hint`, an identifier of the person as the sign-in form reads it; `id_token_hint`, an ID token Hodor issued to this client, expired or not; or `login_hint_token`, a signed token whose issuer the tenant trusts, as for [software statements](0049-dynamic-client-registration.md). Two hints, or none, is `invalid_request`. A hint that names nobody is answered `unknown_user_id`, the same for an unknown person and one who may not sign in, so that the endpoint does not tell who exists beyond what the client already knew.
 - **Signed requests** are request objects as [Decision 0045](0045-request-objects-and-pushed-requests.md) checks them, with `aud` the issuer and `jti` remembered, and are required for a client held to a [security profile](0052-security-profiles.md).
 - **`binding_message`** of at most 64 printable characters is shown to the person; one that cannot be shown is `invalid_binding_message`. `user_code` is not offered. `requested_expiry` is bounded by the tenant, 120 seconds by default and 600 at most.

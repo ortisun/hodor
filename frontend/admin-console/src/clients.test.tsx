@@ -37,7 +37,7 @@ async function choose(dialog: HTMLElement, user: ReturnType<typeof show>["user"]
 
 describe("the sections of a client", () => {
   it("shows each section, and backchannel authentication and token exchange only for a client of their grant", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [json(200, clientBody())],
       [MAPPERS]: [NO_MAPPERS()],
@@ -59,7 +59,7 @@ describe("the sections of a client", () => {
   });
 
   it("shows what a client that registered itself named, and the sections of its grants", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [
         json(
@@ -88,7 +88,7 @@ describe("the sections of a client", () => {
   });
 
   it("changes the sign-in settings alone, with the tag of the client as read", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [tagged(200, clientBody(), "read-1")],
       [MAPPERS]: [NO_MAPPERS()],
@@ -145,7 +145,7 @@ describe("the sections of a client", () => {
   });
 
   it("refuses a change someone else made first, changes nothing, and shows the latest", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [
         tagged(200, clientBody(), "read-1"),
@@ -191,7 +191,7 @@ describe("the sections of a client", () => {
   });
 
   it("changes the algorithms, the request object addresses and the key set address", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [json(200, clientBody({ authentication_method: "private_key_jwt", secrets: [] }))],
       [MAPPERS]: [NO_MAPPERS()],
@@ -233,7 +233,7 @@ describe("the sections of a client", () => {
 
   it("changes the back-channel logout, the backchannel authentication and the exchange rules", async () => {
     const grants = ["client_credentials", "urn:openid:params:grant-type:ciba", "urn:ietf:params:oauth:grant-type:token-exchange"];
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [json(200, clientBody({ grant_types: grants }))],
       [MAPPERS]: [NO_MAPPERS()],
@@ -289,7 +289,7 @@ describe("the sections of a client", () => {
   });
 
   it("offers no change to a person who may only read clients", async () => {
-    show(`/t/acme/console/clients/${WEB}`, {
+    show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody(["applications:read"]))],
       [CLIENT]: [json(200, clientBody())],
       [MAPPERS]: [json(200, { items: [claimMapperBody()] })],
@@ -307,7 +307,7 @@ describe("the claim mappers of a client", () => {
   const PATH = `/console/api/clients/${WEB}/claim-mappers/${MAPPER}`;
 
   it("adds a claim from an attribute of the person, in the tokens chosen", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [json(200, clientBody({ allowed_scopes: ["openid", "profile"] }))],
       [MAPPERS]: [NO_MAPPERS(), json(200, { items: [claimMapperBody({ claim: "first_name" })] })],
@@ -340,7 +340,7 @@ describe("the claim mappers of a client", () => {
   });
 
   it("refuses a constant that is not JSON before asking the server", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [json(200, clientBody())],
       [MAPPERS]: [NO_MAPPERS(), json(200, { items: [] })],
@@ -370,7 +370,7 @@ describe("the claim mappers of a client", () => {
   });
 
   it("reads a mapper before changing or removing it, and sends the tag of that read", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [json(200, clientBody())],
       [MAPPERS]: [
@@ -411,7 +411,7 @@ describe("the claim mappers of a client", () => {
 
 describe("a new secret", () => {
   it("is given with its lifetime and how long the previous one keeps working", async () => {
-    const { sent, user } = show(`/t/acme/console/clients/${WEB}`, {
+    const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [CLIENT]: [tagged(200, clientBody(), "read-1"), json(200, clientBody())],
       [MAPPERS]: [NO_MAPPERS()],
@@ -450,7 +450,7 @@ describe("a new secret", () => {
 });
 
 describe("the general form of a client", () => {
-  const APPLICATION = `/t/acme/console/applications/${BILLING}`;
+  const APPLICATION = `/tenants/acme/console/applications/${BILLING}`;
   // Answers are used up as they are given: each test has its own.
   const opened = () => ({
     "GET /console/api/me": [json(200, meBody())],

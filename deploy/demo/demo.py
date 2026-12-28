@@ -134,7 +134,7 @@ class Browser:
 
     def sign_in(self, tenant, identifier, password):
         """One sign-in from start to the answer to the password."""
-        base = f"/t/{tenant}/interaction/sign-in"
+        base = f"/tenants/{tenant}/interaction/sign-in"
         started = self.call("POST", base)
         if started.status != 201:
             return started
@@ -151,7 +151,7 @@ def from_the_link(tenant, kind, token, password):
     (Decision 0119): the answer is a sign-in answer, and the browser holds
     the session it started."""
     browser = Browser()
-    answer = browser.call("POST", f"/t/{tenant}/interaction/{kind}/complete", {"token": token, "password": password})
+    answer = browser.call("POST", f"/tenants/{tenant}/interaction/{kind}/complete", {"token": token, "password": password})
     return browser, answer
 
 
@@ -214,7 +214,7 @@ def link_from_message(address, tenant):
         found = request("GET", f"{MAIL}/api/v1/search?query={query}").json()
         for summary in found.get("messages", []):
             text = request("GET", f"{MAIL}/api/v1/message/{summary['ID']}").json().get("Text", "")
-            match = re.search(r"https?://\S+/t/" + re.escape(tenant) + r"/account/\S+#token=([0-9a-f]+)", text)
+            match = re.search(r"https?://\S+/tenants/" + re.escape(tenant) + r"/account/\S+#token=([0-9a-f]+)", text)
             if match:
                 return match.group(0), match.group(1)
         return None
@@ -225,7 +225,7 @@ def link_from_message(address, tenant):
 def the_stack_answers():
     step("The stack")
     for name, url in [
-        ("Hodor", f"{SERVER}/t/system/account/sign-in"),
+        ("Hodor", f"{SERVER}/tenants/system/account/sign-in"),
         ("the mail server", f"{MAIL}/api/v1/info"),
         ("VictoriaMetrics", f"{METRICS}/health"),
         ("VictoriaTraces", f"{TRACES}/health"),
@@ -244,7 +244,7 @@ def the_same_person_in_both(first, second, address):
     step("The same person in both")
     tokens = {}
     for tenant in (first, second):
-        asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+        asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
         check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     for tenant in (first, second):
         link, tokens[tenant] = link_from_message(address, tenant)
@@ -256,19 +256,19 @@ def the_same_person_in_both(first, second, address):
 def the_link(first, second, tokens):
     step("The link")
     complete = "/interaction/registration/complete"
-    crossed = request("POST", f"{SERVER}/t/{second}{complete}",
+    crossed = request("POST", f"{SERVER}/tenants/{second}{complete}",
                       {"token": tokens[first], "password": PASSWORD_AT_SECOND})
     check(crossed.status == 404 and crossed.code == "authentication.verification_token_invalid",
           f"the link of {first} is refused by {second}")
     for tenant, password in [(first, PASSWORD_AT_FIRST), (second, PASSWORD_AT_SECOND)]:
         browser, done = from_the_link(tenant, "registration", tokens[tenant], password)
         check(ended_signed_in(browser, done), f"the link of {tenant} finished the registration there, signed in")
-        session = browser.call("GET", f"/t/{tenant}/interaction/session")
+        session = browser.call("GET", f"/tenants/{tenant}/interaction/session")
         check(session.status == 200 and session.json().get("methods") == ["password"],
               f"the session it started in {tenant} was proven by the password")
-        out = browser.call("DELETE", f"/t/{tenant}/interaction/session")
+        out = browser.call("DELETE", f"/tenants/{tenant}/interaction/session")
         check(out.status == 204, f"that browser signs out of {tenant}")
-    again = request("POST", f"{SERVER}/t/{first}{complete}",
+    again = request("POST", f"{SERVER}/tenants/{first}{complete}",
                     {"token": tokens[first], "password": PASSWORD_AT_FIRST})
     check(again.status == 404, "a link that was used does not work a second time")
 
@@ -280,28 +280,28 @@ def signing_in(first, address):
     check(answer.status == 200 and answer.json().get("status") == "completed",
           f"{address} signed in to {first}")
     check("__Secure-hodor_session" in browser.cookies, "the browser was given a session cookie")
-    session = browser.call("GET", f"/t/{first}/interaction/session")
+    session = browser.call("GET", f"/tenants/{first}/interaction/session")
     check(session.status == 200, "the server says who is signed in")
     shown(f"user {session.json()['user_id']}, signed in with {', '.join(session.json()['methods'])}")
-    listed = browser.call("GET", f"/t/{first}/interaction/sessions").json().get("sessions", [])
+    listed = browser.call("GET", f"/tenants/{first}/interaction/sessions").json().get("sessions", [])
     check(len(listed) == 1 and listed[0]["current"], "the person has one session, this one")
     return browser, session.json()["user_id"]
 
 
 def the_pages(first):
     step("The pages")
-    page = request("GET", f"{SERVER}/t/{first}/account/sign-in")
+    page = request("GET", f"{SERVER}/tenants/{first}/account/sign-in")
     policy = page.headers.get("Content-Security-Policy", "")
     check(page.status == 200 and "<div id=\"root\">" in page.text, "the sign-in page is served")
     check("script-src 'self'" in policy and "require-trusted-types-for 'script'" in policy,
           "with a Content Security Policy that keeps everything else out")
-    shown(f"open {SERVER}/t/{first}/account/sign-in in a browser to see it")
+    shown(f"open {SERVER}/tenants/{first}/account/sign-in in a browser to see it")
 
 
 def tenants_apart_session(browser, first, second):
     step("Tenants apart: the session")
-    here = browser.call("GET", f"/t/{first}/interaction/session")
-    there = browser.call("GET", f"/t/{second}/interaction/session")
+    here = browser.call("GET", f"/tenants/{first}/interaction/session")
+    there = browser.call("GET", f"/tenants/{second}/interaction/session")
     check(here.status == 200, f"the session cookie works in {first}")
     check(there.status == 401 and there.code == "session.not_authenticated",
           f"the same cookie is refused by {second}")
@@ -337,10 +337,10 @@ def an_administrator(first, address, user_id):
           f"the command-line tool made {address} an administrator of {first}")
     token = said["token"]
     shown(f"token {token[:17]}…, good until {said.get('expires')}")
-    users = request("GET", f"{SERVER}/t/{first}/api/v1/admin/users", headers={"Authorization": f"Bearer {token}"})
+    users = request("GET", f"{SERVER}/tenants/{first}/api/v1/administration/users", headers={"Authorization": f"Bearer {token}"})
     check(users.status == 200 and len(users.json().get("items", [])) == 1,
           f"the token lists the users of {first}: one")
-    nobody = request("GET", f"{SERVER}/t/{first}/api/v1/admin/users")
+    nobody = request("GET", f"{SERVER}/tenants/{first}/api/v1/administration/users")
     check(nobody.status == 401, "without a token the list is refused")
     return token
 
@@ -348,7 +348,7 @@ def an_administrator(first, address, user_id):
 def tenants_apart_token(second, token):
     step("Tenants apart: the token")
     for path in ("users", "audit-records"):
-        there = request("GET", f"{SERVER}/t/{second}/api/v1/admin/{path}", headers={"Authorization": f"Bearer {token}"})
+        there = request("GET", f"{SERVER}/tenants/{second}/api/v1/administration/{path}", headers={"Authorization": f"Bearer {token}"})
         check(there.status == 401 and there.code == "admin.not_authenticated",
               f"the administrator's token is refused by {second} for {path}")
 
@@ -358,7 +358,7 @@ def the_audit_log(first, second, token):
     headers = {"Authorization": f"Bearer {token}"}
 
     def records():
-        answer = request("GET", f"{SERVER}/t/{first}/api/v1/admin/audit-records?limit=200", headers=headers)
+        answer = request("GET", f"{SERVER}/tenants/{first}/api/v1/administration/audit-records?limit=200", headers=headers)
         items = answer.json().get("items", [])
         actions = [item["action"] for item in items]
         # The worker writes the log shortly after each change.
@@ -394,7 +394,7 @@ def metrics():
 
 def a_trace(first):
     step("A trace")
-    wanted = f"/t/{first}/interaction/sign-in/steps/password"
+    wanted = f"/tenants/{first}/interaction/sign-in/steps/password"
 
     def arrived():
         query = urllib.parse.urlencode({"service": "hodor-server", "limit": "200", "lookback": "1h"})
@@ -434,7 +434,7 @@ def main():
     a_trace(first)
 
     print("\nThe demonstration passed.\n")
-    print(f"   The pages of the first tenant   {SERVER}/t/{first}/account")
+    print(f"   The pages of the first tenant   {SERVER}/tenants/{first}/account")
     print(f"   The messages that were sent     {MAIL}")
     print(f"   Metrics                         {METRICS}/vmui")
     print(f"   Traces                          {TRACES}/select/vmui")

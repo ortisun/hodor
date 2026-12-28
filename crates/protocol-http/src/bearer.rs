@@ -351,7 +351,7 @@ mod tests {
             (Some("abc.def.ghi"), true, Some("a.b.c"))
         );
         let presentation = found
-            .presentation("GET", "https://id.example.com/t/acme/scim/v2/Users")
+            .presentation("GET", "https://id.example.com/tenants/acme/scim/v2/Users")
             .expect("a DPoP presentation");
         assert_eq!(presentation.proof, Some("a.b.c"));
         let as_bearer = with("Bearer abc");

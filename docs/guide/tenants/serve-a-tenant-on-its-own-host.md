@@ -1,6 +1,6 @@
 # Serve a tenant on its own host
 
-A tenant can be answered on a host of its own, such as `login.example.com`, instead of the installation's address followed by `/t/acme`. Its people sign in on a page whose address is their organization's, its cookies and passkeys belong to that host alone, and its applications use the issuer `https://login.example.com`. The installation's address keeps working as before, so applications move to the host one at a time ([a tenant's host](../../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../../decisions/0131-a-tenants-own-host.md)).
+A tenant can be answered on a host of its own, such as `login.example.com`, instead of the installation's address followed by `/tenants/acme`. Its people sign in on a page whose address is their organization's, its cookies and passkeys belong to that host alone, and its applications use the issuer `https://login.example.com`. The installation's address keeps working as before, so applications move to the host one at a time ([a tenant's host](../../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../../decisions/0131-a-tenants-own-host.md)).
 
 ![How a tenant is answered on its own host: Acme's administrator makes a verified domain the host at hodor-server and points it at the installation at Acme's DNS provider; the person's browser reaches the web server in the operator's network, which asks Hodor's operations listener whether the name is a host, obtains a certificate from a certificate authority on the internet, and passes the request to hodor-server, which finds the tenant among the hosts and domains](../../images/diagrams/tenant-host.svg)
 
@@ -45,7 +45,7 @@ acme host login.example.com issuer https://login.example.com
 ### With the administration interface
 
 ```bash
-curl -s -X PUT https://hodor.example.net/t/acme/api/v1/admin/host \
+curl -s -X PUT https://hodor.example.net/tenants/acme/api/v1/administration/host \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"domain_id": "<the domain id>"}'
 ```
@@ -97,11 +97,11 @@ curl -s https://login.example.com/.well-known/openid-configuration
 }
 ```
 
-Every address of the tenant is on the host without `/t/acme`: the sign-in page is `https://login.example.com/account/sign-in`, the console `https://login.example.com/console`, the administration interface `https://login.example.com/api/v1/admin`. A path that starts with `/t/` is not found there, for any tenant.
+Every address of the tenant is on the host without `/tenants/acme`: the sign-in page is `https://login.example.com/account/sign-in`, the console `https://login.example.com/console`, the administration interface `https://login.example.com/api/v1/administration`. A path that starts with `/tenants/` is not found there, for any tenant.
 
 ## To move an application to the host
 
-1. In the application's configuration, replace the issuer `https://hodor.example.net/t/acme` with `https://login.example.com`. An application that reads discovery finds every endpoint from it.
+1. In the application's configuration, replace the issuer `https://hodor.example.net/tenants/acme` with `https://login.example.com`. An application that reads discovery finds every endpoint from it.
 2. Leave the application's redirect addresses as they are: they are the application's own, and do not change.
 3. For each identity provider the tenant signs people in through, register the host's address at the provider beside the installation's: `host_callback_address` of the provider in the administration interface ([identity providers](../../api/admin-api.md#identity-providers)). A SAML identity provider needs nothing: Hodor's metadata names an assertion consumer on the host.
 4. Tell the resource servers that check the application's tokens to accept the issuer `https://login.example.com`. The key set is the same.
@@ -118,7 +118,7 @@ What an application held from the installation's address stays good there and on
 ## To remove the host
 
 ```bash
-curl -s -X DELETE https://hodor.example.net/t/acme/api/v1/admin/host \
+curl -s -X DELETE https://hodor.example.net/tenants/acme/api/v1/administration/host \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -133,7 +133,7 @@ The answer is `204`, and `tenant.host_removed` is recorded with the reason `remo
 | `404` `tenant.domain_not_found` | No domain of that identifier in your tenant: you claimed `example.com` and not `login.example.com`, or used another tenant's identifier | Claim and verify the host's exact name, and use its `id` |
 | `409` `tenant.host_reserved` | The name is the installation's own address, its address for mutual TLS, or the target | Choose a name of your own domain |
 | The browser says the connection is not private, or cannot connect | The `CNAME` record is missing or not published yet, or the operator's web server could not obtain a certificate | Check the record with `dig`; if it is right, ask the operator, giving the name and the time |
-| `404` `route.not_found` on the host for an address that starts with `/t/` | On a host, the addresses have no `/t/{slug}` | Remove `/t/acme` from the address |
+| `404` `route.not_found` on the host for an address that starts with `/tenants/` | On a host, the addresses have no `/tenants/{slug}` | Remove `/tenants/acme` from the address |
 | A person's passkey is not offered on the host | It was made at the installation's address, for another relying party | The person signs in another way and registers the passkey again on the host |
 | An application is refused `invalid_grant` with a refresh token, or its ID token is said to have the wrong issuer | The application changed its issuer, and presents what it was given at the other address | Have its people sign in again on the host |
 | The host stopped answering, and the audit log has `tenant.host_removed` with `domain_lost` | The domain's `TXT` record was missing for 72 hours | Publish the record again, verify the domain, and make the host again |

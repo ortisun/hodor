@@ -26,9 +26,10 @@ const ELSEWHERE: &str = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
 const MICROSOFT_CLIENT: &str = "6731de76-14a6-49ae-97bc-6eba6914391e";
 const APPLE: &str = "https://appleid.apple.com";
 const APPLE_CLIENT: &str = "com.example.signin";
-const REDIRECT: &str = "https://hodor.example.com/t/acme/account/providers/microsoft/callback";
+const REDIRECT: &str =
+    "https://hodor.example.com/tenants/acme/account/providers/microsoft/callback";
 const FORM_POST: &str =
-    "https://hodor.example.com/t/acme/interaction/sign-in/providers/apple/form-post";
+    "https://hodor.example.com/tenants/acme/interaction/sign-in/providers/apple/form-post";
 
 fn settings(issuer: &str, client_id: &str, kind: ProviderKind) -> ProviderSettings {
     ProviderSettings {

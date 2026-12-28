@@ -49,7 +49,7 @@ async fn tenant_issuer(
     let host = state.hosts.get(tenant).await.map_err(failed)?.issuer;
     Ok(host
         .filter(|own| own == issuer)
-        .unwrap_or_else(|| format!("{}/t/{slug}", state.public_url.trim_end_matches('/'))))
+        .unwrap_or_else(|| format!("{}/tenants/{slug}", state.public_url.trim_end_matches('/'))))
 }
 
 #[derive(Debug, Serialize, Deserialize)]

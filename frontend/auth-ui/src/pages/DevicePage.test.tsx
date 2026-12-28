@@ -38,12 +38,12 @@ function page(script: Parameters<typeof scripted>[0], userCode: string | null = 
   const leave = vi.fn();
   const props = {
     tenant: "acme",
-    base: "/t/acme",
+    base: "/tenants/acme",
     client,
     text,
     go,
     leave,
-    path: (name: PageName) => pathOf("/t/acme", name),
+    path: (name: PageName) => pathOf("/tenants/acme", name),
     userCode,
   };
   return { props, sent, leave, user: userEvent.setup() };
@@ -89,7 +89,7 @@ describe("the device page", () => {
   it("sends a person who is not signed in to sign in, keeping the code for this tab", async () => {
     const { props, leave } = page({ "GET /session": [problem(401, "session.not_authenticated")] }, "WDJB-MJHT");
     render(<DevicePage {...props} />);
-    await vi.waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in?continue=device"));
+    await vi.waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/account/sign-in?continue=device"));
     expect(window.sessionStorage.getItem(KEPT_CODE_KEY)).toBe("WDJB-MJHT");
   });
 

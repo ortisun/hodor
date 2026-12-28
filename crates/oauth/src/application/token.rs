@@ -194,7 +194,7 @@ impl fmt::Debug for BrowserAccessToken {
 /// token endpoint.
 #[derive(Debug, Clone, Copy)]
 pub struct Issuer<'a> {
-    /// `{public address}/t/{slug}`.
+    /// `{public address}/tenants/{slug}`.
     pub issuer: &'a str,
     /// `{issuer}/oauth2/token`.
     pub token_endpoint: &'a str,

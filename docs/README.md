@@ -80,6 +80,8 @@ The numbered rows preserve the original product specification's deliverables. Th
 | — | Installing with Docker: Hodor on one machine, with passwords of your own, PostgreSQL and HTTPS | [operations/install-with-docker.md](operations/install-with-docker.md) |
 | — | Installing on Kubernetes: the Helm chart, what it creates and what it expects to find | [operations/install-on-kubernetes.md](operations/install-on-kubernetes.md) |
 | — | Keys in OpenBao: the tenants' signing keys made and used in OpenBao, how to prepare it, and what that means | [operations/keys-in-openbao.md](operations/keys-in-openbao.md) |
+| — | Tenant endpoint migration | [operations/tenant-endpoints.md](operations/tenant-endpoints.md) |
+| — | MCP access for people, systems and agents | [operations/mcp.md](operations/mcp.md) |
 | — | Service meshes: Istio, Linkerd, Consul, Kuma and Envoy Gateway checking Hodor's tokens, asking its decisions, giving workloads their identity at Hodor and running Hodor inside, with what was tried and what was not | [operations/service-mesh.md](operations/service-mesh.md) |
 | — | Envoy's external authorization: `hodor-ext-authz`, which lets a service mesh's proxies ask Hodor's decisions | [operations/hodor-ext-authz.md](operations/hodor-ext-authz.md) |
 | — | cert-manager's issuer: `hodor-cert-manager-issuer`, which keeps the meshes' intermediates signed by the tenant's certificate authority | [operations/hodor-cert-manager-issuer.md](operations/hodor-cert-manager-issuer.md) |

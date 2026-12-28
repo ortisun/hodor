@@ -85,7 +85,7 @@ export function phone(secret: Buffer, steps = 0): string {
 
 /** The path of a page of the tenant under test, or of another tenant. */
 export function at(page: string, tenant = TENANT): string {
-  return page === "" ? `/t/${tenant}/account` : `/t/${tenant}/account/${page}`;
+  return page === "" ? `/tenants/${tenant}/account` : `/tenants/${tenant}/account/${page}`;
 }
 
 /** An address nobody has used before. */

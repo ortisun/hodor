@@ -126,7 +126,7 @@ class SigningApplication(Application):
                                         kind="oauth-authz-req+jwt")
 
     def push(self, parameters):
-        return post_form(f"{SERVER}/t/{self.tenant}/oauth2/par", self.authenticated(parameters))
+        return post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/par", self.authenticated(parameters))
 
     def tokens(self, location, parameters, verifier):
         """Redeems the code where the browser was sent back, proving who the
@@ -135,7 +135,7 @@ class SigningApplication(Application):
         back = query_of(location)
         check(location.startswith(REDIRECT_URI) and back.get("state") == parameters["state"] and "code" in back,
               f"the browser was sent back to {self.name} with a code and the state of the request")
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token", self.authenticated({
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token", self.authenticated({
             "grant_type": "authorization_code", "code": back["code"],
             "redirect_uri": REDIRECT_URI, "code_verifier": verifier}))
         check(answer.status == 200, f"{self.name} redeems the code, proving who it is with its key"
@@ -148,7 +148,7 @@ class SigningApplication(Application):
 
 
 def authorize(browser, tenant, parameters):
-    answer = browser.call("GET", f"/t/{tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+    answer = browser.call("GET", f"/tenants/{tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
     return answer, answer.headers.get("Location", "")
 
 
@@ -199,7 +199,7 @@ def two_tenants_and_two_people(tenant, other, suffix, ana, bruno):
 
 def what_discovery_says(tenant):
     step("What discovery says a request may say")
-    said = request("GET", f"{SERVER}/t/{tenant}/.well-known/openid-configuration").json()
+    said = request("GET", f"{SERVER}/tenants/{tenant}/.well-known/openid-configuration").json()
     issuer = said["issuer"]
     check(said.get("request_parameter_supported") is True
           and "ES256" in said.get("request_object_signing_alg_values_supported", []),
@@ -218,8 +218,8 @@ def what_discovery_says(tenant):
 def her_claims_on_the_account_page(tenant, ana):
     step("Her standard claims, on the account page")
     browser = signed_in(tenant, ana)
-    browser.call("GET", f"/t/{tenant}/interaction/session")
-    changed = browser.call("PUT", f"/t/{tenant}/interaction/profile", {
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
+    changed = browser.call("PUT", f"/tenants/{tenant}/interaction/profile", {
         "display_name": "Ana Lima",
         "claims": {
             "given_name": "Ana", "family_name": "Lima", "phone_number": "+55 (11) 91234-5678",
@@ -348,7 +348,7 @@ def what_must_be_refused(browser, billing, payroll, other_admin, other_issuer):
         "redirect_uris": [REDIRECT_URI], "allowed_scopes": ["openid"]})
     elsewhere = Application(other_admin.tenant, client["id"], client["client_secret"])
     verifier = encode(secrets.token_bytes(32))
-    pushed = post_form(f"{SERVER}/t/{other_admin.tenant}/oauth2/par", {
+    pushed = post_form(f"{SERVER}/tenants/{other_admin.tenant}/oauth2/par", {
         "response_type": "code", "redirect_uri": REDIRECT_URI, "scope": "openid",
         "code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256"},
         {"Authorization": basic(elsewhere.client_id, elsewhere.secret)})
@@ -375,11 +375,11 @@ def a_claim_she_did_not_agree_to(admin, browser):
     asked = {"id_token": {"email": {"essential": True}}, "userinfo": {"email": {"essential": True}}}
     shown(f"Travel, an application of another company, asks for the scope openid and claims {json.dumps(asked)}")
     answer, parameters, verifier = travel.authorize(browser, claims=json.dumps(asked))
-    check(answer.headers.get("Location") == f"/t/{tenant}/account/consent", "she is asked for her consent")
-    question = browser.call("GET", f"/t/{tenant}/interaction/consent").json()
+    check(answer.headers.get("Location") == f"/tenants/{tenant}/account/consent", "she is asked for her consent")
+    question = browser.call("GET", f"/tenants/{tenant}/interaction/consent").json()
     check([scope["scope"] for scope in question.get("scopes", [])] == ["openid"],
           "the page asks about openid alone: claims choose where a claim goes, never widen what is given")
-    answered = browser.call("POST", f"/t/{tenant}/interaction/consent", {"decision": "allow"})
+    answered = browser.call("POST", f"/tenants/{tenant}/interaction/consent", {"decision": "allow"})
     resumed = browser.call("GET", answered.json()["continue"])
     tokens, identity, _ = travel.exchange(resumed.headers["Location"], parameters, verifier)
     check("email" not in identity, "the ID token holds no email address, though it was asked for as essential")
@@ -399,9 +399,9 @@ def an_essential_acr(browser, billing):
         "client_id": billing.client_id, "response_type": "code", "scope": "openid",
         "request": billing.request_object(parameters)})
     check("/account/sign-in" in location, "the session of a password is not enough: she is sent to sign in")
-    waiting = browser.call("GET", f"/t/{tenant}/interaction/sign-in").json()
+    waiting = browser.call("GET", f"/tenants/{tenant}/interaction/sign-in").json()
     check(waiting.get("step") == "totp", "only the code of her authenticator application is asked for")
-    done = browser.call("POST", f"/t/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
+    done = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
     check(completed(done), "the code completed the step-up")
     resumed = browser.call("GET", done.json()["continue"])
     _, identity = billing.tokens(resumed.headers["Location"], parameters, verifier)
@@ -432,7 +432,7 @@ def main():
         check(request("GET", f"{RECEIVER}/health").status == 200, f"the stack's receiver answers at {RECEIVER}")
         admin, other_admin = two_tenants_and_two_people(tenant, other, suffix, ana, bruno)
         issuer = what_discovery_says(tenant)
-        other_issuer = request("GET", f"{SERVER}/t/{other}/.well-known/openid-configuration").json()["issuer"]
+        other_issuer = request("GET", f"{SERVER}/tenants/{other}/.well-known/openid-configuration").json()["issuer"]
         browser = her_claims_on_the_account_page(tenant, ana)
         billing, payroll = two_applications_that_sign(admin, issuer, suffix)
         identity_token = a_signed_request_object(browser, billing)

@@ -9,7 +9,7 @@ How isolation is enforced in every layer is described in [multi-tenancy](../mult
 | Field | Meaning |
 |---|---|
 | Identifier | A `TenantId`, assigned at creation and never changed |
-| Slug | The name used in addresses: `https://host/t/{slug}` |
+| Slug | The name used in addresses: `https://host/tenants/{slug}` |
 | Host | Optional: one of its verified domains, where every address of the tenant is answered without the slug and which is its second issuer; see [a tenant's host](#a-tenants-host) |
 | Display name | A human-readable name, 1 to 100 characters: the name of its [brand](#the-brand), which its pages show |
 | Status | Where the tenant is in its life; see [lifecycle](#lifecycle) |
@@ -35,7 +35,7 @@ Some slugs are reserved and cannot be chosen: `system`, `platform`, `admin`, `ap
 
 ![The lifecycle of a tenant: create makes it Provisioning; activate makes it Active; suspend makes it Suspended and reactivate makes it Active again; schedule deletion makes an Active or a Suspended tenant Pending deletion; cancel deletion returns it to Suspended; mark deleted, after the deletion date, makes it Deleted, where its lifecycle ends](../../images/diagrams/tenant-states.svg)
 
-| Status | Serves requests | Meaning | What a request to `/t/{slug}` gets |
+| Status | Serves requests | Meaning | What a request to `/tenants/{slug}` gets |
 |---|---|---|---|
 | Provisioning | No | Created, but its initial data is not complete yet | `404`, as if the tenant did not exist |
 | Active | Yes | Normal operation | The requested resource |
@@ -119,7 +119,7 @@ The report is a JSON document, signed as a JSON Web Signature (RFC 7515) in comp
 | `audit_chain` | `{ "records": 1207, "last_hash": "…" }`, the sequence and the SHA-256 in hexadecimal of the tenant's last audit record, or `null` for a tenant that had none |
 | `keys_held_elsewhere` | The names of the tenant's keys in OpenBao, for the operator to delete; empty when it had none |
 
-The signature is checked with the system tenant's key version that `kid` names. The system tenant publishes it in its key set, `/t/system/.well-known/jwks.json`, while it is in force, and a version is never removed, so `hodor-cli tenant purge-report` checks a report of any age.
+The signature is checked with the system tenant's key version that `kid` names. The system tenant publishes it in its key set, `/tenants/system/.well-known/jwks.json`, while it is in force, and a version is never removed, so `hodor-cli tenant purge-report` checks a report of any age.
 
 The system tenant is never purged, and nothing purges a tenant that is not past its deletion date.
 
@@ -373,14 +373,14 @@ A **logo** is a PNG image of the tenant, or of one of its [organizations](identi
 - **What is taken.** The PNG file itself, at most 262,144 bytes (256 kibibytes). It must start with the PNG signature, decode whole, every chunk's checksum included, and be 1 to 1024 pixels wide and 1 to 1024 high. Anything else is refused with `tenant.logo_invalid`, saying which rule; a larger file with `tenant.logo_too_large`. The size is read from the image's header before any pixel is decoded, so an image that claims to be larger is refused before it costs memory.
 - **What is kept.** Hodor decodes the image, takes the first frame of an animation, and writes the pixels again as a PNG of 8-bit red, green, blue and alpha that holds its header, its data and its end, nothing more. What was given beside the pixels, text, metadata, a color profile, other frames or bytes after the end, is gone. The logo is named by the SHA-256 of the PNG Hodor wrote, in lowercase hexadecimal.
 - **One at a time.** The tenant has at most one logo, and each organization at most one. Setting a logo replaces the one before, which is no longer served.
-- **Served by Hodor.** A logo is served at `/t/{slug}/branding/logos/{sha256}.png`, to anyone, as the pages are, and only while it is the tenant's or one of its organizations' logo. The answer is `image/png`, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: public, max-age=31536000, immutable`. A name that is not one of this tenant's logos is answered `404`, the same whether another tenant has it or not.
+- **Served by Hodor.** A logo is served at `/tenants/{slug}/branding/logos/{sha256}.png`, to anyone, as the pages are, and only while it is the tenant's or one of its organizations' logo. The answer is `image/png`, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin` and `Cache-Control: public, max-age=31536000, immutable`. A name that is not one of this tenant's logos is answered `404`, the same whether another tenant has it or not.
 - **An organization's logo goes with it.** Removing an organization removes its logo, through the foreign key of [`tenant.logo`](#tenantlogo).
 
 The tenant's logo is set with `PUT /branding/logo` and removed with `DELETE /branding/logo`; an organization's with `PUT` and `DELETE /organizations/{organization_id}/logo`; both with `hodor-cli tenant logo`. Setting one records `tenant.logo_changed`, removing one `tenant.logo_removed`.
 
 ### The public description
 
-The pages learn the brand from `GET /t/{slug}/interaction/tenant`, which answers anyone, without a session ([the interaction interface](../../api/interaction-api.md#the-tenants-description)):
+The pages learn the brand from `GET /tenants/{slug}/interaction/tenant`, which answers anyone, without a session ([the interaction interface](../../api/interaction-api.md#the-tenants-description)):
 
 | Field | What it says |
 |---|---|
@@ -607,7 +607,7 @@ The worker leases the domains that are `verified` or `failing` and whose check i
 
 ## A tenant's host
 
-A tenant's **host** is one of its [verified domains](#verified-domains), such as `login.example.com`, on which Hodor answers every address of the tenant without the path prefix, under an issuer of its own, `https://login.example.com`. The installation's address goes on answering the tenant at `/t/{slug}`, under the issuer it had. Why it is made this way is [Decision 0131](../../decisions/0131-a-tenants-own-host.md); how an administrator does it is [serve a tenant on its own host](../../guide/tenants/serve-a-tenant-on-its-own-host.md); the operations are in [the administration interface](../../api/admin-api.md#the-host).
+A tenant's **host** is one of its [verified domains](#verified-domains), such as `login.example.com`, on which Hodor answers every address of the tenant without the path prefix, under an issuer of its own, `https://login.example.com`. The installation's address goes on answering the tenant at `/tenants/{slug}`, under the issuer it had. Why it is made this way is [Decision 0131](../../decisions/0131-a-tenants-own-host.md); how an administrator does it is [serve a tenant on its own host](../../guide/tenants/serve-a-tenant-on-its-own-host.md); the operations are in [the administration interface](../../api/admin-api.md#the-host).
 
 ![How a tenant is answered on its own host: Acme's administrator makes a verified domain the host at hodor-server and points it at the installation at Acme's DNS provider; the person's browser reaches the web server in the operator's network, which asks Hodor's operations listener whether the name is a host, obtains a certificate from a certificate authority on the internet, and passes the request to hodor-server, which finds the tenant among the hosts and domains](../../images/diagrams/tenant-host.svg)
 
@@ -649,21 +649,21 @@ The **host of a request** is the authority of its target in HTTP/2, or its `Host
 
 | The host is | The request is answered |
 |---|---|
-| A tenant's host, while `HODOR_TENANT_HOST_TARGET` is set and the tenant still holds the domain in `platform.verified_domain` | As that tenant, every address without the prefix: `/oauth2/…`, `/.well-known/…`, `/account/…`, `/interaction/…`, `/branding/…`, `/console`, `/api/v1/…`, `/scim/v2/…`. The files of the pages and of the console are answered too, as they are the same for every tenant. A path that starts with `/t/` is `404` `route.not_found`, whatever slug it names. Nothing else of the installation is answered there |
-| Anything else: the host of `HODOR_PUBLIC_URL` or `HODOR_MTLS_PUBLIC_URL`, a name of the cluster, an address by number, or none | As the installation's address, as before: a tenant is resolved from `/t/{slug}`, a tenant with a host included |
+| A tenant's host, while `HODOR_TENANT_HOST_TARGET` is set and the tenant still holds the domain in `platform.verified_domain` | As that tenant, every address without the prefix: `/oauth2/…`, `/.well-known/…`, `/account/…`, `/interaction/…`, `/branding/…`, `/console`, `/api/v1/…`, `/scim/v2/…`. The files of the pages and of the console are answered too, as they are the same for every tenant. A path that starts with `/tenants/` is `404` `route.not_found`, whatever slug it names. Nothing else of the installation is answered there |
+| Anything else: the host of `HODOR_PUBLIC_URL` or `HODOR_MTLS_PUBLIC_URL`, a name of the cluster, an address by number, or none | As the installation's address, as before: a tenant is resolved from `/tenants/{slug}`, a tenant with a host included |
 
 At both, the tenant's status decides as in [the lifecycle](#lifecycle): a suspended tenant is `403` `tenant.suspended`, an unknown one `404` `tenant.not_found`. Finding the tenant of a host is one indexed read of `platform.tenant_host` and `platform.verified_domain` together, and is not cached.
 
-The resolution leaves, beside the `TenantContext`, the **address of the request**: the tenant's host or the installation's, its issuer, the base of its paths (`/t/{slug}` or nothing), the names and path of its cookies and its WebAuthn relying party. Every handler that writes an issuer, an address or a cookie reads it there, never `HODOR_PUBLIC_URL` and the slug.
+The resolution leaves, beside the `TenantContext`, the **address of the request**: the tenant's host or the installation's, its issuer, the base of its paths (`/tenants/{slug}` or nothing), the names and path of its cookies and its WebAuthn relying party. Every handler that writes an issuer, an address or a cookie reads it there, never `HODOR_PUBLIC_URL` and the slug.
 
 ### Two issuers
 
 | | The installation's address | The tenant's host |
 |---|---|---|
-| Addresses of the tenant | `{HODOR_PUBLIC_URL}/t/{slug}/…` | `https://{host}/…` |
-| Issuer | `{HODOR_PUBLIC_URL}/t/{slug}` | `https://{host}` |
-| Other tenants | At `/t/{their slug}` | Never |
-| Cookies | `__Secure-hodor_…`, `Path=/t/{slug}` | `__Host-hodor_…`, `Path=/`, without `Domain` |
+| Addresses of the tenant | `{HODOR_PUBLIC_URL}/tenants/{slug}/…` | `https://{host}/…` |
+| Issuer | `{HODOR_PUBLIC_URL}/tenants/{slug}` | `https://{host}` |
+| Other tenants | At `/tenants/{their slug}` | Never |
+| Cookies | `__Secure-hodor_…`, `Path=/tenants/{slug}` | `__Host-hodor_…`, `Path=/`, without `Domain` |
 | WebAuthn relying party | The installation's host, the same for every tenant | The host, the tenant's alone |
 | Aliases for mutual TLS in discovery | Under `HODOR_MTLS_PUBLIC_URL`, when it is set | None |
 | Keys, clients, people, consents and settings | The tenant's | The same |
@@ -1096,7 +1096,7 @@ The events these commands produce record the actor as the system, since no authe
 
 ## How the server resolves a tenant
 
-For every request under `/t/{slug}` on the installation's address, `hodor-server` looks the slug up in the directory and answers according to the status table in [lifecycle](#lifecycle). The lookup is one indexed read of a three-column table and is not cached yet. A request on a tenant's host is resolved by its host instead, and never by its path ([how a request finds its tenant](#how-a-request-finds-its-tenant)).
+For every request under `/tenants/{slug}` on the installation's address, `hodor-server` looks the slug up in the directory and answers according to the status table in [lifecycle](#lifecycle). The lookup is one indexed read of a three-column table and is not cached yet. A request on a tenant's host is resolved by its host instead, and never by its path ([how a request finds its tenant](#how-a-request-finds-its-tenant)).
 
 ## Not built yet
 

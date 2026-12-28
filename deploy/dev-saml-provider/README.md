@@ -47,7 +47,7 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps \
   --trust-email
 ```
 
-Open <http://localhost:8080/t/acme/account/sign-in> and choose **Continue with Development SAML provider**. The complete workflow is in [signing in through identity providers](../../docs/examples/signing-in-through-identity-providers.md).
+Open <http://localhost:8080/tenants/acme/account/sign-in> and choose **Continue with Development SAML provider**. The complete workflow is in [signing in through identity providers](../../docs/examples/signing-in-through-identity-providers.md).
 
 ## Run by itself
 

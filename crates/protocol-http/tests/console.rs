@@ -563,7 +563,10 @@ async fn world() -> World {
             globex: globex.clone(),
         }),
         Router::new()
-            .nest("/api/v1/admin", admin_routes(administration.clone()))
+            .nest(
+                "/api/v1/administration",
+                admin_routes(administration.clone()),
+            )
             .nest(
                 "/console/api",
                 console_routes(ConsoleState {
@@ -763,7 +766,7 @@ impl World {
         let me = self
             .send(
                 Method::GET,
-                "/t/acme/console/api/me",
+                "/tenants/acme/console/api/me",
                 With {
                     cookie: Some(&cookie),
                     ..With::default()
@@ -843,7 +846,7 @@ fn concrete(path: &str) -> String {
 }
 
 fn console(path: &str) -> String {
-    format!("/t/acme/console/api{path}")
+    format!("/tenants/acme/console/api{path}")
 }
 
 fn new_user() -> Option<serde_json::Value> {
@@ -1116,7 +1119,10 @@ impl World {
             .iter()
             .find(|cookie| cookie.starts_with("__Secure-hodor_signin="))
             .expect("the sign-in cookie of the step-up");
-        assert!(cookie.contains("Path=/t/acme/interaction"), "{cookie}");
+        assert!(
+            cookie.contains("Path=/tenants/acme/interaction"),
+            "{cookie}"
+        );
         let value = cookie
             .split(';')
             .next()
@@ -1490,7 +1496,7 @@ async fn the_administration_interface_does_not_ask_for_a_recent_sign_in() {
     let reply = world
         .send(
             Method::POST,
-            &format!("/t/acme/api/v1/admin/users/{ana}:suspend"),
+            &format!("/tenants/acme/api/v1/administration/users/{ana}:suspend"),
             With {
                 authorization: Some(&bearer),
                 body: Some(serde_json::json!({ "reason": "left" })),
@@ -1700,7 +1706,7 @@ async fn a_session_of_another_tenant_is_not_known_here() {
     let there = world
         .send(
             Method::GET,
-            "/t/globex/console/api/users",
+            "/tenants/globex/console/api/users",
             With {
                 cookie: Some(&cookie),
                 ..With::default()
@@ -1798,7 +1804,7 @@ async fn each_interface_knows_people_in_its_own_way_only() {
     let reply = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             With {
                 cookie: Some(&root.cookie),
                 ..With::default()
@@ -1811,8 +1817,8 @@ async fn each_interface_knows_people_in_its_own_way_only() {
     // Who is asking is a question for the console interface alone, and the
     // description for programs is served to programs.
     for path in [
-        "/t/acme/api/v1/admin/me",
-        "/t/acme/console/api/openapi.json",
+        "/tenants/acme/api/v1/administration/me",
+        "/tenants/acme/console/api/openapi.json",
     ] {
         let reply = world
             .send(
@@ -2008,7 +2014,7 @@ async fn the_posture_is_the_same_through_the_console_and_accepting_needs_a_recen
             world
                 .send(
                     Method::GET,
-                    &format!("/t/acme/api/v1/admin{path}"),
+                    &format!("/tenants/acme/api/v1/administration{path}"),
                     With {
                         authorization: Some(&bearer),
                         ..With::default()

@@ -21,7 +21,7 @@ The script needs Node.js 24 and nothing else: no package to install. It runs `ho
 ## What the owner needs first
 
 - **A host reachable from the internet**, with Docker and Docker Compose 2.20 or newer. Two processor cores and 4 gibibytes of memory are enough: the suite runs one test at a time.
-- **A name for it**, such as `hodor-certification.example.org`, whose address record points at the host. It becomes the start of every issuer, `https://<name>/t/certification`, and is named in the Certification of Conformance as the deployment. Choose it before the first run: a certification is of one deployment, and a different endpoint is a different deployment ([the frequently asked questions](https://openid.net/certification/what-is-self-certification-faq/)).
+- **A name for it**, such as `hodor-certification.example.org`, whose address record points at the host. It becomes the start of every issuer, `https://<name>/tenants/certification`, and is named in the Certification of Conformance as the deployment. Choose it before the first run: a certification is of one deployment, and a different endpoint is a different deployment ([the frequently asked questions](https://openid.net/certification/what-is-self-certification-faq/)).
 - **Ports 80 and 443 open to the internet.** Port 80 answers the certificate authority's challenge, and is redirected to port 443 otherwise; port 443 is where the hosted suite, and the owner's browser, reach Hodor. If a firewall stands in front, it must let in the hosted suite's address for outbound calls, which the Foundation publishes on its testing pages.
 - **The Hodor image of the version to certify**, such as `ghcr.io/ortisun/hodor:0.5.0`. The version string of the declaration is this version.
 - **An account on the hosted suite**, `https://www.certification.openid.net`, which the owner signs in to with Google or GitLab.
@@ -42,7 +42,7 @@ Hodor does not end TLS; the web server in front of it does, and the suite checks
 Two profiles of the FAPI 2.0 Security Profile, client credentials with `private_key_jwt` or mutual TLS and tokens bound to the certificate, call a protected resource with a request that has no body, which no resource of Hodor takes. The resource is part of the harness, not of what is certified, and Hodor has no endpoint for it ([Decision 0114](../decisions/0114-the-protected-resource-of-the-fapi-client-credentials-plans.md)). The deployment runs the conformance stack's resource server, `deploy/conformance/fapi-resource.mjs`, as the service `fapi-resource` of `compose.yaml`, under the Compose profile `fapi`:
 
 - **Where the hosted suite reaches it**: `https://<second name>/fapi-resource/accounts`, the plan's `resourceUrl`. The second name's site of `Caddyfile` sends that path to the service with the certificate the suite presented in `Client-Cert`, and every other path to Hodor; it is commented out with the rest of the site.
-- **What it checks**: the token of `Authorization: Bearer`, introspected at the tenant's introspection endpoint inside the deployment, `http://server:8080/t/<tenant>/oauth2/introspect`, by a confidential client of the application whose resource server the token is for; then that the token's `cnf.x5t#S256` is the SHA-256 of the certificate presented. It answers `200` with the token's client and scope, and `401` otherwise, as [the conformance stack's](conformance.md#the-resource-server-of-client-credentials) does.
+- **What it checks**: the token of `Authorization: Bearer`, introspected at the tenant's introspection endpoint inside the deployment, `http://server:8080/tenants/<tenant>/oauth2/introspect`, by a confidential client of the application whose resource server the token is for; then that the token's `cnf.x5t#S256` is the SHA-256 of the certificate presented. It answers `200` with the token's client and scope, and `401` otherwise, as [the conformance stack's](conformance.md#the-resource-server-of-client-credentials) does.
 - **What `.env` gives it**: `FAPI_RESOURCE_INTROSPECTION_URL`, the tenant's introspection endpoint inside the deployment, and `FAPI_RESOURCE_CLIENT_ID` and `FAPI_RESOURCE_CLIENT_SECRET`, the introspecting client's, which the owner makes with the FAPI tenant and its resource server, until `certification.mjs` makes them. `COMPOSE_PROFILES=fapi` starts it.
 - **What it is not**: a resource of Hodor's. It stops with the deployment. Its client is retired with the FAPI clients once `certification.mjs` makes them; until then the owner disables it through the administration interface after the last plan, as `retire` would.
 
@@ -72,7 +72,7 @@ On the host, in a checkout of the repository at the tag of the version to certif
 
     The two files are read together: the paths in the second are written from the folder of the first, as Compose reads them. The project is `hodor-certification`, so that it never shares containers or volumes with an installation on the same host.
 
-3. Check that the internet sees it: from another machine, `https://<name>/t/system/.well-known/openid-configuration` answers with Hodor's JSON, behind a certificate the browser trusts.
+3. Check that the internet sees it: from another machine, `https://<name>/tenants/system/.well-known/openid-configuration` answers with Hodor's JSON, behind a certificate the browser trusts.
 
 The mail server, Mailpit, catches every message Hodor sends and delivers none. Its interface is published on `127.0.0.1:8025` of the host alone; the script reads the link that lets it set the person's password from there.
 
@@ -115,7 +115,7 @@ The script reads `deploy/certification/.env` for `HODOR_PUBLIC_URL`, checks that
       "configuration": {
         "alias": "hodor-3fa9c2d1",
         "description": "Hodor 0.5.0, Basic OP",
-        "server": { "discoveryUrl": "https://<name>/t/certification/.well-known/openid-configuration" },
+        "server": { "discoveryUrl": "https://<name>/tenants/certification/.well-known/openid-configuration" },
         "client": { "client_id": "…", "client_secret": "…" },
         "client2": { "client_id": "…", "client_secret": "…" },
         "client_secret_post": { "client_id": "…", "client_secret": "…" }

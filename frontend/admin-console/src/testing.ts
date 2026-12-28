@@ -51,7 +51,7 @@ export function scripted(script: Record<string, Answer[]>) {
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input.toString();
     const method = init?.method ?? "GET";
-    const path = url.replace("/t/acme", "");
+    const path = url.replace("/tenants/acme", "");
     const headers = new Headers(init?.headers);
     sent.push({
       method,
@@ -68,7 +68,7 @@ export function scripted(script: Record<string, Answer[]>) {
     }
     return typeof answer === "function" ? answer() : answer;
   };
-  return { client: new Client("/t/acme", fetch), sent };
+  return { client: new Client("/tenants/acme", fetch), sent };
 }
 
 export const ANA = "0193f1c2-0000-7000-8000-000000000001";
@@ -117,7 +117,7 @@ export function providerBody(more: Record<string, unknown> = {}) {
     creates_users: true,
     trusts_email: false,
     status: "enabled",
-    callback_address: "https://auth.example/t/acme/account/providers/google/callback",
+    callback_address: "https://auth.example/tenants/acme/account/providers/google/callback",
     directory: null,
     created_at: "2026-11-21T14:03:11Z",
     updated_at: "2026-11-21T14:03:11Z",
@@ -494,7 +494,7 @@ export function authorityBody(more: Record<string, unknown> = {}) {
     not_after: "2031-12-01T00:00:00Z",
     certificate_sha256: "9a1e",
     chain: [],
-    bundle_endpoint: "https://id.example.com/t/acme/certificate-authority/bundle",
+    bundle_endpoint: "https://id.example.com/tenants/acme/certificate-authority/bundle",
     created_at: "2026-12-01T00:00:00Z",
     activated_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",

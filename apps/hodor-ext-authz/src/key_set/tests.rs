@@ -136,7 +136,7 @@ impl Signer {
 }
 
 fn claims() -> Value {
-    json!({ "iss": "https://login.example.com/t/acme", "sub": "user-1", "aud": "https://orders.example.com" })
+    json!({ "iss": "https://login.example.com/tenants/acme", "sub": "user-1", "aud": "https://orders.example.com" })
 }
 
 /// What the test's key set address answers, and how often it was asked.
@@ -160,7 +160,7 @@ impl Served {
     }
 }
 
-/// A key set served at `/t/acme/oauth2/jwks` on a port of its own, and
+/// A key set served at `/tenants/acme/oauth2/jwks` on a port of its own, and
 /// the adapter's set reading it.
 async fn served(signers: &[&Signer]) -> (Arc<Served>, KeySet) {
     let state = Arc::new(Served {
@@ -170,7 +170,7 @@ async fn served(signers: &[&Signer]) -> (Arc<Served>, KeySet) {
     state.keys(signers);
     let router = Router::new()
         .route(
-            "/t/acme/oauth2/jwks",
+            "/tenants/acme/oauth2/jwks",
             get(|State(state): State<Arc<Served>>| async move {
                 state.fetches.fetch_add(1, Ordering::SeqCst);
                 state.answer.lock().expect("answer").clone()
@@ -182,7 +182,7 @@ async fn served(signers: &[&Signer]) -> (Arc<Served>, KeySet) {
     tokio::spawn(async move { axum::serve(listener, router).await });
     let settings = Settings::from_json(&format!(
         r#"{{ "hodor": {{ "url": "http://{address}", "tenant": "acme",
-                          "issuer": "https://login.example.com/t/acme" }},
+                          "issuer": "https://login.example.com/tenants/acme" }},
              "token": "bearer" }}"#
     ))
     .expect("settings");

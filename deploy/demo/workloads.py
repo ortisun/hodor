@@ -85,7 +85,7 @@ def bootstrap(tenant, operator):
 def a_person(admin, address):
     """A person of the tenant, with a password chosen from a recovery link."""
     person = admin.call("POST", "/users", {"email": address, "display_name": "Ana"})["id"]
-    asked = request("POST", f"{SERVER}/t/{admin.tenant}/interaction/recovery", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{admin.tenant}/interaction/recovery", {"email": address})
     check(asked.status == 202, f"{address} asks for a link to choose a password")
     _, token = link_from_message(address, admin.tenant)
     browser, done = from_the_link(admin.tenant, "recovery", token, PASSWORD)
@@ -193,7 +193,7 @@ def a_service_account(admin, owner):
 
 def evaluated_with_its_token_and_its_key(tenant, account, client, key):
     step("Evaluated with its token and with its key")
-    answer = post_form(f"{SERVER}/t/{tenant}/oauth2/token",
+    answer = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token",
                        {"grant_type": "client_credentials", "resource": API, "scope": "authz:evaluate"},
                        basic(client["id"], client["secret"]))
     check(answer.status == 200, f"the client gets a token by client credentials (answered {answer.status})")
@@ -242,7 +242,7 @@ def an_agent_acts_for_a_person(admin, owner, address):
     back = query_of(answer.headers.get("Location", ""))
     check(answer.status in (302, 303) and back.get("state") == parameters["state"] and "code" in back,
           "the assistant gets a code at once: it is the tenant's own application")
-    redeemed = post_form(f"{SERVER}/t/{tenant}/oauth2/token",
+    redeemed = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token",
                          {"grant_type": "authorization_code", "code": back["code"],
                           "redirect_uri": REDIRECT_URI, "code_verifier": verifier},
                          basic(web["id"], web["client_secret"]))
@@ -253,13 +253,13 @@ def an_agent_acts_for_a_person(admin, owner, address):
     check(ASSISTANT in audiences(person_token) and "payroll:read" in person_token.get("scope", "").split(),
           "the person's token is for the assistant, with payroll:read")
 
-    own = post_form(f"{SERVER}/t/{tenant}/oauth2/token", {"grant_type": "client_credentials"},
+    own = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token", {"grant_type": "client_credentials"},
                     basic(client["id"], client["client_secret"]))
     check(own.status == 200, f"the agent's client gets the agent's own token by client credentials ({own.status})")
     actor = own.json()["access_token"]
 
     def exchange(**extra):
-        return post_form(f"{SERVER}/t/{tenant}/oauth2/token", {
+        return post_form(f"{SERVER}/tenants/{tenant}/oauth2/token", {
             "grant_type": TOKEN_EXCHANGE,
             "subject_token": subject,
             "subject_token_type": ACCESS_TOKEN_TYPE,
@@ -381,13 +381,13 @@ def tenants_apart(other_admin, account, key, endpoint, delivery):
     other = other_admin.tenant
     answer = evaluate(other, key, {"type": "user", "id": account}, "approve", {"type": "invoice", "id": "invoice-42"})
     check(answer.status == 401, f"the key is refused by the Authorization API of {other}: {answer.status}")
-    answer = request("GET", f"{SERVER}/t/{other}/api/v1/admin/users", headers={"Authorization": f"Bearer {key}"})
+    answer = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/users", headers={"Authorization": f"Bearer {key}"})
     refused(answer, 401, "admin.not_authenticated", f"and by the administration interface of {other}")
-    found = request("GET", f"{SERVER}/t/{other}/api/v1/admin/webhook-endpoints/{endpoint}", headers=other_admin.headers)
+    found = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/webhook-endpoints/{endpoint}", headers=other_admin.headers)
     refused(found, 404, "webhooks.endpoint_not_found", f"the administrator of {other} finds no such endpoint")
     listed = other_admin.call("GET", f"/webhook-deliveries?endpoint_id={endpoint}")["items"]
     check(listed == [], "nor any of its deliveries")
-    again = request("POST", f"{SERVER}/t/{other}/api/v1/admin/webhook-deliveries/{delivery}:redeliver",
+    again = request("POST", f"{SERVER}/tenants/{other}/api/v1/administration/webhook-deliveries/{delivery}:redeliver",
                     headers=other_admin.headers)
     refused(again, 404, "webhooks.delivery_not_found", "and cannot deliver one again")
 

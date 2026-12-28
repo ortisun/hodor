@@ -13,7 +13,7 @@ use hodor_kernel::PublicKey;
 use hodor_kernel::random::testing::FakeDigest;
 use serde_json::json;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)

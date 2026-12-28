@@ -710,7 +710,7 @@ async fn of_two_redemptions_at_the_same_moment_one_wins_and_the_grant_is_revoked
     let request = service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -1930,7 +1930,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
     let answer = service
         .push(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &client,
             pushed(),
             None,
@@ -1949,7 +1949,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
     let attempts = (0..8).map(|_| {
         service.check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &brought,
             &policy,
         )
@@ -1976,7 +1976,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
     let again = service
         .check(
             &tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &brought,
             &policy,
         )
@@ -2001,7 +2001,7 @@ async fn a_pushed_request_brought_twice_at_the_same_moment_is_used_once() {
             service
                 .push(
                     &tenant,
-                    "https://hodor.example.com/t/acme",
+                    "https://hodor.example.com/tenants/acme",
                     &client,
                     pushed(),
                     None,

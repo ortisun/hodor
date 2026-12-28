@@ -9,7 +9,7 @@ Priority: **Blocker** blocks the phase, **Expected** is expected in the phase, *
 | Identifier | Requirement | Phase | Prio |
 |---|---|---|---|
 | Requirement-Tenancy-01 | Create, suspend, reactivate and delete tenants; deletion is asynchronous and verifiable | 1 | Blocker |
-| Requirement-Tenancy-02 | Each tenant has its own `issuer` (`https://{host}/t/{slug}` or a verified custom domain) | 2 | Blocker |
+| Requirement-Tenancy-02 | Each tenant has its own `issuer` (`https://{host}/tenants/{slug}` or a verified custom domain) | 2 | Blocker |
 | Requirement-Tenancy-03 | Domains verified by DNS TXT, used for the issuer and for identity provider routing | 3 | Expected |
 | Requirement-Tenancy-04 | Per-tenant policies: password, session, multi-factor authentication, lockout, open or closed registration | 1 | Blocker |
 | Requirement-Tenancy-05 | Per-tenant branding (logo, colors, copy, default locale) | 4 | Expected |

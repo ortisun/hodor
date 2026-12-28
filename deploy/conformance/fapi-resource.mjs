@@ -8,7 +8,7 @@
 //     Serves `GET` and `POST /fapi-resource/accounts`, with a body or
 //     without, on FAPI_RESOURCE_PORT (8091 unless given). Introspects the
 //     token of `Authorization: Bearer` at HODOR_INTROSPECTION_URL (such as
-//     `http://hodor:8080/t/conformance-fapi/oauth2/introspect`) as the
+//     `http://hodor:8080/tenants/conformance-fapi/oauth2/introspect`) as the
 //     client FAPI_RESOURCE_CLIENT_ID with the secret
 //     FAPI_RESOURCE_CLIENT_SECRET, and compares the token's `cnf.x5t#S256`
 //     with the certificate the web server in front forwarded in

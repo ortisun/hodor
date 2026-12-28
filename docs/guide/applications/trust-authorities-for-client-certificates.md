@@ -25,7 +25,7 @@ hodor-cli client-certificate-authority add --tenant acme --name "Example Corp is
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/client-certificate-authorities \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/client-certificate-authorities \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -H "Idempotency-Key: $(uuidgen)" \
   -d "{\"name\": \"Example Corp issuing authority\", \"certificate\": $(jq -Rs . < authority.pem)}"
 ```

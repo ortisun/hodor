@@ -67,7 +67,7 @@ A change sent with `If-Match` and the tag of the version the caller read is made
 5. Otherwise Hodor makes the change, and its answer carries the resource's new `ETag`, except when the change removed the resource.
 
 ```
-PATCH /t/acme/api/v1/admin/clients/0193f1c2-…
+PATCH /tenants/acme/api/v1/administration/clients/0193f1c2-…
 If-Match: "q1ZfVb4pZ0n0b3X8Gk1R0c3rQm9oWJqk2yS7l1x4eHc"
 
 { "name": "Shop" }
@@ -133,7 +133,7 @@ The lock covers changes through this interface and the console. A change made at
 A program that sends a `POST` and loses the answer, to a timeout or a dropped connection, cannot tell whether the request was made. With `Idempotency-Key`, it sends the same request again with the same key, and Hodor answers what it answered the first time, making nothing twice.
 
 ```
-POST /t/acme/api/v1/admin/users
+POST /tenants/acme/api/v1/administration/users
 Idempotency-Key: 6f1c2d4e-9a87-4b1e-8f2a-3c9d0e5b7a10
 
 { "email": "ana@example.com" }
@@ -170,7 +170,7 @@ A request is checked in this order, so that a request that is refused learns not
 Nine lists are read with one grammar: users, groups, organizations, applications, the clients of an application, service accounts, agents, identity providers and the custom attributes of the tenant's schema. A caller narrows a list with filters and a search, orders it, and reads it a page at a time.
 
 ```
-GET /t/acme/api/v1/admin/users?filter[status]=active&search=ana&sort=-created_at&limit=20
+GET /tenants/acme/api/v1/administration/users?filter[status]=active&search=ana&sort=-created_at&limit=20
 ```
 
 | Parameter | What it does |

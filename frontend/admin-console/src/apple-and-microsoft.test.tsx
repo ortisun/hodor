@@ -22,7 +22,7 @@ const appleBody = (more: Record<string, unknown> = {}) =>
     issuer: "https://appleid.apple.com",
     client_id: "com.example.signin",
     scopes: ["name", "email"],
-    callback_address: "https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post",
+    callback_address: "https://auth.example/tenants/acme/interaction/sign-in/providers/apple/form-post",
     apple: { team_id: "TEAM123456", key_id: "KEY1234567" },
     ...more,
   });
@@ -79,7 +79,7 @@ describe("tenantsOf", () => {
 describe("adding Apple", () => {
   it("sends the team and key identifiers with the key read from its file, Apple's scopes, no issuer, and never shows the key", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, appleBody())] }),
     );
     const dialog = await adding(user, "apple");
@@ -118,7 +118,7 @@ describe("adding Apple", () => {
 describe("adding Microsoft", () => {
   it("sends the organizations let in, one a line, and no issuer when none is given", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, microsoftBody())] }),
     );
     const dialog = await adding(user, "microsoft");
@@ -153,7 +153,7 @@ describe("adding Microsoft", () => {
 
   it("warns that any organization cannot be trusted with addresses, and turns trusting them off", async () => {
     const { sent, user } = show(
-      "/t/acme/console/identity-providers",
+      "/tenants/acme/console/identity-providers",
       list({ "POST /console/api/identity-providers": [json(201, microsoftBody())] }),
     );
     const dialog = await adding(user, "microsoft");
@@ -181,7 +181,7 @@ describe("adding Microsoft", () => {
 
 describe("the page of Apple and of Microsoft", () => {
   it("shows Apple's identifiers and form post address, and changes the team without the key", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${APPLE}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${APPLE}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${APPLE}`]: [json(200, appleBody())],
       [`PATCH /console/api/identity-providers/${APPLE}`]: [
@@ -191,7 +191,7 @@ describe("the page of Apple and of Microsoft", () => {
     expect(await screen.findByText("TEAM123456")).toBeTruthy();
     expect(screen.getByText("KEY1234567")).toBeTruthy();
     expect(screen.getByText(en.appleKeySet)).toBeTruthy();
-    expect(screen.getByText("https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post")).toBeTruthy();
+    expect(screen.getByText("https://auth.example/tenants/acme/interaction/sign-in/providers/apple/form-post")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: en.changeSettings }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByLabelText(en.appleKeyIdLabel)).toBeNull();
@@ -205,7 +205,7 @@ describe("the page of Apple and of Microsoft", () => {
   });
 
   it("replaces Apple's key and its identifier together, once, and never shows the key", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${APPLE}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${APPLE}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${APPLE}`]: [json(200, appleBody()), json(200, appleBody())],
       [`PUT /console/api/identity-providers/${APPLE}/client-secret`]: [new Response(null, { status: 204 })],
@@ -225,7 +225,7 @@ describe("the page of Apple and of Microsoft", () => {
   });
 
   it("lists the organizations Microsoft lets in, and replaces the list whole", async () => {
-    const { sent, user } = show(`/t/acme/console/identity-providers/${MICROSOFT}`, {
+    const { sent, user } = show(`/tenants/acme/console/identity-providers/${MICROSOFT}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${MICROSOFT}`]: [json(200, microsoftBody())],
       [`PATCH /console/api/identity-providers/${MICROSOFT}`]: [
@@ -244,7 +244,7 @@ describe("the page of Apple and of Microsoft", () => {
   });
 
   it("says a provider letting in any organization cannot be trusted with addresses", async () => {
-    show(`/t/acme/console/identity-providers/${MICROSOFT}`, {
+    show(`/tenants/acme/console/identity-providers/${MICROSOFT}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/identity-providers/${MICROSOFT}`]: [
         json(200, microsoftBody({ microsoft: { allowed_tenants: [], any_tenant: true } })),

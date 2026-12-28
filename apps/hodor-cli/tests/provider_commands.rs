@@ -67,7 +67,7 @@ async fn an_operator_adds_lists_disables_and_enables_a_provider() {
         "{said}"
     );
     assert!(
-        said.contains("register this address at the provider: https://auth.example/t/acme/account/providers/example/callback"),
+        said.contains("register this address at the provider: https://auth.example/tenants/acme/account/providers/example/callback"),
         "{said}"
     );
     // The secret is said nowhere, and stored nowhere in the clear.
@@ -85,7 +85,7 @@ async fn an_operator_adds_lists_disables_and_enables_a_provider() {
     let listed = tool.run(&["provider", "list", "--tenant", "acme"], None);
     assert_eq!(
         text(&listed.stdout),
-        "example enabled https://accounts.example.com https://auth.example/t/acme/account/providers/example/callback\n\
+        "example enabled https://accounts.example.com https://auth.example/tenants/acme/account/providers/example/callback\n\
          \x20 on-disable keep\n\
          \x20 precedence -\n\
          \x20 group-mappings 0"
@@ -357,7 +357,8 @@ async fn an_operator_adds_a_saml_provider_without_a_secret() {
         None,
     );
     assert!(added.status.success(), "{added:?}");
-    let metadata = "https://auth.example/t/acme/interaction/sign-in/providers/corp/saml/metadata";
+    let metadata =
+        "https://auth.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata";
     assert_eq!(
         text(&added.stdout),
         format!(
@@ -439,7 +440,8 @@ async fn an_operator_adds_apple_and_microsoft() {
         Some(&key),
     );
     assert!(added.status.success(), "{added:?}");
-    let form_post = "https://auth.example/t/acme/interaction/sign-in/providers/apple/form-post";
+    let form_post =
+        "https://auth.example/tenants/acme/interaction/sign-in/providers/apple/form-post";
     assert_eq!(
         text(&added.stdout),
         format!(
@@ -484,7 +486,7 @@ async fn an_operator_adds_apple_and_microsoft() {
         Some(CLIENT_SECRET),
     );
     assert!(added.status.success(), "{added:?}");
-    let callback = "https://auth.example/t/acme/account/providers/microsoft/callback";
+    let callback = "https://auth.example/tenants/acme/account/providers/microsoft/callback";
     assert_eq!(
         text(&added.stdout),
         format!(
@@ -592,7 +594,8 @@ async fn an_operator_adds_facebook_and_linkedin_which_trust_no_address() {
     ] {
         let added = tool.run(&add(alias, kind, client_id), Some(CLIENT_SECRET));
         assert!(added.status.success(), "{added:?}");
-        let callback = format!("https://auth.example/t/acme/account/providers/{alias}/callback");
+        let callback =
+            format!("https://auth.example/tenants/acme/account/providers/{alias}/callback");
         assert_eq!(
             text(&added.stdout),
             format!(

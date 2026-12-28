@@ -71,7 +71,7 @@ Sessions (Phase 4 in the specification) are needed by login in Phase 1 and by OA
 
 ### 10. Shared origin
 
-Tenants under `/t/{slug}` on one host share an origin, so cookie paths do not separate them in the browser. The design forbids tenant-supplied HTML and scripts and recommends dedicated hosts for production. It also means `__Host-` cookies are only usable on dedicated hosts. Worth considering: make a subdomain per tenant the default and keep path-based addressing for development only. That needs wildcard DNS and certificates, so it is an operations trade-off left open.
+Tenants under `/tenants/{slug}` on one host share an origin, so cookie paths do not separate them in the browser. The design forbids tenant-supplied HTML and scripts and recommends dedicated hosts for production. It also means `__Host-` cookies are only usable on dedicated hosts. Worth considering: make a subdomain per tenant the default and keep path-based addressing for development only. That needs wildcard DNS and certificates, so it is an operations trade-off left open.
 
 ### 11. Native relationship-based access control
 

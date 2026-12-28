@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
@@ -340,7 +340,7 @@ async fn an_object_of_another_tenant_s_client_is_refused() {
         .service
         .check(
             &elsewhere,
-            "https://hodor.example.com/t/other",
+            "https://hodor.example.com/tenants/other",
             &request(client, &object),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -359,7 +359,7 @@ async fn an_object_of_another_tenant_s_client_is_refused() {
         .service
         .check(
             &elsewhere,
-            "https://hodor.example.com/t/other",
+            "https://hodor.example.com/tenants/other",
             &request(theirs, &object),
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )

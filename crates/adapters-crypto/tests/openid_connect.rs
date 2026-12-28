@@ -18,7 +18,7 @@ use time::Duration;
 
 const ISSUER: &str = "https://provider.example.com/realms/acme";
 const REDIRECT: &str =
-    "https://hodor.example.com/t/acme/interaction/sign-in/providers/example/callback";
+    "https://hodor.example.com/tenants/acme/interaction/sign-in/providers/example/callback";
 const NOW: i64 = 1_800_000_000;
 
 /// A change to the claims of a token.

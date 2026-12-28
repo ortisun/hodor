@@ -42,7 +42,7 @@ async function asClient(
   endpoint: string,
   form: Record<string, string>,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const answer = await fetch(`${SERVER}/t/${tenant}/oauth2/${endpoint}`, {
+  const answer = await fetch(`${SERVER}/tenants/${tenant}/oauth2/${endpoint}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -91,7 +91,7 @@ test("a person approves a backchannel request on the account page only after a s
   // factor added.
   expect((await mailTo(address, 2)).subject).toContain("A second factor was added");
   const message = await mailTo(address, 3);
-  expect(message.text).toContain(`/t/${tenant}/account`);
+  expect(message.text).toContain(`/tenants/${tenant}/account`);
   expect(message.text).not.toContain(BINDING_MESSAGE);
   expect(message.text).not.toContain(authReqId);
 

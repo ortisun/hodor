@@ -10,11 +10,11 @@ A tenant created with the slug `acme` uses these addresses under the installatio
 
 | Address | Purpose |
 |---|---|
-| `/t/acme` | Issuer and base of the tenant's protocols |
-| `/t/acme/.well-known/openid-configuration` | OpenID Connect discovery |
-| `/t/acme/account` | Hosted sign-in and account pages |
-| `/t/acme/console` | Administration console |
-| `/t/acme/api/v1/admin` | Administration interface |
+| `/tenants/acme` | Issuer and base of the tenant's protocols |
+| `/tenants/acme/.well-known/openid-configuration` | OpenID Connect discovery |
+| `/tenants/acme/account` | Hosted sign-in and account pages |
+| `/tenants/acme/console` | Administration console |
+| `/tenants/acme/api/v1/administration` | Administration interface |
 
 The slug is immutable. It is part of token issuers, redirect addresses, cookies and public links.
 

@@ -15,7 +15,7 @@ The application carries the name people see and decides whether they are asked f
 
 #### With the administration console
 
-1. Open the console of the tenant, `https://<host>/t/<slug>/console`.
+1. Open the console of the tenant, `https://<host>/tenants/<slug>/console`.
 2. Under **Access**, choose **Applications**.
 3. Choose **Register application**.
 4. Type the **Name shown to people**.
@@ -37,7 +37,7 @@ Leave out `--first-party` for a third-party application, whose people are asked 
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing", "first_party": true}' | python3 -m json.tool
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/applications -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing", "first_party": true}' | python3 -m json.tool
 ```
 
 ```json
@@ -107,7 +107,7 @@ If the application's page calls the token endpoint and UserInfo itself, from its
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications/01a23b99-40db-73a4-8ac9-c09d00eea44d/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing web site", "type": "confidential", "grant_types": ["authorization_code", "refresh_token"], "redirect_uris": ["https://billing.example.com/callback"], "allowed_scopes": ["openid", "email"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id"], client["authentication_method"], client["client_secret"])'
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/applications/01a23b99-40db-73a4-8ac9-c09d00eea44d/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing web site", "type": "confidential", "grant_types": ["authorization_code", "refresh_token"], "redirect_uris": ["https://billing.example.com/callback"], "allowed_scopes": ["openid", "email"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id"], client["authentication_method"], client["client_secret"])'
 ```
 
 ```text
@@ -133,7 +133,7 @@ A single-page application redeems its code, refreshes its tokens and reads UserI
 With the administration interface, give them when the client is made, or change them later; the list given replaces the one the client had:
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-bbbb-70c0-892b-08e91c525cd4 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"allowed_origins": ["https://billing.example.com"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["allowed_origins"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-bbbb-70c0-892b-08e91c525cd4 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"allowed_origins": ["https://billing.example.com"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["allowed_origins"])'
 ```
 
 ```text

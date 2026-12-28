@@ -55,11 +55,11 @@ Everything in Hodor belongs to a tenant. Create one that lets people register th
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server tenant create --slug acme --name "Acme" --open-registration
 ```
 
-The tenant's pages are now at <http://localhost:8080/t/acme/account>.
+The tenant's pages are now at <http://localhost:8080/tenants/acme/account>.
 
 ## 3. Register and sign in
 
-1. Open <http://localhost:8080/t/acme/account/register> and give an email address. Any address works: nothing leaves the machine.
+1. Open <http://localhost:8080/tenants/acme/account/register> and give an email address. Any address works: nothing leaves the machine.
 2. Open the mail server at <http://localhost:8025>, read the message and follow its link.
 3. Choose a password of 12 characters or more. One found in a list of breached passwords is refused: the development stack reads a short list of its own, `deploy/docker/breached-passwords.txt`, where `passwordpassword` is, instead of asking a service outside.
 4. Sign in with the address and the password.
@@ -81,13 +81,13 @@ Use the address you registered with. The command prints the token once; it lives
 The tenant's users, through [the administration interface](../api/admin-api.md):
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users -H 'Authorization: Bearer <the token>'
 ```
 
 The audit log: every registration, sign-in, refusal and lockout, each with who did it and when.
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/audit-records -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/audit-records -H 'Authorization: Bearer <the token>'
 ```
 
 Whether anyone has changed that log since it was written:
@@ -104,7 +104,7 @@ The traces of the requests you made are at <http://localhost:10428/select/vmui>,
 |---|---|
 | [Signing in through identity providers](../examples/signing-in-through-identity-providers.md) | The stack's OpenID Connect provider, LDAP directory and SAML identity provider, added to `acme` and signed in through; and what GitHub needs |
 | [Calling the administration interface](../examples/administration-interface.md) | The token of step 4 used with `curl`: users, sessions, the audit log, identity providers |
-| [A tenant and its first administrator](../examples/first-tenant-and-administrator.md) | A tenant where only administrators add people, and its admin console at `/t/{slug}/console` |
+| [A tenant and its first administrator](../examples/first-tenant-and-administrator.md) | A tenant where only administrators add people, and its admin console at `/tenants/{slug}/console` |
 
 ## The demonstration
 

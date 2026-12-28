@@ -1,7 +1,7 @@
 // Where a page is: which tenant, which page. The tenant comes from the
-// address and from nothing else, as on the server: from `/t/{slug}` on the
+// address and from nothing else, as on the server: from `/tenants/{slug}` on the
 // installation's address, from the host on the tenant's own host, where
-// every path is the same without `/t/{slug}`. See
+// every path is the same without `/tenants/{slug}`. See
 // docs/architecture/hosted-pages.md, "The pages".
 
 export const PAGES = [
@@ -48,7 +48,7 @@ export interface Place {
   tenant: string;
   /**
    * What every path of the tenant starts with at this address, its base:
-   * `/t/{slug}` on the installation's address, nothing on the tenant's own
+   * `/tenants/{slug}` on the installation's address, nothing on the tenant's own
    * host.
    */
   base: string;
@@ -58,18 +58,18 @@ export interface Place {
   provider?: string;
 }
 
-const CALLBACK = /^(?:\/t\/([a-z0-9][a-z0-9-]{1,62}))?\/account\/providers\/([a-z0-9][a-z0-9-]{1,31})\/callback\/?$/;
+const CALLBACK = /^(?:\/tenants\/([a-z0-9][a-z0-9-]{1,62}))?\/account\/providers\/([a-z0-9][a-z0-9-]{1,31})\/callback\/?$/;
 
-const PATH = /^(?:\/t\/([a-z0-9][a-z0-9-]{1,62}))?\/account(?:\/([a-z-]+))?\/?$/;
+const PATH = /^(?:\/tenants\/([a-z0-9][a-z0-9-]{1,62}))?\/account(?:\/([a-z-]+))?\/?$/;
 
 /**
- * Reads the tenant and the page from a path such as `/t/acme/account/sign-in`
+ * Reads the tenant and the page from a path such as `/tenants/acme/account/sign-in`
  * on the installation's address, or `/account/sign-in` on the tenant's own
  * host `hostname`, which the server resolved the tenant from.
  */
 export function placeOf(pathname: string, hostname = ""): Place | null {
   const named = (slug: string | undefined) =>
-    slug === undefined ? { tenant: hostname, base: "" } : { tenant: slug, base: `/t/${slug}` };
+    slug === undefined ? { tenant: hostname, base: "" } : { tenant: slug, base: `/tenants/${slug}` };
   const back = CALLBACK.exec(pathname);
   if (back?.[2] !== undefined) {
     return { ...named(back[1]), page: "provider-callback", provider: back[2] };

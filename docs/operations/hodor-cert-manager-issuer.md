@@ -9,8 +9,8 @@ It is a binary of its own, in an image of its own, written with the Kubernetes c
 1. A `Certificate` is due: cert-manager makes a new key and a `CertificateRequest`.
 2. An approver marks the `CertificateRequest` approved.
 3. `hodor-cert-manager-issuer` reads the `CertificateRequest` and checks it: its kind, approved, not denied, and asking for an authority.
-4. The issuer calls `POST /t/acme/oauth2/token` with client credentials, proving who it is with its key or its mesh identity, and gets an access token for `urn:hodor:certificate-authority`.
-5. The issuer calls `POST /t/acme/api/v1/admin/certificate-authority/intermediates`. Hodor answers with the intermediate and the chain, or with a refusal and its code.
+4. The issuer calls `POST /tenants/acme/oauth2/token` with client credentials, proving who it is with its key or its mesh identity, and gets an access token for `urn:hodor:certificate-authority`.
+5. The issuer calls `POST /tenants/acme/api/v1/administration/certificate-authority/intermediates`. Hodor answers with the intermediate and the chain, or with a refusal and its code.
 6. The issuer writes `status.certificate` and `status.ca` into the `CertificateRequest` and marks it `Ready`; or marks it `Ready` `False` with Hodor's reason.
 7. cert-manager writes `tls.crt`, `tls.key` and `ca.crt` into the `Secret`.
 
@@ -82,7 +82,7 @@ Whatever is approved, Hodor signs only within the tenant's trust domains and for
 The issuer asks the tenant's token endpoint for an access token with the client credentials grant:
 
 ```http
-POST /t/acme/oauth2/token
+POST /tenants/acme/oauth2/token
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&client_id=…&resource=urn%3Ahodor%3Acertificate-authority&scope=certificate-authority%3Asign
@@ -136,7 +136,7 @@ The file:
   "hodor": {
     "url": "https://login.example.com",
     "tenant": "acme",
-    "issuer": "https://login.example.com/t/acme",
+    "issuer": "https://login.example.com/tenants/acme",
     "timeout_milliseconds": 10000
   },
   "client": {
@@ -154,7 +154,7 @@ The file:
 |---|---|
 | `hodor.url` | Where the issuer reaches Hodor, `http` or `https`, with no path. Inside a mesh, the plain address of Hodor's Service: the sidecar adds mutual TLS |
 | `hodor.tenant` | The tenant's slug |
-| `hodor.issuer` | The tenant's issuer, as tokens name it: Hodor's public address followed by `/t/<slug>`. An assertion names it as its audience. Default: `hodor.url` followed by `/t/<slug>`, right only when the two addresses are the same |
+| `hodor.issuer` | The tenant's issuer, as tokens name it: Hodor's public address followed by `/tenants/<slug>`. An assertion names it as its audience. Default: `hodor.url` followed by `/tenants/<slug>`, right only when the two addresses are the same |
 | `hodor.timeout_milliseconds` | How long one call to Hodor may take, from 1 to 60000, default 10000 |
 | `client.client_id` | The client of [setting it up in Hodor](#setting-it-up-in-hodor) |
 | `client.authentication.method` | `forwarded` or `private_key_jwt` |

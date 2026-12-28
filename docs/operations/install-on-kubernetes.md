@@ -149,7 +149,7 @@ The command-line tool is in the image, and a server pod already has the settings
 kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-cli tenant create --slug acme --name "Acme"
 ```
 
-Its pages are at `/t/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
+Its pages are at `/tenants/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
 
 ```bash
 kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-cli admin bootstrap --tenant acme --email you@example.com
@@ -192,6 +192,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `extAuthz.enabled` | `false` | Installs `hodor-ext-authz`. See [Envoy's external authorization](#envoys-external-authorization) |
 | `certManagerIssuer.enabled` | `false` | Installs `hodor-cert-manager-issuer`. See [cert-manager's issuer](#cert-managers-issuer) |
 | `gatewayIdentities` | Empty | The identities of the ingress gateways of a service mesh. When set, a forwarded address is read only from them. See [inside a service mesh](#inside-a-service-mesh) |
+| `mcp.enabled` | `false` | Enable the [MCP endpoint](mcp.md) on the Hodor server. Register its audience and authorize clients separately. |
 | `mesh.provider` | Empty | `istio`, `linkerd`, `consul` or `kuma`: Hodor's pods run with that mesh's proxy beside them. See [inside a service mesh](#inside-a-service-mesh) |
 
 Changing the Secret does not restart anything. After changing it, restart the pods so that they read it again:
@@ -425,7 +426,7 @@ extAuthz:
 | `extAuthz.replicas` | `2` | Replicas. Each answers alone, keeping nothing but its access tokens |
 | `extAuthz.tenant` | None | The tenant's slug. Required when enabled |
 | `extAuthz.hodorUrl` | The release's Service, `http://<release>.<namespace>.svc.cluster.local:8080` | Where it reaches Hodor |
-| `extAuthz.issuer` | `publicUrl` followed by `/t/<tenant>` | The tenant's issuer, which `iss` must name |
+| `extAuthz.issuer` | `publicUrl` followed by `/tenants/<tenant>` | The tenant's issuer, which `iss` must name |
 | `extAuthz.timeoutMilliseconds` | `1000` | How long one call to Hodor may take before the request is denied |
 | `extAuthz.token` | Empty | `bearer`: the bearer token is read, its signature checked against the tenant's key set, which it reads at `hodorUrl`, and its claims name the subject. `metadata` with `namespace` and `key`, or `header`, written before, mean the same with one more rule each ([the subject](hodor-ext-authz.md#the-subject)). Empty: the subject is always the caller's identity |
 | `extAuthz.only` | `false` | Install the adapter alone against an existing `extAuthz.hodorUrl`. No Hodor database or migration job required |
@@ -476,7 +477,7 @@ helm install hodor-issuer deploy/install/helm/hodor --namespace cert-manager \
 | `certManagerIssuer.image.repository`, `certManagerIssuer.image.tag` | `ghcr.io/ortisun/hodor-cert-manager-issuer`; the version of the chart | Where its image is, and which version runs |
 | `certManagerIssuer.tenant` | None | The tenant's slug. Required when enabled |
 | `certManagerIssuer.hodorUrl` | The release's Service, `http://<release>.<namespace>.svc.cluster.local:8080` | Where it reaches Hodor. Required with `only` |
-| `certManagerIssuer.issuer` | `publicUrl` followed by `/t/<tenant>`; with `only`, `hodorUrl` followed by `/t/<tenant>` | The tenant's issuer, which its assertions name |
+| `certManagerIssuer.issuer` | `publicUrl` followed by `/tenants/<tenant>`; with `only`, `hodorUrl` followed by `/tenants/<tenant>` | The tenant's issuer, which its assertions name |
 | `certManagerIssuer.timeoutMilliseconds` | `10000` | How long one call to Hodor may take |
 | `certManagerIssuer.clientId` | None | Its client in Hodor. Required when enabled |
 | `certManagerIssuer.authentication.method` | `forwarded` | `forwarded`: its mesh identity; `private_key_jwt`: its key |
@@ -570,7 +571,7 @@ Reach Hodor from your machine, leaving this command running:
 kubectl port-forward --namespace hodor service/hodor 8080:8080
 ```
 
-The tenant's pages are at <http://localhost:8080/t/acme/account>, in Chromium, Chrome, Edge or Firefox; Safari refuses the session cookie over plain HTTP. To read the messages Hodor sends, forward the mail server's page the same way, in another terminal, and open <http://localhost:8025>:
+The tenant's pages are at <http://localhost:8080/tenants/acme/account>, in Chromium, Chrome, Edge or Firefox; Safari refuses the session cookie over plain HTTP. To read the messages Hodor sends, forward the mail server's page the same way, in another terminal, and open <http://localhost:8025>:
 
 ```bash
 kubectl port-forward --namespace hodor service/hodor-evaluation-mail 8025:8025

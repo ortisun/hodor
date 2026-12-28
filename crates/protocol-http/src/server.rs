@@ -68,7 +68,7 @@ async fn route_not_found() -> impl IntoResponse {
 
 /// Builds the router for the public listener.
 ///
-/// `tenant_routes` are mounted under `/t/{slug}` and run with the resolved
+/// `tenant_routes` are mounted under `/tenants/{slug}` and run with the resolved
 /// tenant's `TenantContext` as a request extension. On a tenant's own host
 /// they are answered at the root, without the prefix. `site_routes` are
 /// mounted at the root and belong to no tenant: they must serve nothing
@@ -144,7 +144,7 @@ fn assemble(
     ));
 
     let routed = Router::new()
-        .nest("/t/{tenant}", tenant_routes)
+        .nest("/tenants/{tenant}", tenant_routes)
         .merge(site_routes)
         .fallback(route_not_found)
         .layer(DefaultBodyLimit::max(
@@ -176,11 +176,11 @@ fn assemble(
 }
 
 /// Whether a request posts a SAML response to an assertion consumer
-/// address: `POST /t/{slug}/interaction/sign-in/providers/{alias}/saml`.
+/// address: `POST /tenants/{slug}/interaction/sign-in/providers/{alias}/saml`.
 fn posts_a_saml_response(request: &Request) -> bool {
     let path = request.uri().path();
     request.method() == Method::POST
-        && path.starts_with("/t/")
+        && path.starts_with("/tenants/")
         && path.ends_with("/saml")
         && path.contains("/interaction/sign-in/providers/")
 }
@@ -193,10 +193,12 @@ fn posts_a_policy_agent_report(request: &Request) -> bool {
 }
 
 /// Whether a request posts a SCIM bulk request:
-/// `POST /t/{slug}/scim/v2/Bulk`.
+/// `POST /tenants/{slug}/scim/v2/Bulk`.
 fn posts_a_scim_bulk_request(request: &Request) -> bool {
     let path = request.uri().path();
-    request.method() == Method::POST && path.starts_with("/t/") && path.ends_with("/scim/v2/Bulk")
+    request.method() == Method::POST
+        && path.starts_with("/tenants/")
+        && path.ends_with("/scim/v2/Bulk")
 }
 
 /// Refuses a body larger than the limit of its request, whether it says
@@ -255,19 +257,19 @@ where
 }
 
 /// Whether a request sets a logo through the administration or the
-/// console interface: `PUT /t/{slug}/api/v1/admin/branding/logo`,
-/// `PUT /t/{slug}/api/v1/admin/organizations/{organization_id}/logo`, and
-/// the same under `/t/{slug}/console/api`.
+/// console interface: `PUT /tenants/{slug}/api/v1/administration/branding/logo`,
+/// `PUT /tenants/{slug}/api/v1/administration/organizations/{organization_id}/logo`, and
+/// the same under `/tenants/{slug}/console/api`.
 fn sets_a_logo(request: &Request) -> bool {
     let path = request.uri().path();
     let Some(within) = path
-        .strip_prefix("/t/")
+        .strip_prefix("/tenants/")
         .and_then(|rest| rest.split_once('/').map(|(_, within)| within))
     else {
         return false;
     };
     let Some(operation) = within
-        .strip_prefix("api/v1/admin/")
+        .strip_prefix("api/v1/administration/")
         .or_else(|| within.strip_prefix("console/api/"))
     else {
         return false;

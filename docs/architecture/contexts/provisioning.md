@@ -42,7 +42,7 @@ Both answers carry a [SCIM error](#errors) as their body. A token of another ten
 
 ## The surface
 
-The routes are under the tenant, at `/t/{slug}/scim/v2`. Requests and answers are JSON with the media type `application/scim+json`; a request may also say `application/json`. A `POST` or `PUT` with any other content type, or with none, is refused with `415`.
+The routes are under the tenant, at `/tenants/{slug}/scim/v2`. Requests and answers are JSON with the media type `application/scim+json`; a request may also say `application/json`. A `POST` or `PUT` with any other content type, or with none, is refused with `415`.
 
 | Method and path | Does | Success |
 |---|---|---|
@@ -128,7 +128,7 @@ A SCIM User is a **human user** of the tenant. Service accounts and agents are u
 
 - **Each attribute the provisioning context keeps is text of 1 to 256 characters** without control characters. An empty string is no value. An attribute the identity context keeps has the rule of its [standard claim](identity.md#standard-claims), and one that breaks it is refused with `invalidValue`, whose detail names the claim.
 - **`created`** is when the user was created. **`lastModified`** is the later of when the identity context last changed the user and when the provisioning context last changed what it keeps.
-- **`location`** is `{HODOR_PUBLIC_URL}/t/{slug}/scim/v2/Users/{id}`.
+- **`location`** is `{HODOR_PUBLIC_URL}/tenants/{slug}/scim/v2/Users/{id}`.
 - **What a request sends that is not an attribute of the schemas is ignored**, and so are the read-only attributes. A `password` is refused with `mutability`.
 - **Booleans may be written as the strings `"true"` and `"false"`**, in any case, as some SCIM clients write `active` and `primary`.
 - **What the user's identity has that SCIM does not name stays as it is**: the locale, the standard claims `picture`, `website`, `gender` and `birthdate`, the custom attributes no enterprise attribute sets, credentials, sessions, roles, organizations.
@@ -212,7 +212,7 @@ A request without `active` is read as `active: true`. Creating a user with `acti
   ],
   "active": true,
   "groups": [
-    { "value": "0193f2a0-…", "display": "finance", "type": "direct", "$ref": "https://id.example.com/t/acme/scim/v2/Groups/0193f2a0-…" }
+    { "value": "0193f2a0-…", "display": "finance", "type": "direct", "$ref": "https://id.example.com/tenants/acme/scim/v2/Groups/0193f2a0-…" }
   ],
   "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
     "employeeNumber": "701984",
@@ -223,7 +223,7 @@ A request without `active` is read as `active: true`. Creating a user with `acti
     "resourceType": "User",
     "created": "2026-11-24T10:00:00Z",
     "lastModified": "2026-11-24T10:00:00Z",
-    "location": "https://id.example.com/t/acme/scim/v2/Users/0193f1c2-6b1e-7c3a-9f00-6a1d2c3b4e5f",
+    "location": "https://id.example.com/tenants/acme/scim/v2/Users/0193f1c2-6b1e-7c3a-9f00-6a1d2c3b4e5f",
     "version": "W/\"3f2a9c0e41b7d562\""
   }
 }

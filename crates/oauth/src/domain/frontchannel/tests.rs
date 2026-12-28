@@ -179,19 +179,19 @@ fn a_frame_carries_the_issuer_and_the_session_in_its_query() {
     assert_eq!(
         frame_address(
             "https://payroll.example.com/fc",
-            "https://id.example.com/t/acme",
+            "https://id.example.com/tenants/acme",
             "0193f1c9-0000-7000-8000-000000000000"
         ),
-        "https://payroll.example.com/fc?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme\
+        "https://payroll.example.com/fc?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme\
          &sid=0193f1c9-0000-7000-8000-000000000000"
     );
     assert_eq!(
         frame_address(
             "https://payroll.example.com/fc?from=hodor",
-            "https://id.example.com/t/acme",
+            "https://id.example.com/tenants/acme",
             "a b&c"
         ),
-        "https://payroll.example.com/fc?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ft%2Facme\
+        "https://payroll.example.com/fc?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme\
          &sid=a+b%26c"
     );
 }

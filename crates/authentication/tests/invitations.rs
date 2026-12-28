@@ -175,7 +175,7 @@ impl World {
         let link = message.snapshot().variables["link"].clone();
         assert!(
             link.starts_with(
-                "https://login.example.com/t/initech/account/accept-invitation#token="
+                "https://login.example.com/tenants/initech/account/accept-invitation#token="
             ),
             "{link}"
         );

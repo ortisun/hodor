@@ -9,7 +9,7 @@ const RESERVED: &[&str] = &["system", "platform", "admin", "api", "static", "hea
 /// The slug of the tenant that holds the platform administrators.
 const SYSTEM: &str = "system";
 
-/// A tenant's slug: the name used in `https://host/t/{slug}`.
+/// A tenant's slug: the name used in `https://host/tenants/{slug}`.
 ///
 /// A slug has 2 to 63 characters, contains only lowercase letters, digits
 /// and hyphens, starts and ends with a letter or digit, and has no two

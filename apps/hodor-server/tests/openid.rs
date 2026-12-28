@@ -48,7 +48,7 @@ const NONCE: &str = "n-0S6_WzA2Mj";
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 
 fn issuer(slug: &str) -> String {
-    format!("http://localhost:8080/t/{slug}")
+    format!("http://localhost:8080/tenants/{slug}")
 }
 
 /// A tenant with Ana, who has a password and a name, an active signing key,
@@ -274,7 +274,7 @@ async fn code(browser: &mut Browser, slug: &str, query: &str) -> String {
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/{slug}/oauth2/authorize?{query}"),
+            &format!("/tenants/{slug}/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -285,7 +285,7 @@ async fn code(browser: &mut Browser, slug: &str, query: &str) -> String {
 async fn redeem(server: &Server, slug: &str, client_id: ClientId, code: &str) -> Value {
     let id = client_id.to_string();
     let response = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -313,8 +313,10 @@ struct Answer {
 }
 
 async fn userinfo(server: &Server, slug: &str, method: Method, token: Option<&str>) -> Answer {
-    let mut request =
-        reqwest::Client::new().request(method, format!("{}/t/{slug}/oauth2/userinfo", server.base));
+    let mut request = reqwest::Client::new().request(
+        method,
+        format!("{}/tenants/{slug}/oauth2/userinfo", server.base),
+    );
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
     }
@@ -343,8 +345,8 @@ async fn the_discovery_document_names_what_answers() {
 
     let mut documents = Vec::new();
     for path in [
-        "/t/acme/.well-known/openid-configuration",
-        "/t/acme/.well-known/oauth-authorization-server",
+        "/tenants/acme/.well-known/openid-configuration",
+        "/tenants/acme/.well-known/oauth-authorization-server",
     ] {
         let response = http
             .get(format!("{}{path}", server.base))
@@ -532,7 +534,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(client_id, "openid", &[("prompt", "none")])
             ),
             None,
@@ -553,7 +555,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(
                     client_id,
                     "openid",
@@ -571,7 +573,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
     assert_eq!(status, StatusCode::FOUND);
     let location = location.expect("a redirect");
     assert!(
-        location.starts_with("/t/acme/account/sign-in?"),
+        location.starts_with("/tenants/acme/account/sign-in?"),
         "{location}"
     );
     let told = query_of(&location);
@@ -596,7 +598,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
     let id_token = tokens["id_token"].as_str().expect("an ID token");
 
     // Checked with a library of its own against the published key set.
-    let key_set: JwkSet = reqwest::get(format!("{}/t/acme/oauth2/jwks", server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/acme/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -626,7 +628,7 @@ async fn an_application_learns_who_signed_in_and_reads_their_claims() {
     assert_eq!(claims["at_hash"], URL_SAFE_NO_PAD.encode(&digest[..16]));
     assert!(claims.get("email").is_none(), "claims come from UserInfo");
     let (_, session) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(
         claims["sid"], session["session_id"],
@@ -778,7 +780,7 @@ async fn a_client_that_asks_for_rs256_gets_id_tokens_from_the_published_rsa_key(
     let client_id = tenant_signing_with(&database, "acme", IdTokenAlgorithm::Rs256).await;
     let server = server(&database).await;
     let key_set = || async {
-        reqwest::get(format!("{}/t/acme/oauth2/jwks", server.base))
+        reqwest::get(format!("{}/tenants/acme/oauth2/jwks", server.base))
             .await
             .expect("key set")
             .json::<JwkSet>()
@@ -852,7 +854,7 @@ async fn a_client_that_asks_for_rs256_gets_id_tokens_from_the_published_rsa_key(
     let (status, location, _) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/logout?id_token_hint={id_token}"),
+            &format!("/tenants/acme/oauth2/logout?id_token_hint={id_token}"),
             None,
         )
         .await;
@@ -964,7 +966,7 @@ async fn a_claim_mapper_puts_a_group_into_the_id_token_until_the_person_leaves_i
 
     // The application checks the ID token with a library of its own, and
     // reads the group in it.
-    let keys: JwkSet = reqwest::get(format!("{}/t/acme/oauth2/jwks", server.base))
+    let keys: JwkSet = reqwest::get(format!("{}/tenants/acme/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -1259,7 +1261,7 @@ async fn an_application_that_asks_for_more_gets_it_after_only_the_missing_factor
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(client_id, "openid", &[("acr_values", "urn:hodor:acr:mfa")])
             ),
             None,
@@ -1268,20 +1270,20 @@ async fn an_application_that_asks_for_more_gets_it_after_only_the_missing_factor
     assert_eq!(status, StatusCode::FOUND, "{body}");
     let location = location.expect("a redirect");
     assert!(
-        location.starts_with("/t/acme/account/sign-in?"),
+        location.starts_with("/tenants/acme/account/sign-in?"),
         "{location}"
     );
 
     // The page finds the step-up and is asked only for the code.
     let (status, waiting) = browser
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{waiting}");
     assert_eq!(waiting["step"], "totp", "{waiting}");
     let (status, done) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/totp",
+            "/tenants/acme/interaction/sign-in/steps/totp",
             Some(serde_json::json!({ "code": next_code(&secret) })),
         )
         .await;
@@ -1326,7 +1328,7 @@ async fn a_level_out_of_reach_is_unmet_and_another_tenants_level_asks_for_nothin
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(
                     acme,
                     "openid",
@@ -1346,7 +1348,7 @@ async fn a_level_out_of_reach_is_unmet_and_another_tenants_level_asks_for_nothin
 
     // Discovery names Acme's three levels, and Globex's two.
     let document: Value = reqwest::get(format!(
-        "{}/t/acme/.well-known/openid-configuration",
+        "{}/tenants/acme/.well-known/openid-configuration",
         server.base
     ))
     .await
@@ -1394,7 +1396,7 @@ async fn max_age_asks_again_for_the_password_and_not_for_the_identifier() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(client_id, "openid", &[("max_age", "0")])
             ),
             None,
@@ -1402,13 +1404,13 @@ async fn max_age_asks_again_for_the_password_and_not_for_the_identifier() {
         .await;
     assert_eq!(status, StatusCode::FOUND);
     let (_, waiting) = browser
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(waiting["step"], "password", "{waiting}");
     let (_, done) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(serde_json::json!({ "password": PASSWORD })),
         )
         .await;
@@ -1476,7 +1478,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(client_id, "openid", &[("nonce", NONCE)])
             ),
             None,
@@ -1486,7 +1488,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
     assert!(
         location
             .expect("a redirect")
-            .starts_with("/t/acme/account/sign-in?"),
+            .starts_with("/tenants/acme/account/sign-in?"),
     );
     let (status, waiting) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
     assert_eq!(status, StatusCode::OK, "{waiting}");
@@ -1498,7 +1500,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
     let (_, kinds) = browser
         .send(
             Method::GET,
-            "/t/acme/interaction/sign-in/steps/enrollment/kinds",
+            "/tenants/acme/interaction/sign-in/steps/enrollment/kinds",
             None,
         )
         .await;
@@ -1511,7 +1513,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
     let (status, begun) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/enrollment/options",
+            "/tenants/acme/interaction/sign-in/steps/enrollment/options",
             Some(serde_json::json!({ "kind": "authenticator_application" })),
         )
         .await;
@@ -1557,7 +1559,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
     let (status, done) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/enrollment",
+            "/tenants/acme/interaction/sign-in/steps/enrollment",
             Some(serde_json::json!({ "code": code })),
         )
         .await;
@@ -1578,7 +1580,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
         );
     }
     let (_, who) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(who["assurance"], "multi_factor", "{who}");
     assert_eq!(
@@ -1618,7 +1620,7 @@ async fn under_the_policy_a_person_with_no_factor_sets_up_an_application_while_s
     let (_, done) = later
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/totp",
+            "/tenants/acme/interaction/sign-in/steps/totp",
             Some(serde_json::json!({ "code": next_code(&secret) })),
         )
         .await;
@@ -1632,7 +1634,7 @@ async fn userinfo_as_sent(
     token: &str,
 ) -> (StatusCode, String, String, String) {
     let response = reqwest::Client::new()
-        .get(format!("{}/t/{slug}/oauth2/userinfo", server.base))
+        .get(format!("{}/tenants/{slug}/oauth2/userinfo", server.base))
         .header("authorization", format!("Bearer {token}"))
         .send()
         .await
@@ -1679,7 +1681,7 @@ async fn every_algorithm_signs_id_tokens_and_userinfo_answers_that_check_with_th
         // The key set, read before any token of the algorithm is signed,
         // names a key of every algorithm a client may choose; its
         // encryption keys are marked `enc` and sign nothing.
-        let before: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+        let before: JwkSet = reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
             .await
             .expect("key set")
             .json()
@@ -1790,7 +1792,7 @@ async fn every_algorithm_signs_id_tokens_and_userinfo_answers_that_check_with_th
         let (status, location, _) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/{slug}/oauth2/logout?id_token_hint={body}"),
+                &format!("/tenants/{slug}/oauth2/logout?id_token_hint={body}"),
                 None,
             )
             .await;
@@ -1798,7 +1800,7 @@ async fn every_algorithm_signs_id_tokens_and_userinfo_answers_that_check_with_th
         let (status, location, _) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/{slug}/oauth2/logout?id_token_hint={id_token}"),
+                &format!("/tenants/{slug}/oauth2/logout?id_token_hint={id_token}"),
                 None,
             )
             .await;
@@ -1864,7 +1866,7 @@ async fn sent_back(browser: &mut Browser, slug: &str, query: &str) -> BTreeMap<S
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/{slug}/oauth2/authorize?{query}"),
+            &format!("/tenants/{slug}/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -1942,7 +1944,7 @@ async fn the_claims_parameter_gives_consented_claims_where_asked_and_honors_a_su
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(client_id, "openid", &[("claims", someone_else.as_str())])
             ),
             None,
@@ -1952,12 +1954,12 @@ async fn the_claims_parameter_gives_consented_claims_where_asked_and_honors_a_su
     assert!(
         location
             .expect("a redirect")
-            .starts_with("/t/acme/account/sign-in?"),
+            .starts_with("/tenants/acme/account/sign-in?"),
     );
     let (_, body) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
-    assert_eq!(body["continue"], "/t/acme/oauth2/authorize/resume");
+    assert_eq!(body["continue"], "/tenants/acme/oauth2/authorize/resume");
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(
@@ -2041,7 +2043,7 @@ async fn an_essential_acr_asked_through_claims_steps_the_person_up() {
         .navigate(
             Method::GET,
             &format!(
-                "/t/acme/oauth2/authorize?{}",
+                "/tenants/acme/oauth2/authorize?{}",
                 authorize_query(client_id, "openid", &[("claims", essential.as_str())])
             ),
             None,
@@ -2051,17 +2053,17 @@ async fn an_essential_acr_asked_through_claims_steps_the_person_up() {
     assert!(
         location
             .expect("a redirect")
-            .starts_with("/t/acme/account/sign-in?")
+            .starts_with("/tenants/acme/account/sign-in?")
     );
     let (status, waiting) = browser
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{waiting}");
     assert_eq!(waiting["step"], "totp", "{waiting}");
     let (status, done) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/totp",
+            "/tenants/acme/interaction/sign-in/steps/totp",
             Some(serde_json::json!({ "code": next_code(&secret) })),
         )
         .await;

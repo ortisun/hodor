@@ -13,7 +13,7 @@ Let people of several organizations sign in with their work or school Microsoft 
 
 In the Microsoft Entra admin center, under **Identity**, **Applications**, **App registrations**:
 
-1. **Register an application.** Choose **New registration**, give it a name, and under **Supported account types** choose **Accounts in any organizational directory** (multitenant) for work and school accounts, or **Accounts in any organizational directory and personal Microsoft accounts** to add personal accounts. Under **Redirect URI**, choose **Web** and enter the provider's callback address: `https://auth.example.com/t/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
+1. **Register an application.** Choose **New registration**, give it a name, and under **Supported account types** choose **Accounts in any organizational directory** (multitenant) for work and school accounts, or **Accounts in any organizational directory and personal Microsoft accounts** to add personal accounts. Under **Redirect URI**, choose **Web** and enter the provider's callback address: `https://auth.example.com/tenants/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
 2. **The client identifier.** On the application's **Overview**, the **Application (client) ID**.
 3. **A client secret.** Under **Certificates & secrets**, add a client secret and copy its **Value** at once: Microsoft shows it only then.
 4. **The address's owner.** Under **Token configuration**, add the optional claims `email` and `xms_edov` to the ID token. `xms_edov` is how Microsoft says that the organization owns the domain of the person's address. Without it Hodor vouches for no address of this provider, and creates nobody through it unless you list the organizations and trust their addresses.
@@ -46,8 +46,8 @@ hodor-cli provider add --tenant acme --alias microsoft --kind microsoft --name "
 ```
 
 ```text
-created microsoft enabled https://login.microsoftonline.com/organizations/v2.0 https://auth.example.com/t/acme/account/providers/microsoft/callback
-register this address at the provider: https://auth.example.com/t/acme/account/providers/microsoft/callback
+created microsoft enabled https://login.microsoftonline.com/organizations/v2.0 https://auth.example.com/tenants/acme/account/providers/microsoft/callback
+register this address at the provider: https://auth.example.com/tenants/acme/account/providers/microsoft/callback
 ```
 
 `--any-tenant` in place of the `--allowed-tenant` options lets in any organization; `--issuer https://login.microsoftonline.com/common/v2.0` adds personal accounts.
@@ -55,7 +55,7 @@ register this address at the provider: https://auth.example.com/t/acme/account/p
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers \
+curl -s -X POST https://auth.example.com/tenants/acme/api/v1/administration/identity-providers \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"alias": "microsoft", "kind": "microsoft", "display_name": "Microsoft",
        "client_id": "6731de76-14a6-49ae-97bc-6eba6914391e", "client_secret": "<the client secret>",
@@ -74,7 +74,7 @@ curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers 
   "creates_users": true,
   "trusts_email": false,
   "status": "enabled",
-  "callback_address": "https://auth.example.com/t/acme/account/providers/microsoft/callback",
+  "callback_address": "https://auth.example.com/tenants/acme/account/providers/microsoft/callback",
   "directory": null,
   "saml": null,
   "apple": null,

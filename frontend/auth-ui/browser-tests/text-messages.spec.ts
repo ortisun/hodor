@@ -102,7 +102,7 @@ test("a person adds a phone number, then signs in with a code texted to it", asy
   await code.fill(await codeTextedTo(number, 2));
   await page.getByRole("button", { name: en.signIn, exact: true }).click();
   await expect(page.getByRole("heading", { name: en.accountTitle })).toBeVisible();
-  const session = await page.request.get(`/t/${tenant}/interaction/session`);
+  const session = await page.request.get(`/tenants/${tenant}/interaction/session`);
   expect(((await session.json()) as { methods: string[] }).methods).toEqual(["text_message_code"]);
 });
 

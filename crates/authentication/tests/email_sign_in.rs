@@ -495,7 +495,7 @@ async fn a_person_signs_in_with_a_link_once() {
     let (page, sent) = link.split_once("#token=").expect("token in the fragment");
     assert_eq!(
         page,
-        "https://login.example.com/t/acme/account/sign-in-link"
+        "https://login.example.com/tenants/acme/account/sign-in-link"
     );
     assert_eq!(sent.len(), 64);
 

@@ -62,7 +62,7 @@ const OPERATOR = "operator@example.com";
 const PASSWORD = "conformance-suite-password";
 // The keys of compose.yaml's server, which seal its signing keys.
 const SECRET_KEYS = "conformance:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
-const ISSUER = `${HODOR}/t/${TENANT}`;
+const ISSUER = `${HODOR}/tenants/${TENANT}`;
 const CALLBACK = `${SUITE}test/a/${ALIAS}/callback`;
 const END_SESSION = `${ISSUER}/oauth2/logout`;
 const POST_LOGOUT = `${SUITE}test/a/${ALIAS}/post_logout_redirect`;
@@ -316,14 +316,14 @@ function seedRegistration() {
 // The tenant whose clients are held to a security profile. Its application
 // is third party, so that the person can refuse consent where a test asks.
 const FAPI_TENANT = "conformance-fapi";
-const FAPI_ISSUER = `${HODOR}/t/${FAPI_TENANT}`;
+const FAPI_ISSUER = `${HODOR}/tenants/${FAPI_TENANT}`;
 // The second address of compose.yaml, where the web server asks for client
 // certificates: discovery names it as `mtls_endpoint_aliases`.
 const MTLS = "https://mtls.hodor.localhost:8454";
 // The resource the suite calls with the access tokens it gets: UserInfo, at
 // the address for mutual TLS, so that a certificate-bound token comes with
 // its certificate, and a token bound by DPoP with its proof.
-const FAPI_USERINFO = `${MTLS}/t/${FAPI_TENANT}/oauth2/userinfo`;
+const FAPI_USERINFO = `${MTLS}/tenants/${FAPI_TENANT}/oauth2/userinfo`;
 // The scopes the suite asks for: every scope of OpenID Connect a person has
 // claims for, so that the person agrees to each claim the `claims`
 // parameter asks for, as a third-party application needs.
@@ -333,7 +333,7 @@ const FAPI_SCOPE = FAPI_SCOPES.join(" ");
 // person and read no UserInfo: the Authorization API's `evaluate`, at the
 // address for mutual TLS, asked whether a person may read an account of
 // the clients' application, with the API's scope.
-const FAPI_EVALUATE = `${MTLS}/t/${FAPI_TENANT}/api/v1/authorization/evaluate`;
+const FAPI_EVALUATE = `${MTLS}/tenants/${FAPI_TENANT}/api/v1/authorization/evaluate`;
 const EVALUATE_SCOPE = "authz:evaluate";
 const FAPI_EVALUATE_RESOURCE = {
   resourceUrl: FAPI_EVALUATE,
@@ -418,7 +418,7 @@ function certificates(names) {
 
 /** Calls the administration interface of `tenant` with an operator's token. */
 async function admin(token, tenant, method, path, body) {
-  const response = await fetch(`${HODOR}/t/${tenant}/api/v1/admin${path}`, {
+  const response = await fetch(`${HODOR}/tenants/${tenant}/api/v1/administration${path}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -686,7 +686,7 @@ async function messageLinks(address) {
 /** The link of the newest message sent to `address` by `tenant`. */
 async function messageLink(address, tenant) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const link = (await messageLinks(address)).find((candidate) => candidate.includes(`/t/${tenant}/`));
+    const link = (await messageLinks(address)).find((candidate) => candidate.includes(`/tenants/${tenant}/`));
     if (link !== undefined) {
       return link;
     }
@@ -697,17 +697,17 @@ async function messageLink(address, tenant) {
 
 async function makePerson(browser, tenant = TENANT) {
   step(`The person the suite signs in as at ${tenant}: ${PERSON}`);
-  if ((await messageLinks(PERSON)).some((link) => link.includes(`/t/${tenant}/`))) {
+  if ((await messageLinks(PERSON)).some((link) => link.includes(`/tenants/${tenant}/`))) {
     console.log("made by an earlier run on this stack");
     return;
   }
-  const issuer = `${HODOR}/t/${tenant}`;
+  const issuer = `${HODOR}/tenants/${tenant}`;
   // Made by an administrator with a username and a name, and given every
   // standard claim, so that UserInfo has each claim the tests of the scopes
   // want; the person then chooses a password through the link that
   // recovering it sends, as any person made this way would.
   const token = printed(cli("admin", "bootstrap", "--tenant", tenant, "--email", OPERATOR), "token");
-  const made = await fetch(`${issuer}/api/v1/admin/users`, {
+  const made = await fetch(`${issuer}/api/v1/administration/users`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ email: PERSON, username: "ada", display_name: "Ada Conformance", locale: "en" }),
@@ -1035,7 +1035,7 @@ function logoutPlans(config, clients, browser) {
 // ---------------------------------------------------------------------------
 
 const CIBA_TENANT = "conformance-ciba";
-const CIBA_ADMIN = `${HODOR}/t/${CIBA_TENANT}/api/v1/admin`;
+const CIBA_ADMIN = `${HODOR}/tenants/${CIBA_TENANT}/api/v1/administration`;
 // The suite's notification endpoint of a ping client, as the worker
 // reaches it: through the relay, as the back-channel logout address is.
 const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-endpoint`;
@@ -1198,7 +1198,7 @@ async function seedCiba(browser, mode, auth) {
   return {
     alias: ALIAS,
     description: `Hodor, FAPI-CIBA (${mode}, ${auth})`,
-    server: { discoveryUrl: `${HODOR}/t/${CIBA_TENANT}/.well-known/openid-configuration` },
+    server: { discoveryUrl: `${HODOR}/tenants/${CIBA_TENANT}/.well-known/openid-configuration` },
     client: suiteClient(first),
     client2: suiteClient(second),
     mtls: first.mtls,
@@ -1206,7 +1206,7 @@ async function seedCiba(browser, mode, auth) {
     // A resource the access token must reach with the certificate it is
     // bound to: UserInfo, for `openid`, at the address for mutual TLS,
     // where the certificate is forwarded.
-    resource: { resourceUrl: `${MTLS}/t/${CIBA_TENANT}/oauth2/userinfo` },
+    resource: { resourceUrl: `${MTLS}/tenants/${CIBA_TENANT}/oauth2/userinfo` },
     automated_ciba_approval_url: CIBA_APPROVAL,
   };
 }
@@ -1401,7 +1401,7 @@ async function main() {
         return runPlan("oidcc-3rdparty-init-login-certification-test-plan", {
           alias: ALIAS,
           description: "Hodor, 3rd Party-Init",
-          server: { discoveryUrl: `${HODOR}/t/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
+          server: { discoveryUrl: `${HODOR}/tenants/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
           client: { client_name: "Hodor 3rd Party-Init" },
         }, { response_type: "code" }, browser);
       },
@@ -1418,7 +1418,7 @@ async function main() {
         return runPlan("oidcc-dynamic-certification-test-plan", {
           alias: ALIAS,
           description: "Hodor, Dynamic",
-          server: { discoveryUrl: `${HODOR}/t/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
+          server: { discoveryUrl: `${HODOR}/tenants/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
           client: { client_name: "Hodor Dynamic" },
         }, { response_type: responseType }, browser,
         `oidcc-dynamic-certification-test-plan (${responseType})`);

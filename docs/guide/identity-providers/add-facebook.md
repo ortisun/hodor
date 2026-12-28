@@ -14,9 +14,9 @@ Let people sign in to a tenant with their Facebook account. A Facebook provider 
 At Meta for Developers, under **My Apps**:
 
 1. **Create an application** whose use case is **Authenticate and request data from users with Facebook Login**.
-2. **The address to come back to.** Under **Facebook Login**, **Settings**, turn on **Client OAuth login**, **Web OAuth login** and **Use Strict Mode for redirect URIs**, and add to **Valid OAuth Redirect URIs** the provider's callback address: `https://auth.example.com/t/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
+2. **The address to come back to.** Under **Facebook Login**, **Settings**, turn on **Client OAuth login**, **Web OAuth login** and **Use Strict Mode for redirect URIs**, and add to **Valid OAuth Redirect URIs** the provider's callback address: `https://auth.example.com/tenants/<tenant>/account/providers/<alias>/callback`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added.
 3. **The client identifier and secret.** Under **App settings**, **Basic**, the **App ID** and the **App Secret**.
-4. **The pages Facebook asks for.** On the same page, the **Privacy Policy URL**, and under **User data deletion** the **Data deletion instructions URL**: give the tenant's page where a person downloads and deletes their data, `https://auth.example.com/t/<tenant>/account/data`. Hodor does not answer Facebook's data deletion callback.
+4. **The pages Facebook asks for.** On the same page, the **Privacy Policy URL**, and under **User data deletion** the **Data deletion instructions URL**: give the tenant's page where a person downloads and deletes their data, `https://auth.example.com/tenants/<tenant>/account/data`. Hodor does not answer Facebook's data deletion callback.
 5. **Require the proof.** Under **App settings**, **Advanced**, turn on **Require App Secret**. Hodor proves every call to the Graph interface with the secret, and this stops anyone holding a person's token from asking in the application's name.
 6. **Permissions.** `public_profile` and `email` are what Hodor asks for. Publish the application (**Live**) when it is ready: until then only the people with a role in the application can sign in.
 
@@ -35,8 +35,8 @@ hodor-cli provider add --tenant acme --alias facebook --kind facebook --name "Fa
 ```
 
 ```text
-created facebook enabled https://www.facebook.com https://auth.example.com/t/acme/account/providers/facebook/callback
-register this address at the provider: https://auth.example.com/t/acme/account/providers/facebook/callback
+created facebook enabled https://www.facebook.com https://auth.example.com/tenants/acme/account/providers/facebook/callback
+register this address at the provider: https://auth.example.com/tenants/acme/account/providers/facebook/callback
 ```
 
 A Facebook provider creates nobody, so it needs no `--no-create-users`; `--trust-email` is refused.
@@ -44,7 +44,7 @@ A Facebook provider creates nobody, so it needs no `--no-create-users`; `--trust
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers \
+curl -s -X POST https://auth.example.com/tenants/acme/api/v1/administration/identity-providers \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"alias": "facebook", "kind": "facebook", "display_name": "Facebook",
        "client_id": "1234567890123456", "client_secret": "<the App Secret>"}'
@@ -62,7 +62,7 @@ curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers 
   "creates_users": false,
   "trusts_email": false,
   "status": "enabled",
-  "callback_address": "https://auth.example.com/t/acme/account/providers/facebook/callback",
+  "callback_address": "https://auth.example.com/tenants/acme/account/providers/facebook/callback",
   "directory": null,
   "saml": null,
   "apple": null,

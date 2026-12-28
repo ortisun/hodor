@@ -165,18 +165,21 @@ mod tests {
         assert_eq!(methods_of("/token"), Some("POST"));
         assert_eq!(methods_of("/revoke"), Some("POST"));
         assert_eq!(methods_of("/userinfo"), Some("GET, POST"));
-        assert_eq!(methods_of("/t/acme/oauth2/token"), Some("POST"));
-        assert_eq!(methods_of("/t/acme/oauth2/userinfo"), Some("GET, POST"));
+        assert_eq!(methods_of("/tenants/acme/oauth2/token"), Some("POST"));
+        assert_eq!(
+            methods_of("/tenants/acme/oauth2/userinfo"),
+            Some("GET, POST")
+        );
         for other in [
             "/introspect",
             "/par",
             "/bc-authorize",
             "/register",
             "/authorize",
-            "/t/acme/oauth2/introspect",
-            "/t/acme/oauth2/jwks",
+            "/tenants/acme/oauth2/introspect",
+            "/tenants/acme/oauth2/jwks",
             "/register/token",
-            "/t/acme/oauth2/token/x",
+            "/tenants/acme/oauth2/token/x",
             "/tokens",
             "/xtoken",
         ] {

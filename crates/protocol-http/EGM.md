@@ -51,7 +51,7 @@ domain crates, `hodor-notification`, `hodor-tenant`, `hodor-webhooks` and `hodor
 - `ADMIN_OPERATIONS` in `src/admin.rs` and `openapi/admin-v1.json` describe
   the same operations; the documentation of `ADMIN_OPERATIONS` says a test
   holds them together.
-- The tenant of a request comes only from the `/t/{slug}` path prefix (see
+- The tenant of a request comes only from the `/tenants/{slug}` path prefix (see
   the [source contract](./src/EGM.md)).
 
 ## Side Effects

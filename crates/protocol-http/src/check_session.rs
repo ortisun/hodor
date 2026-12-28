@@ -33,7 +33,7 @@ pub(crate) const CHECK_SESSION_SCRIPT: &str = include_str!("check_session.js");
 /// nothing else; any page served over HTTPS may frame it, which is what it
 /// is for.
 pub const CHECK_SESSION_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; \
-     script-src 'sha256-DeZ+IPImhb1GMKxuIy5Erl47r/kB/bgVFBbRmnSszb4='; \
+     script-src 'sha256-sJHwfCbBsZiBcU3SKnxzf2fqQDO4gH9icdOqkEBlGqw='; \
      connect-src 'self'; \
      base-uri 'none'; \
      form-action 'none'; \
@@ -253,7 +253,7 @@ mod tests {
     fn the_cookie_is_readable_by_script_and_sent_in_frames_of_other_sites() {
         assert_eq!(
             browser_state_cookie(&RequestAddress::installation("acme"), "value", 60),
-            "__Secure-hodor_browser_state=value; Path=/t/acme; Max-Age=60; Secure; SameSite=None"
+            "__Secure-hodor_browser_state=value; Path=/tenants/acme; Max-Age=60; Secure; SameSite=None"
         );
         assert!(
             !browser_state_cookie(&RequestAddress::installation("acme"), "value", 60)
@@ -282,7 +282,7 @@ mod tests {
         );
         assert_eq!(
             response.headers()[header::SET_COOKIE],
-            "__Secure-hodor_browser_state=; Path=/t/acme; Max-Age=0; Secure; SameSite=None"
+            "__Secure-hodor_browser_state=; Path=/tenants/acme; Max-Age=0; Secure; SameSite=None"
         );
     }
 

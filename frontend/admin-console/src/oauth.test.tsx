@@ -88,18 +88,18 @@ const registration = () => ({
 
 describe("the navigation", () => {
   it("shows the tenant's OAuth settings and client registration under Access", async () => {
-    show("/t/acme/console/oauth-settings", { ...settings(), "GET /console/api/me": [json(200, meBody(APPLICATIONS))] });
+    show("/tenants/acme/console/oauth-settings", { ...settings(), "GET /console/api/me": [json(200, meBody(APPLICATIONS))] });
     const settingsLink = await screen.findByRole("link", { name: en.oauthSettings });
-    expect(settingsLink.getAttribute("href")).toBe("/t/acme/console/oauth-settings");
+    expect(settingsLink.getAttribute("href")).toBe("/tenants/acme/console/oauth-settings");
     expect(screen.getByRole("link", { name: en.clientRegistration }).getAttribute("href")).toBe(
-      "/t/acme/console/client-registration",
+      "/tenants/acme/console/client-registration",
     );
   });
 });
 
 describe("the tenant's OAuth settings", () => {
   it("shows each setting as the server has it", async () => {
-    show("/t/acme/console/oauth-settings", settings());
+    show("/tenants/acme/console/oauth-settings", settings());
     expect(await screen.findByRole("heading", { name: en.oauthPushedTitle })).toBeTruthy();
     expect(screen.getByRole("heading", { name: en.oauthDpopTitle })).toBeTruthy();
     expect(screen.getByRole("heading", { name: en.oauthSessionManagementTitle })).toBeTruthy();
@@ -111,7 +111,7 @@ describe("the tenant's OAuth settings", () => {
   });
 
   it("changes pushed requests at level 2, with the tenant typed and the tag of the read", async () => {
-    const { sent, user } = show("/t/acme/console/oauth-settings", {
+    const { sent, user } = show("/tenants/acme/console/oauth-settings", {
       ...settings(),
       "PUT /console/api/pushed-authorization-requests": [
         tagged(200, pushedBody({ lifetime_seconds: 90, required: true }), "pushed-2"),
@@ -138,7 +138,7 @@ describe("the tenant's OAuth settings", () => {
   });
 
   it("refuses a lifetime outside 10 to 600 seconds before sending it", async () => {
-    const { sent, user } = show("/t/acme/console/oauth-settings", settings());
+    const { sent, user } = show("/tenants/acme/console/oauth-settings", settings());
     const card = (await screen.findByRole("heading", { name: en.oauthPushedTitle })).closest("section");
     await user.click(await within(card as HTMLElement).findByRole("button", { name: en.oauthChange }));
     const dialog = await screen.findByRole("dialog");
@@ -151,7 +151,7 @@ describe("the tenant's OAuth settings", () => {
   });
 
   it("changes session management at level 1, without typing", async () => {
-    const { sent, user } = show("/t/acme/console/oauth-settings", {
+    const { sent, user } = show("/tenants/acme/console/oauth-settings", {
       ...settings(),
       "PUT /console/api/session-management": [tagged(200, { enabled: true }, "session-2")],
     });
@@ -168,7 +168,7 @@ describe("the tenant's OAuth settings", () => {
   });
 
   it("changes backchannel authentication whole", async () => {
-    const { sent, user } = show("/t/acme/console/oauth-settings", {
+    const { sent, user } = show("/tenants/acme/console/oauth-settings", {
       ...settings(),
       "PUT /console/api/backchannel-authentication": [
         tagged(
@@ -201,7 +201,7 @@ describe("the tenant's OAuth settings", () => {
   });
 
   it("says when someone changed a setting since the form opened, and shows the latest", async () => {
-    const { sent, user } = show("/t/acme/console/oauth-settings", {
+    const { sent, user } = show("/tenants/acme/console/oauth-settings", {
       ...settings(),
       "GET /console/api/dpop": [
         tagged(200, { nonces_required: false }, "dpop-1"),
@@ -223,7 +223,7 @@ describe("the tenant's OAuth settings", () => {
   });
 
   it("offers no change to someone who may only read", async () => {
-    show("/t/acme/console/oauth-settings", { ...settings(), "GET /console/api/me": [json(200, meBody(["applications:read"]))] });
+    show("/tenants/acme/console/oauth-settings", { ...settings(), "GET /console/api/me": [json(200, meBody(["applications:read"]))] });
     expect(await screen.findByRole("heading", { name: en.oauthPushedTitle })).toBeTruthy();
     await screen.findByText(en.oauthSeconds(60));
     expect(screen.queryByRole("button", { name: en.oauthChange })).toBeNull();
@@ -232,7 +232,7 @@ describe("the tenant's OAuth settings", () => {
 
 describe("client registration", () => {
   it("shows the settings, the initial access tokens and the issuers", async () => {
-    show("/t/acme/console/client-registration", registration());
+    show("/tenants/acme/console/client-registration", registration());
     expect(await screen.findByRole("heading", { name: en.registrationSettingsTitle })).toBeTruthy();
     expect(await screen.findByText("Partner developers")).toBeTruthy();
     expect(screen.getByText("…3f9a")).toBeTruthy();
@@ -242,7 +242,7 @@ describe("client registration", () => {
   });
 
   it("turns registration on at level 2, offering only applications that are not first party, with the tag of the read", async () => {
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       "PUT /console/api/client-registration": [
         tagged(200, registrationBody({ enabled: true, application_id: OUTSIDERS }), "registration-2"),
@@ -282,7 +282,7 @@ describe("client registration", () => {
 
   it("keeps the whole document when registration is turned off", async () => {
     const on = registrationBody({ enabled: true, application_id: OUTSIDERS, ways: ["open"], max_clients: 7 });
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       "GET /console/api/client-registration": [tagged(200, on, "registration-1")],
       "PUT /console/api/client-registration": [tagged(200, { ...on, enabled: false }, "registration-2")],
@@ -303,7 +303,7 @@ describe("client registration", () => {
   });
 
   it("makes an initial access token and shows it once", async () => {
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       "POST /console/api/client-registration/initial-access-tokens": [
         json(201, {
@@ -328,7 +328,7 @@ describe("client registration", () => {
   });
 
   it("reads a token before revoking it, and revokes it with the tag of that read", async () => {
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       [`GET /console/api/client-registration/initial-access-tokens/${TOKEN}`]: [tagged(200, tokenBody(), "token-1")],
       [`DELETE /console/api/client-registration/initial-access-tokens/${TOKEN}`]: [
@@ -348,7 +348,7 @@ describe("client registration", () => {
 
   it("names an issuer with its public keys, and refuses keys that are not a JSON array without sending", async () => {
     const KEY = { kty: "EC", crv: "P-256", kid: "one", x: "x", y: "y" };
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       "POST /console/api/client-registration/software-statement-issuers": [
         json(201, issuerBody({ id: "0193f4a0-0000-7000-8000-000000000074", issuer: "https://other.example", name: "Other", keys: [KEY], jwks_uri: null })),
@@ -377,7 +377,7 @@ describe("client registration", () => {
   });
 
   it("names an issuer by its key set address", async () => {
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       "POST /console/api/client-registration/software-statement-issuers": [
         json(201, issuerBody({ id: "0193f4a0-0000-7000-8000-000000000075", issuer: "https://third.example", name: "Third" })),
@@ -399,7 +399,7 @@ describe("client registration", () => {
   });
 
   it("reads an issuer before removing it", async () => {
-    const { sent, user } = show("/t/acme/console/client-registration", {
+    const { sent, user } = show("/tenants/acme/console/client-registration", {
       ...registration(),
       [`GET /console/api/client-registration/software-statement-issuers/${ISSUER}`]: [
         tagged(200, issuerBody(), "issuer-1"),
@@ -417,7 +417,7 @@ describe("client registration", () => {
   });
 
   it("offers nothing to change to someone who may only read", async () => {
-    show("/t/acme/console/client-registration", {
+    show("/tenants/acme/console/client-registration", {
       ...registration(),
       "GET /console/api/me": [json(200, meBody(["applications:read"]))],
     });
