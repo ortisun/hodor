@@ -123,7 +123,8 @@ describe("the security alerts screen", () => {
     await user.click(await screen.findByRole("button", { name: en.changeAlerts }));
     const dialog = await screen.findByRole("dialog");
     const eleven = Array.from({ length: 11 }, (_, index) => `team${index}@acme.example`).join("\n");
-    await user.type(within(dialog).getByLabelText(en.securityContactsLabel), eleven);
+    await user.click(within(dialog).getByLabelText(en.securityContactsLabel));
+    await user.paste(eleven);
     expect(within(dialog).getByText(en.securityContactsTooMany)).toBeTruthy();
     await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
     expect(within(dialog).getByRole("button", { name: en.saveAlerts }).getAttribute("aria-disabled")).toBe("true");
