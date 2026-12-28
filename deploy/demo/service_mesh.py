@@ -68,7 +68,7 @@ CLIENT = (HERE / "client.py").read_text()
 INSIDE = "http://hodor.hodor.svc:8080"
 
 ISTIO_VERSION = "1.30.8"
-ISTIO_CHARTS = "https://istio-release.storage.googleapis.com/charts"
+ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 LINKERD_VERSION = "2026.11.1"
 LINKERD_CHARTS = "https://helm.linkerd.io/edge"
 ENVOY_GATEWAY_VERSION = "1.10.0"
