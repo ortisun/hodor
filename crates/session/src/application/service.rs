@@ -231,7 +231,7 @@ impl SessionService {
         {
             return Err(denied());
         }
-        let until = now + time::Duration::days(30);
+        let until = hodor_kernel::clock::to_the_microsecond(now + time::Duration::days(30));
         for older in devices
             .iter()
             .filter(|d| d.id != id && d.trusted_until.is_some_and(|end| end > now))

@@ -304,7 +304,8 @@ async fn device_trust_is_explicit_time_limited_and_scoped_to_the_browser_and_own
     static COOKIE: std::sync::OnceLock<TokenHash> = std::sync::OnceLock::new();
 
     let database = TestDatabase::start().await;
-    let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
+    let started = Timestamp::UNIX_EPOCH + Duration::days(20_000);
+    let clock = Arc::new(FixedClock::at(started + Duration::nanoseconds(123_456_789)));
     let sessions = SessionService::new(
         Arc::new(database.app().clone()),
         Arc::new(PgSessionStore),
@@ -350,7 +351,12 @@ async fn device_trust_is_explicit_time_limited_and_scoped_to_the_browser_and_own
         .trust_browser(&tenant, &session, Caller::system())
         .await
         .expect("fresh proof");
-    assert_eq!(until, Timestamp::UNIX_EPOCH + Duration::days(30));
+    assert_eq!(
+        until,
+        started + Duration::days(30) + Duration::microseconds(123_456)
+    );
+    let stored = sessions.devices(&tenant, user).await.expect("read browser");
+    assert_eq!(stored[0].trusted_until, Some(until));
     assert_eq!(
         sessions
             .device_signals(&tenant, user)
