@@ -5,8 +5,11 @@
 # the proxies, apart from Hodor, so it has an image of its own and carries
 # nothing else. See docs/operations/hodor-ext-authz.md.
 
-FROM rust:1.98-bookworm AS build
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS build
 WORKDIR /src
+# Install the toolchain pinned by the workspace, independently of the base image.
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install
 COPY . .
 # As in the Dockerfile of Hodor: the target directory is a cache shared by
 # every build on the machine, so the workspace's own files are touched and

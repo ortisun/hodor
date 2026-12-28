@@ -474,7 +474,7 @@ impl TenantPurgeStore for Killed {
         // before it commits: nothing of this table is removed or counted.
         if self
             .left
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .is_err()

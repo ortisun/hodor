@@ -319,7 +319,6 @@ mod tests {
     use super::*;
     use envoy_types::pb::envoy::config::core::v3::Metadata;
     use envoy_types::pb::envoy::service::auth::v3::AttributeContext;
-    use envoy_types::pb::envoy::service::auth::v3::attribute_context::{Peer, Request};
     use envoy_types::pb::google::protobuf::{Struct, Value as ProtoValue, value::Kind};
     use std::collections::HashMap;
 
@@ -347,27 +346,18 @@ mod tests {
     }
 
     fn check(method: &str, path: &str) -> CheckRequest {
-        CheckRequest {
-            attributes: Some(AttributeContext {
-                source: Some(Peer {
-                    principal: WEB.to_owned(),
-                    ..Peer::default()
-                }),
-                destination: Some(Peer {
-                    principal: ORDERS.to_owned(),
-                    ..Peer::default()
-                }),
-                request: Some(Request {
-                    http: Some(HttpRequest {
-                        method: method.to_owned(),
-                        path: path.to_owned(),
-                        ..HttpRequest::default()
-                    }),
-                    ..Request::default()
-                }),
-                ..AttributeContext::default()
-            }),
-        }
+        let mut check = CheckRequest::default();
+        let attributes = check.attributes.get_or_insert_default();
+        attributes.source.get_or_insert_default().principal = WEB.to_owned();
+        attributes.destination.get_or_insert_default().principal = ORDERS.to_owned();
+        let http = attributes
+            .request
+            .get_or_insert_default()
+            .http
+            .get_or_insert_default();
+        http.method = method.to_owned();
+        http.path = path.to_owned();
+        check
     }
 
     fn attributes(check: &mut CheckRequest) -> &mut AttributeContext {
@@ -383,20 +373,15 @@ mod tests {
     }
 
     fn in_metadata(check: &mut CheckRequest) {
-        attributes(check).metadata_context = Some(Metadata {
-            filter_metadata: HashMap::from([(
-                "envoy.filters.http.jwt_authn".to_owned(),
-                Struct {
-                    fields: HashMap::from([(
-                        "hodor".to_owned(),
-                        ProtoValue {
-                            kind: Some(Kind::StructValue(Struct::default())),
-                        },
-                    )]),
-                },
-            )]),
-            ..Metadata::default()
-        });
+        let mut value = ProtoValue::default();
+        value.kind = Some(Kind::StructValue(Struct::default()));
+        let mut claims = Struct::default();
+        claims.fields.insert("hodor".to_owned(), value);
+        let mut metadata = Metadata::default();
+        metadata
+            .filter_metadata
+            .insert("envoy.filters.http.jwt_authn".to_owned(), claims);
+        attributes(check).metadata_context = Some(metadata);
     }
 
     fn later() -> u64 {
@@ -468,10 +453,11 @@ mod tests {
     fn a_destination_with_no_client_is_denied() {
         let settings = settings("");
         let mut unknown = check("GET", "/orders");
-        attributes(&mut unknown).destination = Some(Peer {
-            principal: "spiffe://cluster.local/ns/shop/sa/other".to_owned(),
-            ..Peer::default()
-        });
+        attributes(&mut unknown)
+            .destination
+            .as_mut()
+            .expect("destination")
+            .principal = "spiffe://cluster.local/ns/shop/sa/other".to_owned();
         assert_eq!(
             question(&settings, &unknown, None),
             Err(Denial(

@@ -25,8 +25,6 @@ use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use envoy_types::ext_authz::v3::pb::{CheckRequest, CheckResponse};
-use envoy_types::pb::envoy::service::auth::v3::AttributeContext;
-use envoy_types::pb::envoy::service::auth::v3::attribute_context::{HttpRequest, Peer, Request};
 use envoy_types::pb::envoy::service::auth::v3::authorization_client::AuthorizationClient;
 use hodor_adapters_crypto::{LocalKeyProvider, OsRandom, SecretKeys, Sha256Digest};
 use hodor_adapters_postgres::testing::TestDatabase;
@@ -641,28 +639,19 @@ fn check(
     let headers = token
         .map(|token| HashMap::from([("authorization".to_owned(), format!("Bearer {token}"))]))
         .unwrap_or_default();
-    CheckRequest {
-        attributes: Some(AttributeContext {
-            source: Some(Peer {
-                principal: source.to_owned(),
-                ..Peer::default()
-            }),
-            destination: Some(Peer {
-                principal: destination.to_owned(),
-                ..Peer::default()
-            }),
-            request: Some(Request {
-                http: Some(HttpRequest {
-                    method: method.to_owned(),
-                    path: path.to_owned(),
-                    headers,
-                    ..HttpRequest::default()
-                }),
-                ..Request::default()
-            }),
-            ..AttributeContext::default()
-        }),
-    }
+    let mut check = CheckRequest::default();
+    let attributes = check.attributes.get_or_insert_default();
+    attributes.source.get_or_insert_default().principal = source.to_owned();
+    attributes.destination.get_or_insert_default().principal = destination.to_owned();
+    let http = attributes
+        .request
+        .get_or_insert_default()
+        .http
+        .get_or_insert_default();
+    http.method = method.to_owned();
+    http.path = path.to_owned();
+    http.headers = headers;
+    check
 }
 
 /// Whether the adapter allowed: `OK` with an OK response, or
