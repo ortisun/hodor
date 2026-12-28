@@ -242,6 +242,7 @@ describe("the client for the interaction interface", () => {
               address: "203.0.113.7",
               description: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
               host: "login.acme.example",
+              location: { country: "BR", region: "São Paulo" },
               applications: [{ client_id: "c-1", application: "Billing" }, { client_id: 7 }],
             },
             { session_id: "s-2" },
@@ -258,6 +259,7 @@ describe("the client for the interaction interface", () => {
         address: "203.0.113.7",
         description: "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
         host: "login.acme.example",
+        location: "São Paulo, BR",
         applications: [{ clientId: "c-1", application: "Billing" }],
       },
     ]);

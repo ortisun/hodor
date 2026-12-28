@@ -721,6 +721,13 @@ fn case_of(value: &serde_json::Value) -> Result<SimulationCase, DomainError> {
             acr_values: context["acr_values"].as_str().map(str::to_owned),
             max_age: context["max_age"].as_u64(),
             step_up: context["step_up"].as_bool().unwrap_or(false),
+            signals: context
+                .get("signals")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| invalid("has invalid risk signals"))?
+                .unwrap_or_default(),
             carried: strings(&context["carried"]),
             alternative: context["alternative"].as_str().map(str::to_owned),
         },

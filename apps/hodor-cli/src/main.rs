@@ -91,12 +91,28 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Subcommand)]
+enum GeolocationCommand {
+    /// Validate an operator-supplied local database, optionally looking up one address.
+    Check {
+        #[arg(long, env = "HODOR_GEOLOCATION_DATABASE")]
+        file: std::path::PathBuf,
+        #[arg(long)]
+        address: Option<std::net::IpAddr>,
+    },
+}
+
 #[allow(
     clippy::large_enum_variant,
     reason = "parsed once when the tool starts; its size does not matter"
 )]
 #[derive(Subcommand)]
 enum Command {
+    /// Check a local geolocation database without contacting Hodor.
+    Geolocation {
+        #[command(subcommand)]
+        command: GeolocationCommand,
+    },
     /// Apply pending database migrations.
     ///
     /// Connects as the role that owns the schema. The server and worker use
@@ -1645,6 +1661,18 @@ enum TenantCommand {
         #[arg(long)]
         history_depth: Option<u8>,
     },
+    /// Read or set the concurrent session limit for each person.
+    SessionLimit {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// A number from 1 to 100, or none to remove the limit.
+        #[arg(long)]
+        maximum: Option<String>,
+        /// End enough existing sessions or refuse the new sign-in.
+        #[arg(long,value_parser=["end-oldest","refuse-new"])]
+        when_reached: Option<String>,
+    },
     /// Set how long a session lasts without activity and how long it lasts
     /// at most. What is not given stays as it was.
     SessionPolicy {
@@ -1859,6 +1887,9 @@ enum TenantCommand {
         /// Days ended sessions are kept, 0 to 3650, or `installation`.
         #[arg(long)]
         sessions: Option<String>,
+        /// How long to keep sign-in history, in days (1 to 3650), or installation.
+        #[arg(long)]
+        sign_in_history: Option<String>,
         /// Days an account waits for the deletion its person asked for,
         /// 0 to 30.
         #[arg(long)]
@@ -2297,6 +2328,57 @@ async fn run_tenant(
                 entry.slug, policy.min_length, policy.max_length, policy.history_depth
             ))
         }
+        TenantCommand::SessionLimit {
+            slug,
+            maximum,
+            when_reached,
+        } => {
+            use hodor_tenant::api::WhenReached;
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let change = maximum.is_some() || when_reached.is_some();
+            if let Some(value) = maximum {
+                settings.session_limit.maximum = if value == "none" {
+                    None
+                } else {
+                    Some(value.parse::<u8>().map_err(|_| {
+                        DomainError::invalid(
+                            "tenant.settings_invalid",
+                            "maximum must be none or 1 to 100",
+                        )
+                    })?)
+                };
+            }
+            if let Some(action) = when_reached {
+                settings.session_limit.when_reached = if action == "end-oldest" {
+                    WhenReached::EndOldest
+                } else {
+                    WhenReached::RefuseNew
+                };
+            }
+            let policy = if change {
+                service
+                    .change_settings(&tenant, settings, caller())
+                    .await?
+                    .snapshot()
+                    .settings
+                    .session_limit
+            } else {
+                settings.session_limit
+            };
+            let count = policy
+                .maximum
+                .map_or_else(|| "none".to_owned(), |n| n.to_string());
+            let action = match policy.when_reached {
+                WhenReached::EndOldest => "end-oldest",
+                WhenReached::RefuseNew => "refuse-new",
+            };
+            Ok(format!(
+                "{} session-limit maximum {count} when-reached {action}",
+                entry.slug
+            ))
+        }
         TenantCommand::SessionPolicy {
             slug,
             idle_seconds,
@@ -2695,21 +2777,31 @@ async fn run_tenant(
             slug,
             audit_records,
             sessions,
+            sign_in_history,
             account_deletion_grace,
         } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
             let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
-            if audit_records.is_some() || sessions.is_some() || account_deletion_grace.is_some() {
+            if audit_records.is_some()
+                || sign_in_history.is_some()
+                || sessions.is_some()
+                || account_deletion_grace.is_some()
+            {
                 let RetentionPolicy {
                     audit_records_days,
                     sessions_days,
+                    sign_in_history_days,
                     account_deletion_grace_days,
                 } = settings.retention;
                 settings.retention = RetentionPolicy {
                     audit_records_days: match audit_records {
                         Some(given) => days_or(&given, "forever")?,
                         None => audit_records_days,
+                    },
+                    sign_in_history_days: match sign_in_history {
+                        Some(given) => days_or(&given, "installation")?,
+                        None => sign_in_history_days,
                     },
                     sessions_days: match sessions {
                         Some(given) => days_or(&given, "installation")?,
@@ -2727,7 +2819,7 @@ async fn run_tenant(
             }
             let retention = settings.retention;
             Ok(format!(
-                "{} retention audit-records {} sessions {} account-deletion-grace {}",
+                "{} retention audit-records {} sessions {} account-deletion-grace {} sign-in-history {}",
                 entry.slug,
                 retention
                     .audit_records_days
@@ -2736,6 +2828,9 @@ async fn run_tenant(
                     .sessions_days
                     .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
                 retention.account_deletion_grace_days,
+                retention
+                    .sign_in_history_days
+                    .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
             ))
         }
     }
@@ -4159,6 +4254,24 @@ fn print(result: Result<String, DomainError>) -> Result<(), Box<dyn Error>> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     match Cli::parse().command {
+        Command::Geolocation {
+            command: GeolocationCommand::Check { file, address },
+        } => {
+            use hodor_session::api::Geolocation as _;
+            let db = hodor_adapters_geolocation::Database::open(&file)?;
+            let output = match address {
+                None => "database valid".to_owned(),
+                Some(ip) => db.locate(ip).map_or_else(
+                    || "unknown".to_owned(),
+                    |place| {
+                        format!("{} {}", place.country, place.region.unwrap_or_default())
+                            .trim()
+                            .to_owned()
+                    },
+                ),
+            };
+            writeln!(std::io::stdout(), "{output}")?;
+        }
         Command::Migrate { database_url } => {
             let pool = PgPool::connect(&database_url).await?;
             hodor_adapters_postgres::migrate(&pool).await?;

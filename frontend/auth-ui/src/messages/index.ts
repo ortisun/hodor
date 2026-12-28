@@ -99,6 +99,10 @@ export function describe(failure: Failure, text: Messages): string {
       return text.registrationClosed;
     case "authentication.verification_token_invalid":
       return text.linkInvalid;
+    case "session.device_proof_required":
+      return text.browserProof;
+    case "session.limit_reached":
+      return text.sessionLimitReached;
     case "authentication.method_not_offered":
       return text.methodNotOffered;
     case "credential.hashing_overloaded":

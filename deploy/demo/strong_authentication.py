@@ -514,6 +514,94 @@ def an_administrator(tenant, other, user_id, address):
     check(said.startswith("intact: "), f"the chain of {tenant} is {said}")
 
 
+def brand_and_messages(tenant, other, address):
+    step("Keep the brand and messages within their own tenant")
+    issued = dict(line.split(" ", 1) for line in
+                  cli("admin", "bootstrap", "--tenant", tenant, "--email", f"brand-{address}").splitlines())
+    headers = {"Authorization": f"Bearer {issued['token']}"}
+    base = f"{SERVER}/tenants/{tenant}/api/v1/administration"
+    brand = {
+        "name": "Acme",
+        "default_language": "en",
+        "sign_in_message": {"en": "Acme only."},
+        "theme": {
+            "light": {"accent": "#0b5cad", "text_on_accent": "#ffffff", "accent_text": "#0b5cad"},
+            "dark": {"accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2"},
+        },
+    }
+    saved = request("PUT", f"{base}/branding", brand, headers)
+    check(saved.status == 200, "the tenant saves a theme with checked contrast")
+    public = request("GET", f"{SERVER}/tenants/{tenant}/interaction/tenant").json()
+    theme = public["theme"]
+    check(public["sign_in_message"] == brand["sign_in_message"] and request("GET", SERVER + theme).status == 200,
+          "the hosted pages get the tenant's greeting and stylesheet")
+    elsewhere = theme.replace(f"/tenants/{tenant}/", f"/tenants/{other}/")
+    check(request("GET", SERVER + elsewhere).status == 404, "another tenant cannot serve this stylesheet")
+    path = f"{base}/message-templates/email_verification/en"
+    message = {"subject": "Welcome to Acme", "body": "[Confirm your address at Acme]({{link}})"}
+    preview = request("POST", f"{path}:preview", message, headers).json()
+    check("Confirm your address at Acme" in preview["text"] and "Confirm your address at Acme" in preview["html"],
+          "the preview contains both plain text and HTML")
+    check(request("GET", path, headers=headers).json()["source"] == "built_in", "preview saves nothing")
+    saved = request("PUT", path, message, headers)
+    check(saved.status == 200 and saved.json()["source"] == "tenant", "the version is saved for this tenant")
+    elsewhere = path.replace(f"/tenants/{tenant}/", f"/tenants/{other}/")
+    check(request("GET", elsewhere, headers=headers).status in (401, 403),
+          "the token cannot read messages from another tenant")
+
+
+def publish_flow(tenant, address):
+    step("Edit and publish a tenant flow")
+    editor = f"editor-{address}"
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": editor})
+    check(asked.status == 202, "the flow editor can register")
+    _, token = link_from_message(editor, tenant)
+    browser, done = from_the_link(tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done), "the editor has a working password")
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
+    an_authenticator_application(browser, tenant)
+    issued = dict(line.split(" ", 1) for line in
+                  cli("admin", "bootstrap", "--tenant", tenant, "--email", editor).splitlines())
+    headers = {"Authorization": f"Bearer {issued['token']}"}
+    base = f"{SERVER}/tenants/{tenant}/api/v1/administration/flow"
+    original = request("GET", base, headers=headers)
+    draft = request("POST", f"{base}/versions", {"from": "built-in"}, headers)
+    check(draft.status == 201, f"the built-in flow can be drafted ({draft.status}, {draft.code})")
+    version = f"{base}/versions/{draft.json()['number']}"
+    document = draft.json()["document"]
+    document["description"] = "Require the enrolled second factor when the application asks for it"
+    document["steps"] = [item for item in document["steps"] if item["authenticator"] != "text_message"]
+    document["alternatives"] = [{"authenticator": "passkey"}]
+    current = request("GET", version, headers=headers)
+    edited = request("PUT", version, {"document": document}, {**headers, "If-Match": current.headers["ETag"]})
+    check(edited.status == 200, f"the edited draft is saved ({edited.status}, {edited.code})")
+    published = request("POST", f"{version}:publish", {"digest": edited.json()["digest"]},
+                        {**headers, "If-Match": original.headers["ETag"]})
+    check(published.status == 200, f"the edited version is live ({published.status}, {published.code})")
+
+
+def browser_trust(browser, tenant, other):
+    step("Remember a browser only after fresh multi-factor proof")
+    base = f"/tenants/{tenant}/interaction"
+    browser.call("GET", f"{base}/session")
+    trusted = browser.call("PUT", f"{base}/devices/current/trust")
+    check(trusted.status == 200 and trusted.json().get("trusted_until"),
+          f"the browser earned time-limited trust ({trusted.status}, {trusted.code})")
+    devices = browser.call("GET", f"{base}/devices").json()["items"]
+    device = next(d for d in devices if d["current"])
+    check(device["trusted_until"] == trusted.json()["trusted_until"] and "secret_hash" not in device,
+          "the current browser shows the expiry without disclosing its credential")
+    denied = browser.call("GET", f"/tenants/{other}/interaction/devices")
+    check(denied.status == 401, "the session and browser cookies give no access to another tenant")
+    removed = browser.call("DELETE", f"{base}/devices/{device['id']}")
+    remaining = browser.call("GET", f"{base}/devices").json()["items"]
+    check(removed.status == 204 and all(d["id"] != device["id"] for d in remaining),
+          "forgetting the browser removes its trust and preserves the session")
+    history = browser.call("GET", f"{base}/sign-ins").json()["items"]
+    check({item["outcome"] for item in history} >= {"signed_in", "stepped_up"},
+          "the person sees their sign-in and their step-up")
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     suffix = format(int(time.time() * 1000), "x")
@@ -522,9 +610,12 @@ def main():
     try:
         a_tenant_and_a_person(tenant, other, address)
         application = an_application(tenant)
+        brand_and_messages(tenant, other, address)
+        publish_flow(tenant, address)
         browser, user_id = a_password_session(tenant, address, application)
         authenticator, codes = an_authenticator_application(browser, tenant)
         a_step_up(browser, tenant, application, authenticator)
+        browser_trust(browser, tenant, other)
         a_tenant_that_requires_it(tenant, address, authenticator)
         fresh = a_recovery_code(tenant, address, codes)
         passkey = a_passkey(fresh, tenant, application)

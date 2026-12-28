@@ -58,6 +58,7 @@ export const en = {
   signInLinkElsewhere:
     "This link works only in the browser where it was asked for, within ten minutes. Open it there, or sign in here.",
   signInLinkRefused: "That link did not work. It may have been used already, or have expired.",
+  sessionLimitReached: "You have reached the session limit. Sign out on another device or contact your administrator.",
   methodNotOffered: "This way of signing in is not offered here.",
   enrollLead:
     "Your organization requires a second factor, and you have none yet. Set one up to finish signing in. Every later sign-in asks for it.",
@@ -387,6 +388,18 @@ export const en = {
   historyWhen: (when: string) => `On ${when}`,
   historyScopes: (scopes: string) => `About: ${scopes}`,
 
+  knownBrowsers: "Recognized browsers",
+  noBrowsers: "No recognized browsers.",
+  browserHelp: "Only trust a private browser. Forgetting a browser removes trust and leaves sessions open.",
+  browserTrustExpiry: "Trust expires",
+  trustBrowser: "Trust this browser for 30 days",
+  forgetBrowser: "Forget browser",
+  browserProof: "Sign in again with multiple factors and trust this browser within five minutes.",
+  recentSignIns: "Recent sign-ins",
+  historySignedIn: "Signed in",
+  historySteppedUp: "Additional verification",
+  historyLimitReached: "Session limit reached",
+  noRecentSignIns: "No recent sign-ins",
   sessionsTitle: "Your sessions",
   sessionsLead: "Where you are signed in, and the applications you signed in to with each. A session you do not recognize is one to end; then change your password.",
   thisBrowser: "This browser",

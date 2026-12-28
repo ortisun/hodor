@@ -467,6 +467,18 @@ describe("the second factors of a user", () => {
     [`GET /console/api/users/${BIA}/factors`]: answers,
   });
 
+  it("allows a session reader to inspect browsers without removing trust", async () => {
+    const { user } = show(`/tenants/acme/console/users/${BIA}`, {
+      ...script(["users:read", "sessions:read"], []),
+      [`GET /console/api/users/${BIA}/devices`]: [
+        json(200, { items: [{ id: "browser", last_seen: "2026-12-04T09:00:00Z", description: "Private browser" }] }),
+      ],
+    });
+    await user.click(await screen.findByRole("button", { name: en.knownBrowsers }));
+    expect(await screen.findByText(/Private browser/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.forgetBrowser })).toBeNull();
+  });
+
   it("are shown to whoever may see them, and offered for removal only to whoever may remove them", async () => {
     show(`/tenants/acme/console/users/${BIA}`, script(["users:read", "sessions:read", "credentials:read"], [factors()]));
     expect(await screen.findByText("Blue key")).toBeTruthy();

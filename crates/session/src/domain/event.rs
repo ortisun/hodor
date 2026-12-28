@@ -11,6 +11,31 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum SessionEvent {
+    /// A person explicitly trusted a browser using fresh multi-factor proof.
+    DeviceTrusted {
+        /// Person who gave trust.
+        user_id: UserId,
+        /// Device granted trust.
+        device_id: crate::api::DeviceId,
+        /// Unix time at which trust ends.
+        trusted_until: i64,
+    },
+    /// The person or an administrator forgot a browser.
+    DeviceForgotten {
+        /// Owner.
+        user_id: UserId,
+        /// Removed device.
+        device_id: crate::api::DeviceId,
+    },
+    /// A sign-in completed without an available session slot.
+    RefusedByLimit {
+        /// The authenticated person.
+        user_id: UserId,
+        /// The number of active sessions allowed.
+        maximum: u8,
+        /// Methods proved before the request was refused.
+        methods: Vec<String>,
+    },
     /// A session started.
     Started {
         /// The session.
@@ -59,6 +84,9 @@ pub enum SessionEvent {
 impl DomainEvent for SessionEvent {
     fn event_type(&self) -> &'static str {
         match self {
+            Self::RefusedByLimit { .. } => "session.refused_by_limit",
+            Self::DeviceTrusted { .. } => "session.device_trusted",
+            Self::DeviceForgotten { .. } => "session.device_forgotten",
             Self::Started { .. } => "session.started",
             Self::Revoked { .. } => "session.revoked",
             Self::Raised { .. } => "session.raised",

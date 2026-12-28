@@ -443,8 +443,26 @@ export interface SignedInApplication {
   application: string;
 }
 
+export interface KnownDevice {
+  id: string;
+  current: boolean;
+  lastSeen: string;
+  trustedUntil: string | null;
+  description: string | null;
+}
+
+export interface SignInRecord {
+  location: string | null;
+  recordedAt: string;
+  outcome: "signed_in" | "stepped_up" | "refused_by_limit";
+  address: string | null;
+  description: string | null;
+  host: string | null;
+}
+
 /** One of the person's sessions, as they see it in their own list. */
 export interface ListedSession {
+  location: string | null;
   sessionId: string;
   /** The session of this browser. */
   current: boolean;
@@ -620,6 +638,13 @@ function profileOf(body: Record<string, unknown>): Profile {
 
 type Fetch = typeof globalThis.fetch;
 
+function locationOf(value: unknown): string | null {
+  const place = fieldsOf(value);
+  const country = text(place["country"]);
+  const region = text(place["region"]);
+  return country === null ? null : [region, country].filter(Boolean).join(", ");
+}
+
 function fieldsOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
@@ -652,6 +677,7 @@ function listedSessionOf(value: unknown): ListedSession[] {
       address: text(fields["address"]),
       description: text(fields["description"]),
       host: text(fields["host"]),
+      location: locationOf(fields["location"]),
       applications,
     },
   ];
@@ -1487,6 +1513,45 @@ export class Client {
    */
   async resetPassword(token: string, password: string): Promise<SignInAnswer> {
     return this.#signIn(await this.#send("POST", "/recovery/complete", { token, password }));
+  }
+
+  async devices(): Promise<KnownDevice[]> {
+    const reply = await this.#send("GET", "/devices");
+    const items = Array.isArray(reply.body["items"]) ? (reply.body["items"] as unknown[]).map(fieldsOf) : [];
+    return items.flatMap((row): KnownDevice[] => {
+      const id = text(row["id"]);
+      const lastSeen = text(row["last_seen"]);
+      if (!id || !lastSeen || !Number.isFinite(Date.parse(lastSeen))) return [];
+      return [{ id, lastSeen, current: row["current"] === true,
+        trustedUntil: text(row["trusted_until"]), description: text(row["description"]) }];
+    });
+  }
+
+  async trustDevice(): Promise<void> {
+    await this.#send("PUT", "/devices/current/trust");
+  }
+
+  async forgetDevice(id: string): Promise<void> {
+    await this.#send("DELETE", `/devices/${encodeURIComponent(id)}`);
+  }
+
+  async signIns(): Promise<SignInRecord[]> {
+    const reply = await this.#send("GET", "/sign-ins");
+    const items = Array.isArray(reply.body["items"]) ? (reply.body["items"] as unknown[]).map(fieldsOf) : [];
+    return items.flatMap((row): SignInRecord[] => {
+      const recordedAt = text(row["recorded_at"]);
+      const outcome = text(row["outcome"]);
+      if (recordedAt === null || !Number.isFinite(Date.parse(recordedAt)) ||
+          (outcome !== "signed_in" && outcome !== "stepped_up" && outcome !== "refused_by_limit")) return [];
+      return [{
+        recordedAt,
+        outcome,
+        address: text(row["address"]),
+        description: text(row["description"]),
+        host: text(row["host"]),
+        location: locationOf(row["location"]),
+      }];
+    });
   }
 
   /** The person's active sessions, newest first. */

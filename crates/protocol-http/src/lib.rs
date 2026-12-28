@@ -73,7 +73,7 @@ pub use cross_origin::{PREFLIGHT_MAX_AGE_SECONDS, with_cross_origin};
 pub use device::{DeviceState, device_routes};
 pub use forwarded_identity::IdentityHeader;
 pub use health::{Health, ReadinessCheck, ops_router, tenant_host_routes};
-pub use interaction::{InteractionState, interaction_routes};
+pub use interaction::{InteractionState, browser_sessions, interaction_routes};
 pub use invitations::{InvitationState, invitation_routes};
 pub use key_set::key_set_routes;
 pub use logout::{LogoutState, logout_routes};

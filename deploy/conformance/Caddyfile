@@ -18,7 +18,7 @@
 
 # Hodor's public address: the issuer, the authorization endpoint and every
 # page a person sees. No client certificate is asked for here.
-https://hodor.localhost:8453 {
+https://hodor.localhost:8453, https://conformance.example.test:8453, https://conformance-dynamic.example.test:8453 {
 	tls internal {
 		protocols tls1.2 tls1.3
 		# On TLS 1.2, the two suites of FAPI 1.0 Advanced Caddy offers,
@@ -39,7 +39,7 @@ https://hodor.localhost:8453 {
 # `mtls_endpoint_aliases`: the token, pushed request, revocation,
 # introspection and UserInfo endpoints, where the suite presents the
 # certificates of its clients.
-https://mtls.hodor.localhost:8454 {
+https://mtls.hodor.localhost:8454, https://conformance-fapi.example.test:8453, https://conformance-ciba.example.test:8453 {
 	tls internal {
 		protocols tls1.2 tls1.3
 		ciphers TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
@@ -69,4 +69,22 @@ https://mtls.hodor.localhost:8454 {
 			header_up -Client-Cert-Chain
 		}
 	}
+}
+
+# Internal helpers must present tokens to the host that issued them. These
+# listeners are accessible only inside the disposable Compose network.
+http://:9080 {
+    reverse_proxy hodor:8080 {
+        header_up Host conformance-fapi.example.test:8453
+        header_up -Client-Cert
+        header_up -Client-Cert-Chain
+    }
+}
+
+http://:9081 {
+    reverse_proxy hodor:8080 {
+        header_up Host conformance-ciba.example.test:8453
+        header_up -Client-Cert
+        header_up -Client-Cert-Chain
+    }
 }

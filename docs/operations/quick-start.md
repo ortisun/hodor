@@ -140,6 +140,8 @@ If the stack is on other ports, tell the script: `HODOR_URL`, `HODOR_MAIL_URL`, 
 
 ## The demonstration of Milestone 2
 
+This also exercises Milestone 24. The script starts a temporary CoreDNS container on the Compose network and mounts a read-only zone for the test domain. Only the verification command uses that resolver. The container stops after verification and no public DNS record changes.
+
 [Milestone 2](../product/epics.md#milestone-2-signing-in-with-external-identities) lets people sign in with an identity they already have elsewhere. Its demonstration does what a person would do in a browser, through the development providers of the stack: an OpenID Connect provider, an LDAP directory and a SAML identity provider, all of which let anyone sign in as anyone.
 
 With the stack running:
@@ -160,6 +162,7 @@ python3 deploy/demo/external_identities.py
 | A directory | A person signs in through the LDAP directory, with what they would type on the page |
 | A SAML identity provider | A person signs in through the SAML identity provider: the request, the signed response posted back by the browser, the receipt, the finish |
 | A tampered response | The same, with the subject of the signed response changed on the way: refused, and the audit log says why, `digest` |
+| Verified domain routing | Claim a domain and create a routing rule. Before verification the tenant still offers local sign-in. After the TXT record matches, only the selected provider appears. The second tenant continues to offer local sign-in for the same address. |
 
 It ends with `The demonstration passed.` It can be run again and again, and runs in continuous integration after the one of Milestone 1. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, `HODOR_SAML_PROVIDER_URL` where the SAML identity provider is, `http://localhost:9500` unless set, and `HODOR_PROVIDER_URL` where the development provider is, `http://localhost:9400` unless set.
 
@@ -199,9 +202,12 @@ python3 deploy/demo/strong_authentication.py
 |---|---|
 | A tenant, and a person in it | A new tenant with a signing key and three assurance levels, one of them phishing-resistant; a person registers with a password |
 | An application | The operator registers a first-party application and a confidential client with the command-line tool |
+| Tenant branding and messages | Save an accessible theme, check stylesheet isolation, preview text and HTML, save a template and deny access from another tenant |
+| Edit and publish a tenant flow | Register a flow editor with a second factor, copy the built-in flow, remove unused methods and publish the draft with its digest and the current version tag |
 | Signed in with a password | The application gets a code at once; its ID token and access token, checked against the tenant's key set, say `amr` `pwd` and the single-factor level |
 | An authenticator application | The person sets one up from their own session and confirms it with a code; ten recovery codes come with it |
 | A step-up | The application asks for the multi-factor level in the middle of the same session: the person is asked for the code of the application and nothing else, and the new tokens say `pwd`, `otp` and `mfa` |
+| Recognized browsers | A recent step-up allows the person to trust this browser. The script checks isolation, removes the browser and verifies the sign-in history. |
 | A tenant that requires a second factor | With the policy turned on, the password alone no longer completes a sign-in; the code does |
 | A recovery code | A recovery code stands in for the code once, and is refused the second time |
 | A passkey | The person registers one, then signs in with it alone, with no identifier and no password. Asked for the phishing-resistant level, the application gets a code at once, and the tokens say `pop`, `user` and `mfa` |
@@ -742,6 +748,8 @@ python3 deploy/demo/device_authorization.py
 | The television gets its tokens, once | After the interval, grown by the `slow_down`, the next poll answers an access token, a refresh token and an ID token whose subject is Ana; the poll after it is `invalid_grant` |
 | A request denied | A second request, denied on the phone: the next poll is `access_denied` |
 | Guessing is limited per address | With the second tenant's own bound on `device_verification` per address set to 5, five codes guessed in a minute are `oauth.user_code_unknown` and the sixth is answered `429` with `Retry-After` |
+| Partner assertion | A confidential client exchanges a signed assertion for access limited to reading invoices. The same assertion cannot be used twice. |
+| Detailed consent | The device requests access to invoice 42. Invalid details are rejected. Ana sees the invoice before approval and the access token carries exactly the approved details. |
 
 A request that expires is answered `expired_token`; it lives ten minutes, too long for the demonstration, so the server's tests show it.
 

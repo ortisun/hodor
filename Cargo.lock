@@ -2114,6 +2114,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hodor-adapters-geolocation"
+version = "0.7.0"
+dependencies = [
+ "hodor-session",
+ "maxminddb",
+]
+
+[[package]]
 name = "hodor-adapters-http"
 version = "0.7.0"
 dependencies = [
@@ -2360,6 +2368,7 @@ dependencies = [
  "clap",
  "hodor-adapters-crypto",
  "hodor-adapters-dns",
+ "hodor-adapters-geolocation",
  "hodor-adapters-http",
  "hodor-adapters-kms",
  "hodor-adapters-postgres",
@@ -2375,6 +2384,7 @@ dependencies = [
  "hodor-keys",
  "hodor-notification",
  "hodor-oauth",
+ "hodor-session",
  "hodor-tenant",
  "hodor-test-containers",
  "hodor-webhooks",
@@ -2623,6 +2633,7 @@ dependencies = [
  "form_urlencoded",
  "hodor-adapters-crypto",
  "hodor-adapters-dns",
+ "hodor-adapters-geolocation",
  "hodor-adapters-http",
  "hodor-adapters-kms",
  "hodor-adapters-ldap",
@@ -3155,6 +3166,12 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "ipnetwork"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -3723,6 +3740,18 @@ name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+
+[[package]]
+name = "maxminddb"
+version = "0.34.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50e2112ecc37812c977be0f9312bd570335b8b933497d2d6a1f35e51ffd63f0c"
+dependencies = [
+ "ipnetwork",
+ "memchr",
+ "serde",
+ "thiserror",
+]
 
 [[package]]
 name = "maybe-owned"

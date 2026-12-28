@@ -377,6 +377,22 @@ export interface StepUpAnswer {
   attemptsLeft: number | null;
 }
 
+export interface KnownBrowser {
+  id: string;
+  lastSeen: string;
+  trustedUntil: string | null;
+  description: string | null;
+}
+
+export interface SignInRecord {
+  location: string | null;
+  recordedAt: string;
+  outcome: "signed_in" | "stepped_up" | "refused_by_limit";
+  address: string | null;
+  description: string | null;
+  host: string | null;
+}
+
 /**
  * Called when a request needs the person to prove who they are again;
  * answers whether they did. The console shows its step-up dialog.
@@ -410,6 +426,7 @@ function stepUpAnswer(body: Fields): StepUpAnswer {
 }
 
 export interface Session {
+  location: string | null;
   sessionId: string;
   startedAt: string;
   lastActivityAt: string;
@@ -1652,6 +1669,11 @@ export interface PasswordPolicy {
   historyDepth: number;
 }
 
+export interface SessionLimit {
+  maximum: number | null;
+  refuseNew: boolean;
+}
+
 export interface SessionPolicy {
   idleSeconds: number;
   absoluteSeconds: number;
@@ -1726,6 +1748,7 @@ export interface Retention {
   auditRecordsDays: number | null;
   /** `null`: as the installation keeps them. */
   sessionsDays: number | null;
+  signInHistoryDays: number | null;
   /** Days an account is kept after its person asked for its deletion, 0 to 30. */
   accountDeletionGraceDays: number;
 }
@@ -2170,6 +2193,13 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function locationOf(value: unknown): string | null {
+  const place = fields(value);
+  const country = text(place["country"]);
+  const region = text(place["region"]);
+  return country === null ? null : [region, country].filter(Boolean).join(", ");
+}
+
 function fields(value: unknown): Fields {
   return typeof value === "object" && value !== null ? (value as Fields) : {};
 }
@@ -2262,6 +2292,7 @@ function personFactors(body: Fields): PersonFactors {
 function session(body: Fields): Session {
   return {
     sessionId: required(body["session_id"]),
+    location: locationOf(body["location"]),
     startedAt: required(body["started_at"]),
     lastActivityAt: required(body["last_activity_at"]),
     expiresAt: required(body["expires_at"]),
@@ -3363,6 +3394,39 @@ export class Client {
 
   async suspendUser(id: string, reason: string): Promise<User> {
     return user(await this.#send("POST", `/users/${encodeURIComponent(id)}:suspend`, { reason: reason.trim() }));
+  }
+
+  async devices(userId: string): Promise<KnownBrowser[]> {
+    const reply = await this.#send("GET", `/users/${encodeURIComponent(userId)}/devices`);
+    return list(reply["items"]).flatMap((row): KnownBrowser[] => {
+      const id = text(row["id"]);
+      const lastSeen = text(row["last_seen"]);
+      if (!id || !lastSeen || !Number.isFinite(Date.parse(lastSeen))) return [];
+      return [{ id, lastSeen, trustedUntil: text(row["trusted_until"]), description: text(row["description"]) }];
+    });
+  }
+
+  async forgetBrowser(userId: string, deviceId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(deviceId)}`);
+  }
+
+  async signIns(userId: string): Promise<SignInRecord[]> {
+    const reply = await this.#send("GET", `/users/${encodeURIComponent(userId)}/sign-ins`);
+    const items = list(reply["items"]);
+    return items.flatMap((row): SignInRecord[] => {
+      const recordedAt = text(row["recorded_at"]);
+      const outcome = text(row["outcome"]);
+      if (recordedAt === null || !Number.isFinite(Date.parse(recordedAt)) ||
+          (outcome !== "signed_in" && outcome !== "stepped_up" && outcome !== "refused_by_limit")) return [];
+      return [{
+        recordedAt,
+        outcome,
+        address: text(row["address"]),
+        description: text(row["description"]),
+        host: text(row["host"]),
+        location: locationOf(row["location"]),
+      }];
+    });
   }
 
   async listSessions(userId: string): Promise<Session[]> {
@@ -4720,6 +4784,17 @@ export class Client {
     );
   }
 
+  async getSessionLimit(): Promise<SessionLimit> {
+    return sessionLimit(await this.#send("GET", "/session-limit"));
+  }
+
+  async changeSessionLimit(policy: SessionLimit): Promise<SessionLimit> {
+    return sessionLimit(await this.#send("PUT", "/session-limit", {
+      maximum: policy.maximum,
+      when_reached: policy.refuseNew ? "refuse_new" : "end_oldest",
+    }));
+  }
+
   async getSessionPolicy(): Promise<SessionPolicy> {
     return sessionPolicy(await this.#send("GET", "/session-policy"));
   }
@@ -4880,6 +4955,7 @@ export class Client {
       await this.#send("PUT", "/retention", {
         audit_records_days: policy.auditRecordsDays,
         sessions_days: policy.sessionsDays,
+        sign_in_history_days: policy.signInHistoryDays,
         account_deletion_grace_days: policy.accountDeletionGraceDays,
       }),
     );
@@ -5720,6 +5796,13 @@ function passwordPolicy(body: Fields): PasswordPolicy {
   };
 }
 
+function sessionLimit(body: Fields): SessionLimit {
+  return {
+    maximum: body["maximum"] === null ? null : number(body["maximum"]),
+    refuseNew: body["when_reached"] === "refuse_new",
+  };
+}
+
 function sessionPolicy(body: Fields): SessionPolicy {
   return {
     idleSeconds: number(body["idle_timeout_seconds"]),
@@ -5762,6 +5845,7 @@ function retention(body: Fields): Retention {
   return {
     auditRecordsDays: numberOrNull(body["audit_records_days"]),
     sessionsDays: numberOrNull(body["sessions_days"]),
+    signInHistoryDays: numberOrNull(body["sign_in_history_days"]),
     accountDeletionGraceDays: number(body["account_deletion_grace_days"]),
   };
 }

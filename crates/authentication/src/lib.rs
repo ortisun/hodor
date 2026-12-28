@@ -74,6 +74,7 @@ pub mod api {
         report_only_not_running, report_only_running, version_changed, version_final,
         version_not_found,
     };
+    pub use crate::domain::risk::{RiskSignalSource, RiskSignals};
     pub use crate::domain::text_message::{
         TextMessageCode, TextMessageCodeHash, TextMessageCodeId, TextMessageCodeSnapshot,
         TextMessagePurpose, TextMessageUse, number_hint,

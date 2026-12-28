@@ -88,6 +88,8 @@ pub struct SignInFacts {
     pub address: Option<IpAddr>,
     /// Whether the sign-in is a step-up.
     pub step_up: bool,
+    /// Facts captured for the sign-in.
+    pub signals: crate::api::RiskSignals,
     /// The groups the person is in; `None` when not read, which no
     /// condition on groups holds for.
     pub groups: Option<BTreeSet<Uuid>>,
@@ -215,6 +217,7 @@ pub struct Simulated {
 pub struct FlowEngine {
     authenticators: BTreeMap<&'static str, Arc<dyn Authenticator>>,
     memberships: Option<Arc<dyn GroupMemberships>>,
+    risk: Option<Arc<dyn crate::api::RiskSignalSource>>,
 }
 
 impl std::fmt::Debug for FlowEngine {
@@ -285,6 +288,13 @@ impl FlowEngine {
     pub fn with(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
         self.authenticators
             .insert(authenticator.kind(), authenticator);
+        self
+    }
+
+    /// Supply live signals after the first proof. Simulations supply their own facts.
+    #[must_use]
+    pub fn with_risk(mut self, source: Arc<dyn crate::api::RiskSignalSource>) -> Self {
+        self.risk = Some(source);
         self
     }
 
@@ -710,6 +720,7 @@ impl FlowEngine {
             _ => None,
         };
         Ok(SignInFacts {
+            signals: state.signals.unwrap_or_default(),
             application: state.application,
             address: state
                 .client
@@ -841,6 +852,20 @@ impl FlowEngine {
             engine: self,
             tenant,
         };
+        let state = transaction.snapshot();
+        if let (Some(source), Some(user), None) = (&self.risk, state.candidate, state.signals)
+            && (state.raised_session.is_some() || !state.satisfied_methods.is_empty())
+        {
+            let address = state
+                .client
+                .address
+                .as_deref()
+                .and_then(|ip| ip.parse().ok());
+            let signals = source
+                .signals(tenant, user, address, state.started_at)
+                .await?;
+            transaction.remember_signals(signals);
+        }
         while let Some(step) = flow.steps.get(transaction.snapshot().current_step) {
             let facts = match &step.requirement {
                 Requirement::Conditional(condition) => {
@@ -882,6 +907,13 @@ impl FlowEngine {
                 reached < Some(must_reach.max(Assurance::MultiFactor))
             }
             Condition::StepUp => facts.step_up,
+            Condition::NewDevice => facts.signals.new_device,
+            Condition::TrustedDevice => facts.signals.trusted_device,
+            Condition::NewAddress => facts.signals.new_address,
+            Condition::NewCountry => facts.signals.new_country,
+            Condition::ImpossibleTravel => facts.signals.impossible_travel,
+            Condition::PlaceUnknown => facts.signals.place_unknown,
+
             Condition::ApplicationIn(applications) => facts
                 .application
                 .is_some_and(|application| applications.contains(&application)),

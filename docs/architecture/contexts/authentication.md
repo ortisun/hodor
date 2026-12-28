@@ -57,6 +57,12 @@ Conditions are a small closed set, not a language ([Decision 0013](../../decisio
 | Assurance not reached | `{ "fact": "assurance_not_reached" }` | The methods satisfied so far do not reach the assurance the sign-in must reach (see [what a sign-in must reach](#what-a-sign-in-must-reach)) |
 | Multi-factor not reached | `{ "fact": "multi_factor_not_reached" }` | The methods satisfied so far are not yet multi-factor. A further factor adds nothing to a sign-in that already is |
 | Stronger assurance needed | `{ "fact": "stronger_assurance_needed" }` | The methods satisfied so far are not yet multi-factor, or do not reach the assurance the sign-in must reach. This is the condition of a step that can make a sign-in phishing-resistant: it is asked for whenever a second factor is, and also when an application asked for more than multi-factor |
+| New browser | `{ "fact": "new_device" }` | No matching browser cookie for this account and host |
+| Trusted browser | `{ "fact": "trusted_device" }` | Matching browser with explicit, unexpired trust |
+| New network | `{ "fact": "new_address" }` | No recent successful sign-in from the same IPv4 /24 or IPv6 /64 |
+| New country | `{ "fact": "new_country" }` | A known country absent from the person's recent sign-ins |
+| Impossible travel | `{ "fact": "impossible_travel" }` | At least 500 km from the last completed sign-in and more than 1,000 km/h, using coordinates rounded to whole degrees |
+| Unknown location | `{ "fact": "place_unknown" }` | No address, no lookup result, or no local geolocation database |
 | A step-up | `{ "fact": "step_up" }` | The sign-in is a [step-up](#step-up) |
 | The application | `{ "application_in": ["<application identifier>", …] }` | The sign-in's application, the one whose pending authorization request the browser held when it started, is one of these, 1 to 20 of the tenant's. A sign-in without an application matches none |
 | The address | `{ "address_in": ["<range>", …] }` | The address the sign-in came from, [as the server reads it](../../api/api-spec.md#the-client-address), is in one of these ranges, written as CIDR, 1 to 20 |
@@ -524,6 +530,14 @@ A version is checked whenever its **report** is asked for, and again when it is 
 | Drafts, versions | 20 drafts and 500 versions a tenant |
 
 **A flow cannot loop.** It is an ordered list, read forwards: each step is performed or passed over, and the sign-in moves to the next. Nothing points back to an earlier step, so no version has a loop to find. **A flow cannot end without authenticating**: its required steps, and each alternative alone, establish who is signing in and reach the minimum assurance, which is at least one factor; and whatever the flow says, [completion](#completing-a-sign-in) checks what the sign-in must reach.
+
+### Sign-in signals
+
+After the first proof, the engine takes a snapshot of the person's signals. A sign-in reads up to 100 completed sign-ins from the same tenant and person in the preceding 90 days, subject to earlier cleanup. Refusals and step-ups never establish a familiar address. Migration 0206 stores the snapshot with the transaction. Subsequent steps and report-only evaluation read that snapshot. The successful authentication event includes the facts. The built-in flow grants no assurance for a known place or network.
+
+The separate [browser cookie](../../api/interaction-api.md#recognized-browsers) supplies `new_device` and `trusted_device`. A recognized browser can be untrusted. A missing, expired or mismatched cookie makes the browser new. If a browser loses trust while a proof is pending, completion fails and the person must start again. Recognition and trust never count as a factor. Implement `RiskSignalSource` to supply another source at composition time. Keep device trust bound to the session store, which rechecks it before completion.
+
+Without a [local database](../../operations/deployment.md#approximate-sign-in-location), `place_unknown` holds and the country and travel conditions are false. Choose the effect explicitly in the flow. For example, use a conditional second factor with `{"all":[{"fact":"new_address"},{"fact":"multi_factor_not_reached"}]}` to ask for more proof when the new network is the only reason to ask.
 
 ### Simulating a version
 

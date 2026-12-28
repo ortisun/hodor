@@ -143,6 +143,13 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/custom-attributes/{name}",
         Permission::UsersWrite,
     ),
+    ("GET", "/users/{user_id}/devices", Permission::SessionsRead),
+    (
+        "DELETE",
+        "/users/{user_id}/devices/{device_id}",
+        Permission::SessionsRevoke,
+    ),
+    ("GET", "/users/{user_id}/sign-ins", Permission::SessionsRead),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
     ("GET", "/users/{user_id}/export", Permission::UsersExport),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
@@ -535,7 +542,9 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("GET", "/password-policy", Permission::UsersRead),
     ("PUT", "/password-policy", Permission::UsersWrite),
     ("GET", "/session-policy", Permission::UsersRead),
+    ("GET", "/session-limit", Permission::UsersRead),
     ("PUT", "/session-policy", Permission::UsersWrite),
+    ("PUT", "/session-limit", Permission::UsersWrite),
     ("GET", "/second-factor-policy", Permission::UsersRead),
     ("PUT", "/second-factor-policy", Permission::UsersWrite),
     ("GET", "/registration-policy", Permission::UsersRead),
@@ -1384,6 +1393,7 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     ("PUT", "/session-policy", "/session-policy", IfMatch::Taken),
+    ("PUT", "/session-limit", "/session-limit", IfMatch::Taken),
     (
         "PUT",
         "/administrator-sessions",
@@ -1728,6 +1738,11 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "/sessions/{session_id}",
         "a session no read of one resource shows",
     ),
+    (
+        "DELETE",
+        "/users/{user_id}/devices/{device_id}",
+        "a browser no read of one resource shows",
+    ),
     ("POST", "/users", "a creation"),
     ("POST", "/identity-providers", "a creation"),
     ("POST", "/routing-rules", "a creation"),
@@ -1975,6 +1990,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ),
     ("PUT", "/password-policy"),
     ("PUT", "/session-policy"),
+    ("PUT", "/session-limit"),
     ("PUT", "/second-factor-policy"),
     ("PUT", "/registration-policy"),
     ("PUT", "/breached-passwords"),
@@ -2183,6 +2199,9 @@ fn shared_routes() -> Router<Shared> {
                 .delete(people::remove_user),
         )
         .route("/users/{user}/claims", put(replace_user_claims))
+        .route("/users/{user}/devices", get(list_user_devices))
+        .route("/users/{user}/devices/{device}", delete(forget_user_device))
+        .route("/users/{user}/sign-ins", get(list_user_sign_ins))
         .route("/users/{user}/sessions", get(list_user_sessions))
         .route("/users/{user}/export", get(people::export_user))
         .route("/users/{user}/consents", get(list_user_consents))
@@ -3602,6 +3621,7 @@ struct SessionBody {
     /// The tenant's host the session was made at, `None` for the
     /// installation's address.
     host: Option<String>,
+    location: Option<hodor_session::api::Place>,
 }
 
 impl From<&Session> for SessionBody {
@@ -3615,6 +3635,7 @@ impl From<&Session> for SessionBody {
             address: state.client.address.clone(),
             description: state.client.description.clone(),
             host: state.host.clone(),
+            location: state.location.clone(),
         }
     }
 }
@@ -4189,6 +4210,102 @@ async fn user_action(
                 .await
                 .map_err(failed)?;
             Ok(Json(UserBody::from(&user)).into_response())
+        }
+        .await,
+    )
+}
+
+async fn list_user_devices(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/users/{user_id}/devices").await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            state.identity.get(&tenant, id).await.map_err(failed)?;
+            let records = state.sessions.devices(&tenant, id).await.map_err(failed)?;
+            Ok(Json(PageBody {
+                items: records
+                    .iter()
+                    .map(|d| crate::personal_data::device_body(d, false))
+                    .collect(),
+                next_cursor: None,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn forget_user_device(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(
+                &state,
+                &tenant,
+                &headers,
+                "DELETE",
+                "/users/{user_id}/devices/{device_id}",
+            )
+            .await?;
+            let not_found = || {
+                failed(DomainError::not_found(
+                    "session.device_not_found",
+                    "unknown device",
+                ))
+            };
+            let user: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            let id = parameter(&parameters, "device").ok_or_else(not_found)?;
+            state
+                .sessions
+                .forget_device(&tenant, user, id, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+async fn list_user_sign_ins(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(
+                &state,
+                &tenant,
+                &headers,
+                "GET",
+                "/users/{user_id}/sign-ins",
+            )
+            .await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            state.identity.get(&tenant, id).await.map_err(failed)?;
+            let records = state
+                .sessions
+                .sign_ins(&tenant, id, false)
+                .await
+                .map_err(failed)?;
+            Ok(Json(PageBody {
+                items: records
+                    .into_iter()
+                    .map(crate::personal_data::SignInBody::from)
+                    .collect(),
+                next_cursor: None,
+            })
+            .into_response())
         }
         .await,
     )

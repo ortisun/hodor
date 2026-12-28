@@ -67,6 +67,18 @@ Rules:
 - Revoking is final and can be repeated without effect. An expired session can still be revoked, which records why.
 - Replacing the token gives the session a new secret and makes the old one useless at once. It is done whenever what the session is allowed to do increases, so that a token captured earlier cannot ride along.
 
+## Concurrent sessions
+
+Each tenant may bound active sessions per person. The limit is checked after the last successful proof. A step-up raises an existing session and consumes no new slot. Expired and revoked sessions do not count. Sessions on a verified host and on the installation origin count together.
+
+The interaction router supplies the hash of the current cookie only for the lifetime of the request. Admission matches the hash, tenant and host. A successful sign-in ends the active session that this browser just replaced, including when it belonged to a different person. A refused sign-in leaves the previous session alone.
+
+With a configured limit the PostgreSQL adapter takes a transaction-scoped advisory lock keyed by tenant and person before reading the existing sessions. The first session needs this lock too. At the limit, `refuse_new` records `session.refused_by_limit` and returns `session.limit_reached` without issuing a session. Emergency accounts always use `end_oldest` so they can recover access. Eviction orders sessions by start time, then identifier, and frees enough places even after the limit was lowered. Each revocation produces `session.revoked` with reason `session_limit` or `signed_in_again`. Revocations, insertion and their events commit together.
+
+## Sign-in history
+
+Migration 0204 adds `session.sign_in_history`. The admission or step-up transaction records its outcome alongside the corresponding event. A refusal commits its history and event without issuing a session. Signing out removes no history. Cleanup applies the tenant's own retention or the installation's 90-day default. The account and administration screens list the latest 100 entries for a person. Personal export includes every retained entry, and erasure removes them. Row-level security and the tenant and person predicates isolate reads.
+
 ## A person's own sessions
 
 A person sees and ends their own sessions on [the sessions page](../hosted-pages.md#a-persons-sessions) of the account pages, through [the interaction interface](../../api/interaction-api.md#listing-sessions) (Requirement-Session-04 and 06, for the person; [Decision 0119](../../decisions/0119-the-account-pages-completed.md)).

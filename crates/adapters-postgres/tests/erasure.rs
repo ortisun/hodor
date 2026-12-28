@@ -85,7 +85,7 @@ const BIA_PHONE: &str = "+5511922220002";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 46] = [
+const ROWS: [(&str, &str); 48] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -197,6 +197,16 @@ const ROWS: [(&str, &str); 46] = [
          VALUES ($1, gen_random_uuid(), $1, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
              'request', '\\x03', 'https://id.example.com/callback', now() + interval '10 minutes',
              sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'never-linked-' || gen_random_uuid(), $3, false)",
+    ),
+    (
+        "session.sign_in_history",
+        "INSERT INTO session.sign_in_history (tenant_id,user_id,recorded_at,outcome,assurance,methods)
+        VALUES ($1,$2,now(),'refused_by_limit','single_factor',ARRAY['password'])",
+    ),
+    (
+        "session.known_device",
+        "INSERT INTO session.known_device (tenant_id,id,user_id,secret_hash,first_seen,last_seen)
+        VALUES ($1,gen_random_uuid(),$2,sha256(convert_to(gen_random_uuid()::text, 'UTF8')),now(),now())",
     ),
     (
         "session.session",

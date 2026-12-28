@@ -596,6 +596,8 @@ struct ContextGiven {
     #[serde(default)]
     step_up: bool,
     #[serde(default)]
+    signals: hodor_authentication::api::RiskSignals,
+    #[serde(default)]
     carried: Vec<String>,
     #[serde(default)]
     alternative: Option<String>,
@@ -730,6 +732,7 @@ async fn simulate(
                         acr_values: case.context.acr_values,
                         max_age: case.context.max_age,
                         step_up: case.context.step_up,
+                        signals: case.context.signals,
                         carried: case.context.carried,
                         alternative: case.context.alternative,
                     },

@@ -220,6 +220,8 @@ pub struct CaseContext {
     pub max_age: Option<u64>,
     /// Whether it is a step-up.
     pub step_up: bool,
+    /// Risk facts supplied for a simulation.
+    pub signals: crate::api::RiskSignals,
     /// The methods a step-up's session carries.
     pub carried: Vec<String>,
     /// The alternative the person uses, if any.
@@ -1196,6 +1198,7 @@ impl FlowService {
                             application: case.context.application,
                             address,
                             step_up: case.context.step_up,
+                            signals: case.context.signals,
                             groups: Some(groups.clone()),
                         },
                         candidate,
@@ -1722,6 +1725,7 @@ impl FlowService {
                             .as_deref()
                             .and_then(|address| address.parse().ok()),
                         step_up: state.raised_session.is_some(),
+                        signals: state.signals.unwrap_or_default(),
                         groups: Some(groups),
                     },
                     candidate: Some(user),

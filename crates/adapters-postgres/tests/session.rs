@@ -184,3 +184,225 @@ async fn the_database_refuses_a_token_hash_of_the_wrong_size() {
     .await;
     assert!(short.is_err());
 }
+
+#[tokio::test]
+async fn admission_serializes_simultaneous_sign_ins_and_evicts_only_the_same_person() {
+    use hodor_session::api::SessionLimit;
+    let database = TestDatabase::start().await;
+    let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
+    let service = SessionService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgSessionStore),
+        Arc::new(FakeDigest),
+        Arc::new(SequentialRandom::default()),
+        clock.clone(),
+    );
+    let tenant = TenantContext::assume(TenantId::generate());
+    let other = TenantContext::assume(TenantId::generate());
+    let user = UserId::generate();
+    let command = StartSession {
+        user_id: user,
+        assurance: Assurance::SingleFactor,
+        methods: vec!["password".to_owned()],
+        timeouts: SessionTimeouts {
+            idle: Duration::minutes(30),
+            absolute: Duration::hours(12),
+        },
+        client: ClientInfo::default(),
+    };
+    let limit = SessionLimit::RefuseNew(1);
+    let attempt = || service.start_limited(&tenant, command.clone(), Caller::system(), limit);
+    let (first, second) = tokio::join!(attempt(), attempt());
+    let (active, refused) = match (first, second) {
+        (Ok(pair), Err(e)) | (Err(e), Ok(pair)) => (pair, e),
+        _ => panic!("exactly one browser should receive a session"),
+    };
+    assert_eq!(refused.code(), "session.limit_reached");
+    let history = service
+        .sign_ins(&tenant, user, false)
+        .await
+        .expect("history");
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].outcome, "refused_by_limit");
+    assert!(history[0].session_id.is_none());
+    assert_eq!(history[1].session_id, Some(active.0.id()));
+    assert!(
+        service
+            .sign_ins(&other, user, false)
+            .await
+            .expect("other tenant")
+            .is_empty()
+    );
+    assert!(
+        service
+            .sign_ins(&tenant, UserId::generate(), false)
+            .await
+            .expect("other user")
+            .is_empty()
+    );
+    let (separate, _) = service
+        .start_limited(&other, command.clone(), Caller::system(), limit)
+        .await
+        .expect("other tenant");
+    let another = UserId::generate();
+    service
+        .start_limited(
+            &tenant,
+            StartSession {
+                user_id: another,
+                ..command.clone()
+            },
+            Caller::system(),
+            limit,
+        )
+        .await
+        .expect("other user");
+    service
+        .start_limited(
+            &tenant,
+            command,
+            Caller::system(),
+            SessionLimit::EndOldest(1),
+        )
+        .await
+        .expect("replace");
+    assert_eq!(
+        service
+            .list_for_user(&tenant, user)
+            .await
+            .expect("active")
+            .len(),
+        1
+    );
+    let kept = service.kept_for_user(&tenant, user).await.expect("kept");
+    assert_eq!(
+        kept.iter()
+            .find(|s| s.id() == active.0.id())
+            .expect("previous")
+            .snapshot()
+            .revocation_reason
+            .as_deref(),
+        Some("session_limit")
+    );
+    assert_eq!(
+        service.list_for_user(&other, user).await.expect("other")[0].id(),
+        separate.id()
+    );
+    assert_eq!(
+        service
+            .list_for_user(&tenant, another)
+            .await
+            .expect("other user")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn device_trust_is_explicit_time_limited_and_scoped_to_the_browser_and_owner() {
+    use hodor_session::api::TokenHash;
+    static COOKIE: std::sync::OnceLock<TokenHash> = std::sync::OnceLock::new();
+
+    let database = TestDatabase::start().await;
+    let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
+    let sessions = SessionService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgSessionStore),
+        Arc::new(FakeDigest),
+        Arc::new(SequentialRandom::default()),
+        clock.clone(),
+    )
+    .with_device_cookie(|| COOKIE.get().copied());
+    let tenant = TenantContext::assume(TenantId::generate());
+    let command = StartSession {
+        user_id: UserId::generate(),
+        assurance: Assurance::MultiFactor,
+        methods: vec!["password".to_owned(), "totp".to_owned()],
+        timeouts: SessionTimeouts {
+            idle: Duration::minutes(30),
+            absolute: Duration::hours(12),
+        },
+        client: ClientInfo::default(),
+    };
+    let (session, token) = sessions
+        .start(&tenant, command, Caller::system())
+        .await
+        .expect("start");
+
+    let user = session.user_id();
+    assert!(
+        sessions
+            .trust_browser(&tenant, &session, Caller::system())
+            .await
+            .is_err()
+    );
+    let hash =
+        TokenHash::of_presented(token.device_cookie().expect("cookie"), &FakeDigest).expect("hash");
+    COOKIE.set(hash).expect("first browser");
+    assert_eq!(
+        sessions
+            .device_signals(&tenant, user)
+            .await
+            .expect("reading"),
+        (false, false)
+    );
+    let until = sessions
+        .trust_browser(&tenant, &session, Caller::system())
+        .await
+        .expect("fresh proof");
+    assert_eq!(until, Timestamp::UNIX_EPOCH + Duration::days(30));
+    assert_eq!(
+        sessions
+            .device_signals(&tenant, user)
+            .await
+            .expect("reading"),
+        (false, true)
+    );
+    assert_eq!(
+        sessions
+            .device_signals(&tenant, UserId::generate())
+            .await
+            .expect("other user"),
+        (true, false)
+    );
+    assert_eq!(
+        sessions
+            .device_signals(&TenantContext::assume(TenantId::generate()), user)
+            .await
+            .expect("other tenant"),
+        (true, false)
+    );
+    let id = session.snapshot().device_id.expect("id");
+    assert!(
+        sessions
+            .forget_device(&tenant, UserId::generate(), id, Caller::system())
+            .await
+            .is_err()
+    );
+    clock.advance(Duration::minutes(6));
+    assert!(
+        sessions
+            .trust_browser(&tenant, &session, Caller::system())
+            .await
+            .is_err()
+    );
+    clock.advance(Duration::days(30));
+    assert_eq!(
+        sessions
+            .device_signals(&tenant, user)
+            .await
+            .expect("reading"),
+        (false, false)
+    );
+    sessions
+        .forget_device(&tenant, user, id, Caller::system())
+        .await
+        .expect("forget");
+    assert_eq!(
+        sessions
+            .device_signals(&tenant, user)
+            .await
+            .expect("reading"),
+        (true, false)
+    );
+}

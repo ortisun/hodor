@@ -22,6 +22,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -420,6 +421,74 @@ def a_tampered_response(tenant, administrator_email):
     found = until("the refusal in the audit log", refusal)
     check(bool(found), "the audit log says why: the digest of what was signed does not match")
     shown(f"{found[-1]['action']} reason {found[-1]['details']['reason']}")
+    return headers
+
+
+def verify_domain(tenant, domain, record):
+    """Serve one temporary zone to the verifying CLI on the Compose network."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "Corefile").write_text("example.com:1053 {\n    file /zone/example.com\n}\n")
+        (root / "example.com").write_text(
+            "$ORIGIN example.com.\n"
+            "@ 60 IN SOA ns.example.com. hostmaster.example.com. 1 7200 3600 1209600 60\n"
+            "@ 60 IN NS ns.example.com.\n"
+            "ns 60 IN A 192.0.2.53\n"
+            f'{record["name"]}. 60 IN TXT "{record["value"]}"\n'
+        )
+        # The server runs as a non-root user. Both files contain public records.
+        root.chmod(0o755)
+        for path in root.iterdir():
+            path.chmod(0o644)
+        container = subprocess.check_output([
+            *compose(), "run", "--rm", "--no-deps", "-d", "-T",
+            "-v", f"{root}:/zone:ro", "domain-verification",
+        ], text=True).strip()
+        try:
+            address = subprocess.check_output([
+                "docker", "inspect", "--format",
+                "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container,
+            ], text=True).strip()
+            check(bool(address), "the temporary DNS server joined the development network")
+            result = cli("tenant", "verify-domain", "--slug", tenant, "--domain", domain,
+                         "--dns-resolvers", f"{address}:1053")
+            check(result == f"{domain} verified found", "the DNS record proves domain ownership")
+        finally:
+            subprocess.run(["docker", "stop", container], check=True, stdout=subprocess.DEVNULL)
+
+
+def routing_is_scoped(tenant, other, headers, suffix):
+    step("Routing is enforced only within the tenant that set the rule")
+    base = f"{SERVER}/tenants/{tenant}/api/v1/administration"
+    domain = f"staff-{suffix}.example.com"
+
+    def add(path, body):
+        answer = request("POST", base + path, body, headers)
+        check(answer.status == 201, f"create {path} in {tenant} (HTTP {answer.status})")
+        return answer.json()
+
+    def route(slug, address):
+        browser = Browser()
+        browser.call("POST", f"/tenants/{slug}/interaction/sign-in")
+        answer = browser.call("POST", f"/tenants/{slug}/interaction/sign-in/route", {"address": address})
+        check(answer.status == 200, f"read the route in {slug}")
+        return answer.json()
+
+    claim = add("/domains", {"name": domain})
+    check(claim["status"] == "unverified" and claim["record"]["name"] == f"_hodor-challenge.{domain}",
+          "a domain claim alone proves no ownership")
+    add("/routing-rules", {"name": "Staff", "domains": [domain], "providers": ["development"]})
+    before = route(tenant, f"ana@{domain}")
+    check(not before["routed"] and before["own_ways"], "an unverified domain cannot divert a sign-in")
+    verify_domain(tenant, domain, claim["record"])
+    after = route(tenant, f"ana@{domain}")
+    check(after["routed"] and not after["own_ways"]
+          and [provider["alias"] for provider in after["providers"]] == ["development"],
+          "the tenant offers only its designated provider")
+    check(after == route(tenant, f"another@{domain}"), "the rule is independent of the local address")
+    elsewhere = route(other, f"ana@{domain}")
+    check(not elsewhere["routed"] and elsewhere["own_ways"] and not elsewhere["providers"],
+          "the same address is not routed in a different tenant")
 
 
 def main():
@@ -436,7 +505,8 @@ def main():
     gitlab_linkedin_and_facebook(tenant, suffix)
     a_directory(tenant)
     a_saml_identity_provider(tenant)
-    a_tampered_response(tenant, email)
+    headers = a_tampered_response(tenant, email)
+    routing_is_scoped(tenant, other, headers, suffix)
 
     print("\nThe demonstration passed.\n")
     print(f"   The sign-in page of the tenant   {SERVER}/tenants/{tenant}/account/sign-in")

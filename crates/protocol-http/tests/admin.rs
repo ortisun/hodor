@@ -1103,6 +1103,7 @@ impl Operation {
             "/tenants/acme/api/v1/administration{}",
             self.template
                 .replace("{user_id}", &UserId::generate().to_string())
+                .replace("{device_id}", &UserId::generate().to_string())
                 .replace("{session_id}", &UserId::generate().to_string())
                 .replace("{provider_id}", &UserId::generate().to_string())
                 .replace("{key_set}", "sig")
@@ -1174,7 +1175,7 @@ fn the_document_and_the_routes_list_the_same_operations_and_permissions() {
         })
         .collect();
     assert_eq!(documented, served);
-    assert_eq!(served.len(), 297);
+    assert_eq!(served.len(), 302);
 
     // Every operation says how it refuses.
     let document: serde_json::Value = serde_json::from_str(ADMIN_OPENAPI).expect("valid JSON");
@@ -11841,6 +11842,17 @@ async fn the_four_policies_for_people_are_read_and_replaced() {
     assert_eq!(too_short.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(too_short.code(), "tenant.settings_invalid");
 
+    let limit = serde_json::json!({"maximum":2,"when_reached":"refuse_new"});
+    let updated = world.replace("/session-limit", Some(limit.clone())).await;
+    assert_eq!(updated.status, StatusCode::OK, "{}", updated.body);
+    assert_eq!(updated.body, limit);
+    let outside = world
+        .replace(
+            "/session-limit",
+            Some(serde_json::json!({"maximum":101,"when_reached":"end_oldest"})),
+        )
+        .await;
+    assert_eq!(outside.status, StatusCode::UNPROCESSABLE_ENTITY);
     let session = world
         .replace(
             "/session-policy",
@@ -12251,12 +12263,14 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
             Some(serde_json::json!({
                 "audit_records_days": 365,
                 "sessions_days": 30,
+                "sign_in_history_days": 12,
                 "account_deletion_grace_days": 0
             })),
         )
         .await;
     assert_eq!(grace.status, StatusCode::OK, "{}", grace.body);
     assert_eq!(grace.body["account_deletion_grace_days"], 0);
+    assert_eq!(grace.body["sign_in_history_days"], 12);
     world.record_audit().await;
     let changed = world
         .as_administrator(
@@ -12274,6 +12288,10 @@ async fn the_retention_is_set_by_an_administrator_and_only_read_by_an_auditor() 
                 "sessions_days": null,
                 "account_deletion_grace_days": 31
             }),
+            "tenant.settings_invalid",
+        ),
+        (
+            serde_json::json!({ "audit_records_days": null, "sessions_days": null, "sign_in_history_days":0 }),
             "tenant.settings_invalid",
         ),
         (

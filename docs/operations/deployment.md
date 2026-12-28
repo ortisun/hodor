@@ -187,6 +187,8 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | Kind | Stops being useful when | Retention | What removing it also removes |
 |---|---|---|---|
 | `sessions` | It was ended, or it expired, idle or absolute | 7 days, or the tenant's own [retention of ended sessions](../architecture/contexts/tenant.md#retention-policy) | — |
+| `known_devices` | Last successful sign-in from a [recognized browser](../api/interaction-api.md#recognized-browsers) | 90 days | — |
+| `sign_in_history` | A sign-in, step-up or limit refusal was recorded | 90 days unless the tenant sets its own retention | — |
 | `sign_ins` | The sign-in in progress expired | 1 day | — |
 | `flow_reports` | The run of [report-only](../architecture/contexts/authentication.md#report-only) its record belongs to ended; a run that is no longer the tenant's latest ended at the latest when the next one started (Issue-191) | 30 days | — |
 | `pending_links` | The [pending link](../architecture/contexts/federation.md#linking-at-a-sign-in) of a sign-in, waiting for the person to prove their account, expired, ten minutes after it was kept | 0 | — |
@@ -236,6 +238,19 @@ Each kind is a job of its own, run like the others: it finds the tenants that ha
 | `hodor.cleanup.passes` | Counter | `job`: the kind; `outcome`: `ok`, `error` |
 
 Rows that are never removed today: the counters of failed attempts, which keep the escalation of lockouts, and an authenticator application enrollment that was never confirmed, of which a person has at most one.
+
+## Approximate sign-in location
+
+Location lookup is optional. Use a local city or country database in MaxMind DB format, supplied and updated by the operator. Validate the file before starting Hodor.
+
+```bash
+hodor-cli geolocation check --file /srv/hodor/geolocation.mmdb
+hodor-cli geolocation check --file /srv/hodor/geolocation.mmdb --address 127.0.0.1
+```
+
+The second command returns `unknown` for loopback. Set `HODOR_GEOLOCATION_DATABASE=/srv/hodor/geolocation.mmdb` on each server. On Kubernetes, configure `server.geolocationClaim` in the Helm chart. No IP address is sent to an external service. Migration 0205 adds the optional country and first subdivision to sessions and their history. Coordinates are excluded from both the stored location and API responses.
+
+An unreadable, incompatible or oversized file prevents startup. The maximum is 512 MiB. Allow memory for both snapshots during reload. Replace the file atomically. Every ten minutes, Hodor checks its size and modification time. A failed reload logs a warning and leaves the previous snapshot in service.
 
 ## Configuration and secrets
 

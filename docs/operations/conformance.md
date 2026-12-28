@@ -143,6 +143,26 @@ The suite is the image `registry.gitlab.com/openid/conformance-suite:release-v5.
 
 **What it costs.** Every job starts its own stack and its own browser, which takes a few minutes before its plan begins, so the core set spends more runner minutes in five jobs than it did in one, and ends sooner, as its plans run side by side. The jobs are sized for GitHub's standard runners, one stack each.
 
+## Test a tenant on its own domain
+
+Pull requests also run `basic` on a verified tenant domain. To run all ready plans on tenant domains, use **Actions → OpenID conformance → Run workflow** and select the branch. A manual run keeps its reports separate with a `-host` suffix. Use the results of the selected commit when reviewing the release.
+
+To reproduce this locally, start a fresh conformance stack as described below. In the test runner's hosts file, point these names at the HTTPS proxy. For a local Docker installation use the following line.
+
+```text
+127.0.0.1 conformance.example.test conformance-dynamic.example.test conformance-fapi.example.test conformance-ciba.example.test
+```
+
+From `deploy/conformance`, after installing the dependencies and Chromium, run:
+
+```bash
+CONFORMANCE_TENANT_HOSTS=1 CONFORMANCE_PLANS=basic node run.mjs
+```
+
+The runner creates each tenant, publishes its challenge in a temporary CoreDNS container, verifies the record through the CLI and assigns the host. Check discovery at `https://conformance.example.test:8453/.well-known/openid-configuration`. Its issuer has no tenant path. A tenant host accepts mutual TLS on the same port. The FAPI and CIBA helpers send tokens to the host that issued them. The two internal proxy ports stay on the Compose network.
+
+After the run, remove the test names from the runner and tear down this disposable stack. Use separate stacks when switching between path and host issuers.
+
 ## The target
 
 What follows is planned, not built. 0.5.0 and 0.6.0 make Hodor able to pass every plan the OpenID Foundation certifies an OpenID Provider with ([Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md)), and each milestone's last issue adds its plans to continuous integration, which runs them as [Decision 0051](../decisions/0051-conformance-runs-and-certification.md) says. How a passing plan becomes a certification is [a page of its own](certification.md).

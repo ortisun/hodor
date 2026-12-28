@@ -19,6 +19,9 @@ pub enum AuthenticationEvent {
         session_id: String,
         /// The methods that were satisfied.
         methods: Vec<String>,
+        /// Only coarse facts, no address or coordinates.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        signals: Option<crate::api::RiskSignals>,
     },
     /// A step of a sign-in was rejected.
     Failed {

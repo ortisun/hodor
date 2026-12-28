@@ -348,6 +348,10 @@ struct Config {
     #[arg(long, env = "HODOR_BREACHED_PASSWORDS_FILE")]
     breached_passwords_file: Option<PathBuf>,
 
+    /// Optional local city or country database for sign-in history.
+    #[arg(long, env = "HODOR_GEOLOCATION_DATABASE")]
+    geolocation_database: Option<PathBuf>,
+
     /// The DNS servers that look up the records of verified domains, as IP
     /// addresses with an optional port separated by commas. Empty: the
     /// servers of the host's own configuration.
@@ -855,13 +859,39 @@ fn interaction(
     let credentials =
         CredentialService::new(units(), Arc::new(PgPasswordStore), hasher, clock.clone())
             .with_breached_passwords(breached_passwords(config)?);
-    let sessions = SessionService::new(
+    let mut sessions = hodor_protocol_http::browser_sessions(SessionService::new(
         units(),
         Arc::new(PgSessionStore),
         digest.clone(),
         random.clone(),
         clock.clone(),
-    );
+    ));
+    if let Some(path) = &config.geolocation_database {
+        let database = Arc::new(hodor_adapters_geolocation::Database::open(path).map_err(
+            |error| {
+                DomainError::invalid(
+                    "configuration.geolocation_database_invalid",
+                    "cannot open geolocation database",
+                )
+                .with_detail(error.to_string())
+            },
+        )?);
+        sessions = sessions.with_geolocation(database.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                let active = database.clone();
+                if !matches!(
+                    tokio::task::spawn_blocking(move || active.reload()).await,
+                    Ok(Ok(_))
+                ) {
+                    tracing::warn!(
+                        "geolocation database reload failed, keeping the last valid snapshot"
+                    );
+                }
+            }
+        });
+    }
     let guard = AttemptGuard::new(
         units(),
         Arc::new(PgAttemptStore),
@@ -886,6 +916,7 @@ fn interaction(
     // A phone number is a login identifier only where the tenant turned
     // phone numbers on.
     let mut engine = FlowEngine::new()
+        .with_risk(Arc::new(sessions.clone()))
         .with(Arc::new(
             IdentifierAuthenticator::new(identity.clone(), digest.clone())
                 .with_phone_policy(tenants.clone()),

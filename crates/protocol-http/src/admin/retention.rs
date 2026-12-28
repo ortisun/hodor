@@ -32,8 +32,19 @@ struct Document {
     audit_records_days: Option<u32>,
     #[serde(deserialize_with = "present")]
     sessions_days: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "history",
+        skip_serializing_if = "Option::is_none"
+    )]
+    sign_in_history_days: Option<Option<u32>>,
     #[serde(default)]
     account_deletion_grace_days: Option<u32>,
+}
+
+// Omission preserves the current value. Explicit null restores the installation default.
+fn history<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<Option<u32>>, D::Error> {
+    Option::<u32>::deserialize(reader).map(Some)
 }
 
 /// Reads a field that must be there, even as `null`.
@@ -46,6 +57,7 @@ impl From<RetentionPolicy> for Document {
         Self {
             audit_records_days: policy.audit_records_days,
             sessions_days: policy.sessions_days,
+            sign_in_history_days: policy.sign_in_history_days.map(Some),
             account_deletion_grace_days: Some(policy.account_deletion_grace_days),
         }
     }
@@ -81,6 +93,9 @@ async fn replace(
             settings.retention = RetentionPolicy {
                 audit_records_days: asked.audit_records_days,
                 sessions_days: asked.sessions_days,
+                sign_in_history_days: asked
+                    .sign_in_history_days
+                    .unwrap_or(settings.retention.sign_in_history_days),
                 account_deletion_grace_days: asked
                     .account_deletion_grace_days
                     .unwrap_or(settings.retention.account_deletion_grace_days),

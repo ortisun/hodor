@@ -78,6 +78,34 @@ impl PasswordPolicy {
     }
 }
 
+/// Response to a fully authenticated sign-in at the session limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenReached {
+    /// Make room by ending the oldest sessions first.
+    #[default]
+    EndOldest,
+    /// Keep all active sessions and refuse the new sign-in.
+    RefuseNew,
+}
+
+/// Tenant-wide bound on each person's active browser sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SessionLimitPolicy {
+    /// One to 100, or no limit. A missing field must not silently clear a limit.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub maximum: Option<u8>,
+    /// What happens when the maximum is reached.
+    pub when_reached: WhenReached,
+}
+
+impl From<&TenantSettings> for SessionLimitPolicy {
+    fn from(settings: &TenantSettings) -> Self {
+        settings.session_limit
+    }
+}
+
 /// How long sessions last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionPolicy {
@@ -737,6 +765,9 @@ pub struct RetentionPolicy {
     /// Days an ended session is kept after it ended or expired; `None`,
     /// the default, follows the installation's retention of `sessions`.
     pub sessions_days: Option<u32>,
+    /// Days to keep sign-in outcomes. Missing values follow the installation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_history_days: Option<u32>,
     /// Days between a person asking for their account's deletion and the
     /// deletion. Settings stored before it existed read as 14.
     #[serde(default = "RetentionPolicy::default_account_deletion_grace_days")]
@@ -748,6 +779,7 @@ impl Default for RetentionPolicy {
         Self {
             audit_records_days: None,
             sessions_days: None,
+            sign_in_history_days: None,
             account_deletion_grace_days: Self::default_account_deletion_grace_days(),
         }
     }
@@ -782,6 +814,14 @@ impl RetentionPolicy {
                 "ended sessions are kept between 0 and 3650 days, or as the installation keeps them",
             ));
         }
+        if self
+            .sign_in_history_days
+            .is_some_and(|days| !(1..=Self::LONGEST_DAYS).contains(&days))
+        {
+            return Err(invalid(
+                "sign-in history is kept between 1 and 3650 days, or as the installation keeps it",
+            ));
+        }
         if self.account_deletion_grace_days > Self::LONGEST_ACCOUNT_DELETION_GRACE_DAYS {
             return Err(invalid(
                 "an account waits between 0 and 30 days for the deletion its person asked for",
@@ -798,6 +838,9 @@ pub struct TenantSettings {
     pub password: PasswordPolicy,
     /// Session lifetimes.
     pub session: SessionPolicy,
+    /// Existing tenants have no concurrent session limit.
+    #[serde(default)]
+    pub session_limit: SessionLimitPolicy,
     /// Lockout after failed logins.
     pub lockout: LockoutPolicy,
     /// Who may register.
@@ -864,6 +907,15 @@ impl TenantSettings {
     pub fn validate(&self) -> Result<(), DomainError> {
         self.password.validate()?;
         self.session.validate()?;
+        if self
+            .session_limit
+            .maximum
+            .is_some_and(|n| !(1..=100).contains(&n))
+        {
+            return Err(invalid(
+                "the maximum number of active sessions must be 1 to 100",
+            ));
+        }
         self.administrator_sessions.validate()?;
         self.lockout.validate()?;
         self.groups.validate()?;
@@ -1292,6 +1344,9 @@ mod tests {
 
     #[test]
     fn session_policy_bounds_are_enforced() {
+        assert!(rejected(|s| s.session_limit.maximum = Some(0)));
+        assert!(rejected(|s| s.session_limit.maximum = Some(101)));
+        assert!(!rejected(|s| s.session_limit.maximum = Some(100)));
         assert!(rejected(|s| s.session.idle_timeout_seconds = 59));
         assert!(rejected(
             |s| s.session.idle_timeout_seconds = s.session.absolute_timeout_seconds + 1
@@ -1493,6 +1548,7 @@ mod tests {
                 retention: RetentionPolicy {
                     audit_records_days: audit,
                     sessions_days: sessions,
+                    sign_in_history_days: None,
                     account_deletion_grace_days: grace,
                 },
                 ..TenantSettings::default()

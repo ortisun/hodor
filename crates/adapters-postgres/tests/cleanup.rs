@@ -583,3 +583,63 @@ mod account_deletions {
         );
     }
 }
+
+#[tokio::test]
+async fn browser_recognition_expires_after_ninety_days_of_inactivity() {
+    let database = TestDatabase::start().await;
+    let tenant = tenant_keeping_sessions(&database, 30).await;
+    let now = now();
+    for age in [89, 90] {
+        sqlx::query(
+            "INSERT INTO session.known_device
+                (tenant_id, id, user_id, secret_hash, first_seen, last_seen)
+             VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, $3, $3)",
+        )
+        .bind(tenant.tenant_id().as_uuid())
+        .bind(vec![0_u8; 32])
+        .bind(now - Duration::days(age))
+        .execute(database.owner())
+        .await
+        .expect("add browser");
+    }
+    let cleanup = job(&database, ExpiredKind::KnownDevices);
+    assert_eq!(cleanup.run(now, 10).await.expect("first pass").removed, 1);
+    assert_eq!(
+        cleanup
+            .run(now + Duration::days(1), 10)
+            .await
+            .expect("second pass")
+            .removed,
+        1
+    );
+}
+
+#[tokio::test]
+async fn sign_in_history_uses_its_own_retention_in_each_tenant() {
+    let database = TestDatabase::start().await;
+    let short = tenant_keeping_sessions(&database, 30).await;
+    let standard = tenant_keeping_sessions(&database, 0).await;
+    sqlx::query("UPDATE tenant.tenant SET settings=jsonb_set(settings,'{retention,sign_in_history_days}','2') WHERE id=$1")
+        .bind(short.tenant_id().as_uuid()).execute(database.owner()).await.expect("set history retention");
+    let now = now();
+    for tenant in [&short, &standard] {
+        sqlx::query("INSERT INTO session.sign_in_history (tenant_id,user_id,recorded_at,outcome,assurance,methods)
+        VALUES ($1,gen_random_uuid(),$2,'refused_by_limit','single_factor',ARRAY['password'])")
+        .bind(tenant.tenant_id().as_uuid()).bind(now-Duration::days(3)).execute(database.owner()).await.expect("add history");
+    }
+    let cleanup = job(&database, ExpiredKind::SignInHistory);
+    assert_eq!(cleanup.run(now, 10).await.expect("first pass").removed, 1);
+    let left: Uuid = sqlx::query_scalar("SELECT tenant_id FROM session.sign_in_history")
+        .fetch_one(database.owner())
+        .await
+        .expect("remaining tenant");
+    assert_eq!(left, standard.tenant_id().as_uuid());
+    assert_eq!(
+        cleanup
+            .run(now + Duration::days(90), 10)
+            .await
+            .expect("second pass")
+            .removed,
+        1
+    );
+}

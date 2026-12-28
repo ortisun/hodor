@@ -156,6 +156,10 @@ pub enum ExpiredKind {
     SignIns,
     /// Records of report-only whose run ended.
     FlowReports,
+    /// Sign-in outcomes kept independently of active sessions.
+    SignInHistory,
+    /// Forgotten after the last sign-in on a browser.
+    KnownDevices,
     /// Links that waited at a sign-in for the person to prove their
     /// account, expired.
     PendingLinks,
@@ -293,12 +297,43 @@ const SESSIONS: (&str, &str) = (
     ),
 );
 
+macro_rules! history_moment {
+    ($now:literal) => {
+        concat!(
+            "COALESCE(",
+            $now,
+            "::timestamptz - make_interval(days => (",
+            "SELECT (t.settings -> 'retention' ->> 'sign_in_history_days')::integer ",
+            "FROM tenant.tenant AS t WHERE t.id = s.tenant_id)), $1::timestamptz)"
+        )
+    };
+}
+
+const SIGN_IN_HISTORY: (&str, &str) = (
+    concat!(
+        "SELECT DISTINCT s.tenant_id FROM session.sign_in_history AS s WHERE ",
+        "s.recorded_at <= ",
+        history_moment!("$3"),
+        " LIMIT $2"
+    ),
+    concat!(
+        "WITH chosen AS (SELECT s.ctid AS place FROM session.sign_in_history AS s ",
+        "WHERE s.tenant_id = $2 AND ",
+        "s.recorded_at <= ",
+        history_moment!("$4"),
+        " LIMIT $3 FOR UPDATE OF s SKIP LOCKED) DELETE FROM session.sign_in_history ",
+        "WHERE tenant_id = $2 AND ctid IN (SELECT place FROM chosen)"
+    ),
+);
+
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Sessions,
         Self::SignIns,
         Self::FlowReports,
+        Self::SignInHistory,
+        Self::KnownDevices,
         Self::PendingLinks,
         Self::VerificationTokens,
         Self::EmailSignIns,
@@ -333,6 +368,8 @@ impl ExpiredKind {
             Self::Sessions => "sessions",
             Self::SignIns => "sign_ins",
             Self::FlowReports => "flow_reports",
+            Self::SignInHistory => "sign_in_history",
+            Self::KnownDevices => "known_devices",
             Self::PendingLinks => "pending_links",
             Self::VerificationTokens => "verification_tokens",
             Self::EmailSignIns => "email_sign_ins",
@@ -383,6 +420,7 @@ impl ExpiredKind {
             | Self::AuthorizationCodes
             | Self::BackchannelAuthenticationRequests
             | Self::DeviceAuthorizations => 1,
+            Self::SignInHistory | Self::KnownDevices => 90,
             Self::Sessions | Self::VerificationTokens => 7,
             Self::Messages
             | Self::RevokedGrants
@@ -402,6 +440,8 @@ impl ExpiredKind {
             // that set its own retention of ended sessions has the moment
             // of its own, `now` (`$4`) less its days, read from its row.
             Self::Sessions => SESSIONS,
+            Self::SignInHistory => SIGN_IN_HISTORY,
+            Self::KnownDevices => expired_rows!("session.known_device", "last_seen <= $1"),
             Self::SignIns => expired_rows!("authentication.transaction", "expires_at <= $1"),
             // A run ends when its row says, while it is the tenant's
             // latest; an earlier run ended before the latest started.
@@ -557,10 +597,13 @@ impl ExpiredRowCleanup {
     /// Returns an error if the database cannot be reached.
     pub async fn run(&self, now: Timestamp, batch: u32) -> Result<CleanupReport, DomainError> {
         let before = now - self.retention;
-        let sessions = self.kind == ExpiredKind::Sessions;
+        let tenant_retention = matches!(
+            self.kind,
+            ExpiredKind::Sessions | ExpiredKind::SignInHistory
+        );
         let (find, remove) = self.kind.queries();
         let mut finding = sqlx::query_as(find).bind(before).bind(TENANTS_PER_PASS);
-        if sessions {
+        if tenant_retention {
             finding = finding.bind(now);
         }
         let tenants: Vec<(Uuid,)> = finding
@@ -582,7 +625,7 @@ impl ExpiredRowCleanup {
                 .bind(before)
                 .bind(tenant_id)
                 .bind(i64::from(batch));
-            if sessions {
+            if tenant_retention {
                 removing = removing.bind(now);
             }
             let removed = removing

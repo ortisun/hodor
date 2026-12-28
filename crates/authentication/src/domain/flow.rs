@@ -30,6 +30,19 @@ pub enum Condition {
     StrongerAssuranceNeeded,
     /// The sign-in is a step-up.
     StepUp,
+    /// New browser for the person.
+    NewDevice,
+    /// Current browser explicitly trusted by this person.
+    TrustedDevice,
+    /// Whether the network is new.
+    NewAddress,
+    /// Whether the country is new.
+    NewCountry,
+    /// Whether travel appears impossible.
+    ImpossibleTravel,
+    /// Whether the place is unknown.
+    PlaceUnknown,
+
     /// The sign-in's application is one of these.
     ApplicationIn(Vec<Uuid>),
     /// The address the sign-in came from is in one of these ranges.
@@ -54,6 +67,12 @@ impl Condition {
             Self::AssuranceNotReached => Some("assurance_not_reached"),
             Self::MultiFactorNotReached => Some("multi_factor_not_reached"),
             Self::StrongerAssuranceNeeded => Some("stronger_assurance_needed"),
+            Self::NewAddress => Some("new_address"),
+            Self::NewCountry => Some("new_country"),
+            Self::ImpossibleTravel => Some("impossible_travel"),
+            Self::PlaceUnknown => Some("place_unknown"),
+            Self::NewDevice => Some("new_device"),
+            Self::TrustedDevice => Some("trusted_device"),
             Self::StepUp => Some("step_up"),
             _ => None,
         }
@@ -66,17 +85,29 @@ impl Condition {
             "assurance_not_reached" => Some(Self::AssuranceNotReached),
             "multi_factor_not_reached" => Some(Self::MultiFactorNotReached),
             "stronger_assurance_needed" => Some(Self::StrongerAssuranceNeeded),
+            "new_address" => Some(Self::NewAddress),
+            "new_country" => Some(Self::NewCountry),
+            "impossible_travel" => Some(Self::ImpossibleTravel),
+            "place_unknown" => Some(Self::PlaceUnknown),
+            "new_device" => Some(Self::NewDevice),
+            "trusted_device" => Some(Self::TrustedDevice),
             "step_up" => Some(Self::StepUp),
             _ => None,
         }
     }
 
     /// Every fact a document may name, in a fixed order.
-    pub const FACTS: [&'static str; 4] = [
+    pub const FACTS: [&'static str; 10] = [
         "assurance_not_reached",
         "multi_factor_not_reached",
         "stronger_assurance_needed",
         "step_up",
+        "new_device",
+        "trusted_device",
+        "new_address",
+        "new_country",
+        "impossible_travel",
+        "place_unknown",
     ];
 
     /// Every member a document may write besides `fact`, in a fixed order.

@@ -6,6 +6,14 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Added
 
+- [Recognized browsers](docs/api/interaction-api.md#recognized-browsers) with explicit, expiring trust after fresh multifactor proof. People and administrators can list and forget browsers. Sign-in flows can use `new_device` and `trusted_device`.
+
+- Conditional sign-in steps can use network, country, travel and unknown-place signals. [Configure a local database](docs/operations/deployment.md#approximate-sign-in-location) to show the country and region in recent sign-ins and sessions. Apply migrations 0205 and 0206 before upgrading.
+
+- [Session limits and recent sign-ins](docs/guide/people/set-the-policies-for-people.md) for each tenant. Administrators can refuse new sessions or end the oldest, and choose how long to keep the history. Apply migration 0204 before deploying the server or worker.
+
+- The [quick-start demonstrations](docs/operations/quick-start.md) now verify domain routing with an isolated DNS server, reject reused partner assertions and check invoice details from device consent to token issuance.
+
 - [MCP access](docs/operations/mcp.md) for users, services and agents. Enable it explicitly and grant identity and self-authorization tools separately.
 
 - [Helm profiles](deploy/install/helm/hodor/README.md) for Istio, Linkerd with Envoy Gateway, Consul and Kuma, optional workload policies, a standalone authorization adapter with mounted application credentials, and server settings for Open Policy Agent.
