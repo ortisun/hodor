@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Describe the problem, not the solution. A person works out the design with EGM and the
-        agreed design is merged under `docs/designs/` before the factory is asked to build anything.
+        Describe the problem you want to solve. The author and maintainers agree on a design
+        and merge it under `docs/designs/` before the factory starts implementation.
         This form does not start the factory.
   - type: textarea
     id: problem
