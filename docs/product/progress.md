@@ -428,7 +428,7 @@ What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7
 
 0.7.0 was released on 2026-12-05, as a pre-release, with Milestones 20 to 23 whole and the work of 0.8.0 built by then, Issue-179, Issue-180 and Issue-182 of Milestone 24; [its section of the changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#070---2026-12-05) says what it holds and what still stands between it and general availability.
 
-All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a [change of tenant endpoints and issuers](../operations/tenant-endpoints.md). Work on [the SAML identity provider](epics.md#milestone-28-the-saml-identity-provider) continues with Issue-200, covering single logout, signed authentication requests and certificate rotation.
+All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a [change of tenant endpoints and issuers](../operations/tenant-endpoints.md). Work on [the SAML identity provider](epics.md#milestone-28-the-saml-identity-provider) continues with Issue-201, covering encrypted assertions, attributes and identifiers.
 
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|
@@ -440,7 +440,7 @@ All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a 
 | 0.8.0 | 25 — Tenants of their own | A tenant's host and appearance | 4 | 4 |
 | 0.8.0 | 26 — Adaptive authentication | Factors, flows, risk and sessions | 5 | 5 |
 | 0.8.0 | 27 — Devices, assertions and detailed requests | Grants | 4 | 4 |
-| 0.9.0 | 28 — The SAML identity provider | Identity provider | 1 | 5 |
+| 0.9.0 | 28 — The SAML identity provider | Identity provider | 2 | 5 |
 | 0.9.0 | 29 — Directories, and accounts that move | Directories and provisioning; accounts that move | 0 | 7 |
 | 0.9.0 | 30 — Delegated administration | Governance of administrators | 0 | 5 |
 | 0.9.0 | 31 — Reviews, approvals, quotas and monitoring | Approvals and reviews; monitoring and the canvas | 0 | 6 |
@@ -535,6 +535,7 @@ All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a 
 | Issue | Status | What exists |
 |---|---|---|
 | Issue-199 Identity provider | Done | [Hodor](../architecture/contexts/federation.md#hodor-as-an-identity-provider) signs the response and assertion for a registered consumer and an active session. It supports application and Hodor launches, consent per third-party request and per Hodor launch, three NameID formats and [attribute mappings](../api/admin-api.md#saml-clients). The [response corpus](../security/saml-attack-corpus.md) runs in both roles. [Browser tests](../development/test-environments.md#hodor-as-the-saml-identity-provider) exercise independent consumers. |
+| Issue-200 Single logout and signed requests | Done | [Browser logout](../architecture/contexts/federation.md#saml-single-logout) in both roles checks signed HTTP-Redirect requests against the session and notifies other SAML and OpenID Connect participants. [Applications](../api/admin-api.md#saml-clients) can require signed authentication requests on Redirect and POST. Applications and providers can overlap signing certificates and retire old keys. Server tests cover refusals and both directions of logout. Independent browser sign-on tests cover login only. |
 
 Issue-203 still requires both roles against the packaged image in continuous integration, including logout.
 

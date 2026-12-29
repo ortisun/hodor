@@ -10,6 +10,8 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 - SAML applications can require signed HTTP-Redirect or HTTP-POST authentication requests. Applications and identity providers can overlap signing certificates during rotation. Apply migrations 0213 and 0214 before upgrading. [Registration and rotation](docs/api/admin-api.md#saml-clients).
 
+- [SAML single logout](docs/architecture/contexts/federation.md#saml-single-logout) is available in both roles. Configure an HTTPS logout endpoint and signing keys to participate. Signed HTTP-Redirect requests end the browser session shared with OpenID Connect. The browser notifies other participants on a best-effort basis. Apply migrations 0215 through 0217 before upgrading.
+
 ### Changed
 
 - **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.

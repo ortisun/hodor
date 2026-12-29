@@ -520,6 +520,23 @@ The consumer must match the registered address exactly. Hodor refuses a requeste
 
 Applications without signing pins send unsigned requests. Configuring one or more pins requires a valid signature on every application request, including when the browser returns from consent. For Redirect, Hodor checks the original encoded `SAMLRequest`, optional `RelayState` and `SigAlg` in binding order. For POST, it checks one enveloped XML signature referencing the root request. The signature on a POST does not cover relay state. The tenant registration determines the only destination. The [registration API](../../api/admin-api.md#saml-clients) replaces a client's pins atomically.
 
+### SAML single logout
+
+The tenant accepts signed HTTP-Redirect `LogoutRequest` messages in the browser that owns the active session. The addresses below are relative to the tenant issuer.
+
+| Who initiates logout | Where the browser goes | How to enable it |
+|---|---|---|
+| A service provider registered as an application | `GET /saml/idp/slo` | Set [`single_logout_service` and signing certificates](../../api/admin-api.md#saml-clients) on the registration. Hodor issues a fresh `SessionIndex` with each assertion and tracks the latest one per client and browser session. |
+| An external identity provider | `GET /saml/sp/{alias}/slo` | Set `saml.single_logout_address` on the provider. Its verified assertion must include a `SessionIndex` and an explicit NameID format. The service provider metadata advertises the logout endpoint when configured. |
+
+Use an authenticated channel to give both peers the tenant RSA signing key published at `/saml/idp/metadata`. The service provider metadata names the endpoints. Hodor signs logout messages in both roles with the active tenant RSA key. Its outgoing authentication requests as a service provider remain unsigned.
+
+Hodor checks the Redirect signature against the current registration, the issue time, destination, issuer, NameID, format and single session index. An unsigned request or a mismatch leaves the browser session active. For an upstream login, Hodor seals the logout details alongside the pending answer and associates them with the user after receipt verification. Only completion of the authentication transaction, including any further factors, activates the association. The records in `federation.saml_session` and `oauth.saml_participant` are tenant-scoped and expire with the session's absolute lifetime. The active browser session is checked separately.
+
+A valid request revokes the same session used by OpenID Connect. Hodor sends a signed `LogoutResponse` with the request identifier and any relay state to the registered address. If other participants need notification, a page loads their front-channel addresses in frames and continues to the response after five seconds. Otherwise the browser goes straight to the response. Signing out through OpenID Connect or the account page also sends signed requests to the SAML participants. SAML URLs in the temporary list of frames are sealed because they carry identifiers.
+
+Delivery is best effort. A browser can block frames or third-party cookies. Hodor does not wait for or process replies to the frame notifications. The local session stays revoked even if another site cannot complete logout. This profile supports browser Redirect logout only.
+
 ### Launch and consent
 
 Open `/saml/idp/launch?entity_id=urn%3Aexample%3Apayroll` under the tenant issuer to ask the person to sign in to Payroll. The only input is the registered entity ID. Hodor sends a persistent NameID to the stored consumer after confirmation. An unsolicited response has neither `InResponseTo` nor relay state. Enable this flow only at service providers that explicitly accept unsolicited responses.
@@ -563,6 +580,7 @@ A SAML provider uses the parts of a provider this way, and adds its own:
 | Issuer | The identity provider's entity identifier, as its metadata gives it, such as `https://sts.windows.net/{tenant identifier}/` or `http://www.okta.com/{identifier}`. Any absolute address or `urn:` name, at most 512 characters. It names the provider and is never fetched, so plain `http:` is allowed here. Compared exactly with the `Issuer` of every response |
 | Client identifier, client secret, scopes | None: the client identifier is empty, the secret is an empty one sealed |
 | Single sign-on address | Where the person is sent with the request: the identity provider's `SingleSignOnService` for the HTTP-Redirect binding. HTTPS; plain HTTP only at a [development host](../../security/outbound-http.md#the-exception-for-development) |
+| Single logout address | Optional HTTPS address for [signed browser logout](#saml-single-logout), without a query or fragment |
 | Certificate | The identity provider's signing certificate, in PEM, from its metadata. During rotation, up to three additional signing keys can be pinned. Hodor checks one signature against the configured keys on one parsed document. An RSA key of 2048 bits at least, or an elliptic curve key on P-256. The certificate's dates and issuer are not checked: it is a way of writing down a key, as SAML uses it |
 | Email attribute, name attribute | The names of the attributes that carry the person's address and name. `email` and `name` unless said otherwise; the [recipes](#recipes) give the names each identity provider uses |
 | Claim attributes | Which attribute gives which [standard claim](#claim-attributes) of a person the provider creates. None unless said |
@@ -573,8 +591,9 @@ Hodor, for each SAML provider, has:
 |---|---|
 | Entity identifier, which is also the address of the metadata | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/saml/metadata` |
 | Assertion consumer address, where responses are received | `{public address}/tenants/{slug}/interaction/sign-in/providers/{alias}/saml`, HTTP-POST binding |
+| Optional single logout address | `{public address}/tenants/{slug}/saml/sp/{alias}/slo`, HTTP-Redirect binding |
 
-Both are built from the alias, which never changes, so that a response made for one provider is never checked against another (Threat-Federation-04). The metadata is what an administrator gives the identity provider.
+All provider-specific URLs are built from the alias, which never changes, so that a response made for one provider is never checked against another (Threat-Federation-04). The metadata is what an administrator gives the identity provider.
 
 ### Sending the person
 
@@ -1089,7 +1108,7 @@ No event carries a secret. No event carries a subject either: it identifies a pe
 | `federation.last_way_in` | Conflict | Unlinking would leave the person no way in |
 | `federation.provider_unavailable` | Unavailable | The provider did not answer, or answered something that cannot be used: no description, a description for another issuer, no keys |
 | `federation.directory_invalid` | Invalid | A directory's base, filter or attribute name breaks its rule |
-| `federation.saml_invalid` | Invalid | A SAML provider's single sign-on address, certificate or attribute name breaks its rule; the certificate's reason, such as `key_too_short`, is in the detail |
+| `federation.saml_invalid` | Invalid | Invalid SAML sign-on address, logout address, signing certificates or attribute name. The detail gives the certificate error when applicable, such as `key_too_short` |
 | `federation.custom_attributes_invalid` | Invalid | A provider's [custom attributes](#custom-attributes-from-a-provider) break their rules |
 | `federation.precedence_invalid` | Invalid | A provider's [precedence](#keeping-a-person-up-to-date) names a field its kind cannot give or a custom attribute it does not give, gives a value other than `provider`, `person` and `once`, or is given for Apple; the detail names the field |
 | `federation.group_mappings_invalid` | Invalid | A provider's [group mappings](#groups-from-a-provider) break a rule, name a group the tenant does not have, or are given for a kind that cannot map groups; the detail names the mapping by its place and the rule |
@@ -1152,6 +1171,8 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `created_at`, `updated_at` | `timestamptz` | |
 | `version` | `integer` | For optimistic locking |
 | `directory_base`, `directory_filter`, `directory_subject_attribute`, `directory_email_attribute`, `directory_name_attribute` | `text` | All present for `ldap`, all absent otherwise |
+| `saml_additional_certificates` | `text[]` | Up to three additional pinned certificates during a key change |
+| `saml_single_logout_address` | `text` | Optional HTTPS Redirect address of the upstream identity provider |
 | `saml_single_sign_on_address`, `saml_certificate`, `saml_email_attribute`, `saml_name_attribute` | `text` | All present for `saml`, all absent otherwise. The certificate in PEM |
 | `claim_attributes` | `jsonb` | The [claim attributes](#claim-attributes) of a directory or a SAML provider, an object of at most 17 members; an empty object for every other kind. Added by migration 0099 |
 | `custom_attributes` | `jsonb` | The [custom attributes](#custom-attributes-from-a-provider) of a provider of any kind, an object of at most 50 members of text, `{}` when none. Added by migration 0159 |
@@ -1185,7 +1206,7 @@ All tables are under [forced row-level security](../multi-tenancy.md#isolation-b
 | `expires_at` | `timestamptz` | |
 | `answer_subject`, `answer_email`, `answer_name` | `text` | The answer of a SAML response, or of an answer Apple posted, that passed every check: who the person is. Set once. Named `saml_` until migration 0179 |
 | `answer_email_verified` | `boolean` | Whether the provider vouched for that address: never for SAML, Apple's word for Apple. Set with the subject, absent otherwise. Added by migration 0179 |
-| `answer_claims` | `jsonb` | The standard claims the answer gave: for SAML through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`; for Apple the posted `given_name` and `family_name`. An object of members of text, but for the values of the attributes a SAML provider's [group mappings](#groups-from-a-provider) name, each a list of texts under `group_claims.<attribute>`, or `null` when it carried more than 1000 values. Set with the subject, absent otherwise. Added by migration 0099 |
+| `answer_claims` | `jsonb` | The standard claims the answer gave: for SAML through the provider's claim attributes, and the custom attributes through its custom attributes, each under `custom_attributes.<name>`; for Apple the posted `given_name` and `family_name`. An object of members of text, but for the values of the attributes a SAML provider's [group mappings](#groups-from-a-provider) name, each a list of texts under `group_claims.<attribute>`, or `null` when it carried more than 1000 values. For participants in SAML logout, `saml.logout` holds the sealed association pending the receipt. Set with the subject, absent otherwise. Added by migration 0099 |
 | `answer_refusal` | `text` | Or the reason the answer was refused, such as `signature`. Set once, in place of the five above |
 | `receipt_hash` | `bytea` | SHA-256 of the receipt given to the browser that posted the response or the answer. Set when it claims the pending authorization; the answer follows once it is checked |
 
@@ -1245,7 +1266,7 @@ A check holds that a rule offers a provider or Hodor's own ways.
 | Reusing connections to a directory between sign-ins | When the volume calls for it |
 | Synchronizing people and groups from a directory | Phase 6 |
 | SAML on the pages, in the administration interface and the command-line tool, in the demonstration | Issue-49 |
-| Signing outgoing authentication requests, encrypted assertions, single logout and unsolicited inbound responses | When an identity provider that needs them is to be supported |
+| Signing outgoing authentication requests, encrypted assertions and unsolicited inbound responses | When an identity provider that needs them is to be supported |
 | Signature algorithms beyond `RS256`, `PS256` and `ES256`; encrypted ID tokens; the UserInfo endpoint | When a provider that needs them is to be supported |
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | Routing conditions on the flow itself, such as the assurance an application asks for, beside the network | Flow editing, Milestone 26 |
