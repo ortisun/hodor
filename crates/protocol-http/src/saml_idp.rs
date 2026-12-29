@@ -30,6 +30,8 @@ pub struct SamlIdp {
     pub public_url: String,
     /// Tenant application registry and request replay protection.
     pub applications: ApplicationService,
+    /// Reads the selected attribute sources.
+    pub claims: hodor_oauth::api::ClaimMapping,
     /// Tenant signing keys.
     pub keys: KeyService,
     /// Browser sessions.
@@ -199,20 +201,17 @@ impl SamlIdp {
             .map_err(|_| unavailable)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
         let user = session.user_id();
-        if !self
+        let person = self
             .identity
             .get(&tenant, user)
             .await
-            .is_ok_and(|person| person.may_sign_in())
-        {
+            .map_err(|_| StatusCode::UNAUTHORIZED)?;
+        if !person.may_sign_in() || session.snapshot().host.as_deref() != tenant.host() {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let now = self.clock.now();
         let request =
             login_request(&value, redirect, &format!("{issuer}/saml/idp/sso"), now).ok_or(bad)?;
-        if request.format == SamlNameIdFormat::Email {
-            return Err(bad);
-        }
         let caller = Caller {
             actor: Actor::User(user),
             correlation_id: CorrelationId::generate(),
@@ -231,14 +230,26 @@ impl SamlIdp {
                 hodor_kernel::ErrorKind::Invalid => bad,
                 _ => unavailable,
             })?;
-        let subject = if request.format == SamlNameIdFormat::Transient {
-            self.fresh()
-        } else {
-            self.subjects
+        let subject = match request.format {
+            SamlNameIdFormat::Transient => self.fresh(),
+            SamlNameIdFormat::Persistent => self
+                .subjects
                 .saml_subject(&tenant, client.application_id, user)
                 .await
-                .map_err(|_| unavailable)?
+                .map_err(|_| unavailable)?,
+            SamlNameIdFormat::Email => person
+                .primary_identifier(hodor_identity::api::IdentifierKind::Email)
+                .filter(|email| client.release.email_name_id && email.is_verified())
+                .ok_or(bad)?
+                .value
+                .display()
+                .to_owned(),
         };
+        let attributes = self
+            .claims
+            .saml_attributes(&tenant, user, &client.release)
+            .await
+            .map_err(|_| unavailable)?;
         let version = self
             .keys
             .ensure_active(&tenant, KeyAlgorithm::Rs256, Caller::system())
@@ -258,7 +269,7 @@ impl SamlIdp {
                 audience: &client.entity_id,
                 recipient: &target,
                 request: Some(&request),
-                attributes: &Default::default(),
+                attributes: &attributes,
                 subject: &subject,
                 response_id: &response_id,
                 assertion_id: &assertion_id,

@@ -346,6 +346,47 @@ impl ClaimMapping {
         self.sources.attributes(tenant, user).await
     }
 
+    /// Read only the sources the administrator chose for this SAML client.
+    /// Arrays produce multiple values. Structured values use JSON text.
+    ///
+    /// # Errors
+    /// Returns an error if reading the person or memberships fails.
+    pub async fn saml_attributes(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+        release: &crate::domain::application::SamlRelease,
+    ) -> Result<BTreeMap<String, Vec<String>>, DomainError> {
+        let mut facts = PersonFacts::default();
+        if release.attributes.values().any(|s| s.reads_attributes()) {
+            facts.attributes = self.sources.attributes(tenant, user).await?;
+        }
+        if release.attributes.values().any(|s| s.reads_groups()) {
+            facts.groups = self.memberships.effective_groups(tenant, user).await?;
+        }
+        let mut attributes = BTreeMap::new();
+        for (name, source) in &release.attributes {
+            if let Some(value) = crate::domain::claim_mapper::value_of(source, &facts) {
+                let values = match value {
+                    Value::Array(items) => items,
+                    value => vec![value],
+                };
+                let texts: Vec<_> = values
+                    .into_iter()
+                    .filter(|v| !v.is_null())
+                    .map(|v| match v {
+                        Value::String(s) => s,
+                        other => other.to_string(),
+                    })
+                    .collect();
+                if !texts.is_empty() {
+                    attributes.insert(name.clone(), texts);
+                }
+            }
+        }
+        Ok(attributes)
+    }
+
     /// The claims the client's mappers add to each of `targets` of
     /// `token`, reading only what the mappers that apply need, now.
     ///

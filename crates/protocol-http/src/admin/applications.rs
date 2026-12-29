@@ -1088,6 +1088,10 @@ const SAML_CLIENT: &str = "/applications/{application_id}/saml-clients/{client_i
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegisterSaml {
+    #[serde(default)]
+    email_name_id: bool,
+    #[serde(default)]
+    attributes: serde_json::Map<String, serde_json::Value>,
     metadata_xml: Option<String>,
     entity_id: Option<String>,
     assertion_consumer_service: Option<String>,
@@ -1095,6 +1099,8 @@ struct RegisterSaml {
 
 #[derive(Serialize)]
 struct SamlRegistration {
+    email_name_id: bool,
+    attributes: serde_json::Value,
     id: String,
     application_id: String,
     entity_id: String,
@@ -1107,6 +1113,8 @@ impl From<hodor_oauth::api::SamlClient> for SamlRegistration {
             id: client.id.to_string(),
             application_id: client.application_id.to_string(),
             entity_id: client.entity_id,
+            email_name_id: client.release.email_name_id,
+            attributes: client.release.mappings(),
             assertion_consumer_service: client.assertion_consumer_service,
         }
     }
@@ -1169,9 +1177,10 @@ async fn register_saml_client(
             if consumer.parse::<axum::http::Uri>().is_err() {
                 return Err(invalid());
             }
+            let release = hodor_oauth::api::SamlRelease::parse(input.email_name_id, &input.attributes.into()).map_err(failed)?;
             let client = state
                 .applications
-                .register_saml_client(&tenant, app, &entity, &consumer, caller)
+                .register_saml_client(&tenant, app, &entity, &consumer, release, caller)
                 .await
                 .map_err(failed)?;
             Ok((StatusCode::CREATED, Json(SamlRegistration::from(client))).into_response())

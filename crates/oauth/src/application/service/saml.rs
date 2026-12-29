@@ -1,6 +1,6 @@
 //! Registration is separate from OAuth client credentials and grants.
 use super::{ApplicationService, application_not_found};
-use crate::domain::application::{ApplicationId, SamlClient, SamlClientId};
+use crate::domain::application::{ApplicationId, SamlClient, SamlClientId, SamlRelease};
 use crate::domain::event::OauthEvent;
 use hodor_kernel::{Caller, DomainError, TenantContext};
 
@@ -55,9 +55,10 @@ impl ApplicationService {
         application_id: ApplicationId,
         entity: &str,
         consumer: &str,
+        release: SamlRelease,
         caller: Caller,
     ) -> Result<SamlClient, DomainError> {
-        let client = SamlClient::register(application_id, entity, consumer)?;
+        let client = SamlClient::register(application_id, entity, consumer, release)?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.applications
             .get(uow.as_mut(), application_id)

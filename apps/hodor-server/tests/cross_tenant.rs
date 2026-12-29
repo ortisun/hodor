@@ -15759,6 +15759,8 @@ async fn saml_clients_belong_to_one_application_and_tenant() {
     for body in [
         serde_json::json!({"entity_id":"urn:invalid","assertion_consumer_service":"http://app.example/acs"}),
         serde_json::json!({"entity_id":"urn:invalid","metadata_xml":xml}),
+        serde_json::json!({"metadata_xml":xml,"attributes":{"role":{"kind":"organization","attribute":"id"}}}),
+        serde_json::json!({"metadata_xml":xml,"attributes":{"mail":{"kind":"unknown"}}}),
         serde_json::json!({"metadata_xml":"<!DOCTYPE md><md/>"}),
     ] {
         let (status, _) = call(&world, a, Method::POST, path(&one), Some(body)).await;
@@ -15794,7 +15796,6 @@ async fn saml_clients_belong_to_one_application_and_tenant() {
 
 #[tokio::test]
 async fn saml_sso_pins_the_tenant_recipient_and_request() {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
     let tenant = &world.acme;
@@ -15842,14 +15843,7 @@ async fn saml_sso_pins_the_tenant_recipient_and_request() {
     let (status, _, html) = browser.navigate(Method::POST, sso, Some(&valid)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(acs) && html.contains("RelayState"));
-    let value = html
-        .split_once("name=\"SAMLResponse\" value=\"")
-        .expect("response")
-        .1
-        .split('"')
-        .next()
-        .expect("value");
-    let xml = String::from_utf8(STANDARD.decode(value).expect("base64")).expect("XML");
+    let xml = saml_response_xml(&html);
     assert_eq!(xml.matches("<ds:SignatureValue>").count(), 2);
     for wanted in [
         "InResponseTo=\"_req1\"",
@@ -15876,15 +15870,115 @@ async fn saml_sso_pins_the_tenant_recipient_and_request() {
     );
 }
 
+fn saml_response_xml(html: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let value = html
+        .split_once("name=\"SAMLResponse\" value=\"")
+        .expect("response")
+        .1
+        .split('"')
+        .next()
+        .expect("value");
+    String::from_utf8(STANDARD.decode(value).expect("base64")).expect("XML")
+}
+
+#[tokio::test]
+async fn saml_email_requires_both_registration_and_verification() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let path = format!("/applications/{app}/saml-clients");
+    let acs = "https://books.example.org/acs";
+    for (entity, email) in [("urn:books", true), ("urn:other", false)] {
+        created(
+            &world,
+            tenant,
+            &path,
+            serde_json::json!({
+                "entity_id":entity, "assertion_consumer_service":acs, "email_name_id":email,
+                "attributes":{"mail":{"kind":"attribute","attribute":"email"},
+                    "department":{"kind":"constant","value":["R&D","Sales"]},
+                    "missing":{"kind":"custom_attribute","attribute":"missing"}}
+            }),
+        )
+        .await;
+    }
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let sso = "/tenants/acme/saml/idp/sso";
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
+    let form = |entity, id| {
+        saml_form(
+            entity,
+            acs,
+            &now,
+            id,
+            r#"<p:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress"/>"#,
+        )
+    };
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&form("urn:books", "_unverified")))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let identity = IdentityService::new(
+        Arc::new(world.database.app().clone()),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    );
+    let ana = identity
+        .get(&tenant.context, tenant.ana)
+        .await
+        .expect("ana");
+    let email = ana
+        .primary_identifier(IdentifierKind::Email)
+        .expect("email");
+    identity
+        .verify_identifier(&tenant.context, tenant.ana, email.id, Caller::system())
+        .await
+        .expect("verified");
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&form("urn:other", "_disabled")))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, html) = browser
+        .navigate(Method::POST, sso, Some(&form("urn:books", "_verified")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let xml = saml_response_xml(&html);
+    assert!(xml.contains("emailAddress\">ana@example.com</saml:NameID>"));
+    assert!(xml.contains("Name=\"mail\"><saml:AttributeValue>ana@example.com"));
+    assert!(xml.contains(">R&amp;D<") && xml.contains(">Sales<"));
+    assert!(!xml.contains("missing"));
+}
+
 fn saml_login_form(entity: &str, dest: &str, now: &str) -> String {
+    saml_form(entity, dest, now, "_req1", "")
+}
+
+fn saml_form(entity: &str, dest: &str, now: &str, id: &str, policy: &str) -> String {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let xml = format!(
         concat!(
-            r#"<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" ID="_req1" Version="2.0""#,
+            r#"<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" ID="{id}" Version="2.0""#,
             r#" IssueInstant="{now}" Destination="http://localhost:8080/tenants/acme/saml/idp/sso""#,
             r#" AssertionConsumerServiceURL="{dest}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST">"#,
-            r#"<Issuer xmlns="urn:oasis:names:tc:SAML:2.0:assertion">{entity}</Issuer></p:AuthnRequest>"#
+            r#"<Issuer xmlns="urn:oasis:names:tc:SAML:2.0:assertion">{entity}</Issuer>{policy}</p:AuthnRequest>"#
         ),
+        id = id,
+        policy = policy,
         entity = entity,
         dest = dest,
         now = now

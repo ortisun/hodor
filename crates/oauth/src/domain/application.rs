@@ -1,8 +1,11 @@
 //! Applications: what a tenant's administrator registers, and what people
 //! recognize on the consent page.
 
+use crate::domain::claim_mapper::{ClaimSource, MAX_CLAIM_MAPPERS, MAX_CONSTANT_BYTES};
 use crate::domain::text;
 use hodor_kernel::{DomainError, Timestamp};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 hodor_kernel::define_id!(
     /// Identifies an application.
@@ -179,6 +182,63 @@ hodor_kernel::define_id!(
     SamlClientId
 );
 
+/// Data an administrator explicitly permits a SAML client to receive.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SamlRelease {
+    /// Permit the verified primary address as a requested NameID.
+    pub email_name_id: bool,
+    pub(crate) attributes: BTreeMap<String, ClaimSource>,
+}
+
+impl SamlRelease {
+    /// Parse the same sources used by OAuth claim mappers. Browser sessions
+    /// have no organization context.
+    ///
+    /// # Errors
+    /// Refuses unknown sources, invalid names and oversized mappings.
+    pub fn parse(email_name_id: bool, mappings: &Value) -> Result<Self, DomainError> {
+        let invalid = || {
+            DomainError::invalid(
+                "oauth.saml_attributes_invalid",
+                "expected up to 20 SAML attributes with supported claim sources within 16 KiB",
+            )
+        };
+        let object = mappings
+            .as_object()
+            .filter(|m| m.len() <= MAX_CLAIM_MAPPERS)
+            .ok_or_else(invalid)?;
+        let mut attributes = BTreeMap::new();
+        let mut size = 0;
+        for (name, value) in object {
+            let source = ClaimSource::from_json(value)?;
+            size += name.len() + source.largest();
+            if !text::is_scope(name)
+                || size > 16 * 1024
+                || matches!(source, ClaimSource::Organization(_))
+                || matches!(&source, ClaimSource::Constant(v) if v.is_null() || v.to_string().len() > MAX_CONSTANT_BYTES)
+            {
+                return Err(invalid());
+            }
+            attributes.insert(name.clone(), source);
+        }
+        Ok(Self {
+            email_name_id,
+            attributes,
+        })
+    }
+
+    /// Attribute names and their sources, without any person's values.
+    #[must_use]
+    pub fn mappings(&self) -> Value {
+        Value::Object(
+            self.attributes
+                .iter()
+                .map(|(name, source)| (name.clone(), source.to_json()))
+                .collect(),
+        )
+    }
+}
+
 /// A single service provider with a pinned HTTP-POST response destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlClient {
@@ -190,6 +250,8 @@ pub struct SamlClient {
     pub entity_id: String,
     /// The only permitted recipient of assertions.
     pub assertion_consumer_service: String,
+    /// Explicit attribute and identifier policy.
+    pub release: SamlRelease,
 }
 
 impl SamlClient {
@@ -197,6 +259,7 @@ impl SamlClient {
         application_id: ApplicationId,
         entity_id: &str,
         consumer: &str,
+        release: SamlRelease,
     ) -> Result<Self, DomainError> {
         use crate::domain::client::{ClientType, check_redirect_uri};
         if entity_id.is_empty()
@@ -228,6 +291,7 @@ impl SamlClient {
             application_id,
             entity_id: entity_id.to_owned(),
             assertion_consumer_service: consumer.to_owned(),
+            release,
         })
     }
 

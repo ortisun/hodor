@@ -699,6 +699,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             if let Some(setting) = &config.secret_keys {
                 tenant_routes = tenant_routes.merge(hodor_protocol_http::saml_idp_routes(
                     hodor_protocol_http::SamlIdp {
+                        claims: claim_mapping(&database, Arc::new(SystemClock)),
                         public_url: config.public_url.clone(),
                         applications: client_directory(&database),
                         keys: keys.clone(),

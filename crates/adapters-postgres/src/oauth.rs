@@ -15,8 +15,8 @@ use hodor_oauth::api::{
     ClientStore, ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
     LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
     ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
-    ResponseType, SamlClient, SamlClientId, ScopeDefinition, SecurityProfile, SelfRegistration,
-    SpiffeId, Status, SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
+    ResponseType, SamlClient, SamlClientId, SamlRelease, ScopeDefinition, SecurityProfile,
+    SelfRegistration, SpiffeId, Status, SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -149,6 +149,10 @@ fn saml_client_from(row: &PgRow) -> Result<SamlClient, DomainError> {
         application_id: ApplicationId::from_uuid(row.try_get("application_id").map_err(get)?),
         entity_id: row.try_get("entity_id").map_err(get)?,
         assertion_consumer_service: row.try_get("assertion_consumer_service").map_err(get)?,
+        release: SamlRelease::parse(
+            row.try_get("email_name_id").map_err(get)?,
+            &row.try_get("attributes").map_err(get)?,
+        )?,
     })
 }
 
@@ -163,7 +167,7 @@ impl ApplicationStore for PgApplicationStore {
     ) -> Result<Option<SamlClient>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         let row = sqlx::query(
-            "SELECT c.id, c.application_id, c.entity_id, c.assertion_consumer_service
+            "SELECT c.id, c.application_id, c.entity_id, c.assertion_consumer_service, c.email_name_id, c.attributes
              FROM oauth.saml_client c JOIN oauth.application a
                ON (a.tenant_id, a.id) = (c.tenant_id, c.application_id)
              WHERE c.tenant_id = $1 AND c.entity_id = $2 AND a.status = 'enabled'
@@ -238,14 +242,16 @@ impl ApplicationStore for PgApplicationStore {
         }
         let written = sqlx::query(
             "INSERT INTO oauth.saml_client
-               (tenant_id, id, application_id, entity_id, assertion_consumer_service)
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, entity_id) DO NOTHING",
+               (tenant_id, id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (tenant_id, entity_id) DO NOTHING",
         )
         .bind(tenant.as_uuid())
         .bind(client.id.as_uuid())
         .bind(client.application_id.as_uuid())
         .bind(&client.entity_id)
         .bind(&client.assertion_consumer_service)
+        .bind(client.release.email_name_id)
+        .bind(client.release.mappings())
         .execute(db)
         .await
         .map_err(get)?;
@@ -265,7 +271,7 @@ impl ApplicationStore for PgApplicationStore {
     ) -> Result<Vec<SamlClient>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         let rows = sqlx::query(
-            "SELECT id, application_id, entity_id, assertion_consumer_service FROM oauth.saml_client
+            "SELECT id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes FROM oauth.saml_client
            WHERE tenant_id=$1 AND application_id=$2 ORDER BY entity_id",
         )
         .bind(tenant.as_uuid())

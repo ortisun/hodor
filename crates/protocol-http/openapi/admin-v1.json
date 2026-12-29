@@ -26099,6 +26099,19 @@
                         "type": "string",
                         "format": "uri",
                         "pattern": "^https://"
+                      },
+                      "email_name_id": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Permit a requested email NameID only for a verified primary address."
+                      },
+                      "attributes": {
+                        "type": "object",
+                        "maxProperties": 20,
+                        "description": "SAML attribute names mapped to claim sources. Organization sources are unavailable in SAML sessions.",
+                        "additionalProperties": {
+                          "$ref": "#/components/schemas/ClaimMapperSource"
+                        }
                       }
                     }
                   },
@@ -26111,6 +26124,19 @@
                     "properties": {
                       "metadata_xml": {
                         "type": "string"
+                      },
+                      "email_name_id": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Permit a requested email NameID only for a verified primary address."
+                      },
+                      "attributes": {
+                        "type": "object",
+                        "maxProperties": 20,
+                        "description": "SAML attribute names mapped to claim sources. Organization sources are unavailable in SAML sessions.",
+                        "additionalProperties": {
+                          "$ref": "#/components/schemas/ClaimMapperSource"
+                        }
                       }
                     }
                   }
@@ -37368,7 +37394,9 @@
           "id",
           "application_id",
           "entity_id",
-          "assertion_consumer_service"
+          "assertion_consumer_service",
+          "email_name_id",
+          "attributes"
         ],
         "properties": {
           "id": {
@@ -37387,6 +37415,19 @@
             "type": "string",
             "format": "uri",
             "pattern": "^https://"
+          },
+          "email_name_id": {
+            "type": "boolean",
+            "default": false,
+            "description": "Permit a requested email NameID only for a verified primary address."
+          },
+          "attributes": {
+            "type": "object",
+            "maxProperties": 20,
+            "description": "SAML attribute names mapped to claim sources. Organization sources are unavailable in SAML sessions.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClaimMapperSource"
+            }
           }
         }
       }
