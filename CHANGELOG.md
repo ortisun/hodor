@@ -4,6 +4,10 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ## [Unreleased]
 
+### Added
+
+- Administrators can register SAML service providers by hand or from metadata, list them per application and remove a binding. This is the first part of Milestone 28.
+
 ### Changed
 
 - **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.

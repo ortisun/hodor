@@ -506,6 +506,12 @@ Every refusal is answered in the same words: no such person, several, a wrong pa
 
 The connection is made for one sign-in and closed. Its time is limited to ten seconds.
 
+## Registering a SAML service provider
+
+The application registry owns a separate set of SAML clients. The service provider's entity ID is compared exactly within the tenant. An application can only send assertions to a registered consumer. A request that supplies another URL must fail before the browser is directed anywhere. Disabling the parent application prevents use of its clients.
+
+Metadata import is an administrative operation. Only `hodor-saml` reads XML, using the bounded parser profile for responses with external resources disabled. It reads direct children in the metadata namespace and rejects ambiguous entities, duplicate indices and unsupported consumers. The registry validates manual and imported values identically. It stores the chosen consumer, entity and identifiers, never the source XML. Audit events contain identifiers alone.
+
 ## Signing in through a SAML identity provider
 
 > Built in steps. The checks of a response, the provider kind, the routes and the finishing exist. The pages, the administration interface and the command-line tool come with Issue-49.

@@ -2537,6 +2537,29 @@ Specified in [the webhooks context](../architecture/contexts/webhooks.md). An en
 
 List and revoke historical keys here. Issuance and rotation are retired, and a key cannot authenticate a workload. [Migrate to SPIFFE](../operations/service-mesh.md#moving-existing-workloads-to-spiffe) before requesting new tokens.
 
+### SAML clients
+
+Each application can have up to 20 SAML service providers. An administrator registers each entity once per tenant. SAML clients have no OAuth client secret or grant types.
+
+| Operation | Permission | Result |
+|---|---|---|
+| `GET /applications/{application_id}/saml-clients` | `applications:read` | The application's registrations in `items` |
+| `POST /applications/{application_id}/saml-clients` | `applications:write` | `201` with the registration and its new `id` |
+| `DELETE /applications/{application_id}/saml-clients/{client_id}` | `applications:write` | `204` after removal |
+
+To register by hand, post an entity identifier and the exact HTTPS address that accepts SAML responses over HTTP-POST.
+
+```json
+{
+  "entity_id": "urn:example:payroll",
+  "assertion_consumer_service": "https://payroll.example.org/saml/acs"
+}
+```
+
+To import, send only `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
+
+Mixed input, invalid addresses and ambiguous metadata return `422`. A duplicate entity in this tenant or a full application returns `409`. A missing application or registration returns `404`. Removing and registering again gives a new client ID. These changes are audited.
+
 ### Alerts
 
 Specified in [alerts](../architecture/contexts/webhooks.md#alerts) ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)). Five kinds of administrative activity raise an alert, which is recorded as `webhooks.alert_raised`, delivered to the endpoints subscribed to that type, and sent by email to the tenant's security contacts. `GET /alerts` answers the tenant's choices and the list of alerts, with its `ETag`:
