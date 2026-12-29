@@ -4008,7 +4008,7 @@ A tenant names the **issuers of assertions** it trusts. They are not the [issuer
 | Clients | 1 to 20 clients of the tenant, each once, each confidential and without a principal: those that may present its assertions |
 | Scopes | 1 to 50 scopes, each once, each written as [a scope](#scopes-a-client-may-ask-for) is, none of OpenID Connect's (`openid`, `profile`, `email`, `address`, `phone`, `offline_access`, `groups`): the most a token of its assertions may carry |
 | Most lifetime | How long one of its assertions may live, from `iat` to `exp`: 60 to 3600 seconds; 300 unless given |
-| Subject rule | How its `sub` is mapped to a person or a workload: `user_id`, `linked_identity` with an identity provider of the tenant, or `workload_bindings` with 1 to 100 bindings; see [who an assertion names](#who-an-assertion-names) |
+| Subject rule | How an issuer maps a subject to a person through `user_id` or `linked_identity` |
 | How many | A tenant names at most 20 issuers of assertions |
 
 **Changing an issuer** replaces everything but its issuer, as a whole, with optimistic locking. A change applies from the next request; a token already issued stays in force. **Removing an issuer** refuses its assertions from the next request, and **stops every token issued for its assertions at once**: each token's [record](#the-register-of-access-tokens) names its issuer, and goes with it.
@@ -4034,14 +4034,10 @@ Each issuer has one **subject rule**. It decides who `sub` may name, and nothing
 |---|---|---|
 | `user_id` | A user identifier of the tenant, as Hodor writes it | That person. A service account or an agent is never found by this rule |
 | `linked_identity`, with one identity provider of the tenant | The person's subject at that provider, compared exactly | The person the [link](federation.md#links) of that provider and that subject belongs to, while the provider is enabled |
-| `workload_bindings`, with 1 to 100 bindings | The subject of one of the issuer's bindings, compared exactly | The service account or the agent that binding names |
 
-A **binding** is a pair of a subject, 1 to 255 characters, once per issuer, and a workload of the tenant: the issuer acts as that workload when its `sub` is that subject, such as `repo:acme/billing:ref:refs/heads/main` for a job of a continuous integration service. The identifier of a workload is a subject like any other.
+The server and CLI refuse new `workload_bindings` rules. Existing rules cannot issue tokens. [Migrate workload clients to SPIFFE](../../operations/service-mesh.md#moving-existing-workloads-to-spiffe).
 
-- **A person is never found by an email address, a username or a name**, which can pass to someone else; only by their identifier, or by a link's subject, which cannot ([Threat-Federation-11](../../security/threat-model.md#social-login-and-federation)).
-- **The subject must exist and may act**: a person who [may sign in](identity.md#lifecycle), a workload that is active. A subject the rule maps to nobody, an unknown identifier, a person of another tenant, a workload through `user_id`, a subject no link or binding holds, a link of a disabled provider, a deleted workload, is refused as `subject_unknown`; a person who may not sign in, or a disabled workload, as `subject_inactive`. Both are answered `invalid_grant`.
-
-The person or workload is found through the `AssertionSubjects` port, which the server answers over the identity and federation contexts.
+A person must exist and be allowed to sign in. The server resolves subjects through `AssertionSubjects` using the identity and federation contexts. It never uses a person's email address, username or name for this lookup. Unknown and inactive subjects both receive `invalid_grant`.
 
 ### The request
 
@@ -4433,7 +4429,6 @@ Migration 0203 adds `authorization_details` (`jsonb`, null when there are none, 
 | A JWT-SVID or a forwarded identity without `client_id`, its SPIFFE identifier taken as the client identifier | Not planned: Hodor's client identifiers are never SPIFFE identifiers ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)) |
 | JWT-SVIDs signed with `ES384`, `ES512`, `RS384`, `RS512`, `PS384` or `PS512`, which a bundle may hold keys for | When the kernel's signature checking covers them |
 | The client metadata `spiffe_id` and `spiffe_bundle_endpoint` of a client that registers itself or publishes a Client ID Metadata Document, and a bundle a client brings: a registration never binds a workload's identity, and ignores both | Not scheduled |
-| A client of an agent proving who it is with a JWT-SVID | When an agent needs it ([Decision 0055](../../decisions/0055-spiffe-jwt-client-authentication.md)) |
 | `tls_client_auth` bound to a subject's distinguished name, an IP address or an email address, which RFC 8705 also names | When a client needs one |
 | Intermediates that constrain URIs; an authority of the bundle that does is read ([Decision 0062](../../decisions/0062-the-certificate-authority-of-a-tenant.md)) | Not scheduled: the intermediates the tenant's authority signs carry none ([Decision 0071](../../decisions/0071-signing-intermediates.md)) |
 | Binding a token to a certificate whose names Envoy forwards without `Hash`, or to a Linkerd identity: there is no certificate to bind it to | Not planned |

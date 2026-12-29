@@ -13,9 +13,9 @@ Why Hodor fits a mesh this way is [Decision 0029](../decisions/0029-hodor-in-a-s
 |---|---|---|---|---|
 | Istio, with sidecars | `RequestAuthentication` | `AuthorizationPolicy` of action `CUSTOM`, to `hodor-ext-authz` | Its sidecar's certificate, `spiffe_x509` or `tls_client_auth`; a JWT-SVID from SPIRE | `mesh.provider: istio` |
 | Istio, ambient | At a waypoint | At a waypoint | A JWT-SVID from SPIRE. No identity reaches a Hodor without a sidecar | No value of the chart: `trustedProxies` and a network policy of your own |
-| Linkerd | No | No. Envoy Gateway in front, policies written from roles, or the application asks | The identity its proxy asserts, `linkerd_identity`; a JWT-SVID from SPIRE | `mesh.provider: linkerd` |
-| Consul | Adapter or JWT provider with intentions | Inbound `builtin/ext-authz` | Use an application API key over HTTPS for the adapter | `mesh.provider: consul` |
-| Kuma | Adapter | Inbound HTTP filter via `MeshProxyPatch` | Use an application API key over HTTPS for the adapter | `mesh.provider: kuma` |
+| Linkerd | No | No. Envoy Gateway in front, policies written from roles, or the application asks | A JWT-SVID from SPIRE | `mesh.provider: linkerd` |
+| Consul | Adapter or JWT provider with intentions | Inbound `builtin/ext-authz` | Use a SPIFFE client for workload tokens | `mesh.provider: consul` |
+| Kuma | Adapter | Inbound HTTP filter via `MeshProxyPatch` | Use a SPIFFE client for workload tokens | `mesh.provider: kuma` |
 | Envoy Gateway, a gateway rather than a mesh | `SecurityPolicy` with `jwt` | `SecurityPolicy` with `extAuth`, to `hodor-ext-authz` | Nothing: the workloads behind it use their mesh's way | It is the gateway Hodor names |
 
 ## Moving existing workloads to SPIFFE
@@ -35,6 +35,7 @@ Every client acting as a service account or agent needs an exact SPIFFE ID. Cont
 3. Stop old instances before applying migration 0209. It revokes outstanding workload tokens and API keys. Resource servers that verify JWTs offline can still accept them until expiry. Wait for those tokens to expire or require online checks during the change.
 4. Update each affected client through the administration API. Keep its principal, scopes and delegation rules. Send the method and ID together in a PATCH to the client, for example `{"authentication_method":"spiffe_jwt","spiffe_id":"spiffe://cluster.local/ns/shop/sa/orders"}`. For certificates use `spiffe_x509` or `tls_client_auth` with that SPIFFE ID and a trusted proxy. Replace DNS-only Linkerd authentication, standalone API keys and external JWT assertions for workloads with SPIFFE clients. The old credentials cannot be used during migration.
 5. Request fresh tokens and check the expected `sub` and `principal_kind`. Verify that the previous credential fails. The workload keeps its roles and ownership.
+6. For administration, register `urn:hodor:administration` as a resource and request scopes named after the required permissions. For signing intermediates use `urn:hodor:certificate-authority` with `certificate-authority:sign`. [Both the scope and the role are checked](../api/admin-api.md#who-may-call-it).
 
 
 ## What ran each example
@@ -341,6 +342,8 @@ Leave `mesh.provider` empty. ztunnel keeps the caller's address, so the gateway 
 | Hodor with a sidecar beside ambient workloads | **Not tried** |
 
 ## Linkerd
+
+> DNS-only `linkerd_identity` examples below describe historical deployments. Use a JWT-SVID for a service account or agent. A Linkerd DNS identity alone cannot issue workload tokens.
 
 Linkerd names a workload by a DNS name, `<service account>.<namespace>.serviceaccount.identity.linkerd.<trust domain>`, and its proxy writes the caller's identity in `l5d-client-id`, removing any value a caller sent. It checks no token and asks no outside decision, so a decision reaches Hodor by one of three paths ([Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#linkerd-gets-three-paths-since-it-can-ask-no-outside-decision)).
 

@@ -132,6 +132,8 @@ Holding a valid token is not enough: whoever accepts it must still ask the ident
 
 ## API keys
 
+> Historical design. Migration 0209 revokes active keys. The server and CLI retain listing and revocation only. [Use SPIFFE for workloads](../../operations/service-mesh.md#moving-existing-workloads-to-spiffe).
+
 An API key lets a [service account or an agent](identity.md#service-accounts-and-agents) call Hodor's administration interface and its Authorization API without a token endpoint: the key is presented as it is, as a bearer token ([Decision 0033](../../decisions/0033-api-keys.md)).
 
 | Property | Rule |
