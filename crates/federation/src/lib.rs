@@ -44,7 +44,7 @@ pub mod api {
     };
     pub use crate::application::sign_in::CODE_VERIFIER as CODE_VERIFIER_PURPOSE;
     pub use crate::application::sign_in::logout::{
-        SamlAssociation, SamlSessionStore, Upstream, UpstreamSession,
+        SAML_SESSION_PURPOSE, SamlAssociation, SamlSessionStore, Upstream, UpstreamSession,
     };
     pub use crate::application::sign_in::{
         EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, LINK_MARK, LinkAnswer,

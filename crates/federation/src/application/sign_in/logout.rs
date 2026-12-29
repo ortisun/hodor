@@ -14,7 +14,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const PENDING: &str = "federation.saml_pending_logout";
-const PURPOSE: &str = "federation.saml_session";
+/// Purpose of the sealed upstream identifiers for a verified SAML sign-in.
+pub const SAML_SESSION_PURPOSE: &str = "federation.saml_session";
 const CLAIM: &str = "saml.logout";
 
 /// Opaque association kept by the storage adapter.
@@ -193,7 +194,7 @@ impl ExternalSignIn {
             .map_err(|_| invalid())?;
         let binding = self
             .secrets
-            .seal(tenant, PURPOSE, &Secret::from(bytes))
+            .seal(tenant, SAML_SESSION_PURPOSE, &Secret::from(bytes))
             .await?;
         let row = SamlAssociation {
             provider: pending.provider_id,
@@ -261,7 +262,10 @@ impl ExternalSignIn {
         let Some(settings) = &state.settings.saml else {
             return Ok(None);
         };
-        let data = self.secrets.open(tenant, PURPOSE, &row.binding).await?;
+        let data = self
+            .secrets
+            .open(tenant, SAML_SESSION_PURPOSE, &row.binding)
+            .await?;
         let (transaction, provider_id, user, peer): (String, String, String, Upstream) =
             serde_json::from_slice(data.expose()).map_err(|_| invalid())?;
         if !provider.is_enabled()

@@ -81,6 +81,8 @@ The tables are listed in one place in `hodor-adapters-postgres`, each with its p
 |---|---|---|
 | `federation.identity_provider` | `client_secret` | `federation.client_secret` |
 | `federation.pending_authorization` | `code_verifier` | `federation.code_verifier` |
+| `federation.saml_session` | `binding` | `federation.saml_session` |
+| `oauth.saml_participant` | `binding` | `oauth.saml_participant` |
 | `credential.totp` | `sealed_secret` | `credential.totp_secret` |
 | `credential.hotp` | `sealed_secret` | `credential.hotp_secret` |
 | `oauth.refresh_token_family` | `sealed_secret` | `oauth.refresh_token_family_secret` |
@@ -90,6 +92,8 @@ The tables are listed in one place in `hodor-adapters-postgres`, each with its p
 | `oauth.backchannel_authentication_request` | `sealed_notification_token` | `oauth.backchannel_notification_token` |
 | `oauth.backchannel_authentication_request` | `sealed_auth_req_id` | `oauth.backchannel_auth_req_id` |
 | `tenant.idempotency_key` | `sealed_answer` | `tenant.idempotency_answer` |
+
+Two short-lived [SAML logout](../architecture/contexts/federation.md#saml-single-logout) values live inside other records. The pending sign-in answer uses `federation.saml_pending_logout` for the upstream association and the signed-out frame list uses `oauth.saml_logout_frame` for each SAML URL. These expire with their containing records and are outside the column resealing pass.
 
 ### Moving the secrets of an earlier version
 

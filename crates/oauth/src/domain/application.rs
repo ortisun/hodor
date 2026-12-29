@@ -239,6 +239,9 @@ impl SamlRelease {
     }
 }
 
+/// Purpose of the sealed NameID and index for one application session.
+pub const SAML_PARTICIPANT_PURPOSE: &str = "oauth.saml_participant";
+
 /// A single service provider with a pinned HTTP-POST response destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlClient {

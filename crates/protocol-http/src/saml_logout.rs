@@ -26,7 +26,7 @@ use hodor_session::api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-const SESSION: &str = "oauth.saml_participant";
+const SESSION: &str = hodor_oauth::api::SAML_PARTICIPANT_PURPOSE;
 const FRAME: &str = "oauth.saml_logout_frame";
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 const BAD: StatusCode = StatusCode::BAD_REQUEST;

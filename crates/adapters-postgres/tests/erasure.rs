@@ -85,7 +85,7 @@ const BIA_PHONE: &str = "+5511922220002";
 /// Every row the test puts in each erased table of a tenant: `$1` is the
 /// tenant, `$2` the person, `$3` the person's address as typed and `$4`
 /// as normalized. Each statement puts one row.
-const ROWS: [(&str, &str); 48] = [
+const ROWS: [(&str, &str); 50] = [
     (
         "credential.password",
         "INSERT INTO credential.password (tenant_id, user_id, password_hash, must_change, changed_at)
@@ -215,6 +215,17 @@ const ROWS: [(&str, &str); 48] = [
          VALUES ($1, gen_random_uuid(), $2, sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now(),
              'single_factor', ARRAY['password'], now(), now(), 1800, now() + interval '12 hours',
              '203.0.113.7')",
+    ),
+    (
+        "federation.saml_session",
+        "INSERT INTO federation.saml_session (tenant_id, transaction_id, provider_id, user_id, binding, expires_at)
+         VALUES ($1, gen_random_uuid(), $1, $2, '\x03', now() + interval '10 minutes')",
+    ),
+    (
+        "oauth.saml_participant",
+        "INSERT INTO oauth.saml_participant (tenant_id, client_id, session_id, binding, expires_at)
+         SELECT $1, $1, id, '\x03', absolute_expires_at FROM session.session
+         WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL",
     ),
     (
         "session.administrator_session",
@@ -465,8 +476,10 @@ async fn give_phone(
 /// application and a client, an identity provider and an organization,
 /// each with the tenant's own identifier, and a counter of failures by
 /// network address, which names nobody.
-const PARENTS: [&str; 5] = [
+const PARENTS: [&str; 6] = [
     "INSERT INTO oauth.application VALUES ($1, $1, 'Billing', false, 'enabled', now(), now(), 0)",
+    "INSERT INTO oauth.saml_client (tenant_id, id, application_id, entity_id, assertion_consumer_service)
+     VALUES ($1, $1, $1, 'urn:billing', 'https://billing.example.com/acs')",
     "INSERT INTO oauth.client (tenant_id, id, application_id, name, client_type,
          authentication_method, grant_types, redirect_uris, allowed_scopes, require_pkce,
          access_token_seconds, id_token_seconds, refresh_token_seconds,
