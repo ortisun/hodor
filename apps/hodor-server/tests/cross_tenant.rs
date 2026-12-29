@@ -16398,3 +16398,138 @@ async fn saml_signed_requests_follow_the_current_pins_even_after_consent() {
     assert_eq!(status, StatusCode::OK);
     assert!(answer.contains("SAMLResponse"));
 }
+
+#[tokio::test]
+async fn saml_logout_ends_the_openid_session_and_notifies_the_other_clients() {
+    saml_logout_round_trip(true).await;
+}
+
+#[tokio::test]
+async fn saml_participants_receive_signed_requests_on_openid_logout() {
+    saml_logout_round_trip(false).await;
+}
+
+async fn saml_logout_round_trip(from_saml: bool) {
+    use hodor_saml::{LogoutRedirect, LogoutRequest, testing::TestIdentityProvider};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let (client, tokens, mut browser) = pairwise_tokens(&world, tenant).await;
+    with_frontchannel_address(&world, tenant, &client.0).await;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let mut entries = Vec::new();
+    for name in ["books", "reports"] {
+        let entity = format!("urn:test:{name}");
+        let sp = TestIdentityProvider::rsa(&entity);
+        created(&world,tenant,&format!("/applications/{app}/saml-clients"),serde_json::json!({
+            "entity_id":entity,"assertion_consumer_service":format!("https://{name}.example.org/acs"),
+            "single_logout_service":format!("https://{name}.example.org/logout"),
+            "signing_certificates":[sp.certificate_pem()]
+        })).await;
+        let (status, _, prompt) = browser
+            .navigate(
+                Method::GET,
+                &format!("/tenants/acme/saml/idp/launch?entity_id={entity}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let ticket = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+        let (status, _, html) = browser
+            .navigate(
+                Method::POST,
+                "/tenants/acme/saml/idp/consent",
+                Some(&ticket),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let xml = saml_response_xml(&html);
+        let subject = xml
+            .split_once("nameid-format:persistent\">")
+            .expect("subject")
+            .1
+            .split_once("</saml:NameID>")
+            .expect("subject")
+            .0
+            .to_owned();
+        let index = xml
+            .split_once("SessionIndex=\"")
+            .expect("index")
+            .1
+            .split_once('"')
+            .expect("index")
+            .0
+            .to_owned();
+        entries.push((sp, subject, index));
+    }
+    let old_cookie = browser.cookies[SESSION_COOKIE].clone();
+    if from_saml {
+        let (sp, subject, index) = &entries[0];
+        let url = |index: &str| {
+            let message = LogoutRequest {
+                id: "_end".into(),
+                issuer: sp.entity_id().to_owned(),
+                subject: subject.clone(),
+                format: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent".into(),
+                index: index.to_owned(),
+            };
+            sp.logout_url(LogoutRedirect::request(
+                &message,
+                "http://localhost:8080/tenants/acme/saml/idp/slo",
+                time::OffsetDateTime::now_utc(),
+            ))
+            .trim_start_matches("http://localhost:8080")
+            .to_owned()
+        };
+        let valid = url(index);
+        let unsigned = valid.split_once('&').expect("signature").0;
+        for refused in [unsigned, &url(&entries[1].2)] {
+            assert_eq!(
+                browser.navigate(Method::GET, refused, None).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let (status, _, page) = browser.navigate(Method::GET, &valid, None).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("https://billing.example.com/frontchannel-logout?"));
+        assert!(page.contains("https://reports.example.org/logout?SAMLRequest="));
+        assert!(page.contains("https://books.example.org/logout?SAMLResponse="));
+        assert!(!page.contains("https://books.example.org/logout?SAMLRequest="));
+    } else {
+        let hint = tokens["id_token"].as_str().expect("id token");
+        let (status, location, _) = browser
+            .navigate(Method::GET, &end_session_path(tenant.slug, hint), None)
+            .await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(
+            location.as_deref(),
+            Some("/tenants/acme/account/signed-out?continue=logout")
+        );
+        let (_, reply) = browser
+            .send(Method::GET, "/tenants/acme/interaction/signed-out", None)
+            .await;
+        let frames = reply["frames"].as_array().expect("frames");
+        assert_eq!(frames.len(), 3);
+        for name in ["books", "reports"] {
+            assert!(frames.iter().any(|f| f.as_str().is_some_and(|url| {
+                url.starts_with(&format!("https://{name}.example.org/logout?SAMLRequest="))
+                    && url.contains("&Signature=")
+            })));
+        }
+    }
+    browser
+        .cookies
+        .insert(SESSION_COOKIE.to_owned(), old_cookie);
+    assert_eq!(
+        browser
+            .send(Method::GET, "/tenants/acme/interaction/session", None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}

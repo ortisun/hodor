@@ -84,6 +84,31 @@ pub trait ApplicationStore: Send + Sync {
         application: ApplicationId,
     ) -> Result<Vec<SamlClient>, DomainError>;
 
+    /// Keep the latest signed-in session index for an application.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn remember_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        session: SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: Timestamp,
+        now: Timestamp,
+    ) -> Result<(), DomainError>;
+
+    /// Read enabled SAML participants under a shared lock.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn saml_participants(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: SessionId,
+        now: Timestamp,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError>;
+
     /// Replace the signing pins only if the caller read the current set.
     ///
     /// # Errors

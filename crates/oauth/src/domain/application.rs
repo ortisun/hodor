@@ -254,6 +254,8 @@ pub struct SamlClient {
     pub release: SamlRelease,
     /// Empty for unsigned requests, otherwise one of these pins must verify.
     pub signing_certificates: Vec<String>,
+    /// Pinned HTTP-Redirect destination for single logout.
+    pub single_logout_service: Option<String>,
 }
 
 impl SamlClient {
@@ -263,6 +265,7 @@ impl SamlClient {
         consumer: &str,
         release: SamlRelease,
         signing_certificates: Vec<String>,
+        single_logout_service: Option<String>,
     ) -> Result<Self, DomainError> {
         use crate::domain::client::{ClientType, check_redirect_uri};
         if entity_id.is_empty()
@@ -289,6 +292,17 @@ impl SamlClient {
                 "a SAML assertion consumer must be an exact HTTPS address",
             ));
         }
+        if let Some(address) = &single_logout_service
+            && (signing_certificates.is_empty()
+                || address.contains('?')
+                || !address.starts_with("https://")
+                || check_redirect_uri(address, ClientType::Confidential).is_err())
+        {
+            return Err(DomainError::invalid(
+                "oauth.saml_logout_invalid",
+                "single logout requires signing certificates and an HTTPS endpoint without a query",
+            ));
+        }
         Ok(Self {
             id: SamlClientId::generate(),
             application_id,
@@ -296,6 +310,7 @@ impl SamlClient {
             assertion_consumer_service: consumer.to_owned(),
             release,
             signing_certificates,
+            single_logout_service,
         })
     }
 

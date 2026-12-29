@@ -149,6 +149,7 @@ fn saml_client_from(row: &PgRow) -> Result<SamlClient, DomainError> {
         application_id: ApplicationId::from_uuid(row.try_get("application_id").map_err(get)?),
         entity_id: row.try_get("entity_id").map_err(get)?,
         assertion_consumer_service: row.try_get("assertion_consumer_service").map_err(get)?,
+        single_logout_service: row.try_get("single_logout_service").map_err(get)?,
         signing_certificates: row.try_get("signing_certificates").map_err(get)?,
         release: SamlRelease::parse(
             row.try_get("email_name_id").map_err(get)?,
@@ -168,7 +169,7 @@ impl ApplicationStore for PgApplicationStore {
     ) -> Result<Option<SamlClient>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         let row = sqlx::query(
-            "SELECT c.id, c.application_id, c.entity_id, c.assertion_consumer_service, c.email_name_id, c.attributes, c.signing_certificates
+            "SELECT c.id, c.application_id, c.entity_id, c.assertion_consumer_service, c.email_name_id, c.attributes, c.signing_certificates,c.single_logout_service
              FROM oauth.saml_client c JOIN oauth.application a
                ON (a.tenant_id, a.id) = (c.tenant_id, c.application_id)
              WHERE c.tenant_id = $1 AND c.entity_id = $2 AND a.status = 'enabled'
@@ -270,8 +271,8 @@ impl ApplicationStore for PgApplicationStore {
         }
         let written = sqlx::query(
             "INSERT INTO oauth.saml_client
-               (tenant_id, id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes, signing_certificates)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (tenant_id, entity_id) DO NOTHING",
+               (tenant_id, id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes, signing_certificates,single_logout_service)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8,$9) ON CONFLICT (tenant_id, entity_id) DO NOTHING",
         )
         .bind(tenant.as_uuid())
         .bind(client.id.as_uuid())
@@ -281,6 +282,7 @@ impl ApplicationStore for PgApplicationStore {
         .bind(client.release.email_name_id)
         .bind(client.release.mappings())
         .bind(&client.signing_certificates)
+        .bind(&client.single_logout_service)
         .execute(db)
         .await
         .map_err(get)?;
@@ -300,7 +302,7 @@ impl ApplicationStore for PgApplicationStore {
     ) -> Result<Vec<SamlClient>, DomainError> {
         let tenant = uow.tenant().tenant_id();
         let rows = sqlx::query(
-            "SELECT id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes, signing_certificates FROM oauth.saml_client
+            "SELECT id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes, signing_certificates,single_logout_service FROM oauth.saml_client
            WHERE tenant_id=$1 AND application_id=$2 ORDER BY entity_id",
         )
         .bind(tenant.as_uuid())
@@ -309,6 +311,69 @@ impl ApplicationStore for PgApplicationStore {
         .await
         .map_err(get)?;
         rows.iter().map(saml_client_from).collect()
+    }
+
+    async fn remember_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        session: hodor_session::api::SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: Timestamp,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        sqlx::query("DELETE FROM oauth.saml_participant WHERE tenant_id=$1 AND expires_at<=$2")
+            .bind(tenant.as_uuid())
+            .bind(now)
+            .execute(&mut *db)
+            .await
+            .map_err(get)?;
+        sqlx::query(
+            "INSERT INTO oauth.saml_participant(tenant_id,client_id,session_id,binding,expires_at)
+           VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,session_id,client_id)
+           DO UPDATE SET binding=EXCLUDED.binding, expires_at=EXCLUDED.expires_at",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.as_uuid())
+        .bind(session.as_uuid())
+        .bind(binding.as_bytes())
+        .bind(expires)
+        .execute(db)
+        .await
+        .map_err(get)?;
+        Ok(())
+    }
+
+    async fn saml_participants(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: hodor_session::api::SessionId,
+        now: Timestamp,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows = sqlx::query(
+            "SELECT c.*,p.binding FROM oauth.saml_participant p
+          JOIN oauth.saml_client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
+          JOIN oauth.application a ON (a.tenant_id,a.id)=(c.tenant_id,c.application_id)
+          WHERE p.tenant_id=$1 AND p.session_id=$2 AND p.expires_at>$3 AND a.status='enabled'
+          AND c.single_logout_service IS NOT NULL ORDER BY c.id FOR SHARE OF a,c,p",
+        )
+        .bind(tenant.as_uuid())
+        .bind(session.as_uuid())
+        .bind(now)
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(get)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    saml_client_from(row)?,
+                    hodor_kernel::SealedSecret::from_stored(row.try_get("binding").map_err(get)?),
+                ))
+            })
+            .collect()
     }
 
     async fn rotate_saml(

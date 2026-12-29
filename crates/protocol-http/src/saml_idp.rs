@@ -30,6 +30,7 @@ use std::sync::Arc;
 /// Services required to issue SAML assertions.
 #[derive(Clone)]
 pub struct SamlIdp {
+    pub front_channel: Option<crate::FrontChannel>,
     /// Public origin of the installation.
     pub public_url: String,
     /// Tenant application registry and request replay protection.
@@ -60,6 +61,10 @@ impl std::fmt::Debug for SamlIdp {
 pub fn saml_idp_routes(state: SamlIdp) -> Router {
     Router::new()
         .route("/saml/idp/metadata", get(metadata))
+        .route(
+            "/saml/idp/slo",
+            get(crate::saml_logout::logout).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
         .route(
             "/saml/idp/launch",
             get(launch).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
@@ -429,6 +434,28 @@ impl SamlIdp {
             .map_err(|_| unavailable)?;
         let keys = self.keys.clone();
         let (response_id, assertion_id) = (self.fresh(), self.fresh());
+        let participation = if client.single_logout_service.is_some() {
+            let front = self.front_channel.as_ref().ok_or(unavailable)?;
+            let sealed = front
+                .saml
+                .binding(
+                    &tenant,
+                    session.id(),
+                    client.id,
+                    &subject,
+                    format.uri(),
+                    &assertion_id,
+                )
+                .await?;
+            Some((
+                tenant.clone(),
+                session.id(),
+                session.snapshot().absolute_expires_at,
+                sealed,
+            ))
+        } else {
+            None
+        };
         let recipient = client.assertion_consumer_service;
         let target = recipient.clone();
         // xml-sec's signer is synchronous. Keep its work off the async
@@ -459,6 +486,12 @@ impl SamlIdp {
         .await
         .map_err(|_| unavailable)?
         .ok_or(unavailable)?;
+        if let Some((tenant, session, expires, sealed)) = participation {
+            self.applications
+                .remember_saml_session(&tenant, client.id, session, sealed, expires)
+                .await
+                .map_err(|_| unavailable)?;
+        }
         let mut parameters = vec![("SAMLResponse", signed.as_str())];
         if let Some(value) = relay {
             parameters.push(("RelayState", value));

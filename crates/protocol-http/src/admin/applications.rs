@@ -1088,6 +1088,7 @@ const SAML_CLIENT: &str = "/applications/{application_id}/saml-clients/{client_i
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegisterSaml {
+    single_logout_service: Option<String>,
     #[serde(default)]
     signing_certificates: Vec<String>,
     #[serde(default)]
@@ -1101,6 +1102,7 @@ struct RegisterSaml {
 
 #[derive(Serialize)]
 struct SamlRegistration {
+    single_logout_service: Option<String>,
     signing_certificates: Vec<String>,
     email_name_id: bool,
     attributes: serde_json::Value,
@@ -1117,6 +1119,7 @@ impl From<hodor_oauth::api::SamlClient> for SamlRegistration {
             application_id: client.application_id.to_string(),
             entity_id: client.entity_id,
             signing_certificates: client.signing_certificates,
+            single_logout_service: client.single_logout_service,
             email_name_id: client.release.email_name_id,
             attributes: client.release.mappings(),
             assertion_consumer_service: client.assertion_consumer_service,
@@ -1172,20 +1175,35 @@ async fn register_saml_client(
                 input.assertion_consumer_service,
             ) {
                 (Some(xml), None, None) => {
-                    let sp = hodor_federation::api::read_service_provider_with_pins(&xml,!input.signing_certificates.is_empty()).ok_or_else(invalid)?;
+                    let sp = hodor_federation::api::read_service_provider_with_pins(
+                        &xml,
+                        !input.signing_certificates.is_empty(),
+                    ).ok_or_else(invalid)?;
                     (sp.entity_id().to_owned(), sp.assertion_consumer_address().to_owned())
                 }
                 (None, Some(entity), Some(consumer)) => (entity, consumer),
                 _ => return Err(invalid()),
             };
-            if consumer.parse::<axum::http::Uri>().is_err() {
+            if consumer.parse::<axum::http::Uri>().is_err()
+                || input.single_logout_service.as_ref()
+                    .is_some_and(|s| s.parse::<axum::http::Uri>().is_err())
+            {
                 return Err(invalid());
             }
             hodor_federation::api::signing_keys(&input.signing_certificates).map_err(failed)?;
-            let release = hodor_oauth::api::SamlRelease::parse(input.email_name_id, &input.attributes.into()).map_err(failed)?;
-            let client = state
-                .applications
-                .register_saml_client(&tenant, app,hodor_oauth::api::RegisterSamlClient{entity:&entity,consumer:&consumer,release,signing_certificates:input.signing_certificates},caller)
+            let release = hodor_oauth::api::SamlRelease::parse(
+                input.email_name_id,
+                &input.attributes.into(),
+            ).map_err(failed)?;
+            let registration = hodor_oauth::api::RegisterSamlClient {
+                entity: &entity,
+                consumer: &consumer,
+                release,
+                signing_certificates: input.signing_certificates,
+                single_logout_service: input.single_logout_service,
+            };
+            let client = state.applications
+                .register_saml_client(&tenant, app, registration, caller)
                 .await
                 .map_err(failed)?;
             Ok((StatusCode::CREATED, Json(SamlRegistration::from(client))).into_response())

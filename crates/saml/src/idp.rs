@@ -228,6 +228,7 @@ pub fn identity_provider_metadata(entity: &str, sso: &str, keys: &[RsaKey<'_>]) 
         concat!(
             r#"<md:EntityDescriptor xmlns:md="{METADATA}" xmlns:ds="{SIGNATURE}" entityID="{entity}">"#,
             r#"<md:IDPSSODescriptor protocolSupportEnumeration="{PROTOCOL}" WantAuthnRequestsSigned="false">{signing}"#,
+            r#"<md:SingleLogoutService Binding="{REDIRECT}" Location="{slo}"/>"#,
             r#"<md:NameIDFormat>{PERSISTENT}</md:NameIDFormat><md:NameIDFormat>{TRANSIENT}</md:NameIDFormat><md:NameIDFormat>{EMAIL}</md:NameIDFormat>"#,
             r#"<md:SingleSignOnService Binding="{REDIRECT}" Location="{sso}"/>"#,
             r#"<md:SingleSignOnService Binding="{HTTP_POST}" Location="{sso}"/></md:IDPSSODescriptor>"#,
@@ -243,6 +244,7 @@ pub fn identity_provider_metadata(entity: &str, sso: &str, keys: &[RsaKey<'_>]) 
         TRANSIENT = TRANSIENT,
         signing = signing,
         entity = escape(entity),
+        slo = escape(&format!("{}/slo", sso.trim_end_matches("/sso"))),
         sso = escape(sso)
     )
 }
@@ -340,7 +342,7 @@ impl LoginResponse<'_> {
                 r#"<saml:SubjectConfirmationData{correlation} Recipient="{recipient}" NotOnOrAfter="{until}"/>"#,
                 r#"</saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="{now}" NotOnOrAfter="{until}">"#,
                 r#"<saml:AudienceRestriction><saml:Audience>{audience}</saml:Audience></saml:AudienceRestriction>"#,
-                r#"</saml:Conditions><saml:AuthnStatement AuthnInstant="{authenticated}"><saml:AuthnContext>"#,
+                r#"</saml:Conditions><saml:AuthnStatement AuthnInstant="{authenticated}" SessionIndex="{assertion_id}"><saml:AuthnContext>"#,
                 r#"<saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified</saml:AuthnContextClassRef>"#,
                 r#"</saml:AuthnContext></saml:AuthnStatement>{attributes}</saml:Assertion></samlp:Response>"#
             ),

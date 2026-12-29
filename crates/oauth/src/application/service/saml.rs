@@ -11,6 +11,7 @@ pub struct RegisterSamlClient<'a> {
     pub consumer: &'a str,
     pub release: SamlRelease,
     pub signing_certificates: Vec<String>,
+    pub single_logout_service: Option<String>,
 }
 
 /// One request, freshly parsed on both visits. A launch has no external consumer.
@@ -155,6 +156,7 @@ impl ApplicationService {
             registration.consumer,
             registration.release,
             registration.signing_certificates,
+            registration.single_logout_service,
         )?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.applications
@@ -193,6 +195,77 @@ impl ApplicationService {
         self.applications
             .saml_clients(uow.as_mut(), application_id)
             .await
+    }
+
+    /// Keep the sealed subject and session index for an issued assertion.
+    ///
+    /// # Errors
+    /// Returns an error if the participant could not be saved.
+    pub async fn remember_saml_session(
+        &self,
+        tenant: &TenantContext,
+        client: SamlClientId,
+        session: hodor_session::api::SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: hodor_kernel::Timestamp,
+    ) -> Result<(), DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.applications
+            .remember_saml(
+                uow.as_mut(),
+                client,
+                session,
+                binding,
+                expires,
+                self.clock.now(),
+            )
+            .await?;
+        uow.commit().await
+    }
+
+    /// List enabled participants of one browser session.
+    ///
+    /// # Errors
+    /// Returns an error if storage fails.
+    pub async fn saml_participants(
+        &self,
+        tenant: &TenantContext,
+        session: hodor_session::api::SessionId,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        self.applications
+            .saml_participants(uow.as_mut(), session, self.clock.now())
+            .await
+    }
+
+    /// Reserve a verified logout ID while checking that the registration,
+    /// signing keys and browser binding have not changed since verification.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    pub async fn claim_saml_logout(
+        &self,
+        tenant: &TenantContext,
+        session: hodor_session::api::SessionId,
+        client: &SamlClient,
+        binding: &hodor_kernel::SealedSecret,
+        id: &str,
+    ) -> Result<bool, DomainError> {
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        let now = self.clock.now();
+        let current = self
+            .applications
+            .saml_participants(uow.as_mut(), session, now)
+            .await?;
+        if !current.iter().any(|(c, b)| c == client && b == binding) {
+            return Ok(false);
+        }
+        let reserved = self
+            .applications
+            .reserve_saml_request(uow.as_mut(), client.id, id, None, now)
+            .await?;
+        uow.commit().await?;
+        Ok(reserved)
     }
 
     /// Replace the complete set atomically. Rotation cannot turn off signing.

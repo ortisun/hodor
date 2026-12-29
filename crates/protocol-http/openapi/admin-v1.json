@@ -26100,6 +26100,11 @@
                         "format": "uri",
                         "pattern": "^https://"
                       },
+                      "single_logout_service": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "HTTPS logout endpoint for HTTP-Redirect. Requires signing certificates and no query or fragment."
+                      },
                       "signing_certificates": {
                         "type": "array",
                         "maxItems": 4,
@@ -26133,6 +26138,11 @@
                     "properties": {
                       "metadata_xml": {
                         "type": "string"
+                      },
+                      "single_logout_service": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "HTTPS logout endpoint for HTTP-Redirect. Requires signing certificates and no query or fragment."
                       },
                       "signing_certificates": {
                         "type": "array",
@@ -37562,6 +37572,11 @@
             "type": "string",
             "format": "uri",
             "pattern": "^https://"
+          },
+          "single_logout_service": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "description": "HTTPS logout endpoint for HTTP-Redirect. Requires signing certificates and no query or fragment."
           },
           "signing_certificates": {
             "type": "array",

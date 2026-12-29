@@ -115,6 +115,19 @@ impl TestIdentityProvider {
         }
     }
 
+    /// Sign an HTTP-Redirect logout message with the RSA fixture.
+    #[must_use]
+    pub fn logout_url(&self, message: crate::LogoutRedirect) -> String {
+        let PrivateKey::Rsa(pkcs8) = &self.private_key else {
+            panic!("RSA fixture")
+        };
+        let key = RsaSigningKey::from_pkcs8_der(pkcs8).expect("key");
+        let signature = key
+            .sign(SignatureAlgorithm::RsaSha256, message.signing_input())
+            .expect("signed");
+        message.signed(&signature)
+    }
+
     /// Run the production IdP writer with this test provider's RSA key.
     #[must_use]
     pub fn issue(&self, response: &crate::LoginResponse<'_>) -> String {

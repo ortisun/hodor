@@ -595,6 +595,13 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         // Clients are told through the browser only where ID tokens are
         // issued: no client knows a session otherwise.
         let told = FrontChannel {
+            saml: hodor_protocol_http::SamlLogout {
+                applications: client_directory(&database),
+                keys: keys.clone(),
+                secrets: secret_box(setting, &database)?,
+                random: Arc::new(OsRandom),
+                clock: Arc::new(SystemClock),
+            },
             service: front_channel_logout(
                 &database,
                 pairwise_subjects(&database, secret_box(setting, &database)?),
@@ -699,6 +706,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             if let Some(setting) = &config.secret_keys {
                 tenant_routes = tenant_routes.merge(hodor_protocol_http::saml_idp_routes(
                     hodor_protocol_http::SamlIdp {
+                        front_channel: front_channel.clone(),
                         claims: claim_mapping(&database, Arc::new(SystemClock)),
                         public_url: config.public_url.clone(),
                         applications: client_directory(&database),

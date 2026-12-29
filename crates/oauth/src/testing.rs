@@ -100,11 +100,16 @@ fn modified(code: &'static str) -> DomainError {
     DomainError::conflict(code, "it was changed by someone else; read it again")
 }
 
+type Participants = BTreeMap<
+    (TenantId, hodor_session::api::SessionId, SamlClientId),
+    (hodor_kernel::SealedSecret, Timestamp),
+>;
 type SamlRequests = BTreeMap<(TenantId, SamlClientId, String), (Timestamp, Option<[u8; 32]>)>;
 
 /// Applications kept in memory.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryApplications {
+    participants: Arc<Mutex<Participants>>,
     requests: Arc<Mutex<SamlRequests>>,
     saml: Arc<Mutex<BTreeMap<(TenantId, SamlClientId), SamlClient>>>,
     rows: Arc<Mutex<BTreeMap<(TenantId, ApplicationId), Application>>>,
@@ -218,6 +223,44 @@ impl ApplicationStore for InMemoryApplications {
             .collect();
         items.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
         Ok(items)
+    }
+    async fn remember_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        session: hodor_session::api::SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: Timestamp,
+        _now: Timestamp,
+    ) -> Result<(), DomainError> {
+        lock(&self.participants).insert(
+            (uow.tenant().tenant_id(), session, client),
+            (binding, expires),
+        );
+        Ok(())
+    }
+
+    async fn saml_participants(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: hodor_session::api::SessionId,
+        now: Timestamp,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let apps = lock(&self.rows);
+        let clients = lock(&self.saml);
+        Ok(lock(&self.participants)
+            .iter()
+            .filter_map(|((owner, sid, id), (binding, expires))| {
+                let client = clients.get(&(tenant, *id))?;
+                (*owner == tenant
+                    && *sid == session
+                    && *expires > now
+                    && client.single_logout_service.is_some()
+                    && apps.get(&(tenant, client.application_id))?.is_enabled())
+                .then(|| (client.clone(), binding.clone()))
+            })
+            .collect())
     }
     async fn rotate_saml(
         &self,
