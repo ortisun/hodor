@@ -22,6 +22,7 @@ use xml_sec::xmldsig::{
 use crate::key::IdentityProviderKey;
 use crate::names::{ASSERTION, BEARER, ECDSA_SHA256, PROTOCOL, RSA_SHA256, SUCCESS};
 use crate::response::ServiceProvider;
+pub use crate::response::check_issued_response;
 use crate::text::{escape, instant};
 
 /// The public part of an RSA key of 1024 bits, its modulus and exponent,

@@ -53,6 +53,36 @@ fn signed(initiated: bool) -> String {
 }
 
 #[test]
+fn only_the_issuer_test_profile_accepts_two_signatures() {
+    use hodor_saml::{
+        Expected, IdentityProviderKey, Reason, ServiceProvider, check_response,
+        testing::check_issued_response,
+    };
+    let sp = ServiceProvider::new("urn:books", "https://books.example/acs");
+    let key = IdentityProviderKey::from_certificate(include_str!(
+        "../../../deploy/dev-saml-provider/certificate.pem"
+    ))
+    .expect("fixture certificate");
+    let expected = Expected {
+        service_provider: &sp,
+        issuer: "urn:idp",
+        key: &key,
+        request_id: "_request",
+        now: OffsetDateTime::UNIX_EPOCH,
+    };
+    let posted = STANDARD.encode(signed(false));
+    assert_eq!(
+        check_response(&posted, &expected)
+            .expect_err("single signature required")
+            .reason(),
+        Reason::Wrapping
+    );
+    let assertion = check_issued_response(&posted, &expected).expect("both signatures verified");
+    assert_eq!(assertion.name_id(), "ana@example.org");
+    assert_eq!(assertion.first_value("team"), Some("R&D"));
+}
+
+#[test]
 fn only_solicited_responses_correlate_with_a_request() {
     let xml = signed(false);
     assert_eq!(xml.matches("InResponseTo=\"_request\"").count(), 2);

@@ -12,8 +12,8 @@ use xml_sec::api::Operation;
 use xml_sec::policy::{PolicyCompileContext, PolicyCompiler, PolicyProfile, PolicyViolation};
 use xml_sec::provider::RustCryptoProvider;
 use xml_sec::xmldsig::{
-    DsigStatus, FailureReason, SignatureAlgorithm, VerificationKey, VerificationRequest,
-    VerifyEvidence,
+    DsigStatus, FailureReason, SignatureAlgorithm, SignatureRequirement, VerificationKey,
+    VerificationRequest, VerifyEvidence,
 };
 use xml_sec::{
     DocumentView, Node, NodeId, NodeIdentity, ParseError, XmlDocumentError, XmlSecError,
@@ -171,6 +171,56 @@ impl Attribute {
 ///
 /// A [`Refusal`] with the reason of the first check that failed.
 pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion, Refusal> {
+    verify(posted, expected, |view, assertion, signatures| {
+        // Decision 0019. This applies to every inbound response, including
+        // when the testing feature is enabled.
+        let signature = match signatures {
+            [] => return Err(Reason::Unsigned.into()),
+            [one] => *one,
+            _ => return Err(Reason::Wrapping.into()),
+        };
+        Ok([inspect_signature(view, assertion, signature, expected)?])
+    })
+}
+
+/// Test the solicited IdP output with both signatures on the original document.
+/// The production SP deliberately uses a different signature count.
+///
+/// # Errors
+/// Refuses either missing or invalid signature and any failed assertion check.
+#[cfg(feature = "testing")]
+pub fn check_issued_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion, Refusal> {
+    verify(posted, expected, |view, assertion, signatures| {
+        let [outer, inner] = signatures else {
+            return Err(if signatures.len() < 2 {
+                Reason::Unsigned
+            } else {
+                Reason::Wrapping
+            }
+            .into());
+        };
+        let assertion_plan = inspect_signature(view, assertion, *inner, expected)?;
+        let response_plan = inspect_signature(view, assertion, *outer, expected)?;
+        if !response_plan.response_is_signed || assertion_plan.response_is_signed {
+            return Err(Reason::Wrapping.into());
+        }
+        if [response_plan.algorithm, assertion_plan.algorithm] != [SignatureAlgorithm::RsaSha256; 2]
+        {
+            return Err(Reason::Algorithm.into());
+        }
+        Ok([response_plan, assertion_plan])
+    })
+}
+
+fn verify<const N: usize>(
+    posted: &str,
+    expected: &Expected<'_>,
+    inspect: impl for<'a> FnOnce(
+        DocumentView<'a>,
+        Node<'a, 'a>,
+        &[Node<'a, 'a>],
+    ) -> Result<[Plan; N], Refusal>,
+) -> Result<Assertion, Refusal> {
     // Step 1: base64 of UTF-8 text, within the size.
     let xml = decode(posted)?;
 
@@ -188,7 +238,16 @@ pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion
         .map_err(parse_refusal)?;
 
     // Steps 3 to 10: the shape, before any cryptography.
-    let plan = document.with_view(|view| inspect(view, expected))?;
+    let plans = document.with_view(|view| {
+        let assertion = inspect_envelope(view)?;
+        let signatures: Vec<_> = view
+            .document()
+            .descendants()
+            .filter(|node| is(*node, SIGNATURE, "Signature"))
+            .collect();
+        inspect(view, assertion, &signatures)
+    })?;
+    let plan = &plans[0];
 
     // Step 11: the signature, with the configured key only.
     let key = VerificationKey {
@@ -203,7 +262,8 @@ pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion
         .verify(
             &document,
             &VerificationRequest {
-                expected_targets: &[plan.signed],
+                expected_targets: &plans.each_ref().map(|p| p.signed),
+                signatures: SignatureRequirement::Exactly(N),
                 ..Default::default()
             },
         )
@@ -220,7 +280,7 @@ pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion
     }
 
     // Steps 12 to 17: what the signed assertion says.
-    document.with_view(|view| read(view, &plan, expected))
+    document.with_view(|view| read(view, plan, expected))
 }
 
 /// The `SecureSaml` profile of `xml-sec`, restricted to the limits above.
@@ -312,7 +372,7 @@ fn failure(evidence: &VerifyEvidence) -> Reason {
     }
 }
 
-fn inspect(view: DocumentView<'_>, expected: &Expected<'_>) -> Result<Plan, Refusal> {
+fn inspect_envelope(view: DocumentView<'_>) -> Result<Node<'_, '_>, Refusal> {
     let tree = view.document();
 
     // Step 3: no processing instruction, no comment.
@@ -360,17 +420,17 @@ fn inspect(view: DocumentView<'_>, expected: &Expected<'_>) -> Result<Plan, Refu
         return Err(Reason::Wrapping.into());
     }
 
-    // Step 6: exactly one signature in the whole document, on the assertion
-    // or on the response, holding only what a signature holds.
-    let signatures: Vec<Node<'_, '_>> = tree
-        .descendants()
-        .filter(|node| is(*node, SIGNATURE, "Signature"))
-        .collect();
-    let signature = match signatures.as_slice() {
-        [] => return Err(Reason::Unsigned.into()),
-        [one] => *one,
-        _ => return Err(Reason::Wrapping.into()),
-    };
+    Ok(assertion)
+}
+
+fn inspect_signature(
+    view: DocumentView<'_>,
+    assertion: Node<'_, '_>,
+    signature: Node<'_, '_>,
+    expected: &Expected<'_>,
+) -> Result<Plan, Refusal> {
+    // Step 6: require a direct signature on the assertion or response.
+    let response = view.document().root_element();
     let Some(signed) = signature.parent_element() else {
         return Err(Reason::Wrapping.into());
     };
