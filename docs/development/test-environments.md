@@ -1,6 +1,8 @@
 # Test environments
 
-Two environments on one machine, for trying Hodor by hand, for running the browser tests and the demonstrations against something that stays up, and for trying the installation package. Each comes up ready to use: a tenant, a person with a password, an administrator with a token. Each has a name of its own, `hodor-test`, and ports of its own, so it never touches the [development stack](local-setup.md#running-the-development-stack) or anything else running on the machine.
+For a separate identity server with a real SAML login, use [SAML with Keycloak](#saml-with-keycloak).
+
+The two general-purpose environments below provide a tenant, a person with a password and an administrator with a token. They run alongside the [development stack](local-setup.md#running-the-development-stack) on separate ports. Use them to try Hodor by hand, run browser tests and demonstrations, or check an installation package.
 
 > **Not for anything real.** Every password and key in them is written in the repository, and the identity providers let anyone sign in as anyone. They speak plain HTTP on `localhost`.
 
@@ -91,3 +93,44 @@ kubectl --context kind-hodor-test --namespace hodor get pods
 `deploy/test-environment/seed.py` does what a person and an operator would do, through the same doors: the command-line tool creates the tenant and the providers and makes the administrator, and the person registers through [the interaction interface](../api/interaction-api.md#registering-and-recovering-a-password), reads the message in the mail server and chooses the password. It reuses the helpers of the [demonstrations](../operations/quick-start.md#the-demonstration), checks every answer, and stops at the first one that is not what it should be. It skips what already exists, so it can run again and again.
 
 What the scripts start, and where they keep the forwarding processes of the Kubernetes environment, is under `deploy/test-environment/.local/`, which git ignores.
+
+## SAML with Keycloak
+
+This separate Docker Compose project runs Keycloak as a SAML identity provider, Hodor as its service provider and a private PostgreSQL database. It uses plain HTTP on the loopback interface for local testing only. It does not change the two environments above.
+
+From the repository root, run:
+
+```bash
+python3 deploy/test-environment/saml/lab.py up
+```
+
+The first run builds the Hodor image if needed, imports the `hodor` realm and registers Keycloak in Hodor's `saml` tenant. The account is `alice` (`alice@example.com`). Read `SAML_USER_PASSWORD` in `deploy/test-environment/.local/saml.env`. This file also holds the separate password for the Keycloak administrator `admin` and the secrets needed to reopen the database. Keep it private and keep it with the volumes.
+
+1. Open [Hodor sign-in](http://localhost:28080/tenants/saml/account/sign-in) in a private window and choose **Keycloak**.
+2. Enter the test account in Keycloak. After signing in, check the address on the Hodor account page.
+3. Use a new private window to test another login. Keycloak can reuse its own session after a local sign-out.
+
+| Service | Address |
+|---|---|
+| Keycloak console | <http://localhost:28180/admin/> |
+| Identity provider metadata | <http://localhost:28180/realms/hodor/protocol/saml/descriptor> |
+| Identity provider issuer | `http://localhost:28180/realms/hodor` |
+| Single sign-on (HTTP-Redirect) | `http://localhost:28180/realms/hodor/protocol/saml` |
+| Hodor metadata and entity ID | <http://localhost:28080/tenants/saml/interaction/sign-in/providers/keycloak/saml/metadata> |
+| Assertion consumer (HTTP-POST) | `http://localhost:28080/tenants/saml/interaction/sign-in/providers/keycloak/saml` |
+
+The client accepts only this assertion consumer. Keycloak signs the assertion and includes an authentication statement, a persistent name identifier and the `email` and `name` attributes. Hodor pins the signing certificate at registration. The test tenant trusts this realm's email addresses.
+
+Use `python3 deploy/test-environment/saml/lab.py status` to list containers, `down` to stop them and `up` to resume. Both volumes survive `down`. Keycloak imports the realm only on first creation. Use `up --build` to rebuild Hodor after changing its code.
+
+### Check the SAML sign-in in Chromium
+
+The browser check uses Node.js 24 or newer and the hosted pages' Playwright dependency. From the root of the checkout, install the test tools once and run the check with the lab running.
+
+```bash
+npm ci --prefix frontend/auth-ui --ignore-scripts
+frontend/auth-ui/node_modules/.bin/playwright install chromium --only-shell
+node deploy/test-environment/saml/check.mjs
+```
+
+Two fresh browser contexts follow Hodor's redirect to Keycloak, submit the test credentials, post the response to Hodor and check that both sessions identify the same person. The check signs out of Hodor after each login.
