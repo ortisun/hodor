@@ -6,6 +6,8 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Changed
 
+- **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.
+
 - Updated sign-in and account navigation in English and Brazilian Portuguese. The admin console adds filters for loaded users and date and time controls for audit records.
 
 ## [0.8.0] - 2026-12-28

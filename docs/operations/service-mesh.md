@@ -4,7 +4,7 @@ This guide puts Hodor to work with a service mesh: Istio, with sidecars and in a
 
 - **check Hodor's tokens** at the proxy, so that a request without a good token of the tenant never reaches the application;
 - **ask Hodor's decisions** at the proxy, through [`hodor-ext-authz`](hodor-ext-authz.md) and [the Authorization API](../api/api-spec.md#authorization-api);
-- **give workloads their identity at Hodor**, so that a service account gets tokens with no secret: a JWT-SVID, the certificate its proxy presents, or the identity Linkerd asserts;
+- **give workloads their identity at Hodor**, so that a service account or agent gets tokens with a JWT-SVID or a certificate carrying its SPIFFE ID;
 - **run Hodor inside the mesh**, with each person behind the ingress gateway still limited apart.
 
 Why Hodor fits a mesh this way is [Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md): Hodor accepts the mesh's identities and issues none to workloads, the proxies check its tokens themselves, decisions are asked through a binary of their own, and Linkerd, which can ask no outside decision, gets policies written from Hodor's roles. What each mesh offers, as found in November 2026:
@@ -17,6 +17,25 @@ Why Hodor fits a mesh this way is [Decision 0029](../decisions/0029-hodor-in-a-s
 | Consul | Adapter or JWT provider with intentions | Inbound `builtin/ext-authz` | Use an application API key over HTTPS for the adapter | `mesh.provider: consul` |
 | Kuma | Adapter | Inbound HTTP filter via `MeshProxyPatch` | Use an application API key over HTTPS for the adapter | `mesh.provider: kuma` |
 | Envoy Gateway, a gateway rather than a mesh | `SecurityPolicy` with `jwt` | `SecurityPolicy` with `extAuth`, to `hodor-ext-authz` | Nothing: the workloads behind it use their mesh's way | It is the gateway Hodor names |
+
+## Moving existing workloads to SPIFFE
+
+Every client acting as a service account or agent needs an exact SPIFFE ID. Containers and VMs use service accounts. An AI agent uses its own agent principal, including when exchanging a person's token. A client with no principal still represents the application itself and cannot assume a workload's roles. Human sign-in is unchanged.
+
+1. Inventory clients and keys before upgrading. Run these read-only queries with database maintenance access across tenants or in the appropriate tenant context under row-level security.
+
+    ```sql
+    SELECT tenant_id, principal_id, id, authentication_method
+    FROM oauth.client WHERE principal_id IS NOT NULL AND spiffe_id IS NULL;
+    SELECT tenant_id, holder_id, id FROM credential.api_key
+    WHERE revoked_at IS NULL AND expires_at > now();
+    ```
+
+2. Register each workload with your SPIFFE issuer and configure its trust domain in the tenant. Obtain the ID from the issuer. Hodor cannot infer a trustworthy ID from a client name, VM name or secret. Several clients can share an ID only for the same principal within a tenant.
+3. Stop old instances before applying migration 0209. It revokes outstanding workload tokens and API keys. Resource servers that verify JWTs offline can still accept them until expiry. Wait for those tokens to expire or require online checks during the change.
+4. Update each affected client through the administration API. Keep its principal, scopes and delegation rules. Send the method and ID together in a PATCH to the client, for example `{"authentication_method":"spiffe_jwt","spiffe_id":"spiffe://cluster.local/ns/shop/sa/orders"}`. For certificates use `spiffe_x509` or `tls_client_auth` with that SPIFFE ID and a trusted proxy. Replace DNS-only Linkerd authentication, standalone API keys and external JWT assertions for workloads with SPIFFE clients. The old credentials cannot be used during migration.
+5. Request fresh tokens and check the expected `sub` and `principal_kind`. Verify that the previous credential fails. The workload keeps its roles and ownership.
+
 
 ## What ran each example
 
