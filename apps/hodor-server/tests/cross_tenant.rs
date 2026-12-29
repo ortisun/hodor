@@ -15990,7 +15990,7 @@ fn saml_form(entity: &str, dest: &str, now: &str, id: &str, policy: &str) -> Str
 }
 
 #[tokio::test]
-async fn saml_sign_on_requires_an_enabled_first_party_application() {
+async fn saml_sign_on_requires_consent_for_partners_and_refuses_disabled_apps() {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
     let tenant = &world.acme;
@@ -16025,7 +16025,145 @@ async fn saml_sign_on_requires_an_enabled_first_party_application() {
         let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
         let body = saml_login_form(&entity, acs, &now);
         let (status, _, response) = browser.navigate(Method::POST, sso, Some(&body)).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(!response.contains("SAMLResponse"));
+        if first_party {
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            continue;
+        }
+        assert_eq!(status, StatusCode::OK);
+        assert!(response.contains("Partner") && response.contains(acs));
+        let consent = "/tenants/acme/saml/idp/consent";
+        let ticket = saml_ticket(&response);
+        let allow = format!("ticket={ticket}&choice=allow");
+        let deny = format!("ticket={ticket}&choice=deny");
+        let mut other = Browser::not_following(&world.server);
+        other.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+        assert_eq!(
+            other.navigate(Method::POST, consent, Some(&allow)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            browser.navigate(Method::POST, consent, Some(&deny)).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            browser
+                .navigate(Method::POST, consent, Some(&allow))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            browser.navigate(Method::POST, sso, Some(&body)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        let next = saml_form(&entity, acs, &now, "_second", "");
+        let (_, _, prompt) = browser.navigate(Method::POST, sso, Some(&next)).await;
+        let allow = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+        let (status, _, html) = browser.navigate(Method::POST, consent, Some(&allow)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains("RelayState"));
+        assert_eq!(
+            saml_response_xml(&html)
+                .matches("InResponseTo=\"_second\"")
+                .count(),
+            2
+        );
+        assert_eq!(
+            browser
+                .navigate(Method::POST, consent, Some(&allow))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
     }
+}
+
+fn saml_ticket(page: &str) -> &str {
+    page.split_once("name=\"ticket\" value=\"")
+        .expect("consent form")
+        .1
+        .split('"')
+        .next()
+        .expect("ticket")
+}
+
+#[tokio::test]
+async fn saml_launch_uses_only_the_registered_destination_and_a_fresh_decision() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let acs = "https://books.example.org/acs";
+    created(
+        &world,
+        tenant,
+        &format!("/applications/{app}/saml-clients"),
+        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":acs,
+          "attributes":{"team":{"kind":"constant","value":"Sales"}}}),
+    )
+    .await;
+    let mut browser = Browser::not_following(&world.server);
+    let launch = "/tenants/acme/saml/idp/launch?entity_id=urn:test:books";
+    let consent = "/tenants/acme/saml/idp/consent";
+    assert_eq!(
+        browser.navigate(Method::GET, launch, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    assert_eq!(
+        browser
+            .navigate(
+                Method::GET,
+                &format!("{launch}&acs=https://other.example"),
+                None
+            )
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, prompt) = browser.navigate(Method::GET, launch, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!prompt.contains("SAMLResponse") && prompt.contains("team"));
+    let allow = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+    let (status, _, html) = browser.navigate(Method::POST, consent, Some(&allow)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let xml = saml_response_xml(&html);
+    assert!(!xml.contains("InResponseTo") && !html.contains("RelayState"));
+    assert!(xml.contains(acs) && xml.contains("urn:test:books") && xml.contains(">Sales<"));
+    assert_eq!(
+        browser
+            .navigate(Method::POST, consent, Some(&allow))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, _, prompt) = browser.navigate(Method::GET, launch, None).await;
+    let pending = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+    assert_ne!(pending, allow);
+    assert_eq!(
+        call(
+            &world,
+            tenant,
+            Method::POST,
+            format!("/applications/{app}:disable"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        browser
+            .navigate(Method::POST, consent, Some(&pending))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
 }

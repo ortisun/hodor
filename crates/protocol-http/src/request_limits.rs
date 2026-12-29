@@ -94,6 +94,10 @@ pub(crate) fn endpoint_of(method: &Method, path: &str) -> Option<LimitedEndpoint
     let post = method == Method::POST;
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match segments.as_slice() {
+        ["saml", "idp", "launch"] if method == Method::GET => {
+            Some(LimitedEndpoint::IdentityProvider)
+        }
+        ["saml", "idp", "consent"] if post => Some(LimitedEndpoint::IdentityProvider),
         ["saml", "idp", "sso"] if post || method == Method::GET => {
             Some(LimitedEndpoint::IdentityProvider)
         }
@@ -395,6 +399,16 @@ mod tests {
             (
                 &post,
                 "/saml/idp/sso",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &get,
+                "/saml/idp/launch",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &post,
+                "/saml/idp/consent",
                 Some(LimitedEndpoint::IdentityProvider),
             ),
             (&post, "/mcp", Some(LimitedEndpoint::AuthorizationApi)),

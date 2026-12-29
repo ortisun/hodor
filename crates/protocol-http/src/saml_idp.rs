@@ -1,7 +1,7 @@
-//! SAML Web Browser SSO for first-party applications with an active session.
+//! SAML Web Browser SSO for registered applications with an active session.
 use crate::{
     RequestAddress,
-    form_post::form_post_page,
+    form_post::{escaped, form_post_page},
     interaction::{SESSION_COOKIE, cookie},
 };
 use axum::{
@@ -12,6 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hodor_federation::api::{
     SamlLoginResponse, SamlNameIdFormat, SamlRsaKey, identity_provider_metadata, login_request,
     saml_request_id,
@@ -19,8 +20,11 @@ use hodor_federation::api::{
 use hodor_identity::api::IdentityService;
 use hodor_kernel::{Actor, Caller, Clock, CorrelationId, PublicKey, RandomSource, TenantContext};
 use hodor_keys::api::{KeyAlgorithm, KeyService, KeyVersion};
-use hodor_oauth::api::{ApplicationService, PairwiseSubjects};
+use hodor_oauth::api::{
+    ApplicationService, PairwiseSubjects, SamlAdmission, SamlClient, SamlSignOn,
+};
 use hodor_session::api::SessionService;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Services required to issue SAML assertions.
@@ -56,6 +60,11 @@ impl std::fmt::Debug for SamlIdp {
 pub fn saml_idp_routes(state: SamlIdp) -> Router {
     Router::new()
         .route("/saml/idp/metadata", get(metadata))
+        .route(
+            "/saml/idp/launch",
+            get(launch).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
+        .route("/saml/idp/consent", axum::routing::post(decide))
         .route(
             "/saml/idp/sso",
             get(redirect)
@@ -111,6 +120,138 @@ async fn metadata(
         .into_response())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Launch {
+    entity_id: String,
+}
+
+/// The browser carries the original inputs across the question. Only their
+/// session-bound digest is stored. Reparse and recheck them on return.
+#[derive(Serialize, Deserialize)]
+enum Start {
+    Launch {
+        entity: String,
+        id: String,
+    },
+    Service {
+        value: String,
+        redirect: bool,
+        relay: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    ticket: String,
+    choice: String,
+}
+
+async fn launch(
+    State(state): State<SamlIdp>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(address): Extension<RequestAddress>,
+    headers: HeaderMap,
+    axum::extract::Query(input): axum::extract::Query<Launch>,
+) -> Result<Response, StatusCode> {
+    if input.entity_id.len() > 1024 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let start = Start::Launch {
+        entity: input.entity_id,
+        id: format!("launch:{}", state.fresh()),
+    };
+    state.answer(tenant, &address, &headers, start, None).await
+}
+
+async fn decide(
+    State(state): State<SamlIdp>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(address): Extension<RequestAddress>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    axum::Form(input): axum::Form<Decision>,
+) -> Result<Response, StatusCode> {
+    let bad = StatusCode::BAD_REQUEST;
+    if query.is_some()
+        || headers
+            .get(header::ORIGIN)
+            .is_some_and(|origin| origin != address.origin(&state.public_url).as_str())
+    {
+        return Err(bad);
+    }
+    let approved = match input.choice.as_str() {
+        "allow" => true,
+        "deny" => false,
+        _ => return Err(bad),
+    };
+    let bytes = URL_SAFE_NO_PAD.decode(&input.ticket).map_err(|_| bad)?;
+    let (_, start): (String, Start) = serde_json::from_slice(&bytes).map_err(|_| bad)?;
+    state
+        .answer(
+            tenant,
+            &address,
+            &headers,
+            start,
+            Some((input.ticket, approved)),
+        )
+        .await
+}
+
+fn question(
+    application: &str,
+    client: &SamlClient,
+    format: SamlNameIdFormat,
+    ticket: &str,
+) -> Response {
+    let identifier = match format {
+        SamlNameIdFormat::Persistent => "An identifier unique to this application",
+        SamlNameIdFormat::Transient => "A one-time identifier",
+        SamlNameIdFormat::Email => "Your verified email address",
+    };
+    let mut items = format!("<li>{identifier}</li>");
+    if let Some(mappings) = client.release.mappings().as_object() {
+        for (name, source) in mappings {
+            let kind = source["kind"].as_str().unwrap_or_default();
+            let description = source["attribute"].as_str().unwrap_or(kind);
+            items.push_str(&format!(
+                "<li>{} ({})</li>",
+                escaped(name),
+                escaped(description)
+            ));
+        }
+    }
+    let body = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confirm sign-in</title></head><body><main>
+<h1>Sign in to <bdi>{}</bdi>?</h1>
+<p>This will share the following information with <bdi>{}</bdi> for this sign-in.</p>
+<ul>{items}</ul>
+<form method="post" action="consent">
+<input type="hidden" name="ticket" value="{ticket}">
+<button type="submit" name="choice" value="deny">Cancel</button>
+<button type="submit" name="choice" value="allow">Allow once</button>
+</form></main></body></html>"#,
+        escaped(application),
+        escaped(&client.assertion_consumer_service)
+    );
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "same-origin"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 async fn redirect(
     State(state): State<SamlIdp>,
     Extension(tenant): Extension<TenantContext>,
@@ -118,15 +259,9 @@ async fn redirect(
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, StatusCode> {
-    state
-        .answer(
-            tenant,
-            &address,
-            &headers,
-            query.as_deref().unwrap_or_default().as_bytes(),
-            true,
-        )
-        .await
+    let start = fields(query.as_deref().unwrap_or_default().as_bytes(), true)
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    state.answer(tenant, &address, &headers, start, None).await
 }
 
 async fn posted(
@@ -151,11 +286,17 @@ async fn posted(
         return Err(StatusCode::BAD_REQUEST);
     }
     state
-        .answer(tenant, &address, &headers, &bytes, false)
+        .answer(
+            tenant,
+            &address,
+            &headers,
+            fields(&bytes, false).ok_or(StatusCode::BAD_REQUEST)?,
+            None,
+        )
         .await
 }
 
-fn fields(input: &[u8]) -> Option<(String, Option<String>)> {
+fn fields(input: &[u8], redirect: bool) -> Option<Start> {
     if input.len() > 96 * 1024 {
         return None;
     }
@@ -171,7 +312,11 @@ fn fields(input: &[u8]) -> Option<(String, Option<String>)> {
             _ => return None,
         }
     }
-    Some((request?, relay))
+    Some(Start::Service {
+        value: request?,
+        relay,
+        redirect,
+    })
 }
 
 impl SamlIdp {
@@ -186,13 +331,12 @@ impl SamlIdp {
         tenant: TenantContext,
         address: &RequestAddress,
         headers: &HeaderMap,
-        input: &[u8],
-        redirect: bool,
+        start: Start,
+        decision: Option<(String, bool)>,
     ) -> Result<Response, StatusCode> {
         let bad = StatusCode::BAD_REQUEST;
         let unavailable = StatusCode::SERVICE_UNAVAILABLE;
         let issuer = address.issuer(&self.public_url);
-        let (value, relay) = fields(input).ok_or(bad)?;
         let token = cookie(headers, SESSION_COOKIE).ok_or(StatusCode::UNAUTHORIZED)?;
         let session = self
             .sessions
@@ -209,20 +353,59 @@ impl SamlIdp {
         if !person.may_sign_in() || session.snapshot().host.as_deref() != tenant.host() {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let now = self.clock.now();
-        let request =
-            login_request(&value, redirect, &format!("{issuer}/saml/idp/sso"), now).ok_or(bad)?;
+        let (ticket, answer) = match decision {
+            Some((ticket, answer)) => (ticket, Some(answer)),
+            None => (
+                URL_SAFE_NO_PAD
+                    .encode(serde_json::to_vec(&(self.fresh(), &start)).map_err(|_| unavailable)?),
+                None,
+            ),
+        };
+        let (request, entity, id, relay) = match start {
+            Start::Launch { entity, id } => (None, entity, id, None),
+            Start::Service {
+                value,
+                redirect,
+                relay,
+            } => {
+                let request = login_request(
+                    &value,
+                    redirect,
+                    &format!("{issuer}/saml/idp/sso"),
+                    self.clock.now(),
+                )
+                .ok_or(bad)?;
+                let (entity, id) = (request.issuer.clone(), request.id.clone());
+                (Some(request), entity, id, relay)
+            }
+        };
+        let format = request
+            .as_ref()
+            .map_or(SamlNameIdFormat::Persistent, |r| r.format);
+        let email = person
+            .primary_identifier(hodor_identity::api::IdentifierKind::Email)
+            .filter(|e| e.is_verified());
+        if format == SamlNameIdFormat::Email && email.is_none() {
+            return Err(bad);
+        }
         let caller = Caller {
             actor: Actor::User(user),
             correlation_id: CorrelationId::generate(),
         };
-        let client = self
+        let admission = self
             .applications
             .accept_saml_request(
                 &tenant,
-                &request.issuer,
-                &request.consumer,
-                &request.id,
+                SamlSignOn {
+                    issuer: &entity,
+                    consumer: request.as_ref().map(|r| r.consumer.as_str()),
+                    id: &id,
+                    passive: request.as_ref().is_some_and(|r| r.passive),
+                    email: format == SamlNameIdFormat::Email,
+                    session: session.id(),
+                    ticket: &ticket,
+                    answer,
+                },
                 caller,
             )
             .await
@@ -230,20 +413,29 @@ impl SamlIdp {
                 hodor_kernel::ErrorKind::Invalid => bad,
                 _ => unavailable,
             })?;
-        let subject = match request.format {
+        let client = match admission {
+            SamlAdmission::Approved(client) => client,
+            SamlAdmission::Denied => {
+                return Ok((
+                    StatusCode::FORBIDDEN,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    "Sign-in cancelled.",
+                )
+                    .into_response());
+            }
+            SamlAdmission::Ask {
+                application,
+                client,
+            } => return Ok(question(&application, &client, format, &ticket)),
+        };
+        let subject = match format {
             SamlNameIdFormat::Transient => self.fresh(),
             SamlNameIdFormat::Persistent => self
                 .subjects
                 .saml_subject(&tenant, client.application_id, user)
                 .await
                 .map_err(|_| unavailable)?,
-            SamlNameIdFormat::Email => person
-                .primary_identifier(hodor_identity::api::IdentifierKind::Email)
-                .filter(|email| client.release.email_name_id && email.is_verified())
-                .ok_or(bad)?
-                .value
-                .display()
-                .to_owned(),
+            SamlNameIdFormat::Email => email.ok_or(bad)?.value.display().to_owned(),
         };
         let attributes = self
             .claims
@@ -268,7 +460,7 @@ impl SamlIdp {
                 issuer: &format!("{issuer}/saml/idp/metadata"),
                 audience: &client.entity_id,
                 recipient: &target,
-                request: Some(&request),
+                request: request.as_ref(),
                 attributes: &attributes,
                 subject: &subject,
                 response_id: &response_id,

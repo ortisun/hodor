@@ -4,45 +4,126 @@ use crate::domain::application::{ApplicationId, SamlClient, SamlClientId, SamlRe
 use crate::domain::event::OauthEvent;
 use hodor_kernel::{Caller, DomainError, TenantContext};
 
+/// One request, freshly parsed on both visits. A launch has no external consumer.
+pub struct SamlSignOn<'a> {
+    pub issuer: &'a str,
+    pub consumer: Option<&'a str>,
+    pub id: &'a str,
+    pub passive: bool,
+    pub email: bool,
+    pub session: hodor_session::api::SessionId,
+    /// Opaque browser state including a random nonce and all request fields.
+    pub ticket: &'a str,
+    /// None on the initial visit, then the explicit decision.
+    pub answer: Option<bool>,
+}
+
+impl std::fmt::Debug for SamlSignOn<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SamlSignOn").finish_non_exhaustive()
+    }
+}
+
+/// Only an approved request may proceed to signing.
+#[derive(Debug)]
+pub enum SamlAdmission {
+    Ask {
+        application: String,
+        client: SamlClient,
+    },
+    Approved(SamlClient),
+    Denied,
+}
+
 impl ApplicationService {
-    /// Pin the destination, enforce first-party status and reserve the ID atomically.
+    /// Pin the destination and reserve a request once. Launches and third-party
+    /// requests need an explicit decision, bound to the same session and app.
     ///
     /// # Errors
-    /// Refuses unknown issuers, third-party or disabled applications, destination
-    /// mismatches and replay with the same failure.
+    /// Refuses disabled applications, mismatches, replay and passive prompts.
     pub async fn accept_saml_request(
         &self,
         tenant: &TenantContext,
-        issuer: &str,
-        consumer: &str,
-        id: &str,
+        request: SamlSignOn<'_>,
         caller: Caller,
-    ) -> Result<SamlClient, DomainError> {
+    ) -> Result<SamlAdmission, DomainError> {
         let mut uow = self.units_of_work.begin(tenant).await?;
         let refused =
             || DomainError::invalid("oauth.saml_request_invalid", "the SAML request was refused");
         let client = self
             .applications
-            .saml_by_entity(uow.as_mut(), issuer)
+            .saml_by_entity(uow.as_mut(), request.issuer)
             .await?
             .ok_or_else(refused)?;
-        if client.destination(Some(consumer)).is_none()
-            || !self
-                .applications
-                .reserve_saml_request(uow.as_mut(), client.id, id, self.clock.now())
-                .await?
+        let app = self
+            .applications
+            .get(uow.as_mut(), client.application_id)
+            .await?
+            .ok_or_else(refused)?;
+        let ask = request.consumer.is_none() || !app.snapshot().settings.first_party;
+        if !app.is_enabled()
+            || client.destination(request.consumer).is_none()
+            || (request.email && !client.release.email_name_id)
+            || (ask && request.passive)
         {
             return Err(refused());
         }
-        self.record(
-            uow.as_mut(),
-            caller,
-            &[OauthEvent::SamlRequestAccepted {
+        let now = self.clock.now();
+        let hash = self.digest.sha256(
+            format!(
+                "{}:{}:{}",
+                request.session,
+                app.snapshot().version,
+                request.ticket
+            )
+            .as_bytes(),
+        );
+        let mut events = Vec::new();
+        if let Some(approved) = request.answer {
+            if !self
+                .applications
+                .take_saml_consent(uow.as_mut(), client.id, request.id, hash, now)
+                .await?
+            {
+                return Err(refused());
+            }
+            events.push(OauthEvent::SamlConsentDecided {
                 client_id: client.id,
-            }],
-        )?;
+                approved,
+            });
+        } else {
+            if !self
+                .applications
+                .reserve_saml_request(
+                    uow.as_mut(),
+                    client.id,
+                    request.id,
+                    ask.then_some(hash),
+                    now,
+                )
+                .await?
+            {
+                return Err(refused());
+            }
+            if ask {
+                uow.commit().await?;
+                return Ok(SamlAdmission::Ask {
+                    application: app.name().to_owned(),
+                    client,
+                });
+            }
+        }
+        let outcome = if request.answer == Some(false) {
+            SamlAdmission::Denied
+        } else {
+            events.push(OauthEvent::SamlRequestAccepted {
+                client_id: client.id,
+            });
+            SamlAdmission::Approved(client)
+        };
+        self.record(uow.as_mut(), caller, &events)?;
         uow.commit().await?;
-        Ok(client)
+        Ok(outcome)
     }
 
     /// Register one HTTP-POST destination for a service provider.

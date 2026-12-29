@@ -100,7 +100,7 @@ fn modified(code: &'static str) -> DomainError {
     DomainError::conflict(code, "it was changed by someone else; read it again")
 }
 
-type SamlRequests = BTreeMap<(TenantId, SamlClientId, String), Timestamp>;
+type SamlRequests = BTreeMap<(TenantId, SamlClientId, String), (Timestamp, Option<[u8; 32]>)>;
 
 /// Applications kept in memory.
 #[derive(Debug, Clone, Default)]
@@ -132,7 +132,7 @@ impl ApplicationStore for InMemoryApplications {
                     && client.entity_id == entity
                     && rows
                         .get(&(tenant, client.application_id))
-                        .is_some_and(|a| a.is_enabled() && a.snapshot().settings.first_party)
+                        .is_some_and(Application::is_enabled)
             })
             .map(|(_, client)| client.clone()))
     }
@@ -141,16 +141,37 @@ impl ApplicationStore for InMemoryApplications {
         uow: &mut dyn UnitOfWork,
         client: SamlClientId,
         request: &str,
+        consent: Option<[u8; 32]>,
         now: Timestamp,
     ) -> Result<bool, DomainError> {
         let mut requests = lock(&self.requests);
-        requests.retain(|_, until| *until > now);
+        requests.retain(|_, (until, _)| *until > now);
         let key = (uow.tenant().tenant_id(), client, request.to_owned());
         if requests.contains_key(&key) {
             return Ok(false);
         }
-        requests.insert(key, now + Duration::minutes(7));
+        requests.insert(key, (now + Duration::minutes(7), consent));
         Ok(true)
+    }
+
+    async fn take_saml_consent(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: [u8; 32],
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let mut requests = lock(&self.requests);
+        let key = (uow.tenant().tenant_id(), client, request.to_owned());
+        if let Some((until, challenge)) = requests.get_mut(&key)
+            && *until > now + Duration::minutes(2)
+            && *challenge == Some(consent)
+        {
+            *challenge = None;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     async fn register_saml(

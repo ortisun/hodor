@@ -28,7 +28,7 @@ use hodor_session::api::SessionId;
 /// Stores applications.
 #[async_trait::async_trait]
 pub trait ApplicationStore: Send + Sync {
-    /// Select a first-party registration by issuer and lock it for use.
+    /// Select an enabled registration by issuer and lock it for use.
     ///
     /// # Errors
     /// Returns an error on storage failure.
@@ -47,6 +47,20 @@ pub trait ApplicationStore: Send + Sync {
         uow: &mut dyn UnitOfWork,
         client: SamlClientId,
         request: &str,
+        consent: Option<[u8; 32]>,
+        now: Timestamp,
+    ) -> Result<bool, DomainError>;
+
+    /// Consume a pending decision without removing the replay marker.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn take_saml_consent(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: [u8; 32],
         now: Timestamp,
     ) -> Result<bool, DomainError>;
 

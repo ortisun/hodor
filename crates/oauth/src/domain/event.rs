@@ -25,9 +25,16 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum OauthEvent {
+    /// One browser decision on the release of an assertion.
+    SamlConsentDecided {
+        /// The registered client.
+        client_id: SamlClientId,
+        /// Whether the person approved this sign-on.
+        approved: bool,
+    },
     /// A fresh authentication request was accepted for signing.
     SamlRequestAccepted {
-        /// The selected first-party client.
+        /// The selected client.
         client_id: SamlClientId,
     },
     /// A SAML service provider was registered.
@@ -725,6 +732,7 @@ impl DomainEvent for OauthEvent {
         match self {
             Self::SamlClientRegistered { .. } => "oauth.saml_client_registered",
             Self::SamlClientRemoved { .. } => "oauth.saml_client_removed",
+            Self::SamlConsentDecided { .. } => "oauth.saml_consent_decided",
             Self::SamlRequestAccepted { .. } => "oauth.saml_request_accepted",
             Self::ApplicationCreated { .. } => "oauth.application_created",
             Self::ApplicationChanged { .. } => "oauth.application_changed",

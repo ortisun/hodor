@@ -171,7 +171,7 @@ impl ApplicationStore for PgApplicationStore {
              FROM oauth.saml_client c JOIN oauth.application a
                ON (a.tenant_id, a.id) = (c.tenant_id, c.application_id)
              WHERE c.tenant_id = $1 AND c.entity_id = $2 AND a.status = 'enabled'
-               AND a.first_party FOR SHARE OF a, c",
+               FOR SHARE OF a, c",
         )
         .bind(tenant.as_uuid())
         .bind(entity)
@@ -186,6 +186,7 @@ impl ApplicationStore for PgApplicationStore {
         uow: &mut dyn UnitOfWork,
         client: SamlClientId,
         request: &str,
+        consent: Option<[u8; 32]>,
         now: Timestamp,
     ) -> Result<bool, DomainError> {
         let tenant = uow.tenant().tenant_id();
@@ -197,14 +198,40 @@ impl ApplicationStore for PgApplicationStore {
             .await
             .map_err(get)?;
         let result = sqlx::query(
-            "INSERT INTO oauth.saml_request (tenant_id,client_id,request_id,expires_at)
-            VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            "INSERT INTO oauth.saml_request (tenant_id,client_id,request_id,expires_at,consent_hash)
+            VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
         )
         .bind(tenant.as_uuid())
         .bind(client.as_uuid())
         .bind(request)
         .bind(now + Duration::minutes(7))
+        .bind(consent.as_ref().map(|hash| hash.as_slice()))
         .execute(db)
+        .await
+        .map_err(get)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn take_saml_consent(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: [u8; 32],
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let result = sqlx::query(
+            "UPDATE oauth.saml_request SET consent_hash=NULL
+             WHERE tenant_id=$1 AND client_id=$2 AND request_id=$3
+               AND consent_hash=$4 AND expires_at > $5",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.as_uuid())
+        .bind(request)
+        .bind(consent.as_slice())
+        .bind(now + Duration::minutes(2))
+        .execute(connection(uow)?)
         .await
         .map_err(get)?;
         Ok(result.rows_affected() == 1)
