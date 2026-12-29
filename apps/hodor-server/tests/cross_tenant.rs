@@ -15883,6 +15883,72 @@ fn saml_response_xml(html: &str) -> String {
 }
 
 #[tokio::test]
+async fn saml_subjects_are_pairwise_per_application_or_fresh_per_request() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let acs = "https://books.example.org/acs";
+    for (name, entities) in [
+        ("Books", &["urn:books", "urn:books:mobile"][..]),
+        ("Other", &["urn:other"][..]),
+    ] {
+        let app = created(
+            &world,
+            tenant,
+            "/applications",
+            serde_json::json!({"name":name,"first_party":true}),
+        )
+        .await;
+        for entity in entities {
+            created(
+                &world,
+                tenant,
+                &format!("/applications/{app}/saml-clients"),
+                serde_json::json!({"entity_id":entity,"assertion_consumer_service":acs}),
+            )
+            .await;
+        }
+    }
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
+    let transient =
+        r#"<p:NameIDPolicy Format="urn:oasis:names:tc:SAML:2.0:nameid-format:transient"/>"#;
+    let mut subjects = Vec::new();
+    for (entity, id, policy) in [
+        ("urn:books", "_books", ""),
+        ("urn:books:mobile", "_mobile", ""),
+        ("urn:other", "_other", ""),
+        ("urn:books", "_first", transient),
+        ("urn:books", "_second", transient),
+    ] {
+        let form = saml_form(entity, acs, &now, id, policy);
+        let (status, _, html) = browser
+            .navigate(Method::POST, "/tenants/acme/saml/idp/sso", Some(&form))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let xml = saml_response_xml(&html);
+        assert!(xml.contains(&format!("<saml:Audience>{entity}</saml:Audience>")));
+        assert_eq!(xml.matches(&format!("InResponseTo=\"{id}\"")).count(), 2);
+        let format = if policy.is_empty() {
+            "persistent"
+        } else {
+            "transient"
+        };
+        let (_, tail) = xml
+            .split_once(&format!("nameid-format:{format}\">"))
+            .expect("requested format");
+        let (subject, _) = tail.split_once("</saml:NameID>").expect("subject");
+        assert!(!subject.is_empty() && subject != EMAIL && subject != tenant.ana.to_string());
+        subjects.push(subject.to_owned());
+    }
+    assert_eq!(subjects[0], subjects[1]);
+    subjects.sort();
+    subjects.dedup();
+    assert_eq!(subjects.len(), 4);
+}
+
+#[tokio::test]
 async fn saml_email_requires_both_registration_and_verification() {
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
     let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
