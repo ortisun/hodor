@@ -1,0 +1,66 @@
+name: hodor-saml
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: http://localhost:28180
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${SAML_ADMIN_PASSWORD:?Run lab.py up}
+      SAML_USER_PASSWORD: ${SAML_USER_PASSWORD:?Run lab.py up}
+    ports:
+      - "127.0.0.1:28180:8080"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./hodor-realm.json:/opt/keycloak/data/import/hodor-realm.json:ro
+    mem_limit: 1g
+
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: hodor_owner
+      POSTGRES_PASSWORD: ${SAML_DB_PASSWORD:?Run lab.py up}
+      POSTGRES_DB: hodor
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../../docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hodor_owner", "-d", "hodor"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+  migrate:
+    image: hodor:saml-local
+    pull_policy: never
+    entrypoint: ["/usr/local/bin/hodor-cli", "migrate"]
+    environment:
+      HODOR_DATABASE_OWNER_URL: postgres://hodor_owner:${SAML_DB_PASSWORD}@postgres:5432/hodor
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  server:
+    image: hodor:saml-local
+    pull_policy: never
+    build:
+      context: ../../..
+      dockerfile: deploy/docker/Dockerfile
+    environment:
+      HODOR_DATABASE_URL: postgres://hodor_server:dev-server@postgres:5432/hodor
+      HODOR_PUBLIC_URL: http://localhost:28080
+      HODOR_SECRET_KEYS: lab:${SAML_ROOT_KEY:?Run lab.py up}
+      HODOR_OUTBOUND_DEVELOPMENT_HOSTS: localhost:28180
+      HODOR_BREACHED_PASSWORDS_FILE: /etc/hodor/breached-passwords.txt
+    ports:
+      - "127.0.0.1:28080:8080"
+    volumes:
+      - ../../docker/breached-passwords.txt:/etc/hodor/breached-passwords.txt:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:
+  keycloak-data:

@@ -9,3 +9,5 @@ frontend/**/test-results
 frontend/**/playwright-report
 frontend/design-system/showcase
 **/.DS_Store
+
+deploy/test-environment/.local/
