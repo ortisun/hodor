@@ -98,15 +98,18 @@ What the scripts start, and where they keep the forwarding processes of the Kube
 
 The cross-tenant test starts a disposable PostgreSQL database and the real server. It supplies a signed-in session to Chromium. Node-SAML creates a Redirect request and checks both signatures, the audience and request correlation. A second sign-on starts from Hodor. Both must reach the pinned consumer, deliver the mapped team and identify the same person. Replay must fail.
 
-The test needs Docker, Node.js, OpenSSL 3 or newer and the [hosted pages' Playwright installation](local-setup.md#running-the-browser-tests). Run from the repository root.
+Two more tests start independent service providers on random loopback ports. Keycloak acts as a SAML broker with signature validation enabled. After first login and profile completion, the local OpenID Connect client must receive an authorization code. The [SimpleSAMLphp](https://simplesamlphp.org/download/) application must establish a session and read the mapped team. Both tests start at the service provider. Each removes its own container on exit and leaves the separate Compose lab below alone.
+
+These tests need Docker, Node.js, OpenSSL 3 or newer and the [hosted pages' Playwright installation](local-setup.md#running-the-browser-tests). Run from the repository root.
 
 ```bash
+docker build -t hodor:simplesamlphp-test deploy/test-environment/saml/simple
 sp_dir=$(mktemp -d)
 npm install --prefix "$sp_dir" --ignore-scripts --no-audit --no-fund @node-saml/node-saml@5.3.0
-NODE_PATH="$sp_dir/node_modules" cargo test -p hodor-server --test cross_tenant saml_ -- --include-ignored
+NODE_PATH="$sp_dir/node_modules" cargo test --locked -p hodor-server --test cross_tenant saml_ -- --include-ignored
 ```
 
-The script gives Node-SAML an X.509 certificate issued by a disposable test CA for the RSA public key from the isolated server's metadata. This tests assertion verification without exporting the tenant's private key. Hodor itself publishes only RSA key values. The browser posts to an intercepted test address and sends nothing to an external application.
+The script gives each service provider an X.509 certificate issued by a disposable test CA for the RSA public key from the isolated server's metadata. This tests assertion verification without exporting the tenant's private key. Hodor itself publishes only RSA key values. Playwright intercepts the test addresses, routes requests to local ports and follows the service providers’ redirects as new browser navigations. The suite checks SAML messages and application login. It does not test public DNS, TLS termination or automatic metadata import.
 
 For a second independent signature check, install `xmlsec1` 1.3.14 and run `cargo test -p hodor-saml --test issuer -- --include-ignored`. This checks the response and assertion separately for each flow using the development fixture certificate.
 

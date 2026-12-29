@@ -8,17 +8,17 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { SAML } = createRequire(import.meta.url)("@node-saml/node-saml");
+import { checkPeer } from "./peers.mjs";
+
 const { chromium } = createRequire(
   new URL("../../../frontend/auth-ui/package.json", import.meta.url),
 )("@playwright/test");
-const { base, session } = JSON.parse(readFileSync(0, "utf8"));
+const { base, session, peer, acs } = JSON.parse(readFileSync(0, "utf8"));
 const root = "/tenants/acme/saml/idp";
 const issuer = "http://localhost:8080" + root;
-const acs = "https://books.example.org/acs";
 const entity = "urn:test:books";
 
-// Node-SAML accepts X.509 certificates. Wrap the published RSA public key
+// These consumers accept X.509 certificates. Wrap the published RSA public key
 // with a disposable test CA. No Hodor signing secret leaves the server.
 function certificate(metadata) {
   const component = (name) =>
@@ -96,7 +96,8 @@ try {
   ]);
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
-    if (url.href === acs) return route.fulfill({ body: "Received" });
+    if (peer === "node" && url.href === acs)
+      return route.fulfill({ body: "Received" });
     if (!url.href.startsWith(issuer + "/")) return route.abort();
     const response = await route.fetch({
       url: base + url.pathname + url.search,
@@ -106,6 +107,14 @@ try {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
+  if (peer === "node") await checkNode(page);
+  else await checkPeer({ page, peer, acs, issuer, entity, idpCert });
+} finally {
+  await browser.close();
+}
+
+async function checkNode(page) {
+  const { SAML } = createRequire(import.meta.url)("@node-saml/node-saml");
   const subjects = [];
   for (const launch of [false, true]) {
     const sp = new SAML({
@@ -143,6 +152,4 @@ try {
     );
   }
   assert.equal(subjects[0], subjects[1]);
-} finally {
-  await browser.close();
 }

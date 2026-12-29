@@ -16237,6 +16237,30 @@ async fn saml_launch_uses_only_the_registered_destination_and_a_fresh_decision()
 #[tokio::test]
 #[ignore = "requires Chromium, Node-SAML and OpenSSL 3, see docs/development/test-environments.md"]
 async fn saml_browser_sign_on_with_node_saml_as_service_provider() {
+    saml_browser_sign_on("node", "https://books.example.org/acs").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Chromium, Docker and OpenSSL 3, see docs/development/test-environments.md"]
+async fn saml_browser_sign_on_with_keycloak_as_service_provider() {
+    saml_browser_sign_on(
+        "keycloak",
+        "https://keycloak.example.org/realms/books/broker/hodor/endpoint",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the SimpleSAMLphp test image, see docs/development/test-environments.md"]
+async fn saml_browser_sign_on_with_simplesamlphp_as_service_provider() {
+    saml_browser_sign_on(
+        "simple",
+        "https://simple.example.org/module.php/saml/sp/saml2-acs.php/books",
+    )
+    .await;
+}
+
+async fn saml_browser_sign_on(peer: &str, acs: &str) {
     use std::process::{Command, Stdio};
     let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
     let tenant = &world.acme;
@@ -16247,9 +16271,14 @@ async fn saml_browser_sign_on_with_node_saml_as_service_provider() {
         serde_json::json!({"name":"Books","first_party":false}),
     )
     .await;
-    created(&world, tenant, &format!("/applications/{app}/saml-clients"),
-        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":"https://books.example.org/acs",
-            "attributes":{"team":{"kind":"constant","value":"Sales"}}})).await;
+    created(
+        &world,
+        tenant,
+        &format!("/applications/{app}/saml-clients"),
+        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":acs,
+            "attributes":{"team":{"kind":"constant","value":"Sales"}}}),
+    )
+    .await;
     let mut browser = Browser::not_following(&world.server);
     browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
     let mut child = Command::new("node")
@@ -16260,7 +16289,8 @@ async fn saml_browser_sign_on_with_node_saml_as_service_provider() {
     serde_json::to_writer(
         child.stdin.take().expect("pipe"),
         &serde_json::json!({
-            "base":world.server.base, "session":browser.cookies[SESSION_COOKIE]
+            "base":world.server.base, "session":browser.cookies[SESSION_COOKIE],
+            "peer":peer, "acs":acs
         }),
     )
     .expect("test session");
