@@ -11,7 +11,7 @@ People sign in through Hodor's hosted pages. Applications use OAuth 2.0 and Open
 [Read the documentation site](https://ortisun.github.io/hodor/), start with the [user guide](docs/guide/README.md), or use the [documentation index](docs/README.md).
 
 > [!WARNING]
-> Hodor 0.7.0 is a pre-release. The repository also contains work listed under [Unreleased](CHANGELOG.md#unreleased). Review the [0.7.0 release notes](CHANGELOG.md#070---2026-12-05), [implementation progress](docs/product/progress.md), [threat model](docs/security/threat-model.md) and deployment limitations before real accounts depend on it.
+> Hodor 0.8.0 is a pre-release. **Upgrading from 0.7.0 changes tenant URLs and OAuth issuers.** Follow the [migration guide](docs/operations/tenant-endpoints.md) before switching traffic. Review the [release notes](CHANGELOG.md#080---2026-12-28), [implementation progress](docs/product/progress.md) and [threat model](docs/security/threat-model.md) before real accounts depend on it.
 
 ## Hodor at a glance
 
@@ -27,15 +27,15 @@ Hodor has three groups of callers and dependencies.
 
 ## Capabilities
 
-The workspace declares version 0.7.0. Features merged after that release are recorded in the changelog's `Unreleased` section.
+The table describes the 0.8.0 workspace. See [Unreleased](CHANGELOG.md#unreleased) for later changes.
 
 | Area | Available capabilities |
 |---|---|
-| Tenancy | Tenant-specific issuers, addresses, keys and data, with PostgreSQL row-level security and cross-tenant tests |
+| Tenancy | Verified domains, tenant hosts, branding, message templates, separate issuers and keys, PostgreSQL row-level security and cross-tenant tests |
 | Sign-in | Passwords, passkeys, email codes and links, registration, recovery, sessions and account management |
-| Strong authentication | Authenticator applications, recovery codes, WebAuthn, assurance levels and step-up authentication |
-| Federation | OpenID Connect providers, GitHub, Apple, Microsoft, LDAP and SAML, with verified-domain routing |
-| OAuth and OpenID Connect | Authorization Code with PKCE, Client Credentials, refresh-token rotation, token exchange, revocation, introspection, request objects, pushed requests, UserInfo, consent and logout |
+| Strong authentication | Authenticator applications, HOTP, text messages, recovery codes, WebAuthn, step-up, editable flows, risk signals and trusted browsers |
+| Federation | OpenID Connect providers, GitHub, Apple, Microsoft, Facebook, GitLab, LinkedIn, LDAP and SAML, with verified-domain routing and account linking |
+| OAuth and OpenID Connect | Authorization Code with PKCE, Client Credentials, device authorization, JWT bearer grants, rich authorization requests, refresh-token rotation, token exchange, revocation, introspection, request objects, pushed requests, UserInfo, consent and logout |
 | Financial-grade profiles | FAPI 2.0 Security Profile and Message Signing, FAPI 1.0 Advanced, DPoP, mutual TLS and JSON Web Encryption |
 | Backchannel authentication | Client-initiated backchannel authentication in poll, ping and push modes, including FAPI-CIBA |
 | Authorization | Permissions, roles, conditions, access-control lists, the Authorization API, Open Policy Agent policies and decision records |

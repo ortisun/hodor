@@ -4,6 +4,14 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
+This pre-release completes [Milestones 24 to 27](docs/product/progress.md#milestone-24--every-provider-and-the-way-to-the-right-one). Tenants can route people to their identity provider, serve sign-in pages on their own domain, customize messages and change the sign-in flow. Applications can sign people in on devices, exchange a trusted issuer's assertion for a token and ask for consent to specific actions. Verified domains, Apple, Microsoft accounts across organizations and domain routing first shipped in [0.7.0](#070---2026-12-05).
+
+**Upgrading from 0.7.0 breaks existing URLs and issuers.** Follow the [tenant endpoint migration](docs/operations/tenant-endpoints.md) before sending traffic to 0.8.0. The old paths have no redirects. Plan a maintenance window, apply the 25 new database migrations through 0208, switch clients and services together, and have users sign in again. Deployments using the authorization adapter should also review the bearer token changes below.
+
+**Before general availability** the project still needs independent SAML review, a penetration test, real-provider trials and published performance results. The [66 plans on tenant hosts](https://github.com/ortisun/hodor/actions/runs/52362337681) met the expected results, including warnings, skips and cases for review. Hodor has no OpenID certification. See [the release criteria](docs/decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules) and [remaining milestones](docs/product/progress.md#milestones-20-to-36-what-070-to-100-hold).
+
 ### Added
 
 - [Recognized browsers](docs/api/interaction-api.md#recognized-browsers) with explicit, expiring trust after fresh multifactor proof. People and administrators can list and forget browsers. Sign-in flows can use `new_device` and `trusted_device`.
@@ -12,12 +20,15 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 - [Session limits and recent sign-ins](docs/guide/people/set-the-policies-for-people.md) for each tenant. Administrators can refuse new sessions or end the oldest, and choose how long to keep the history. Apply migration 0204 before deploying the server or worker.
 
+- Operators can [rehearse PostgreSQL recovery](docs/operations/deployment.md#backup-and-disaster-recovery) against a disposable database and verify the restored service and audit chains.
 - The [quick-start demonstrations](docs/operations/quick-start.md) now verify domain routing with an isolated DNS server, reject reused partner assertions and check invoice details from device consent to token issuance.
 
 - [MCP access](docs/operations/mcp.md) for users, services and agents. Enable it explicitly and grant identity and self-authorization tools separately.
 
 - [Helm profiles](deploy/install/helm/hodor/README.md) for Istio, Linkerd with Envoy Gateway, Consul and Kuma, optional workload policies, a standalone authorization adapter with mounted application credentials, and server settings for Open Policy Agent.
 - **Upgrade note for bearer mode**. The adapter requires an access token type, an expiration and valid time claims. It denies ambiguous credentials and all sender-constrained tokens (`cnf`). Route those flows to a resource server that verifies proof of possession. Set `requireToken: true` per application to disable fallback to the caller's workload identity.
+
+**Providers, linking and routing, Milestone 24**
 
 - **Facebook** (Issue-181, [Decision 0126](docs/decisions/0126-facebook-linkedin-and-gitlab.md)): a provider of the new kind `facebook`, with the App ID and the App Secret, whose issuer may be left out. Hodor sends the person to Facebook's login dialog and asks the Graph interface, version `v27.0`, who they are, `/me?fields=id,name,email` with the access token and its `appsecret_proof`, so that the application can turn on **Require App Secret**. The person is known by their application-scoped identifier. Facebook says nothing of whether it checked an address, so its address is never vouched for and a Facebook provider creates nobody: people link Facebook from the account page, then sign in with it. `creates_users` or `trusts_email` set for it is refused with `federation.facebook_invalid`.
 - **LinkedIn** (Issue-181): a provider of the new kind `linkedin`, "Sign In with LinkedIn using OpenID Connect", whose issuer is `https://www.linkedin.com/oauth` unless given. Its quirks are accepted for this kind only: the client secret always in the body, no PKCE, and an ID token without the nonce. `trusts_email` set for it is refused with `federation.linkedin_invalid`.
@@ -63,6 +74,8 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 - `federation.provider_changed` carries `settings`, the names of the settings that changed; `federation.provider_disabled` carries `policy`; `federation.identity_unlinked` also carries `through` `provider_disabled` with `proof` `administrator`, for the links a disable policy removed (Issue-184).
 
 ### Fixed
+
+- Migration 0208 completes the rename of the built-in flow for pending sign-ins that row-level security hid from the schema owner during migration 0200.
 
 - A dialog of the admin console gives the focus back to the button that opened it when it closes, by Escape, by **Cancel**, by its close button or after its form was sent. A dialog whose first field takes the focus as it opens, such as every form, left the focus on the page itself, and a person on the keyboard alone had to find their place again from the start of the page. Issue-178's keyboard test found it, and 0.7.0 listed it among what it is not ready for.
 
@@ -573,7 +586,8 @@ The [progress](docs/product/progress.md) page lists every known gap.
 - **Two demonstrations**, one per milestone, run in continuous integration against the image.
 - **The documentation site**, published from `docs/` at <https://ortisun.github.io/hodor/>.
 
-[Unreleased]: https://github.com/ortisun/hodor/compare/v0.7.0...develop
+[Unreleased]: https://github.com/ortisun/hodor/compare/v0.8.0...develop
+[0.8.0]: https://github.com/ortisun/hodor/releases/tag/v0.8.0
 [0.7.0]: https://github.com/ortisun/hodor/releases/tag/v0.7.0
 [0.6.0]: https://github.com/ortisun/hodor/releases/tag/v0.6.0
 [0.5.0]: https://github.com/ortisun/hodor/releases/tag/v0.5.0
