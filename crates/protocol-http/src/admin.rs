@@ -357,6 +357,21 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/applications/{application_id}/clients",
         Permission::ApplicationsWrite,
     ),
+    (
+        "GET",
+        "/applications/{application_id}/saml-clients",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}/saml-clients",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        Permission::ApplicationsWrite,
+    ),
     ("GET", "/clients/{client_id}", Permission::ApplicationsRead),
     (
         "PATCH",
@@ -1750,6 +1765,16 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ("POST", "/certificate-authority", "a creation"),
     ("POST", "/certificate-authority/intermediates", "a creation"),
     ("POST", "/applications", "a creation"),
+    (
+        "POST",
+        "/applications/{application_id}/saml-clients",
+        "a creation",
+    ),
+    (
+        "DELETE",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        "an immutable registration with no individual read",
+    ),
     (
         "POST",
         "/applications/{application_id}/clients",

@@ -224,7 +224,7 @@ pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion
 }
 
 /// The `SecureSaml` profile of `xml-sec`, restricted to the limits above.
-fn compile_profile(
+pub(crate) fn compile_profile(
     provider: &RustCryptoProvider,
 ) -> Result<xml_sec::policy::CompiledPolicies, xml_sec::policy::PolicyViolation> {
     let compiler = PolicyCompiler::new(PolicyProfile::SecureSaml, provider, None)?;
@@ -683,7 +683,7 @@ fn instant(value: &str) -> Result<OffsetDateTime, Refusal> {
 }
 
 /// Whether a node is the element with this namespace and local name.
-fn is(node: Node<'_, '_>, namespace: &str, name: &str) -> bool {
+pub(crate) fn is(node: Node<'_, '_>, namespace: &str, name: &str) -> bool {
     node.is_element()
         && node.tag_name().namespace() == Some(namespace)
         && node.tag_name().name() == name
@@ -765,7 +765,7 @@ fn carriers(view: DocumentView<'_>, value: &str) -> usize {
 /// letters, digits, underscores, hyphens and periods. A reference to it then
 /// means the same to Hodor and to `xml-sec`, which would otherwise decode
 /// percent escapes in it.
-fn is_plain_name(id: &str) -> bool {
+pub(crate) fn is_plain_name(id: &str) -> bool {
     let mut characters = id.chars();
     characters
         .next()

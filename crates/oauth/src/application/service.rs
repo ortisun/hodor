@@ -31,6 +31,7 @@ use time::Duration;
 mod details_types;
 mod managed;
 mod registered;
+mod saml;
 pub use details_types::{
     RegisterAuthorizationDetailsType, authorization_details_type_not_found,
     authorization_details_type_taken,

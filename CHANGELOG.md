@@ -6,7 +6,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Added
 
-- Administrators can register SAML service providers by hand or from metadata, list them per application and remove a binding. This is the first part of Milestone 28.
+- Administrators can register SAML service providers by hand or from metadata, list them per application and remove a binding. Enabled first-party applications can use an existing tenant session to obtain a signed SAML response with a persistent or transient NameID. This is the first part of Milestone 28.
 
 ### Changed
 

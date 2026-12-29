@@ -15,8 +15,8 @@ use hodor_oauth::api::{
     ClientStore, ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
     LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
     ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
-    ResponseType, ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status,
-    SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
+    ResponseType, SamlClient, SamlClientId, ScopeDefinition, SecurityProfile, SelfRegistration,
+    SpiffeId, Status, SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -143,10 +143,158 @@ fn application_from(row: &PgRow) -> Result<Application, DomainError> {
     }))
 }
 
+fn saml_client_from(row: &PgRow) -> Result<SamlClient, DomainError> {
+    Ok(SamlClient {
+        id: SamlClientId::from_uuid(row.try_get("id").map_err(get)?),
+        application_id: ApplicationId::from_uuid(row.try_get("application_id").map_err(get)?),
+        entity_id: row.try_get("entity_id").map_err(get)?,
+        assertion_consumer_service: row.try_get("assertion_consumer_service").map_err(get)?,
+    })
+}
+
 const APPLICATION_COLUMNS: &str = "id, name, first_party, status, created_at, updated_at, version";
 
 #[async_trait::async_trait]
 impl ApplicationStore for PgApplicationStore {
+    async fn saml_by_entity(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        entity: &str,
+    ) -> Result<Option<SamlClient>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let row = sqlx::query(
+            "SELECT c.id, c.application_id, c.entity_id, c.assertion_consumer_service
+             FROM oauth.saml_client c JOIN oauth.application a
+               ON (a.tenant_id, a.id) = (c.tenant_id, c.application_id)
+             WHERE c.tenant_id = $1 AND c.entity_id = $2 AND a.status = 'enabled'
+               AND a.first_party FOR SHARE OF a, c",
+        )
+        .bind(tenant.as_uuid())
+        .bind(entity)
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(get)?;
+        row.as_ref().map(saml_client_from).transpose()
+    }
+
+    async fn reserve_saml_request(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        sqlx::query("DELETE FROM oauth.saml_request WHERE tenant_id=$1 AND expires_at <= $2")
+            .bind(tenant.as_uuid())
+            .bind(now)
+            .execute(&mut *db)
+            .await
+            .map_err(get)?;
+        let result = sqlx::query(
+            "INSERT INTO oauth.saml_request (tenant_id,client_id,request_id,expires_at)
+            VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.as_uuid())
+        .bind(request)
+        .bind(now + Duration::minutes(7))
+        .execute(db)
+        .await
+        .map_err(get)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn register_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: &SamlClient,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        // Serialize admission for the limit. The unique constraint also
+        // covers simultaneous registration under different applications.
+        sqlx::query("SELECT id FROM oauth.application WHERE tenant_id=$1 AND id=$2 FOR UPDATE")
+            .bind(tenant.as_uuid())
+            .bind(client.application_id.as_uuid())
+            .fetch_optional(&mut *db)
+            .await
+            .map_err(get)?
+            .ok_or_else(application_not_found)?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM oauth.saml_client WHERE tenant_id=$1 AND application_id=$2",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.application_id.as_uuid())
+        .fetch_one(&mut *db)
+        .await
+        .map_err(get)?;
+        if count >= 20 {
+            return Err(DomainError::conflict(
+                "oauth.too_many_saml_clients",
+                "the application already has 20 SAML clients",
+            ));
+        }
+        let written = sqlx::query(
+            "INSERT INTO oauth.saml_client
+               (tenant_id, id, application_id, entity_id, assertion_consumer_service)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, entity_id) DO NOTHING",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.id.as_uuid())
+        .bind(client.application_id.as_uuid())
+        .bind(&client.entity_id)
+        .bind(&client.assertion_consumer_service)
+        .execute(db)
+        .await
+        .map_err(get)?;
+        if written.rows_affected() == 0 {
+            return Err(DomainError::conflict(
+                "oauth.saml_entity_taken",
+                "the entity is already registered",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn saml_clients(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+    ) -> Result<Vec<SamlClient>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows = sqlx::query(
+            "SELECT id, application_id, entity_id, assertion_consumer_service FROM oauth.saml_client
+           WHERE tenant_id=$1 AND application_id=$2 ORDER BY entity_id",
+        )
+        .bind(tenant.as_uuid())
+        .bind(application_id.as_uuid())
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(get)?;
+        rows.iter().map(saml_client_from).collect()
+    }
+
+    async fn remove_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let removed = sqlx::query(
+            "DELETE FROM oauth.saml_client WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(application.as_uuid())
+        .bind(id.as_uuid())
+        .execute(connection(uow)?)
+        .await
+        .map_err(get)?;
+        Ok(removed.rows_affected() == 1)
+    }
+
     async fn insert(
         &self,
         uow: &mut dyn UnitOfWork,

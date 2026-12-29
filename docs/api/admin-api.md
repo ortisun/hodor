@@ -2556,7 +2556,7 @@ To register by hand, post an entity identifier and the exact HTTPS address that 
 }
 ```
 
-To import, send only `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
+To import, send only `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. The current profile refuses metadata that declares signed authentication requests. Sign-on requires an enabled first-party application and an active tenant session. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
 
 Mixed input, invalid addresses and ambiguous metadata return `422`. A duplicate entity in this tenant or a full application returns `409`. A missing application or registration returns `404`. Removing and registering again gives a new client ID. These changes are audited.
 

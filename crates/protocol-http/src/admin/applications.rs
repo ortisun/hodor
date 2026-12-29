@@ -46,6 +46,14 @@ const DEFAULT_KEEP_PREVIOUS_DAYS: u32 = 7;
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route(
+            "/applications/{application}/saml-clients",
+            get(list_saml_clients).post(register_saml_client),
+        )
+        .route(
+            "/applications/{application}/saml-clients/{client}",
+            delete(remove_saml_client),
+        )
+        .route(
             "/applications",
             get(list_applications).post(create_application),
         )
@@ -1072,6 +1080,126 @@ fn grant_types(values: &[String]) -> Result<Vec<GrantType>, Box<Response>> {
         .iter()
         .map(|value| GrantType::parse(value).map_err(failed))
         .collect()
+}
+
+const SAML_CLIENTS: &str = "/applications/{application_id}/saml-clients";
+const SAML_CLIENT: &str = "/applications/{application_id}/saml-clients/{client_id}";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisterSaml {
+    metadata_xml: Option<String>,
+    entity_id: Option<String>,
+    assertion_consumer_service: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SamlRegistration {
+    id: String,
+    application_id: String,
+    entity_id: String,
+    assertion_consumer_service: String,
+}
+
+impl From<hodor_oauth::api::SamlClient> for SamlRegistration {
+    fn from(client: hodor_oauth::api::SamlClient) -> Self {
+        Self {
+            id: client.id.to_string(),
+            application_id: client.application_id.to_string(),
+            entity_id: client.entity_id,
+            assertion_consumer_service: client.assertion_consumer_service,
+        }
+    }
+}
+
+async fn list_saml_clients(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", SAML_CLIENTS).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let clients = state
+                .applications
+                .saml_clients(&tenant, app)
+                .await
+                .map_err(failed)?;
+            Ok(Json(Items {
+                items: clients.into_iter().map(SamlRegistration::from).collect(),
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn register_saml_client(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "POST", SAML_CLIENTS).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let input: RegisterSaml = body(&bytes)?;
+            let invalid = || {
+                failed(DomainError::invalid(
+                    "oauth.saml_metadata_invalid",
+                    "give one service provider metadata document or an entity and a consumer address",
+                ))
+            };
+            let (entity, consumer) = match (
+                input.metadata_xml,
+                input.entity_id,
+                input.assertion_consumer_service,
+            ) {
+                (Some(xml), None, None) => {
+                    let sp = hodor_federation::api::read_service_provider(&xml).ok_or_else(invalid)?;
+                    (sp.entity_id().to_owned(), sp.assertion_consumer_address().to_owned())
+                }
+                (None, Some(entity), Some(consumer)) => (entity, consumer),
+                _ => return Err(invalid()),
+            };
+            if consumer.parse::<axum::http::Uri>().is_err() {
+                return Err(invalid());
+            }
+            let client = state
+                .applications
+                .register_saml_client(&tenant, app, &entity, &consumer, caller)
+                .await
+                .map_err(failed)?;
+            Ok((StatusCode::CREATED, Json(SamlRegistration::from(client))).into_response())
+        }
+        .await,
+    )
+}
+
+async fn remove_saml_client(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "DELETE", SAML_CLIENT).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let client = parameter(&parameters, "client").ok_or_else(client_not_found)?;
+            state
+                .applications
+                .remove_saml_client(&tenant, app, client, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
 }
 
 async fn list_clients(

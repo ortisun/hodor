@@ -52,6 +52,81 @@ pub fn metadata_naming(entity_id: &str, assertion_consumers: &[&str]) -> String 
     )
 }
 
+/// Read one administrator-supplied SP descriptor. This is an import of
+/// configuration, never a trust decision based on an embedded signature.
+#[must_use]
+pub fn read_service_provider(xml: &str) -> Option<ServiceProvider> {
+    use crate::response::{MAX_RESPONSE_BYTES, compile_profile, is};
+    use xml_sec::{XmlSecurity, api::Operation, provider::RustCryptoProvider};
+    if xml.len() > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let provider = RustCryptoProvider;
+    let policies = compile_profile(&provider).ok()?;
+    let security = XmlSecurity::new(&policies, &provider).ok()?;
+    let document = security
+        .parse_document(xml.to_owned(), Operation::Verify)
+        .ok()?;
+    document.with_view(|view| {
+        let root = view.document().root_element();
+        if !is(root, METADATA, "EntityDescriptor")
+            || view
+                .document()
+                .descendants()
+                .any(|n| n.is_pi() || (n != root && is(n, METADATA, "EntityDescriptor")))
+        {
+            return None;
+        }
+        let entity = root.attribute("entityID")?;
+        let mut providers = root
+            .children()
+            .filter(|n| is(*n, METADATA, "SPSSODescriptor"));
+        let sp = providers.next()?;
+        if providers.next().is_some()
+            || !matches!(
+                sp.attribute("AuthnRequestsSigned"),
+                None | Some("false" | "0")
+            )
+            || !sp
+                .attribute("protocolSupportEnumeration")?
+                .split_ascii_whitespace()
+                .any(|p| p == PROTOCOL)
+        {
+            return None;
+        }
+        let mut indices = std::collections::BTreeSet::new();
+        let mut posts = Vec::new();
+        let mut default = None;
+        for consumer in sp
+            .children()
+            .filter(|n| is(*n, METADATA, "AssertionConsumerService"))
+        {
+            let index = consumer.attribute("index")?.parse::<u16>().ok()?;
+            if !indices.insert(index) {
+                return None;
+            }
+            let binding = consumer.attribute("Binding")?;
+            let location = consumer.attribute("Location")?;
+            match consumer.attribute("isDefault") {
+                Some("true" | "1") if default.is_none() && binding == HTTP_POST => {
+                    default = Some(location)
+                }
+                Some("false" | "0") | None => {}
+                _ => return None,
+            }
+            if binding == HTTP_POST {
+                posts.push(location);
+            }
+        }
+        let selected = match (default, posts.as_slice()) {
+            (Some(address), _) => address,
+            (None, [one]) => *one,
+            _ => return None,
+        };
+        Some(ServiceProvider::new(entity, selected))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +158,36 @@ mod tests {
         assert!(written.contains(r#"entityID="https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata""#));
         assert!(written.contains(r#"Location="https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml" index="0" isDefault="true"/>"#));
         assert!(written.contains(r#"Location="https://login.acme.example/interaction/sign-in/providers/corp/saml" index="1"/>"#));
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn metadata_import_selects_only_the_registered_post_default() {
+        let first = "https://sp.example/acs?x=1&y=2";
+        let xml = metadata_naming("urn:example:service", &[first, "https://sp.example/other"]);
+        let sp = read_service_provider(&xml).expect("default consumer");
+        assert_eq!(sp.entity_id(), "urn:example:service");
+        assert_eq!(sp.assertion_consumer_address(), first);
+        for malformed in [
+            xml.replace(
+                r#"AuthnRequestsSigned="false""#,
+                r#"AuthnRequestsSigned="true""#,
+            ),
+            xml.replace(r#" isDefault="true""#, ""),
+            xml.replace(r#"index="1""#, r#"index="1" isDefault="true""#),
+            xml.replace(r#"index="1""#, r#"index="0""#),
+            xml.replace(HTTP_POST, "other"),
+            xml.replace(PROTOCOL, "other"),
+            xml.replace(METADATA, "other"),
+            xml.replace("md:AssertionConsumerService", "md:NotAConsumer"),
+            format!("<!DOCTYPE md>{xml}"),
+            xml.repeat(600),
+        ] {
+            assert!(read_service_provider(&malformed).is_none());
+        }
     }
 }

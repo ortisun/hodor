@@ -104,7 +104,7 @@ pub mod api {
     };
     pub use crate::domain::application::{
         Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, MAX_APPLICATIONS,
-        Status,
+        SamlClient, SamlClientId, Status,
     };
     pub use crate::domain::authorization::{
         AuthorizationCode, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,

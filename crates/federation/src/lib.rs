@@ -77,4 +77,9 @@ pub mod api {
         routing_rule_modified_concurrently, routing_rule_not_found, too_many_routing_rules,
         tried_for, unknown_provider,
     };
+    pub use hodor_saml::{
+        LoginRequest as SamlLoginRequest, LoginResponse as SamlLoginResponse, RsaKey as SamlRsaKey,
+        identity_provider_metadata, login_request, read_service_provider,
+        request_id as saml_request_id,
+    };
 }

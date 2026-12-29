@@ -532,7 +532,7 @@ All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a 
 
 ### Milestone 28 — The SAML identity provider
 
-Issue-199 is in progress. [Registering SAML clients](../api/admin-api.md#saml-clients) is the first part. The Docker lab with Keycloak exercises Hodor as a service provider. It does not establish interoperability in the opposite direction. The milestone count changes after acceptance.
+Issue-199 is in progress. Administrators can [register SAML clients](../api/admin-api.md#saml-clients). The [first IdP profile](../architecture/contexts/federation.md#hodor-as-an-identity-provider) handles SP-initiated sign-on for first-party applications with an active tenant session. IdP-initiated sign-on, consent for third parties, email NameIDs and attribute mapping remain open. The Docker lab with Keycloak exercises Hodor as a service provider. It does not establish interoperability in the opposite direction. The milestone count changes after acceptance.
 
 ## Admin console
 

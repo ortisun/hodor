@@ -21,10 +21,7 @@ use xml_sec::xmldsig::{
 };
 
 use crate::key::IdentityProviderKey;
-use crate::names::{
-    ASSERTION, BEARER, ECDSA_SHA256, ENVELOPED_SIGNATURE, EXCLUSIVE_CANONICALIZATION, PROTOCOL,
-    RSA_SHA256, SHA256, SIGNATURE, SUCCESS,
-};
+use crate::names::{ASSERTION, BEARER, ECDSA_SHA256, PROTOCOL, RSA_SHA256, SUCCESS};
 use crate::response::ServiceProvider;
 use crate::text::{escape, instant};
 
@@ -407,26 +404,4 @@ impl ResponseDraft {
     }
 }
 
-/// An empty enveloped signature of the element with this identifier.
-#[must_use]
-pub fn signature_template(id: &str, signature_algorithm: &str, key_info: bool) -> String {
-    format!(
-        concat!(
-            r#"<ds:Signature xmlns:ds="{signature}"><ds:SignedInfo>"#,
-            r#"<ds:CanonicalizationMethod Algorithm="{exclusive}"/>"#,
-            r#"<ds:SignatureMethod Algorithm="{algorithm}"/>"#,
-            r##"<ds:Reference URI="#{id}"><ds:Transforms>"##,
-            r#"<ds:Transform Algorithm="{enveloped}"/>"#,
-            r#"<ds:Transform Algorithm="{exclusive}"/>"#,
-            r#"</ds:Transforms><ds:DigestMethod Algorithm="{digest}"/><ds:DigestValue/>"#,
-            r#"</ds:Reference></ds:SignedInfo><ds:SignatureValue/>{key_info}</ds:Signature>"#
-        ),
-        signature = SIGNATURE,
-        exclusive = EXCLUSIVE_CANONICALIZATION,
-        algorithm = signature_algorithm,
-        id = escape(id),
-        enveloped = ENVELOPED_SIGNATURE,
-        digest = SHA256,
-        key_info = if key_info { "<ds:KeyInfo/>" } else { "" },
-    )
-}
+pub use crate::idp::signature_template;

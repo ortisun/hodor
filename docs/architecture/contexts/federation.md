@@ -514,9 +514,31 @@ Metadata import is an administrative operation. Only `hodor-saml` reads XML, usi
 
 ### Hodor as an identity provider
 
-The first profile supports an active tenant session and enabled first-party applications. `GET /saml/metadata` under the tenant issuer publishes the IdP entity ID and RSA signing keys. Supply the published public key to applications through a trusted channel. The entity ID is the metadata URL. The sign-on address is `/saml/sso` under the same issuer. It accepts an unsigned SAML 2.0 authentication request over HTTP-Redirect or HTTP-POST, with a unique request ID, recent issue time, exact destination and an explicit, registered HTTP-POST consumer. Only a persistent NameID scoped to the application or a fresh transient NameID is released.
+The first profile supports an active tenant session and enabled first-party applications. `GET /saml/idp/metadata` under the tenant issuer publishes the IdP entity ID and RSA signing keys. Supply the published public key to applications through a trusted channel. The entity ID is the metadata URL. The sign-on address is `/saml/idp/sso` under the same issuer. It accepts an unsigned SAML 2.0 authentication request over HTTP-Redirect or HTTP-POST, with a unique request ID, recent issue time, exact destination and an explicit, registered HTTP-POST consumer. Only a persistent NameID scoped to the application or a fresh transient NameID is released.
 
 A request cannot select a new recipient. The administrator must control the registered destination. An application that requires consent, signed requests, a requested authentication context, an unrecognized NameID format or forced authentication is refused. Sign into the tenant first. The browser must present the session cookie. A tenant without a signing service exposes no IdP routes. The response and assertion are signed with the same tenant signing key. The audience, recipient and request ID are inside the assertion. It expires in at most two minutes. The issuer records the request ID temporarily to prevent replay and audits the client ID without assertions or relay state.
+
+### Testing SP-initiated sign-on
+
+For a tenant with issuer `https://auth.example.org/tenants/acme`, [register](../../api/admin-api.md#saml-clients) the entity `urn:example:payroll` and HTTP-POST consumer `https://payroll.example.org/saml/acs` on an enabled first-party application. Configure the service provider with the public signing key from `https://auth.example.org/tenants/acme/saml/idp/metadata`. The metadata carries RSA key values. Service providers that require an X.509 certificate need a later profile.
+
+Sign in to the tenant in the same browser. Have the service provider issue a request like this one, replacing the ID with a fresh XML identifier and the time with the current UTC instant.
+
+```xml
+<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"
+    xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
+    ID="_request1" Version="2.0" IssueInstant="2026-12-29T16:00:00Z"
+    Destination="https://auth.example.org/tenants/acme/saml/idp/sso"
+    AssertionConsumerServiceURL="https://payroll.example.org/saml/acs"
+    ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST">
+  <saml:Issuer>urn:example:payroll</saml:Issuer>
+  <samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:2.0:nameid-format:transient"/>
+</samlp:AuthnRequest>
+```
+
+For HTTP-Redirect, apply raw DEFLATE and base64, then URL-encode the result as `SAMLRequest`. For HTTP-POST, send the base64 XML directly as a form field. A cross-site POST can omit the tenant session cookie, so prefer Redirect for that case. An optional `RelayState` can contain up to 80 bytes. The response form posts to the registered consumer.
+
+At the consumer, verify both signatures against the tenant's trusted key and check the issuer, audience, recipient, time window and `InResponseTo`. Repeating the request should return HTTP 400 without a response form. A missing browser session returns HTTP 401.
 
 ## Signing in through a SAML identity provider
 

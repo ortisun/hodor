@@ -696,6 +696,24 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         );
     match keys {
         Some(keys) => {
+            if let Some(setting) = &config.secret_keys {
+                tenant_routes = tenant_routes.merge(hodor_protocol_http::saml_idp_routes(
+                    hodor_protocol_http::SamlIdp {
+                        public_url: config.public_url.clone(),
+                        applications: client_directory(&database),
+                        keys: keys.clone(),
+                        sessions: authorization.sessions.clone(),
+                        identity: IdentityService::new(
+                            Arc::new(database.clone()),
+                            Arc::new(PgUserRepository),
+                            Arc::new(SystemClock),
+                        ),
+                        subjects: pairwise_subjects(&database, secret_box(setting, &database)?),
+                        random: Arc::new(OsRandom),
+                        clock: Arc::new(SystemClock),
+                    },
+                ));
+            }
             let api = authorization_api(&config, &database, keys.clone(), engines);
             if config.mcp_enabled {
                 tenant_routes = tenant_routes.merge(hodor_protocol_http::mcp_routes(api.clone()));

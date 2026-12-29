@@ -174,6 +174,74 @@ impl Application {
     }
 }
 
+hodor_kernel::define_id!(
+    /// A SAML service provider registration, separate from OAuth clients.
+    SamlClientId
+);
+
+/// A single service provider with a pinned HTTP-POST response destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SamlClient {
+    /// Identifier assigned at registration.
+    pub id: SamlClientId,
+    /// Parent application.
+    pub application_id: ApplicationId,
+    /// The issuer of authentication requests.
+    pub entity_id: String,
+    /// The only permitted recipient of assertions.
+    pub assertion_consumer_service: String,
+}
+
+impl SamlClient {
+    pub(crate) fn register(
+        application_id: ApplicationId,
+        entity_id: &str,
+        consumer: &str,
+    ) -> Result<Self, DomainError> {
+        use crate::domain::client::{ClientType, check_redirect_uri};
+        if entity_id.is_empty()
+            || entity_id.len() > 1024
+            || !entity_id.bytes().all(|b| b.is_ascii_graphic())
+            || !entity_id.split_once(':').is_some_and(|(scheme, value)| {
+                scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && scheme
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+                    && !value.is_empty()
+            })
+        {
+            return Err(DomainError::invalid(
+                "oauth.saml_entity_invalid",
+                "a SAML entity identifier must be an absolute URI of at most 1024 bytes",
+            ));
+        }
+        if !consumer.starts_with("https://")
+            || check_redirect_uri(consumer, ClientType::Confidential).is_err()
+        {
+            return Err(DomainError::invalid(
+                "oauth.saml_consumer_invalid",
+                "a SAML assertion consumer must be an exact HTTPS address",
+            ));
+        }
+        Ok(Self {
+            id: SamlClientId::generate(),
+            application_id,
+            entity_id: entity_id.to_owned(),
+            assertion_consumer_service: consumer.to_owned(),
+        })
+    }
+
+    /// Returns the stored destination only on an exact match. Never use
+    /// request input itself as the target of a browser form.
+    #[must_use]
+    pub fn destination(&self, requested: Option<&str>) -> Option<&str> {
+        let registered = self.assertion_consumer_service.as_str();
+        requested
+            .is_none_or(|value| value == registered)
+            .then_some(registered)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
