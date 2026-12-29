@@ -27305,6 +27305,7 @@
         "required": [
           "single_sign_on_address",
           "certificate",
+          "additional_certificates",
           "email_attribute",
           "name_attribute",
           "claim_attributes"
@@ -27317,6 +27318,13 @@
           "certificate": {
             "type": "string",
             "description": "The identity provider's signing certificate, in PEM."
+          },
+          "additional_certificates": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Additional independently pinned signing certificates during rollover. Supply an empty array to retire them."
           },
           "email_attribute": {
             "type": "string"
@@ -27351,6 +27359,13 @@
           },
           "certificate": {
             "type": "string"
+          },
+          "additional_certificates": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Additional independently pinned signing certificates during rollover. Supply an empty array to retire them."
           },
           "email_attribute": {
             "type": "string"

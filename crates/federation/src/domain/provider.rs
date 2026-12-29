@@ -380,6 +380,41 @@ impl DirectorySettings {
     }
 }
 
+/// Read up to four independent signing pins. An empty set is allowed only
+/// for clients accepting unsigned requests.
+///
+/// # Errors
+/// Refuses malformed, duplicate or excessive pins.
+pub fn signing_keys<'a>(
+    certificates: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<hodor_saml::IdentityProviderKey>, DomainError> {
+    let mut keys = Vec::new();
+    for certificate in certificates {
+        if keys.len() >= 4 || certificate.len() > 16 * 1024 {
+            return Err(DomainError::invalid(
+                "federation.saml_invalid",
+                "at most four signing certificates of up to 16 kibibytes each",
+            ));
+        }
+        let key =
+            hodor_saml::IdentityProviderKey::from_certificate(certificate).map_err(|error| {
+                DomainError::invalid(
+                    "federation.saml_invalid",
+                    format!("the certificate cannot be used: {}", error.reason()),
+                )
+                .with_detail(error.reason())
+            })?;
+        if keys.contains(&key) {
+            return Err(DomainError::invalid(
+                "federation.saml_invalid",
+                "signing keys must be distinct",
+            ));
+        }
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
 /// What only a SAML identity provider has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlSettings {
@@ -389,6 +424,8 @@ pub struct SamlSettings {
     /// The identity provider's signing certificate, in PEM or as the
     /// base64 its metadata carries.
     pub certificate: String,
+    /// Other explicitly trusted signing keys during certificate rotation.
+    pub additional_certificates: Vec<String>,
     /// The attribute that carries the person's address.
     pub email_attribute: String,
     /// The attribute that carries the person's name.
@@ -406,27 +443,19 @@ impl SamlSettings {
         Self {
             single_sign_on_address: single_sign_on_address.to_owned(),
             certificate: certificate.to_owned(),
+            additional_certificates: Vec::new(),
             email_attribute: "email".to_owned(),
             name_attribute: "name".to_owned(),
             claim_attributes: ClaimAttributes::new(),
         }
     }
 
-    /// The key every response of this identity provider is checked with.
+    /// Read the configured signing pins in registration order.
     ///
     /// # Errors
-    ///
-    /// Returns `federation.saml_invalid` if the certificate cannot be used.
-    pub fn key(&self) -> Result<hodor_saml::IdentityProviderKey, DomainError> {
-        hodor_saml::IdentityProviderKey::from_certificate(&self.certificate).map_err(|error| {
-            // The reason is in the message as well, which is what an
-            // administrator reads.
-            DomainError::invalid(
-                "federation.saml_invalid",
-                format!("the certificate cannot be used: {}", error.reason()),
-            )
-            .with_detail(error.reason())
-        })
+    /// Refuses an invalid, repeated or excessive pin.
+    pub fn keys(&self) -> Result<Vec<hodor_saml::IdentityProviderKey>, DomainError> {
+        signing_keys(std::iter::once(&self.certificate).chain(&self.additional_certificates))
     }
 
     fn checked(mut self, development_hosts: &[String]) -> Result<Self, DomainError> {
@@ -438,10 +467,10 @@ impl SamlSettings {
         check_address(&self.single_sign_on_address, development_hosts).map_err(|_| {
             invalid("a single sign-on address is an HTTPS address without a fragment, at most 512 characters")
         })?;
-        if self.certificate.len() > 16 * 1024 {
-            return Err(invalid("a certificate is at most 16 kibibytes"));
+        for certificate in &mut self.additional_certificates {
+            *certificate = certificate.trim().to_owned();
         }
-        self.key()?;
+        self.keys()?;
         if let Err(claim) = claim_fields(&self.claim_attributes) {
             return Err(DomainError::invalid(
                 "federation.saml_invalid",

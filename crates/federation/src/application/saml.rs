@@ -146,16 +146,18 @@ impl SamlClient {
     ) -> Result<VerifiedIdentity, &'static str> {
         // The certificate was checked when it was stored; it is read again
         // here, and refused the same way if it can no longer be used.
-        let key = settings.key().map_err(|_| "certificate_unusable")?;
-        let assertion = hodor_saml::check_response(
+        let keys = settings.keys().map_err(|_| "certificate_unusable")?;
+        let (key, additional) = keys.split_first().ok_or("certificate_unusable")?;
+        let assertion = hodor_saml::check_response_during_rollover(
             response,
             &Expected {
                 service_provider,
                 issuer: &provider.snapshot().settings.issuer,
-                key: &key,
+                key,
                 request_id,
                 now,
             },
+            additional,
         )
         .map_err(|refusal| refusal.reason().as_str())?;
         let subject = Subject::parse(assertion.name_id()).map_err(|_| "subject")?;

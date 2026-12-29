@@ -676,6 +676,11 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
         "https://idp.corp.example/sso",
         identity_provider.certificate_pem(),
     );
+    saml.additional_certificates.push(
+        hodor_saml::testing::TestIdentityProvider::ecdsa("urn:corp:idp")
+            .certificate_pem()
+            .to_owned(),
+    );
     saml.email_attribute =
         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress".to_owned();
     saml.claim_attributes.insert(

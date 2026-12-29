@@ -4633,6 +4633,7 @@ fn provider_body(provider: &IdentityProvider, addresses: &ProviderAddresses<'_>)
         saml: state.settings.saml.as_ref().map(|saml| SamlBody {
             single_sign_on_address: saml.single_sign_on_address.clone(),
             certificate: saml.certificate.clone(),
+            additional_certificates: saml.additional_certificates.clone(),
             email_attribute: saml.email_attribute.clone(),
             name_attribute: saml.name_attribute.clone(),
             claim_attributes: saml.claim_attributes.clone(),
@@ -4699,6 +4700,7 @@ impl DirectoryInput {
 struct SamlBody {
     single_sign_on_address: String,
     certificate: String,
+    additional_certificates: Vec<String>,
     email_attribute: String,
     name_attribute: String,
     claim_attributes: ClaimAttributes,
@@ -4711,6 +4713,7 @@ struct SamlBody {
 struct SamlInput {
     single_sign_on_address: Option<String>,
     certificate: Option<String>,
+    additional_certificates: Option<Vec<String>>,
     email_attribute: Option<String>,
     name_attribute: Option<String>,
     claim_attributes: Option<ClaimAttributes>,
@@ -4724,6 +4727,9 @@ impl SamlInput {
                 .single_sign_on_address
                 .unwrap_or(on.single_sign_on_address),
             certificate: self.certificate.unwrap_or(on.certificate),
+            additional_certificates: self
+                .additional_certificates
+                .unwrap_or(on.additional_certificates),
             email_attribute: self.email_attribute.unwrap_or(on.email_attribute),
             name_attribute: self.name_attribute.unwrap_or(on.name_attribute),
             claim_attributes: self.claim_attributes.unwrap_or(on.claim_attributes),

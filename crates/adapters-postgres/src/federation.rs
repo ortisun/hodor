@@ -110,6 +110,9 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
                 Some(single_sign_on_address) => Some(SamlSettings {
                     single_sign_on_address,
                     certificate: row.try_get("saml_certificate").map_err(get)?,
+                    additional_certificates: row
+                        .try_get("saml_additional_certificates")
+                        .map_err(get)?,
                     email_attribute: row.try_get("saml_email_attribute").map_err(get)?,
                     name_attribute: row.try_get("saml_name_attribute").map_err(get)?,
                     claim_attributes,
@@ -429,11 +432,11 @@ impl ProviderStore for PgProviderStore {
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
                     microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
                     group_mappings, policy_run, policy_run_after, policy_run_people,
-                    policy_run_started_at)
+                    policy_run_started_at, saml_additional_certificates)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0,
                      $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
                      $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39,
-                     $40, $41)",
+                     $40, $41, $42)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -494,6 +497,13 @@ impl ProviderStore for PgProviderStore {
         .bind(lifecycle.run_after)
         .bind(lifecycle.run_people)
         .bind(lifecycle.run_started_at)
+        .bind(
+            state
+                .settings
+                .saml
+                .as_ref()
+                .map_or(&[][..], |s| s.additional_certificates.as_slice()),
+        )
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -536,7 +546,7 @@ impl ProviderStore for PgProviderStore {
                  microsoft_allowed_tenants = $30, microsoft_any_tenant = $31,
                  automatic_linking_domains = $32, on_disable = $33, precedence = $34,
                  group_mappings = $35, policy_run = $36, policy_run_after = $37,
-                 policy_run_people = $38, policy_run_started_at = $39
+                 policy_run_people = $38, policy_run_started_at = $39, saml_additional_certificates = $40
              WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
@@ -596,6 +606,7 @@ impl ProviderStore for PgProviderStore {
         .bind(lifecycle.run_after)
         .bind(lifecycle.run_people)
         .bind(lifecycle.run_started_at)
+        .bind(state.settings.saml.as_ref().map_or(&[][..], |s| s.additional_certificates.as_slice()))
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -620,7 +631,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -651,7 +662,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -678,7 +689,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -710,7 +721,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,

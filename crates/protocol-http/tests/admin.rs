@@ -3073,6 +3073,50 @@ async fn an_administrator_adds_and_changes_a_saml_provider() {
         "https://idp.corp.example/sso"
     );
 
+    let next = hodor_saml::testing::TestIdentityProvider::ecdsa("urn:corp:idp");
+    for certs in [vec![identity_provider.certificate_pem()], vec!["bad"]] {
+        let invalid = world
+            .as_administrator(
+                Method::PATCH,
+                &path,
+                Some(serde_json::json!({
+                    "saml":{"additional_certificates":certs}
+                })),
+            )
+            .await;
+        assert_eq!(invalid.code(), "federation.saml_invalid");
+    }
+    let overlap = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({
+                "saml":{"additional_certificates":[next.certificate_pem()]}
+            })),
+        )
+        .await;
+    assert_eq!(
+        overlap.body["saml"]["additional_certificates"][0],
+        next.certificate_pem().trim()
+    );
+    let retired = world
+        .as_administrator(
+            Method::PATCH,
+            &path,
+            Some(serde_json::json!({
+                "saml":{"certificate":next.certificate_pem(),"additional_certificates":[]}
+            })),
+        )
+        .await;
+    assert_eq!(
+        retired.body["saml"]["certificate"],
+        next.certificate_pem().trim()
+    );
+    assert_eq!(
+        retired.body["saml"]["additional_certificates"],
+        serde_json::json!([])
+    );
+
     let broken = world
         .as_administrator(
             Method::PATCH,

@@ -66,7 +66,7 @@ pub mod api {
         MAX_AUTOMATIC_LINKING_DOMAINS, MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings,
         PERSONAL_ACCOUNTS_TENANT, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
         ProviderStatus, SETTING_NAMES, SamlSettings, claims_from, custom_values_from,
-        directory_host, is_tenant_identifier,
+        directory_host, is_tenant_identifier, signing_keys,
     };
     pub use crate::domain::routing::{
         CheckedRuleInput, DEFAULT_PRIORITY, LONGEST_RULE_NAME, MOST_ROUTING_RULES,
