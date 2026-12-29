@@ -1,8 +1,7 @@
 //! An identity provider for tests: keys of its own, a certificate, and real
 //! signed responses.
 //!
-//! Compiled only with the `testing` feature, which is also the only way
-//! signing enters the build. Nothing here is used outside tests.
+//! Compiled only with the `testing` feature. Nothing here is used outside tests.
 
 #![allow(
     clippy::expect_used,
@@ -404,4 +403,8 @@ impl ResponseDraft {
     }
 }
 
-pub use crate::idp::signature_template;
+/// Build a signature template for a test document.
+#[must_use]
+pub fn signature_template(id: &str, signature_algorithm: &str, key_info: bool) -> String {
+    crate::idp::signature_template(id, signature_algorithm, key_info)
+}

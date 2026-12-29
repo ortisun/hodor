@@ -26,7 +26,9 @@ mod text;
 #[cfg(feature = "testing")]
 pub mod testing;
 
-pub use idp::{LoginRequest, LoginResponse, RsaKey, identity_provider_metadata, login_request};
+pub use idp::{
+    LoginRequest, LoginResponse, NameIdFormat, RsaKey, identity_provider_metadata, login_request,
+};
 pub use key::{CertificateError, IdentityProviderKey};
 pub use metadata::{metadata, metadata_naming, read_service_provider};
 pub use refusal::{Reason, Refusal};

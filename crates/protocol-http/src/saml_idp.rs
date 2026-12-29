@@ -13,7 +13,8 @@ use axum::{
     routing::get,
 };
 use hodor_federation::api::{
-    SamlLoginResponse, SamlRsaKey, identity_provider_metadata, login_request, saml_request_id,
+    SamlLoginResponse, SamlNameIdFormat, SamlRsaKey, identity_provider_metadata, login_request,
+    saml_request_id,
 };
 use hodor_identity::api::IdentityService;
 use hodor_kernel::{Actor, Caller, Clock, CorrelationId, PublicKey, RandomSource, TenantContext};
@@ -209,6 +210,9 @@ impl SamlIdp {
         let now = self.clock.now();
         let request =
             login_request(&value, redirect, &format!("{issuer}/saml/idp/sso"), now).ok_or(bad)?;
+        if request.format == SamlNameIdFormat::Email {
+            return Err(bad);
+        }
         let caller = Caller {
             actor: Actor::User(user),
             correlation_id: CorrelationId::generate(),
@@ -227,7 +231,7 @@ impl SamlIdp {
                 hodor_kernel::ErrorKind::Invalid => bad,
                 _ => unavailable,
             })?;
-        let subject = if request.transient {
+        let subject = if request.format == SamlNameIdFormat::Transient {
             self.fresh()
         } else {
             self.subjects
@@ -253,7 +257,8 @@ impl SamlIdp {
                 issuer: &format!("{issuer}/saml/idp/metadata"),
                 audience: &client.entity_id,
                 recipient: &target,
-                request: &request,
+                request: Some(&request),
+                attributes: &Default::default(),
                 subject: &subject,
                 response_id: &response_id,
                 assertion_id: &assertion_id,
