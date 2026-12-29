@@ -6,7 +6,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Added
 
-- Administrators can register SAML service providers by hand or from metadata, list them per application and remove a binding. Enabled first-party applications can use an existing tenant session to obtain a signed SAML response with a persistent or transient NameID. This is the first part of Milestone 28.
+- Hodor can act as a [SAML identity provider](docs/architecture/contexts/federation.md#hodor-as-an-identity-provider) for an active browser session. Register a service provider manually or from metadata. Applications can request a pairwise, transient or explicitly enabled verified email identifier and receive configured attributes. People confirm third-party requests and launches from Hodor. Apply migrations 0210 through 0212 before enabling this profile.
 
 ### Changed
 

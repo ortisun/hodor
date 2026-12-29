@@ -2556,7 +2556,7 @@ To register by hand, post an entity identifier and the exact HTTPS address that 
 }
 ```
 
-To import, replace the entity and consumer fields with `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. The current profile refuses metadata that declares signed authentication requests. Sign-on requires an enabled first-party application and an active tenant session. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
+To import, replace the entity and consumer fields with `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. The current profile refuses metadata that declares signed authentication requests. Sign-on requires an enabled application and an active tenant session. Third-party applications require consent for every sign-on. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
 
 Both registration methods accept two optional settings. Existing clients keep the defaults after migration 0211.
 
