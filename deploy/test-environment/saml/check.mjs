@@ -26,7 +26,7 @@ async function signIn(browser) {
     await page.locator("#kc-login").click();
     const form = new URLSearchParams((await posted).postData());
     assert.ok(form.get("SAMLResponse") && form.get("RelayState"), "Missing SAML form fields");
-    await page.getByRole("heading", { name: "You are signed in" }).waitFor();
+    await page.getByRole("heading", { name: "My account" }).waitFor();
     const session = await context.request.get(tenant + "/interaction/session");
     assert.equal(session.status(), 200);
     const { user_id } = await session.json();

@@ -1,6 +1,5 @@
-import { Card } from "@astryxdesign/core/Card";
+import { Building2 } from "lucide-react";
 import { Heading } from "@astryxdesign/core/Heading";
-import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import type { Messages } from "../messages";
@@ -34,26 +33,32 @@ export function Frame({ tenant, title, text, children }: FrameProps) {
 
   return (
     <main className="auth-page">
-      <section className="auth-card" aria-labelledby={headingId}>
-        <Card padding={6}>
+      <div className="auth-layout">
+        <div className="auth-art" aria-hidden="true">
+          <div className="auth-wordmark">Hodor</div>
+        </div>
+        <section className="auth-card" aria-labelledby={headingId}>
           <VStack gap={5}>
-            <VStack gap={1}>
-              {brand?.logo ? (
-                // The name beside it says the same: the logo is decoration.
-                <img className="auth-brand-logo" src={brand.logo} alt="" />
-              ) : null}
-              <Text as="p" type="supporting" color="secondary">
-                {text.organization}: {name}
-              </Text>
+            <header className="auth-header">
+              <div className="auth-tenant">
+                {brand?.logo ? (
+                  <img className="auth-brand-logo" src={brand.logo} alt="" />
+                ) : (
+                  <Building2 size={16} aria-hidden="true" />
+                )}
+                <span>
+                  {text.organization}: {name}
+                </span>
+              </div>
               <Heading level={1} id={headingId} ref={heading} tabIndex={-1} className="auth-title">
                 {title}
               </Heading>
-            </VStack>
+            </header>
             {children}
             <PreferenceFields text={text} />
           </VStack>
-        </Card>
-      </section>
+        </section>
+      </div>
     </main>
   );
 }

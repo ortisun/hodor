@@ -1,3 +1,4 @@
+import { ChevronDown, Globe2, Monitor, Moon, Sun } from "lucide-react";
 import { createContext, useContext, useId } from "react";
 import { LANGUAGES, type Messages } from "../messages";
 import type { Appearance } from "../preferences";
@@ -26,10 +27,14 @@ export function PreferenceFields({ text }: { text: Messages }) {
   if (preferences === null) {
     return null;
   }
+  const ModeIcon = { device: Monitor, dark: Moon, light: Sun }[preferences.appearance];
   return (
     <div className="auth-preferences">
-      <div className="auth-native-field">
-        <label htmlFor={languageId}>{text.languageLabel}</label>
+      <div className="auth-choice">
+        <Globe2 size={16} aria-hidden="true" />
+        <label className="auth-hidden" htmlFor={languageId}>
+          {text.languageLabel}
+        </label>
         <select
           id={languageId}
           name="language"
@@ -43,9 +48,13 @@ export function PreferenceFields({ text }: { text: Messages }) {
             </option>
           ))}
         </select>
+        <ChevronDown size={14} aria-hidden="true" />
       </div>
-      <div className="auth-native-field">
-        <label htmlFor={appearanceId}>{text.appearanceLabel}</label>
+      <div className="auth-choice">
+        <ModeIcon size={16} aria-hidden="true" />
+        <label className="auth-hidden" htmlFor={appearanceId}>
+          {text.appearanceLabel}
+        </label>
         <select
           id={appearanceId}
           name="appearance"
@@ -61,6 +70,7 @@ export function PreferenceFields({ text }: { text: Messages }) {
           <option value="light">{text.appearanceLight}</option>
           <option value="dark">{text.appearanceDark}</option>
         </select>
+        <ChevronDown size={14} aria-hidden="true" />
       </div>
     </div>
   );

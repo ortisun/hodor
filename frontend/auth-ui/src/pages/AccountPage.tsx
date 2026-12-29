@@ -1,3 +1,4 @@
+import { ChevronRight, Database, Link2, LogOut, MonitorSmartphone, ShieldCheck, Tags, UserRound } from "lucide-react";
 import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useEffect, useState } from "react";
@@ -7,7 +8,7 @@ import { Details } from "../parts/Details";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
 import { Action } from "../parts/Submit";
-import { PageLink, Ways, Words } from "../parts/Words";
+import { Words } from "../parts/Words";
 import type { Messages } from "../messages";
 import { asFailure, type PageProps, wordsFor } from "./shared";
 
@@ -150,7 +151,7 @@ export function AccountPage({ tenant, base, client, text, go, leave, path }: Pag
       {failure !== null ? <Notice kind="danger">{describe(failure, text)}</Notice> : null}
       {since !== null ? (
         <>
-          <Words>{text.signedInSince(since)}</Words>
+          <Words quiet>{text.signedInSince(since)}</Words>
           <BackchannelRequests
             requests={requests}
             answered={answered}
@@ -166,27 +167,25 @@ export function AccountPage({ tenant, base, client, text, go, leave, path }: Pag
             withdraw={(consent) => void withdraw(consent)}
           />
           <History entries={history} text={text} />
-          <Ways>
-            <li>
-              <PageLink href={path("sessions")}>{text.sessionsLink}</PageLink>
-            </li>
-            <li>
-              <PageLink href={path("identities")}>{text.identitiesLink}</PageLink>
-            </li>
-            <li>
-              <PageLink href={path("profile")}>{text.profileLink}</PageLink>
-            </li>
-            <li>
-              <PageLink href={path("attributes")}>{text.attributesLink}</PageLink>
-            </li>
-            <li>
-              <PageLink href={path("security")}>{text.securityLink}</PageLink>
-            </li>
-            <li>
-              <PageLink href={path("data")}>{text.dataLink}</PageLink>
-            </li>
-          </Ways>
-          <Action label={busy ? text.working : text.signOut} busy={busy} onClick={() => void signOut()} />
+          <ul className="auth-destinations">
+            {([
+              ["sessions", text.sessionsLink, MonitorSmartphone],
+              ["identities", text.identitiesLink, Link2],
+              ["profile", text.profileLink, UserRound],
+              ["attributes", text.attributesLink, Tags],
+              ["security", text.securityLink, ShieldCheck],
+              ["data", text.dataLink, Database],
+            ] as const).map(([page, label, Icon]) => (
+              <li key={page}>
+                <a href={path(page)}>
+                  <Icon size={19} aria-hidden="true" />
+                  {label}
+                  <ChevronRight size={16} aria-hidden="true" />
+                </a>
+              </li>
+            ))}
+          </ul>
+          <Action icon={LogOut} label={busy ? text.working : text.signOut} busy={busy} onClick={() => void signOut()} />
         </>
       ) : null}
     </Frame>
@@ -211,8 +210,8 @@ function Consents({ consents, withdrawn, busy, text, withdraw }: ConsentsProps) 
   const until = (moment: string) =>
     new Intl.DateTimeFormat(text.locale, { dateStyle: "long" }).format(new Date(moment));
   return (
-    <VStack as="section" gap={3} aria-label={text.givenConsentsTitle}>
-      <Words>{text.givenConsentsTitle}</Words>
+    <VStack as="section" className="auth-apps" gap={1} aria-label={text.givenConsentsTitle}>
+      <h2>{text.givenConsentsTitle}</h2>
       {withdrawn !== null ? <Notice kind="success">{text.consentWithdrawn(withdrawn)}</Notice> : null}
       {consents.length === 0 ? (
         <Words quiet>{text.givenConsentsNone}</Words>
