@@ -20,6 +20,7 @@ test("sends a person nobody signed in to the sign-in page, and opens on the post
   await expect(page).toHaveURL(new RegExp(`${consoleAt(administrator.tenant, "posture")}$`));
   await expectAccessible(page);
 
+  await page.getByRole("button", { name: en.userMenu }).click();
   await page.getByRole("button", { name: en.signOut }).click();
   await expect(page).toHaveURL(new RegExp(`/tenants/${administrator.tenant}/account/sign-in`));
   // Signed out, any screen of the console is the sign-in page again.

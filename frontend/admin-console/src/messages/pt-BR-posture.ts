@@ -3,20 +3,20 @@
 import type { enPosture } from "./en-posture";
 
 export const ptBRPosture: typeof enPosture = {
-  postureLead: "Se o tenant está configurado com segurança e se há algo errado agora, como o servidor calcula.",
+  postureLead: "Revise os riscos de configuração, os alertas e as últimas alterações.",
   postureScoreTitle: "Pontuação",
   postureScoreOf: (score) => `Pontuação ${score} de 100`,
   postureOutOf: "de 100",
   postureComputed: (when) => `Calculada em ${when}`,
-  postureTrend: "Em 30 dias",
+  postureTrend: "Últimos 30 dias",
   postureTrendSummary: (first, day, last) => `${first} em ${day}, ${last} hoje`,
-  postureTrendOnlyToday: (score) => `${score} hoje, o único dia com pontuação até agora`,
+  postureTrendOnlyToday: (score) => `${score} hoje · Primeira medição`,
   postureCounts: "Achados que contam na pontuação, por gravidade, e achados aceitos",
   severities: { high: "Alta", medium: "Média", low: "Baixa" } as Record<string, string>,
   findingsAccepted: "Aceitos",
   findingsTitle: "Achados",
   noFindings: "Nenhum achado",
-  noFindingsHint: "Todas as verificações passam. Um achado aparece aqui assim que uma verificação encontra algo.",
+  noFindingsHint: "Todas as verificações foram aprovadas.",
   postureChecks: {
     administrator_without_phishing_resistant_factor: "Administrador sem chave de segurança nem passkey",
     break_glass_account_used: "Conta de emergência (break-glass) usada",

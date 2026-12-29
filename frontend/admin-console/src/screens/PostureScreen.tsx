@@ -77,7 +77,7 @@ export function PostureScreen({ client, me, text, go, path, say }: ScreenProps) 
         {posture.state === "loaded" ? <Score posture={posture.value} text={text} /> : null}
       </Card>
 
-      <Card>
+      <Card padding={5}>
         <VStack gap={3}>
           <Heading level={2}>{text.findingsTitle}</Heading>
           {findings.state === "loading" ? <Waiting text={text} /> : null}
@@ -98,9 +98,7 @@ export function PostureScreen({ client, me, text, go, path, say }: ScreenProps) 
                         <Button
                           size="sm"
                           label={text.withdrawAcceptance}
-                          onClick={() =>
-                            setOpen({ what: "withdraw", finding, acceptance: finding.accepted?.id ?? "" })
-                          }
+                          onClick={() => setOpen({ what: "withdraw", finding, acceptance: finding.accepted?.id ?? "" })}
                         />
                       ) : null
                     ) : may(me.permissions, "acceptFinding") ? (
@@ -233,7 +231,10 @@ function Spark({ points, ceiling, label }: { points: number[]; ceiling?: number;
     points.length === 1
       ? `M0 ${height(points[0] ?? 0)} L120 ${height(points[0] ?? 0)}`
       : points
-          .map((value, index) => `${index === 0 ? "M" : "L"}${((index * 120) / (points.length - 1)).toFixed(2)} ${height(value)}`)
+          .map(
+            (value, index) =>
+              `${index === 0 ? "M" : "L"}${((index * 120) / (points.length - 1)).toFixed(2)} ${height(value)}`,
+          )
           .join(" ");
   return (
     <svg
@@ -277,7 +278,7 @@ function Score({ posture, text }: { posture: Posture; text: Messages }) {
         ? text.postureTrendOnlyToday(last.score)
         : text.postureTrendSummary(first.score, dayOf(first.day, text), last.score);
   return (
-    <HStack gap={5} vAlign="center" wrap="wrap">
+    <div className="console-overview">
       <div className="console-score" role="img" aria-label={text.postureScoreOf(score)}>
         <svg viewBox="0 0 120 120" aria-hidden="true">
           <circle className="console-score__track" cx="60" cy="60" r="54" strokeWidth="8" />
@@ -295,7 +296,13 @@ function Score({ posture, text }: { posture: Posture; text: Messages }) {
           <span className="console-overline">{text.postureOutOf}</span>
         </div>
       </div>
-      <VStack gap={3}>
+      <div className="console-overview-summary">
+        <strong>{text.postureScoreTitle}</strong>
+        <Text type="supporting" color="secondary">
+          {text.postureComputed(moment(posture.computedAt, text))}
+        </Text>
+      </div>
+      <div className="console-history">
         {summary !== null ? (
           <VStack gap={1}>
             <span className="console-overline">{text.postureTrend}</span>
@@ -305,21 +312,18 @@ function Score({ posture, text }: { posture: Posture; text: Messages }) {
             <Text type="supporting">{summary}</Text>
           </VStack>
         ) : null}
-        <ul className="console-counts" aria-label={text.postureCounts}>
-          {(["high", "medium", "low"] as const).map((severity) => (
-            <li key={severity}>
-              <SeverityMark severity={severity} text={text} /> <strong>{findings[severity]}</strong>
-            </li>
-          ))}
-          <li>
-            <span className="console-overline">{text.findingsAccepted}</span> <strong>{findings.accepted}</strong>
+      </div>
+      <ul className="console-counts" aria-label={text.postureCounts}>
+        {(["high", "medium", "low"] as const).map((severity) => (
+          <li key={severity}>
+            <SeverityMark severity={severity} text={text} /> <strong>{findings[severity]}</strong>
           </li>
-        </ul>
-        <Text type="supporting" color="secondary">
-          {text.postureComputed(moment(posture.computedAt, text))}
-        </Text>
-      </VStack>
-    </HStack>
+        ))}
+        <li>
+          <span className="console-overline">{text.findingsAccepted}</span> <strong>{findings.accepted}</strong>
+        </li>
+      </ul>
+    </div>
   );
 }
 

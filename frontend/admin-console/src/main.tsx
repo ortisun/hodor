@@ -11,6 +11,8 @@ import "@hodor-theme/hodor.css";
 import "./layer-rules.css";
 import "./console.css";
 
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import ptBR from "@astryxdesign/core/locales/pt-BR.generated.js";
 import { LayerProvider } from "@astryxdesign/core/Layer";
 import { Theme } from "@astryxdesign/core/theme";
 import { hodorTheme } from "@hodor-theme/hodor.js";
@@ -76,9 +78,11 @@ function Console({ start }: { start: Place }) {
 
   return (
     <Theme theme={hodorTheme} mode={mode}>
-      <LayerProvider>
-        <App place={place} client={client} text={text} mode={mode} changeMode={changeMode} go={go} leave={leave} />
-      </LayerProvider>
+      <InternationalizationProvider locale={text.locale} messages={{ "pt-BR": ptBR }}>
+        <LayerProvider>
+          <App place={place} client={client} text={text} mode={mode} changeMode={changeMode} go={go} leave={leave} />
+        </LayerProvider>
+      </InternationalizationProvider>
     </Theme>
   );
 }

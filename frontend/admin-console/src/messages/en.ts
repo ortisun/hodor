@@ -36,8 +36,27 @@ export const en = {
   product: "Hodor",
   console: "Admin console",
   loading: "Loading…",
+  skipContent: "Skip to content",
+  accountSecurityLink: "Account security",
+  userMenu: "Account menu",
+  toggleMenu: "Navigation menu",
+  filterUsers: "Search loaded users",
+  userQuery: "Name, email or identifier",
+  allStatuses: "All statuses",
+  clearFilters: "Clear filters",
+  noMatch: "No matching users",
+  noMatchHint: "Try a different name, identifier or status.",
+  dateTime: "Date and time (UTC)",
+  selectDate: "Choose date",
+  clearDate: "Clear date",
+  applyDate: "Use date",
+  timeUtc: "Time (UTC)",
+  dayToday: "Today (UTC)",
+  pastDay: "Last 24 hours",
+  pastWeek: "Last 7 days",
+  matchedUsers: (count: number, total: number) => `${count} of ${total} loaded`,
   scope: "Scope",
-  navigation: "Main",
+  navigation: "Side navigation",
   tenant: "Tenant",
 
   // Who may be here
@@ -106,7 +125,7 @@ export const en = {
   sessionUntil: (time: string) => `Console session until ${time}`,
   sessionUntilHint: (minutes: number) =>
     `The console session ends 12 hours after it started, or after ${minutes} minutes without use; then you prove who you are again.`,
-  searchOrRun: "Search or run a command",
+  searchOrRun: "Search commands",
   paletteHint: "Go to a screen, or paste a user identifier",
   goTo: (screen: string) => `Go to ${screen}`,
   openUser: (id: string) => `Open user ${id}`,
@@ -180,7 +199,7 @@ export const en = {
   loadMore: "Load more",
 
   // Users
-  usersLead: "The people and programs of this tenant, oldest first.",
+  usersLead: "Manage people and service accounts in this tenant.",
   createUser: "Create user",
   noUsers: "No users yet",
   noUsersHint: "People appear here when they register or when an administrator creates them.",
@@ -338,9 +357,9 @@ export const en = {
   typeToConfirm: (name: string) => `Type ${name} to confirm`,
 
   // Audit
-  auditLead: "Everything that happened in this tenant, as it was recorded: filter it, and read it oldest or newest first.",
-  noRecords: "No audit records yet",
-  noRecordsHint: "Records appear a moment after something happens.",
+  auditLead: "Find events by actor, action, source or date.",
+  noRecords: "No records found",
+  noRecordsHint: "Check your filters or wait for new events.",
   columnSequence: "Number",
   columnAction: "Action",
   columnActor: "Actor",
@@ -357,7 +376,7 @@ export const en = {
   close: "Close",
 
   // Identity providers
-  providersLead: "The services people of this tenant may sign in with, besides a password. Ordered by alias.",
+  providersLead: "Choose which identity providers people can use to sign in.",
   addProvider: "Add provider",
   noProviders: "No identity providers yet",
   noProvidersHint: "People sign in with a password only. Add a provider to let them sign in with an account they already have.",
@@ -430,7 +449,7 @@ export const en = {
   modifiedConcurrently: "Someone else changed this provider a moment ago. Open it again to see their change.",
 
   // Applications
-  applicationsLead: "What asks Hodor who someone is: web sites, mobile applications, services. Oldest first.",
+  applicationsLead: "Manage sites, apps and services that use Hodor for sign-in.",
   addApplication: "Register application",
   noApplications: "No applications yet",
   noApplicationsHint: "An application gets clients, which ask for tokens, and may expose a resource server.",

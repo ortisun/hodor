@@ -2,20 +2,20 @@
 // The posture's words for "Read again" are the policies' (`en-policies.ts`).
 
 export const enPosture = {
-  postureLead: "Whether the tenant is configured safely and whether anything is wrong right now, as the server computes it.",
+  postureLead: "Review configuration risks, active alerts and recent changes.",
   postureScoreTitle: "Score",
   postureScoreOf: (score: number) => `Score ${score} of 100`,
   postureOutOf: "of 100",
   postureComputed: (when: string) => `Computed ${when}`,
-  postureTrend: "Over 30 days",
+  postureTrend: "Last 30 days",
   postureTrendSummary: (first: number, day: string, last: number) => `${first} on ${day}, ${last} today`,
-  postureTrendOnlyToday: (score: number) => `${score} today, the only day with a score so far`,
+  postureTrendOnlyToday: (score: number) => `${score} today · First measurement`,
   postureCounts: "Findings that count in the score, by severity, and findings accepted",
   severities: { high: "High", medium: "Medium", low: "Low" } as Record<string, string>,
   findingsAccepted: "Accepted",
   findingsTitle: "Findings",
   noFindings: "No findings",
-  noFindingsHint: "Every check passes. A finding appears here as soon as a check finds something.",
+  noFindingsHint: "All checks passed.",
   postureChecks: {
     administrator_without_phishing_resistant_factor: "Administrator without a security key or a passkey",
     break_glass_account_used: "Break-glass account used",

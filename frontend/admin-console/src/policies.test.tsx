@@ -388,8 +388,7 @@ describe("the audit log's filters", () => {
     await user.type(screen.getByLabelText(en.auditActor), `user:${ANA}`);
     await user.type(screen.getByLabelText(en.auditAction), "identity.*");
     await user.type(screen.getByLabelText(en.auditAddress), "203.0.113.0/24");
-    await user.click(screen.getByRole("combobox", { name: en.auditOrder }));
-    await user.click(await screen.findByRole("option", { name: en.newestFirst }));
+    await user.click(screen.getByRole("radio", { name: en.newestFirst }));
     await user.click(screen.getByRole("button", { name: en.filter }));
     expect(await screen.findByText("42")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: en.loadMore }));
