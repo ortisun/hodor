@@ -512,6 +512,12 @@ The application registry owns a separate set of SAML clients. The service provid
 
 Metadata import is an administrative operation. Only `hodor-saml` reads XML, using the bounded parser profile for responses with external resources disabled. It reads direct children in the metadata namespace and rejects ambiguous entities, duplicate indices and unsupported consumers. The registry validates manual and imported values identically. It stores the chosen consumer, entity and identifiers, never the source XML. Audit events contain identifiers alone.
 
+### Hodor as an identity provider
+
+The first profile supports an active tenant session and enabled first-party applications. `GET /saml/metadata` under the tenant issuer publishes the IdP entity ID and RSA signing keys. Supply the published public key to applications through a trusted channel. The entity ID is the metadata URL. The sign-on address is `/saml/sso` under the same issuer. It accepts an unsigned SAML 2.0 authentication request over HTTP-Redirect or HTTP-POST, with a unique request ID, recent issue time, exact destination and an explicit, registered HTTP-POST consumer. Only a persistent NameID scoped to the application or a fresh transient NameID is released.
+
+A request cannot select a new recipient. The administrator must control the registered destination. An application that requires consent, signed requests, a requested authentication context, an unrecognized NameID format or forced authentication is refused. Sign into the tenant first. The browser must present the session cookie. A tenant without a signing service exposes no IdP routes. The response and assertion are signed with the same tenant signing key. The audience, recipient and request ID are inside the assertion. It expires in at most two minutes. The issuer records the request ID temporarily to prevent replay and audits the client ID without assertions or relay state.
+
 ## Signing in through a SAML identity provider
 
 > Built in steps. The checks of a response, the provider kind, the routes and the finishing exist. The pages, the administration interface and the command-line tool come with Issue-49.
