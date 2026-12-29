@@ -69,6 +69,11 @@ pub fn login_request(
     destination: &str,
     now: OffsetDateTime,
 ) -> Option<LoginRequest> {
+    let doc = request_document(value, redirect)?;
+    read_login(&doc, destination, now, false)
+}
+
+pub(crate) fn request_document(value: &str, redirect: bool) -> Option<xml_sec::XmlDocument> {
     if value.len() > LIMIT * 2 {
         return None;
     }
@@ -87,6 +92,15 @@ pub fn login_request(
     let doc = security
         .parse_document(String::from_utf8(bytes).ok()?, Operation::Verify)
         .ok()?;
+    Some(doc)
+}
+
+pub(crate) fn read_login(
+    doc: &xml_sec::XmlDocument,
+    destination: &str,
+    now: OffsetDateTime,
+    allow_signature: bool,
+) -> Option<LoginRequest> {
     doc.with_view(|view| {
         let root = view.document().root_element();
         if !is(root, PROTOCOL, "AuthnRequest")
@@ -146,7 +160,11 @@ pub fn login_request(
             return None;
         }
         let mut format = NameIdFormat::Persistent;
-        if let Some(policy) = children.next() {
+        let mut next = children.next();
+        if allow_signature && next.is_some_and(|n| is(n, SIGNATURE, "Signature")) {
+            next = children.next();
+        }
+        if let Some(policy) = next {
             if !is(policy, PROTOCOL, "NameIDPolicy")
                 || policy.children().next().is_some()
                 || children.next().is_some()

@@ -14,6 +14,7 @@
 //! `docs/security/saml-attack-corpus.md`, whose cases are the tests of this
 //! crate.
 
+mod binding;
 mod idp;
 mod key;
 mod metadata;
@@ -26,6 +27,7 @@ mod text;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use binding::BrowserRequest;
 pub use idp::{
     LoginRequest, LoginResponse, NameIdFormat, RsaKey, identity_provider_metadata, login_request,
 };

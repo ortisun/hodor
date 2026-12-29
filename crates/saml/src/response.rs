@@ -466,6 +466,22 @@ fn inspect_envelope(view: DocumentView<'_>) -> Result<Node<'_, '_>, Refusal> {
     Ok(assertion)
 }
 
+/// For protocol requests the only valid target is the document root.
+pub(crate) fn signed_root(view: DocumentView<'_>) -> Option<(NodeIdentity, SignatureAlgorithm)> {
+    let mut signatures = view
+        .document()
+        .descendants()
+        .filter(|n| is(*n, SIGNATURE, "Signature"));
+    let signature = signatures.next()?;
+    if signatures.next().is_some() {
+        return None;
+    }
+    let root = view.document().root_element();
+    let plan = inspect_signature(view, root, signature).ok()?;
+    plan.response_is_signed
+        .then_some((plan.signed, plan.algorithm))
+}
+
 fn inspect_signature(
     view: DocumentView<'_>,
     assertion: Node<'_, '_>,
