@@ -15,6 +15,52 @@ fn now() -> Timestamp {
 }
 
 #[tokio::test]
+async fn a_schema_owner_without_bypassrls_renames_old_flows_across_tenants() {
+    let database = TestDatabase::start().await;
+    let mut tx = database.owner().begin().await.expect("begin");
+    // The test container normally migrates as a superuser, which would hide
+    // the missing backfill on installations with an ordinary schema owner.
+    sqlx::raw_sql(
+        "CREATE ROLE schema_owner;
+         GRANT USAGE, CREATE ON SCHEMA authentication TO schema_owner;
+         ALTER TABLE authentication.transaction OWNER TO schema_owner;
+         INSERT INTO authentication.transaction
+             (tenant_id, id, flow_name, flow_version, current_step, identified,
+              satisfied_methods, rejections, status, started_at, expires_at, binding)
+         SELECT gen_random_uuid(), gen_random_uuid(), name, 1, 0, false,
+                '{}', 0, 'in_progress', now(), now() + interval '10 minutes', sha256('x')
+         FROM (VALUES ('sign-in'), ('sign-in'), ('tenant'), ('built-in')) AS flows(name);
+         SET LOCAL ROLE schema_owner",
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("sign-ins before the repair");
+
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/0208_authentication_builtin_flow_name.sql"
+    ))
+    .execute(&mut *tx)
+    .await
+    .expect("repair as the schema owner");
+    let visible: i64 = sqlx::query_scalar("SELECT count(*) FROM authentication.transaction")
+        .fetch_one(&mut *tx)
+        .await
+        .expect("check owner isolation");
+    assert_eq!(visible, 0, "row-level security must be forced again");
+
+    sqlx::query("RESET ROLE")
+        .execute(&mut *tx)
+        .await
+        .expect("inspect all tenants");
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT flow_name FROM authentication.transaction ORDER BY flow_name")
+            .fetch_all(&mut *tx)
+            .await
+            .expect("read all sign-ins");
+    assert_eq!(names, ["built-in", "built-in", "built-in", "tenant"]);
+}
+
+#[tokio::test]
 async fn the_postgres_stores_pass_the_contract() {
     let database = TestDatabase::start().await;
     run_flow_contract(FlowStorePorts {
