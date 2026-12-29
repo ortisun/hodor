@@ -2664,6 +2664,7 @@ dependencies = [
  "jsonwebtoken",
  "k8s-openapi",
  "kube",
+ "miniz_oxide 0.9.1",
  "opentelemetry",
  "reqwest",
  "serde_json",

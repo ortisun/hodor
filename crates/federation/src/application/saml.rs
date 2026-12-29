@@ -143,7 +143,7 @@ impl SamlClient {
         response: &str,
         request_id: &str,
         now: Timestamp,
-    ) -> Result<VerifiedIdentity, &'static str> {
+    ) -> Result<(VerifiedIdentity, Option<super::sign_in::logout::Upstream>), &'static str> {
         // The certificate was checked when it was stored; it is read again
         // here, and refused the same way if it can no longer be used.
         let keys = settings.keys().map_err(|_| "certificate_unusable")?;
@@ -168,34 +168,43 @@ impl SamlClient {
                 .filter(|value| !value.is_empty() && value.chars().count() <= longest)
                 .map(str::to_owned)
         };
-        Ok(VerifiedIdentity {
-            subject,
-            email: text(&settings.email_attribute, 254),
-            // SAML has no way of saying whether an address is vouched for;
-            // that is the provider's setting.
-            email_verified: false,
-            name: text(&settings.name_attribute, 200),
-            locale: None,
-            claims: claims_from(&settings.claim_attributes, |attribute| {
-                text(attribute, LONGEST_CLAIM_VALUE)
-            }),
-            custom: custom_values_from(
-                &provider.snapshot().settings.custom_attributes,
-                |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
-            ),
-            // Every `AttributeValue` of every attribute of that name.
-            groups: mapped_claims(&provider.snapshot().settings.group_mappings)
-                .into_iter()
-                .map(|claim| {
-                    let values = assertion
-                        .attributes()
-                        .iter()
-                        .filter(|attribute| attribute.name() == claim)
-                        .flat_map(|attribute| attribute.values().iter().cloned())
-                        .collect();
-                    (claim, GroupClaim::of_values(values))
-                })
-                .collect(),
-        })
+        let logout = super::sign_in::logout::Upstream::from_assertion(
+            provider,
+            settings,
+            service_provider,
+            &assertion,
+        );
+        Ok((
+            VerifiedIdentity {
+                subject,
+                email: text(&settings.email_attribute, 254),
+                // SAML has no way of saying whether an address is vouched for;
+                // that is the provider's setting.
+                email_verified: false,
+                name: text(&settings.name_attribute, 200),
+                locale: None,
+                claims: claims_from(&settings.claim_attributes, |attribute| {
+                    text(attribute, LONGEST_CLAIM_VALUE)
+                }),
+                custom: custom_values_from(
+                    &provider.snapshot().settings.custom_attributes,
+                    |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
+                ),
+                // Every `AttributeValue` of every attribute of that name.
+                groups: mapped_claims(&provider.snapshot().settings.group_mappings)
+                    .into_iter()
+                    .map(|claim| {
+                        let values = assertion
+                            .attributes()
+                            .iter()
+                            .filter(|attribute| attribute.name() == claim)
+                            .flat_map(|attribute| attribute.values().iter().cloned())
+                            .collect();
+                        (claim, GroupClaim::of_values(values))
+                    })
+                    .collect(),
+            },
+            logout,
+        ))
     }
 }

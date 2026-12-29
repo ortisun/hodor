@@ -35,7 +35,8 @@ pub use idp::{
 pub use key::{CertificateError, IdentityProviderKey};
 pub use logout::{LogoutRedirect, LogoutRequest};
 pub use metadata::{
-    metadata, metadata_naming, read_service_provider, read_service_provider_with_pins,
+    metadata, metadata_naming, metadata_naming_with_logout, read_service_provider,
+    read_service_provider_with_pins,
 };
 pub use refusal::{Reason, Refusal};
 pub use request::{AuthenticationRequest, request_id};

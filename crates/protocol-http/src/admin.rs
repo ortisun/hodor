@@ -4644,6 +4644,7 @@ fn provider_body(provider: &IdentityProvider, addresses: &ProviderAddresses<'_>)
             single_sign_on_address: saml.single_sign_on_address.clone(),
             certificate: saml.certificate.clone(),
             additional_certificates: saml.additional_certificates.clone(),
+            single_logout_address: saml.single_logout_address.clone(),
             email_attribute: saml.email_attribute.clone(),
             name_attribute: saml.name_attribute.clone(),
             claim_attributes: saml.claim_attributes.clone(),
@@ -4708,6 +4709,7 @@ impl DirectoryInput {
 /// What only a SAML identity provider has, as an administrator reads it.
 #[derive(Debug, Serialize)]
 struct SamlBody {
+    single_logout_address: Option<String>,
     single_sign_on_address: String,
     certificate: String,
     additional_certificates: Vec<String>,
@@ -4721,6 +4723,7 @@ struct SamlBody {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SamlInput {
+    single_logout_address: Option<String>,
     single_sign_on_address: Option<String>,
     certificate: Option<String>,
     additional_certificates: Option<Vec<String>>,
@@ -4737,6 +4740,10 @@ impl SamlInput {
                 .single_sign_on_address
                 .unwrap_or(on.single_sign_on_address),
             certificate: self.certificate.unwrap_or(on.certificate),
+            single_logout_address: self
+                .single_logout_address
+                .or(on.single_logout_address)
+                .filter(|s| !s.is_empty()),
             additional_certificates: self
                 .additional_certificates
                 .unwrap_or(on.additional_certificates),

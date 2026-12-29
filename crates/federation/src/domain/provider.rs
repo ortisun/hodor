@@ -421,6 +421,8 @@ pub struct SamlSettings {
     /// Where the person is sent with the request: the identity provider's
     /// single sign-on address for the HTTP-Redirect binding.
     pub single_sign_on_address: String,
+    /// Optional HTTP-Redirect endpoint for this provider.
+    pub single_logout_address: Option<String>,
     /// The identity provider's signing certificate, in PEM or as the
     /// base64 its metadata carries.
     pub certificate: String,
@@ -442,6 +444,7 @@ impl SamlSettings {
     pub fn new(single_sign_on_address: &str, certificate: &str) -> Self {
         Self {
             single_sign_on_address: single_sign_on_address.to_owned(),
+            single_logout_address: None,
             certificate: certificate.to_owned(),
             additional_certificates: Vec::new(),
             email_attribute: "email".to_owned(),
@@ -467,6 +470,15 @@ impl SamlSettings {
         check_address(&self.single_sign_on_address, development_hosts).map_err(|_| {
             invalid("a single sign-on address is an HTTPS address without a fragment, at most 512 characters")
         })?;
+        if let Some(address) = &self.single_logout_address
+            && (address.contains('?')
+                || !address.starts_with("https://")
+                || check_address(address, &[]).is_err())
+        {
+            return Err(invalid(
+                "the single logout address must be HTTPS without a query or fragment",
+            ));
+        }
         for certificate in &mut self.additional_certificates {
             *certificate = certificate.trim().to_owned();
         }

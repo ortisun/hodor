@@ -27447,6 +27447,7 @@
           "single_sign_on_address",
           "certificate",
           "additional_certificates",
+          "single_logout_address",
           "email_attribute",
           "name_attribute",
           "claim_attributes"
@@ -27459,6 +27460,10 @@
           "certificate": {
             "type": "string",
             "description": "The identity provider's signing certificate, in PEM."
+          },
+          "single_logout_address": {
+            "type": ["string", "null"],
+            "description": "Optional HTTPS Redirect endpoint for signed SAML logout."
           },
           "additional_certificates": {
             "type": "array",
@@ -27500,6 +27505,10 @@
           },
           "certificate": {
             "type": "string"
+          },
+          "single_logout_address": {
+            "type": "string",
+            "description": "HTTPS Redirect endpoint without a query or fragment. Send an empty string to disable logout."
           },
           "additional_certificates": {
             "type": "array",

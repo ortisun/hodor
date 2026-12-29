@@ -3086,12 +3086,28 @@ async fn an_administrator_adds_and_changes_a_saml_provider() {
             .await;
         assert_eq!(invalid.code(), "federation.saml_invalid");
     }
+    for address in [
+        "http://idp.corp.example/logout",
+        "https://idp.corp.example/logout?q=1",
+        "https://idp.corp.example/logout#frag",
+    ] {
+        let invalid = world
+            .as_administrator(
+                Method::PATCH,
+                &path,
+                Some(serde_json::json!({
+                    "saml":{"single_logout_address":address}
+                })),
+            )
+            .await;
+        assert_eq!(invalid.code(), "federation.saml_invalid");
+    }
     let overlap = world
         .as_administrator(
             Method::PATCH,
             &path,
             Some(serde_json::json!({
-                "saml":{"additional_certificates":[next.certificate_pem()]}
+                "saml":{"additional_certificates":[next.certificate_pem()], "single_logout_address":"https://idp.corp.example/logout"}
             })),
         )
         .await;
@@ -3099,15 +3115,20 @@ async fn an_administrator_adds_and_changes_a_saml_provider() {
         overlap.body["saml"]["additional_certificates"][0],
         next.certificate_pem().trim()
     );
+    assert_eq!(
+        overlap.body["saml"]["single_logout_address"],
+        "https://idp.corp.example/logout"
+    );
     let retired = world
         .as_administrator(
             Method::PATCH,
             &path,
             Some(serde_json::json!({
-                "saml":{"certificate":next.certificate_pem(),"additional_certificates":[]}
+                "saml":{"certificate":next.certificate_pem(),"additional_certificates":[], "single_logout_address":""}
             })),
         )
         .await;
+    assert!(retired.body["saml"]["single_logout_address"].is_null());
     assert_eq!(
         retired.body["saml"]["certificate"],
         next.certificate_pem().trim()

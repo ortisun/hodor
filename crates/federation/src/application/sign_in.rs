@@ -6,6 +6,7 @@
 //! identity is never let into an existing account because of an email
 //! address.
 
+pub(crate) mod logout;
 use crate::application::address::{
     SignInAddress, callback_address_under, form_post_address_under, installation_root,
     saml_assertion_consumer_address_under,
@@ -101,6 +102,7 @@ pub fn callback_address(public_url: &str, tenant_slug: &str, alias: &str) -> Str
 /// The use cases of signing in through a provider.
 #[derive(Clone)]
 pub struct ExternalSignIn {
+    saml_sessions: Option<Arc<dyn logout::SamlSessionStore>>,
     federation: FederationService,
     openid: OpenIdClient,
     github: GitHubClient,
@@ -186,6 +188,7 @@ impl ExternalSignIn {
             pending_links: None,
             verified_domains: None,
             host_origins: None,
+            saml_sessions: None,
         }
     }
 
@@ -439,19 +442,34 @@ impl ExternalSignIn {
             ));
         }
         let alias = provider.alias().as_str();
-        let mut consumers = vec![saml_assertion_consumer_address_under(
-            &installation_root(&self.public_url, tenant_slug),
-            alias,
-        )];
+        let mut roots = vec![installation_root(&self.public_url, tenant_slug)];
         if let Some(host_origins) = &self.host_origins
             && let Some(origin) = host_origins.origin_of(tenant).await?
         {
-            consumers.push(saml_assertion_consumer_address_under(&origin, alias));
+            roots.push(origin);
         }
-        let consumers: Vec<&str> = consumers.iter().map(String::as_str).collect();
-        Ok(hodor_saml::metadata_naming(
+        let consumers: Vec<_> = roots
+            .iter()
+            .map(|root| saml_assertion_consumer_address_under(root, alias))
+            .collect();
+        let logout: Vec<_> = if provider
+            .snapshot()
+            .settings
+            .saml
+            .as_ref()
+            .is_some_and(|settings| settings.single_logout_address.is_some())
+        {
+            roots
+                .iter()
+                .map(|root| format!("{root}/saml/sp/{alias}/slo"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(hodor_saml::metadata_naming_with_logout(
             &saml::saml_metadata_address(&self.public_url, tenant_slug, alias),
-            &consumers,
+            &consumers.iter().map(String::as_str).collect::<Vec<_>>(),
+            &logout.iter().map(String::as_str).collect::<Vec<_>>(),
         ))
     }
 
@@ -535,29 +553,33 @@ impl ExternalSignIn {
                 &pending.nonce,
                 self.clock.now(),
             ) {
-                Ok(identity) => KeptAnswer::Verified {
-                    subject: identity.subject,
-                    email: identity.email,
-                    // SAML has no way of saying whether an address is
-                    // vouched for; that is the provider's setting.
-                    email_verified: false,
-                    name: identity.name,
-                    claims: ClaimField::ALL
-                        .into_iter()
-                        .filter_map(|field| {
-                            identity
-                                .claims
-                                .get(field)
-                                .map(|value| (field.as_str().to_owned(), value.to_owned()))
-                        })
-                        .chain(identity.custom.iter().filter_map(|(name, value)| {
-                            value.as_str().map(|text| {
-                                (format!("{CUSTOM_ATTRIBUTE_CLAIM}{name}"), text.to_owned())
+                Ok((identity, logout)) => {
+                    let claim = self.pending_logout(tenant, &pending, logout).await?;
+                    KeptAnswer::Verified {
+                        subject: identity.subject,
+                        email: identity.email,
+                        // SAML has no way of saying whether an address is
+                        // vouched for; that is the provider's setting.
+                        email_verified: false,
+                        name: identity.name,
+                        claims: ClaimField::ALL
+                            .into_iter()
+                            .filter_map(|field| {
+                                identity
+                                    .claims
+                                    .get(field)
+                                    .map(|value| (field.as_str().to_owned(), value.to_owned()))
                             })
-                        }))
-                        .collect(),
-                    groups: identity.groups,
-                },
+                            .chain(identity.custom.iter().filter_map(|(name, value)| {
+                                value.as_str().map(|text| {
+                                    (format!("{CUSTOM_ATTRIBUTE_CLAIM}{name}"), text.to_owned())
+                                })
+                            }))
+                            .chain(claim)
+                            .collect(),
+                        groups: identity.groups,
+                    }
+                }
                 Err(reason) => KeptAnswer::Refused { reason },
             },
         };
@@ -717,8 +739,15 @@ impl ExternalSignIn {
         }
         match self.verify(tenant, &pending, input).await? {
             Ok((provider, identity)) => {
-                self.resolve(tenant, &provider, identity, Some(transaction_id))
-                    .await
+                let result = self
+                    .resolve(tenant, &provider, identity, Some(transaction_id))
+                    .await?;
+                if let Ok(user) = &result
+                    && provider.snapshot().kind == ProviderKind::Saml
+                {
+                    self.stage_saml(tenant, &pending, *user).await?;
+                }
+                Ok(result)
             }
             Err(refusal) => Ok(Err(refusal)),
         }

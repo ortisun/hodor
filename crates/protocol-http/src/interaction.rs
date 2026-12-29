@@ -872,6 +872,24 @@ async fn submit(
         Ok(outcome) => outcome,
         Err(error) => return Problem::from(error).into_response(),
     };
+    if let (SignIn::Completed { session, .. }, Some(external)) = (&outcome, &state.external)
+        && session
+            .snapshot()
+            .methods
+            .iter()
+            .any(|method| method == EXTERNAL_STEP)
+        && let Err(error) = external
+            .activate_saml(
+                tenant,
+                handle.id,
+                session.user_id(),
+                session.id().as_uuid(),
+                session.snapshot().absolute_expires_at,
+            )
+            .await
+    {
+        return Problem::from(error).into_response();
+    }
     // A provider's identity refused because an account has its address
     // waits for the person to prove that account: the page says which.
     let link = match (&outcome, &state.external) {

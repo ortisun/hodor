@@ -62,6 +62,10 @@ pub fn saml_idp_routes(state: SamlIdp) -> Router {
     Router::new()
         .route("/saml/idp/metadata", get(metadata))
         .route(
+            "/saml/sp/{alias}/slo",
+            get(crate::saml_logout::logout).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
+        .route(
             "/saml/idp/slo",
             get(crate::saml_logout::logout).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
         )

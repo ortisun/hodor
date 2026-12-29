@@ -110,6 +110,9 @@ fn provider_from(row: &PgRow) -> Result<IdentityProvider, DomainError> {
                 Some(single_sign_on_address) => Some(SamlSettings {
                     single_sign_on_address,
                     certificate: row.try_get("saml_certificate").map_err(get)?,
+                    single_logout_address: row
+                        .try_get("saml_single_logout_address")
+                        .map_err(get)?,
                     additional_certificates: row
                         .try_get("saml_additional_certificates")
                         .map_err(get)?,
@@ -432,11 +435,11 @@ impl ProviderStore for PgProviderStore {
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
                     microsoft_any_tenant, automatic_linking_domains, on_disable, precedence,
                     group_mappings, policy_run, policy_run_after, policy_run_people,
-                    policy_run_started_at, saml_additional_certificates)
+                    policy_run_started_at, saml_additional_certificates, saml_single_logout_address)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0,
                      $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,
                      $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39,
-                     $40, $41, $42)",
+                     $40, $41, $42,$43)",
         )
         .bind(tenant.as_uuid())
         .bind(state.id.as_uuid())
@@ -504,6 +507,13 @@ impl ProviderStore for PgProviderStore {
                 .as_ref()
                 .map_or(&[][..], |s| s.additional_certificates.as_slice()),
         )
+        .bind(
+            state
+                .settings
+                .saml
+                .as_ref()
+                .and_then(|s| s.single_logout_address.as_deref()),
+        )
         .execute(connection(uow)?)
         .await;
         match inserted {
@@ -546,7 +556,7 @@ impl ProviderStore for PgProviderStore {
                  microsoft_allowed_tenants = $30, microsoft_any_tenant = $31,
                  automatic_linking_domains = $32, on_disable = $33, precedence = $34,
                  group_mappings = $35, policy_run = $36, policy_run_after = $37,
-                 policy_run_people = $38, policy_run_started_at = $39, saml_additional_certificates = $40
+                 policy_run_people = $38, policy_run_started_at = $39, saml_additional_certificates = $40, saml_single_logout_address = $41
              WHERE tenant_id = $1 AND id = $2 AND version = $12",
         )
         .bind(tenant.as_uuid())
@@ -607,6 +617,7 @@ impl ProviderStore for PgProviderStore {
         .bind(lifecycle.run_people)
         .bind(lifecycle.run_started_at)
         .bind(state.settings.saml.as_ref().map_or(&[][..], |s| s.additional_certificates.as_slice()))
+        .bind(state.settings.saml.as_ref().and_then(|s| s.single_logout_address.as_deref()))
         .execute(connection(uow)?)
         .await
         .map_err(|e| database_error(&e))?;
@@ -631,7 +642,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_single_logout_address, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -662,7 +673,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_single_logout_address, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -689,7 +700,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_single_logout_address, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -721,7 +732,7 @@ impl ProviderStore for PgProviderStore {
                     scopes, creates_users, trusts_email, status, created_at, updated_at, version,
                     directory_base, directory_filter, directory_subject_attribute,
                     directory_email_attribute, directory_name_attribute,
-                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_email_attribute,
+                    saml_single_sign_on_address, saml_certificate, saml_additional_certificates, saml_single_logout_address, saml_email_attribute,
                     saml_name_attribute, claim_attributes, custom_attributes,
                     apple_team_id, apple_key_id, apple_key_version, apple_key_provider,
                     apple_key_material, apple_key_public, microsoft_allowed_tenants,
@@ -1489,5 +1500,138 @@ impl ProviderLifecycleWork {
                 hodor_kernel::TenantContext::assume(hodor_kernel::TenantId::from_uuid(tenant))
             })
             .collect())
+    }
+}
+
+#[async_trait::async_trait]
+impl hodor_federation::api::SamlSessionStore for PgPendingAuthorizationStore {
+    async fn stage(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        row: &hodor_federation::api::SamlAssociation,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        sqlx::query("DELETE FROM federation.saml_session WHERE tenant_id=$1 AND expires_at<=$2")
+            .bind(tenant.as_uuid())
+            .bind(now)
+            .execute(&mut *db)
+            .await
+            .map_err(|e| database_error(&e))?;
+        sqlx::query(
+            "INSERT INTO federation.saml_session
+                 (tenant_id, transaction_id, user_id, provider_id, binding, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(tenant.as_uuid())
+        .bind(row.transaction.as_uuid())
+        .bind(row.user.as_uuid())
+        .bind(row.provider.as_uuid())
+        .bind(row.binding.as_bytes())
+        .bind(row.expires)
+        .execute(db)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+
+    async fn activate(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction: TransactionId,
+        user: UserId,
+        session: sqlx::types::Uuid,
+        now: Timestamp,
+        expires: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        sqlx::query(
+            "DELETE FROM federation.saml_session
+             WHERE tenant_id = $1 AND session_id = $2 AND user_id = $3 AND transaction_id <> $4
+               AND EXISTS (SELECT 1 FROM federation.saml_session x
+                           WHERE x.tenant_id = $1 AND x.user_id = $3 AND x.transaction_id = $4
+                             AND x.session_id IS NULL AND x.expires_at > $5)",
+        )
+        .bind(tenant.as_uuid())
+        .bind(session)
+        .bind(user.as_uuid())
+        .bind(transaction.as_uuid())
+        .bind(now)
+        .execute(&mut *db)
+        .await
+        .map_err(|e| database_error(&e))?;
+        sqlx::query(
+            "UPDATE federation.saml_session SET session_id = $4, expires_at = $6
+             WHERE tenant_id = $1 AND transaction_id = $2 AND user_id = $3
+               AND session_id IS NULL AND expires_at > $5",
+        )
+        .bind(tenant.as_uuid())
+        .bind(transaction.as_uuid())
+        .bind(user.as_uuid())
+        .bind(session)
+        .bind(now)
+        .bind(expires)
+        .execute(db)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(())
+    }
+
+    async fn current(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: sqlx::types::Uuid,
+        now: Timestamp,
+    ) -> Result<Option<hodor_federation::api::SamlAssociation>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let row = sqlx::query(
+            "SELECT provider_id, transaction_id, user_id, binding, expires_at
+             FROM federation.saml_session
+             WHERE tenant_id = $1 AND session_id = $2 AND expires_at > $3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(session)
+        .bind(now)
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        row.map(|r| {
+            let get = |error: sqlx::Error| database_error(&error);
+            Ok(hodor_federation::api::SamlAssociation {
+                provider: ProviderId::from_uuid(r.try_get("provider_id").map_err(get)?),
+                transaction: TransactionId::from_uuid(r.try_get("transaction_id").map_err(get)?),
+                user: UserId::from_uuid(r.try_get("user_id").map_err(get)?),
+                binding: SealedSecret::from_stored(r.try_get("binding").map_err(get)?),
+                expires: r.try_get("expires_at").map_err(get)?,
+            })
+        })
+        .transpose()
+    }
+
+    async fn consume(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: sqlx::types::Uuid,
+        transaction: TransactionId,
+        version: u32,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let changed = sqlx::query(
+            "DELETE FROM federation.saml_session s
+             WHERE tenant_id = $1 AND session_id = $2 AND transaction_id = $3
+               AND EXISTS (SELECT 1 FROM federation.identity_provider p
+                           WHERE p.tenant_id = s.tenant_id AND p.id = s.provider_id
+                             AND p.version = $4 AND p.status = 'enabled' FOR SHARE)",
+        )
+        .bind(tenant.as_uuid())
+        .bind(session)
+        .bind(transaction.as_uuid())
+        .bind(i64::from(version))
+        .execute(connection(uow)?)
+        .await
+        .map_err(|e| database_error(&e))?;
+        Ok(changed.rows_affected() == 1)
     }
 }

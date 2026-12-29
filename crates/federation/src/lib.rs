@@ -43,6 +43,9 @@ pub mod api {
         PolicyProgress, THROUGH_ACCOUNT_PAGE,
     };
     pub use crate::application::sign_in::CODE_VERIFIER as CODE_VERIFIER_PURPOSE;
+    pub use crate::application::sign_in::logout::{
+        SamlAssociation, SamlSessionStore, Upstream, UpstreamSession,
+    };
     pub use crate::application::sign_in::{
         EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, LINK_MARK, LinkAnswer,
         ListedLink, OfferedProvider, callback_address,

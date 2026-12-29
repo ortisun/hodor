@@ -24,6 +24,20 @@ pub fn metadata(service_provider: &ServiceProvider) -> String {
 /// entity identifier.
 #[must_use]
 pub fn metadata_naming(entity_id: &str, assertion_consumers: &[&str]) -> String {
+    metadata_naming_with_logout(entity_id, assertion_consumers, &[])
+}
+
+/// Advertise only the browser logout endpoints enabled for this provider.
+#[must_use]
+pub fn metadata_naming_with_logout(
+    entity_id: &str,
+    assertion_consumers: &[&str],
+    logout_addresses: &[&str],
+) -> String {
+    let logout: String = logout_addresses.iter().map(|location| format!(
+        r#"<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="{}"/>"#,
+        escape(location)
+    )).collect();
     let consumers: String = assertion_consumers
         .iter()
         .enumerate()
@@ -41,13 +55,14 @@ pub fn metadata_naming(entity_id: &str, assertion_consumers: &[&str]) -> String 
             r#"<?xml version="1.0" encoding="UTF-8"?>"#,
             r#"<md:EntityDescriptor xmlns:md="{metadata}" entityID="{entity}">"#,
             r#"<md:SPSSODescriptor AuthnRequestsSigned="false" protocolSupportEnumeration="{protocol}">"#,
-            "{consumers}",
+            "{logout}{consumers}",
             r#"</md:SPSSODescriptor>"#,
             r#"</md:EntityDescriptor>"#
         ),
         metadata = METADATA,
         entity = escape(entity_id),
         protocol = PROTOCOL,
+        logout = logout,
         consumers = consumers,
     )
 }

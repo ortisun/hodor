@@ -596,6 +596,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         // issued: no client knows a session otherwise.
         let told = FrontChannel {
             saml: hodor_protocol_http::SamlLogout {
+                external: interaction.external.clone(),
                 applications: client_directory(&database),
                 keys: keys.clone(),
                 secrets: secret_box(setting, &database)?,
@@ -2452,6 +2453,7 @@ fn external_sign_in(
         clock,
         &config.public_url,
     )
+    .with_saml_sessions(Arc::new(PgPendingAuthorizationStore))
     .with_directories(
         Arc::new(LdapDirectoryClient::new(&directory_hosts(config))),
         guard.clone(),

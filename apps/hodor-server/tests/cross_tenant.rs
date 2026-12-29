@@ -16533,3 +16533,143 @@ async fn saml_logout_round_trip(from_saml: bool) {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn saml_upstream_logout_is_bound_to_the_verified_session() {
+    saml_upstream_round_trip(true).await;
+}
+
+#[tokio::test]
+async fn saml_upstream_receives_a_signed_request_on_browser_logout() {
+    saml_upstream_round_trip(false).await;
+}
+
+async fn saml_upstream_round_trip(from_provider: bool) {
+    use base64::Engine as _;
+    use hodor_saml::{
+        LogoutRedirect, LogoutRequest,
+        testing::{ResponseDraft, TestIdentityProvider, encode},
+    };
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let provider = TestIdentityProvider::rsa("urn:test:corp");
+    created(
+        &world,
+        &world.acme,
+        "/identity-providers",
+        serde_json::json!({
+            "alias": "corp", "kind": "saml", "display_name": "Corp",
+            "issuer": provider.entity_id(), "trusts_email": true, "creates_users": true,
+            "saml": {
+                "single_sign_on_address": "https://corp.example.org/sso",
+                "certificate": provider.certificate_pem(),
+                "single_logout_address": "https://corp.example.org/logout"
+            }
+        }),
+    )
+    .await;
+    let mut browser = Browser::not_following(&world.server);
+    let base = "/tenants/acme/interaction/sign-in";
+    let path = format!("{base}/providers/corp");
+    let (status, _, metadata) = browser
+        .navigate(Method::GET, &format!("{path}/saml/metadata"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(metadata.contains("http://localhost:8080/tenants/acme/saml/sp/corp/slo"));
+    let (status, _) = browser.send(Method::POST, base, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, chosen) = browser.send(Method::POST, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{chosen}");
+    let query = |url: &str| {
+        form_urlencoded::parse(url.split_once('?').expect("query").1.as_bytes())
+            .into_owned()
+            .collect::<std::collections::HashMap<String, String>>()
+    };
+    let sent = query(chosen["redirect"].as_str().expect("redirect"));
+    let compressed = base64::engine::general_purpose::STANDARD
+        .decode(&sent["SAMLRequest"])
+        .expect("base64");
+    let request =
+        String::from_utf8(miniz_oxide::inflate::decompress_to_vec(&compressed).expect("deflate"))
+            .expect("xml");
+    let id = request
+        .split_once(" ID=\"")
+        .expect("id")
+        .1
+        .split_once('"')
+        .expect("end")
+        .0;
+    let sp = hodor_federation::api::saml_service_provider("http://localhost:8080", "acme", "corp");
+    let draft = ResponseDraft {
+        name_id: "corp-person".into(),
+        attributes: vec![("email".into(), vec!["corp-person@example.org".into()])],
+        ..ResponseDraft::good(&sp, &provider, id, time::OffsetDateTime::now_utc())
+    };
+    let form = form_urlencoded::Serializer::new(String::new())
+        .append_pair("SAMLResponse", &encode(&provider.respond(&draft)))
+        .append_pair("RelayState", &sent["RelayState"])
+        .finish();
+    let (status, location, text) = browser
+        .navigate(Method::POST, &format!("{path}/saml"), Some(&form))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{text}");
+    let params = query(&location.expect("callback"));
+    let (status, body) = browser
+        .send(
+            Method::POST,
+            &format!("{path}/callback"),
+            Some(serde_json::json!({"state":params["state"],"receipt":params["receipt"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let old = browser.cookies[SESSION_COOKIE].clone();
+    let session = "/tenants/acme/interaction/session";
+    if from_provider {
+        let url = |index: &str| {
+            let request = LogoutRequest {
+                id: "_end".into(),
+                issuer: provider.entity_id().into(),
+                subject: draft.name_id.clone(),
+                format: draft.name_id_format.clone().expect("format"),
+                index: index.into(),
+            };
+            provider
+                .logout_url(LogoutRedirect::request(
+                    &request,
+                    "http://localhost:8080/tenants/acme/saml/sp/corp/slo",
+                    time::OffsetDateTime::now_utc(),
+                ))
+                .trim_start_matches("http://localhost:8080")
+                .to_owned()
+        };
+        let valid = url(draft.session_index.as_deref().expect("session"));
+        for refused in [valid.split_once('&').expect("signature").0, &url("_other")] {
+            assert_eq!(
+                browser.navigate(Method::GET, refused, None).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let (status, location, text) = browser.navigate(Method::GET, &valid, None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{text}");
+        let response = location.expect("signed response");
+        assert!(response.starts_with("https://corp.example.org/logout?SAMLResponse="));
+        assert!(response.contains("&Signature="));
+    } else {
+        assert_eq!(
+            browser.send(Method::GET, session, None).await.0,
+            StatusCode::OK
+        );
+        let (status, _) = browser.send(Method::DELETE, session, None).await;
+        assert!(status.is_success(), "{status}");
+        let (_, reply) = browser
+            .send(Method::GET, "/tenants/acme/interaction/signed-out", None)
+            .await;
+        let frame = reply["frames"][0].as_str().expect("upstream frame");
+        assert!(frame.starts_with("https://corp.example.org/logout?SAMLRequest="));
+        assert!(frame.contains("&Signature="));
+    }
+    browser.cookies.insert(SESSION_COOKIE.to_owned(), old);
+    assert_eq!(
+        browser.send(Method::GET, session, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
