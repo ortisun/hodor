@@ -283,7 +283,9 @@ impl LoginResponse<'_> {
         sign: impl Fn(&[u8]) -> Option<Vec<u8>>,
     ) -> Option<String> {
         let until = self.expires.min(self.now + Duration::minutes(2));
-        if until <= self.now
+        // instant() writes whole UTC seconds. A later fractional expiry
+        // can otherwise produce identical NotBefore and NotOnOrAfter.
+        if until.unix_timestamp() <= self.now.unix_timestamp()
             || self
                 .request
                 .is_some_and(|r| r.consumer != self.recipient || r.issuer != self.audience)
