@@ -2,17 +2,19 @@
 
 [Decision 0014](../decisions/0014-saml-deferred-with-spike.md) asks for the attacks on a SAML service provider to be written down, as tests, before any feature code. This page is that list. Each case is a SAML response that must be refused, with the reason it must give; none may be removed or weakened to make an implementation pass.
 
-The corpus is about Hodor as a **service provider**: the side that receives a response from an identity provider and must decide whether to believe it. The threats are [Threat-SAML-01 to Threat-SAML-09](threat-model.md). The checks that refuse them are listed, in order, in [the federation context](../architecture/contexts/federation.md#checking-the-response).
+The corpus covers responses Hodor receives as a **service provider** and responses Hodor signs as an **identity provider**. The threats are [Threat-SAML-01 to Threat-SAML-09](threat-model.md). The inbound checks are listed in [the federation context](../architecture/contexts/federation.md#checking-the-response).
 
 ## Where the tests are
 
-Each case is one test, named after the case, in `crates/saml/tests/corpus.rs`, against the crate `hodor-saml` that checks responses. Four cases are about the sign-in a response belongs to rather than the response itself: `in-response-to-other-browser`, `in-response-to-used`, `relay-state-address` and `relay-state-handed-to-victim`. They are tested where a sign-in goes through, over HTTP, in `crates/protocol-http/tests/federated_sign_in.rs`.
+Run `cargo test --locked -p hodor-saml --test corpus`. The suite in `crates/saml/tests/corpus.rs` runs the same 53 cases in `corpus/cases.rs` against both profiles. The inbound verifier still requires exactly one signature under [Decision 0019](../decisions/0019-saml-signature-verification.md). The test-only verifier used by `corpus/issued.rs` requires signatures on both the response and its assertion and verifies them in the same document. The HMAC fixture and the short RSA certificate check are separate inbound tests.
+
+Four cases concern the browser session and sign-in state. Run `cargo test --locked -p hodor-protocol-http --test federated_sign_in` for `in-response-to-other-browser`, `in-response-to-used`, `relay-state-address` and `relay-state-handed-to-victim`.
 
 ## How the cases are made
 
-Every case starts from one **good response**: what a well-behaved identity provider sends for one sign-in, signed with a key the test holds, for an audience, a destination and a request that the test's service provider expects. A test that accepts the good response must exist and pass, or the corpus proves nothing: a service provider that refuses everything would pass every other case. The good response is accepted signed on the assertion, signed on the response, with RSA and with an elliptic curve key.
+Positive controls check that the verifier accepts a good response for the expected issuer, audience, destination, request and time. Inbound controls cover each signature placement, RSA and elliptic curve keys. For the identity provider, the suite uses Hodor's production response writer with a test key. It also checks the unchanged response against a different audience, destination, issuer, request and time. [Independent checks with xmlsec1 and browser clients](../development/test-environments.md#hodor-as-the-saml-identity-provider) cover both initiation directions.
 
-Each attack is then one change to the good response, made after it was signed unless the case says otherwise. Signing happens with a real key and a real XML signature, never a stand-in. Where the change is to an algorithm or a transform that the signing library itself refuses to produce, the name is changed after signing: those are refused on the name, before any cryptography, so a real signature would change nothing.
+Changes made after signing start from a valid response. Cases that need invalid content covered by a valid signature start from a draft signed for the corresponding profile. Each profile also accepts the unchanged draft. Cases involving unsupported algorithms or transforms change their names after signing because the signing library refuses to produce them.
 
 A test checks the **reason**, not only the refusal: a case refused for the wrong reason is a case not understood. The reasons are fixed names, recorded as `federation.sign_in_refused`.
 
@@ -26,8 +28,8 @@ The family behind most SAML bypasses: the signature is checked on one element, a
 | `wrapping-assertion-before` | The same, the forged assertion first | Two assertions | `wrapping` |
 | `wrapping-in-extensions` | The signed assertion is moved into `samlp:Extensions`, a forged one takes its place | Two assertions; the one read would not be the one signed | `wrapping` |
 | `wrapping-in-object` | The signed assertion is moved inside `ds:Signature/ds:Object`, a forged one takes its place | Two assertions | `wrapping` |
-| `wrapping-response-signature` | The response is signed, not the assertion; an unsigned forged assertion is put in the signed response's place and the original moved elsewhere | Two assertions | `wrapping` |
-| `two-signatures` | A second signature, by another key, is added on the assertion | Exactly one signature | `wrapping` |
+| `wrapping-response-signature` | The original assertion in a signed response is moved to an extension and replaced with an unsigned one | Two assertions | `wrapping` |
+| `two-signatures` | An existing signature is duplicated | More signatures than the profile permits | `wrapping` |
 | `duplicate-id` | A second element carries the `ID` the reference names | Duplicate identifiers | `duplicate_identifier` |
 | `id-in-another-namespace` | A second element carries the same value in an `ID` attribute of another namespace, which `xml-sec` also takes as an identifier | Duplicate identifiers | `duplicate_identifier` |
 | `percent-encoded-identifier` | The signed assertion's `ID` is `%5Fresponse-4f1d`; `xml-sec` decodes the reference `#%5Fresponse-4f1d` and finds the response | Only plain names are identifiers | `reference` |

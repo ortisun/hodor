@@ -6,7 +6,7 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ### Added
 
-- Hodor can act as a [SAML identity provider](docs/architecture/contexts/federation.md#hodor-as-an-identity-provider) for an active browser session. Register a service provider manually or from metadata. Applications can request a pairwise, transient or explicitly enabled verified email identifier and receive configured attributes. People confirm third-party requests and launches from Hodor. Apply migrations 0210 through 0212 before enabling this profile.
+- Hodor can act as a [SAML identity provider](docs/architecture/contexts/federation.md#hodor-as-an-identity-provider) for an active browser session. Register a service provider manually or from metadata. Applications can request a pairwise, transient or explicitly enabled verified email identifier and receive configured attributes. People confirm third-party requests and launches from Hodor. Issuance stops when the session would expire in the same whole second as the assertion is issued. Apply migrations 0210 through 0212 before enabling this profile.
 
 ### Changed
 
