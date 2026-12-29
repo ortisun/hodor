@@ -94,6 +94,22 @@ kubectl --context kind-hodor-test --namespace hodor get pods
 
 What the scripts start, and where they keep the forwarding processes of the Kubernetes environment, is under `deploy/test-environment/.local/`, which git ignores.
 
+## Hodor as the SAML identity provider
+
+The cross-tenant test starts a disposable PostgreSQL database and the real server. It supplies a signed-in session to Chromium. Node-SAML creates a Redirect request and checks both signatures, the audience and request correlation. A second sign-on starts from Hodor. Both must reach the pinned consumer, deliver the mapped team and identify the same person. Replay must fail.
+
+The test needs Docker, Node.js, OpenSSL 3 or newer and the [hosted pages' Playwright installation](local-setup.md#running-the-browser-tests). Run from the repository root.
+
+```bash
+sp_dir=$(mktemp -d)
+npm install --prefix "$sp_dir" --ignore-scripts --no-audit --no-fund @node-saml/node-saml@5.3.0
+NODE_PATH="$sp_dir/node_modules" cargo test -p hodor-server --test cross_tenant saml_ -- --include-ignored
+```
+
+The script gives Node-SAML an X.509 certificate issued by a disposable test CA for the RSA public key from the isolated server's metadata. This tests assertion verification without exporting the tenant's private key. Hodor itself publishes only RSA key values. The browser posts to an intercepted test address and sends nothing to an external application.
+
+For a second independent signature check, install `xmlsec1` 1.3.14 and run `cargo test -p hodor-saml --test issuer -- --include-ignored`. This checks the response and assertion separately for each flow using the development fixture certificate.
+
 ## SAML with Keycloak
 
 This separate Docker Compose project runs Keycloak as a SAML identity provider, Hodor as its service provider and a private PostgreSQL database. It uses plain HTTP on the loopback interface for local testing only. It does not change the two environments above.

@@ -16167,3 +16167,36 @@ async fn saml_launch_uses_only_the_registered_destination_and_a_fresh_decision()
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Chromium, Node-SAML and OpenSSL 3, see docs/development/test-environments.md"]
+async fn saml_browser_sign_on_with_node_saml_as_service_provider() {
+    use std::process::{Command, Stdio};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":false}),
+    )
+    .await;
+    created(&world, tenant, &format!("/applications/{app}/saml-clients"),
+        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":"https://books.example.org/acs",
+            "attributes":{"team":{"kind":"constant","value":"Sales"}}})).await;
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let mut child = Command::new("node")
+        .arg("../../deploy/test-environment/saml/service-provider.mjs")
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("Node.js");
+    serde_json::to_writer(
+        child.stdin.take().expect("pipe"),
+        &serde_json::json!({
+            "base":world.server.base, "session":browser.cookies[SESSION_COOKIE]
+        }),
+    )
+    .expect("test session");
+    assert!(child.wait().expect("browser test").success());
+}
