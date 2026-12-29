@@ -15,8 +15,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use time::{Duration, OffsetDateTime};
 use xml_sec::xmldsig::{
-    EcdsaP256SigningKey, HmacSigningKey, RsaSigningKey, SignContext, SigningKey,
-    X509CertificateKeyInfoWriter,
+    EcdsaP256SigningKey, HmacSigningKey, RsaSigningKey, SignContext, SignatureAlgorithm,
+    SignatureTemplateSelection, SigningKey, SigningPublicKeyInfo, X509CertificateKeyInfoWriter,
 };
 
 use crate::key::IdentityProviderKey;
@@ -115,10 +115,50 @@ impl TestIdentityProvider {
         }
     }
 
+    /// Run the production IdP writer with this test provider's RSA key.
+    #[must_use]
+    pub fn issue(&self, response: &crate::LoginResponse<'_>) -> String {
+        let PrivateKey::Rsa(pkcs8) = &self.private_key else {
+            panic!("the IdP uses RSA")
+        };
+        let key = RsaSigningKey::from_pkcs8_der(pkcs8).expect("RSA fixture");
+        let SigningPublicKeyInfo::Rsa {
+            modulus, exponent, ..
+        } = key.public_key_info().expect("public key")
+        else {
+            panic!("expected RSA")
+        };
+        let encoded = response
+            .signed(
+                crate::RsaKey {
+                    modulus: &modulus,
+                    exponent: &exponent,
+                },
+                |bytes| key.sign(SignatureAlgorithm::RsaSha256, bytes).ok(),
+            )
+            .expect("the IdP signs the control response");
+        String::from_utf8(STANDARD.decode(encoded).expect("base64")).expect("XML")
+    }
+
     /// Fills the signature template in `xml`: the digest, the signature value
     /// and, when the template has an empty `KeyInfo`, the certificate.
     #[must_use]
     pub fn sign(&self, xml: &str) -> String {
+        self.sign_selected(xml, None)
+    }
+
+    /// Sign a two-template draft, including deliberately invalid fixtures
+    /// that the production IdP would never emit.
+    #[must_use]
+    pub fn sign_both(&self, xml: &str) -> String {
+        let assertion = self.sign_selected(xml, Some(SignatureTemplateSelection::LastDescendant));
+        self.sign_selected(
+            &assertion,
+            Some(SignatureTemplateSelection::FirstDescendant),
+        )
+    }
+
+    fn sign_selected(&self, xml: &str, selection: Option<SignatureTemplateSelection>) -> String {
         let rsa;
         let elliptic;
         let key: &dyn SigningKey = match &self.private_key {
@@ -133,7 +173,10 @@ impl TestIdentityProvider {
         };
         let writer =
             X509CertificateKeyInfoWriter::from_pem(&self.certificate_pem).expect("the certificate");
-        let context = SignContext::new(key);
+        let mut context = SignContext::new(key);
+        if let Some(selection) = selection {
+            context = context.signature_template_selection(selection);
+        }
         let context = if xml.contains("<ds:KeyInfo/>") {
             context.key_info_writer(&writer)
         } else {
@@ -165,6 +208,7 @@ impl TestIdentityProvider {
         let xml = draft.xml(self.signature_algorithm());
         match draft.signed {
             Signed::Nothing => xml,
+            Signed::Both => self.sign_both(&xml),
             Signed::Assertion | Signed::Response => self.sign(&xml),
         }
     }
@@ -218,6 +262,8 @@ pub enum Signed {
     Assertion,
     /// The response that contains it.
     Response,
+    /// Both, as in the Hodor IdP profile.
+    Both,
     /// Neither.
     Nothing,
 }
@@ -312,7 +358,7 @@ impl ResponseDraft {
         if let Some(issuer) = &self.response_issuer {
             xml.push_str(&format!("<saml:Issuer>{}</saml:Issuer>", escape(issuer)));
         }
-        if self.signed == Signed::Response {
+        if matches!(self.signed, Signed::Response | Signed::Both) {
             xml.push_str(&template(&self.response_id));
         }
         xml.push_str(&format!(
@@ -334,7 +380,7 @@ impl ResponseDraft {
             "<saml:Issuer>{}</saml:Issuer>",
             escape(&self.issuer)
         ));
-        if self.signed == Signed::Assertion {
+        if matches!(self.signed, Signed::Assertion | Signed::Both) {
             xml.push_str(&template(&self.assertion_id));
         }
         xml.push_str("<saml:Subject><saml:NameID");
