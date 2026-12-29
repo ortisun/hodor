@@ -679,7 +679,7 @@ async fn world_with_keys(with_keys: bool) -> World {
         key_rotation: RotationPolicy::DEFAULT,
         trust_domains,
         authority,
-        certificate_signing: None,
+        workload_access: None,
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
@@ -729,7 +729,8 @@ async fn world_with_keys(with_keys: bool) -> World {
             Arc::new(FakeDigest),
             Arc::new(SequentialRandom::default()),
             clock.clone(),
-        ),
+        )
+        .retired(),
         backchannel_answers: {
             let stores = hodor_oauth::testing::InMemoryStores::default();
             hodor_oauth::api::BackchannelAnswers::new(hodor_oauth::api::BackchannelAnswerPorts {
@@ -2600,109 +2601,6 @@ async fn a_provider_says_what_it_keeps_up_to_date_what_it_gives_and_how_it_is_di
             "{body}"
         );
     }
-}
-
-#[tokio::test]
-async fn giving_group_mappings_needs_the_permission_to_give_groups() {
-    let world = world().await;
-    let finance = world
-        .as_administrator(
-            Method::POST,
-            "/groups",
-            Some(serde_json::json!({ "name": "Finance" })),
-        )
-        .await;
-    let finance = finance.body["id"].as_str().expect("id").to_owned();
-    let (ana, _) = world.person(&world.acme, "ana@example.com", &[]).await;
-    let account = world
-        .as_administrator(
-            Method::POST,
-            "/service-accounts",
-            Some(serde_json::json!({ "name": "Provisioner", "owners": [ana.to_string()] })),
-        )
-        .await;
-    let account = account.body["id"].as_str().expect("id").to_owned();
-    let key = world
-        .as_administrator(
-            Method::POST,
-            &format!("/service-accounts/{account}/api-keys"),
-            Some(serde_json::json!({
-                "name": "Providers only",
-                "scopes": ["identity-providers:read", "identity-providers:write"]
-            })),
-        )
-        .await;
-    assert_eq!(key.status, StatusCode::CREATED, "{}", key.body);
-    let bearer = format!("Bearer {}", key.body["api_key"].as_str().expect("the key"));
-    world
-        .authorization
-        .assign(
-            &world.acme,
-            account.parse().expect("an identifier"),
-            Role::TenantAdministrator,
-            Caller::system(),
-        )
-        .await
-        .expect("a role");
-    let mapped = |alias: &str| {
-        let mut given = new_provider(alias);
-        given["group_mappings"] = serde_json::json!([
-            { "claim": "groups", "value": "finance-staff", "group_id": finance }
-        ]);
-        given
-    };
-
-    let refused = world
-        .send(
-            Method::POST,
-            "/tenants/acme/api/v1/administration/identity-providers",
-            Some(&bearer),
-            Some(mapped("corporate")),
-        )
-        .await;
-    assert_eq!(
-        (refused.status, refused.code()),
-        (StatusCode::FORBIDDEN, "admin.forbidden")
-    );
-    let created = world
-        .send(
-            Method::POST,
-            "/tenants/acme/api/v1/administration/identity-providers",
-            Some(&bearer),
-            Some(new_provider("corporate")),
-        )
-        .await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
-    let path = format!(
-        "/tenants/acme/api/v1/administration/identity-providers/{}",
-        created.body["id"].as_str().expect("id")
-    );
-    let refused = world
-        .send(
-            Method::PATCH,
-            &path,
-            Some(&bearer),
-            Some(serde_json::json!({ "group_mappings": [] })),
-        )
-        .await;
-    assert_eq!(
-        (refused.status, refused.code()),
-        (StatusCode::FORBIDDEN, "admin.forbidden")
-    );
-    let changed = world
-        .send(
-            Method::PATCH,
-            &path,
-            Some(&bearer),
-            Some(serde_json::json!({ "on_disable": "unlink" })),
-        )
-        .await;
-    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
-    // The administrator holds both.
-    let created = world
-        .as_administrator(Method::POST, "/identity-providers", Some(mapped("partner")))
-        .await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
 }
 
 #[tokio::test]
@@ -7096,7 +6994,7 @@ async fn an_administrator_manages_service_accounts_and_agents_and_binds_clients_
             &clients,
             Some(serde_json::json!({
                 "name": "Export", "type": "confidential",
-                "grant_types": ["client_credentials"], "principal": id
+                "grant_types": ["client_credentials"], "principal": id, "spiffe_id":"spiffe://workloads.test/export"
             })),
         )
         .await;
@@ -7116,7 +7014,7 @@ async fn an_administrator_manages_service_accounts_and_agents_and_binds_clients_
                 "name": "Web", "type": "confidential",
                 "grant_types": ["authorization_code"],
                 "redirect_uris": ["https://billing.example.com/callback"],
-                "principal": id
+                "principal": id, "spiffe_id":"spiffe://workloads.test/web"
             }),
             "oauth.client_grants_invalid",
         ),
@@ -7131,7 +7029,7 @@ async fn an_administrator_manages_service_accounts_and_agents_and_binds_clients_
         .as_administrator(
             Method::PATCH,
             &format!("/clients/{client}"),
-            Some(serde_json::json!({ "principal": null })),
+            Some(serde_json::json!({ "principal": null, "authentication_method": "client_secret_basic" })),
         )
         .await;
     assert_eq!(unbound.status, StatusCode::OK, "{}", unbound.body);
@@ -7604,7 +7502,7 @@ async fn without_keys_webhooks_are_not_offered() {
 }
 
 #[tokio::test]
-async fn a_workloads_api_key_is_shown_once_and_does_no_more_than_its_scopes_and_its_roles() {
+async fn workloads_cannot_issue_or_rotate_keys() {
     let world = world().await;
     let (ana, _) = world.person(&world.acme, "ana@example.com", &[]).await;
     let created = world
@@ -7617,228 +7515,24 @@ async fn a_workloads_api_key_is_shown_once_and_does_no_more_than_its_scopes_and_
     let account = created.body["id"].as_str().expect("id").to_owned();
     let keys = format!("/service-accounts/{account}/api-keys");
 
-    // What breaks a rule is refused with its code.
-    for (body, code) in [
-        (
-            serde_json::json!({ "name": "x", "scopes": ["users:delete"] }),
-            "authorization.scope_unknown",
-        ),
-        (
-            serde_json::json!({ "name": "x", "scopes": ["authz:evaluate"] }),
-            "authorization.scope_needs_application",
-        ),
-        (
-            serde_json::json!({ "name": "x", "scopes": ["users:read"], "lifetime_days": 400 }),
-            "credential.api_key_lifetime_invalid",
-        ),
-        (
-            serde_json::json!({
-                "name": "x", "scopes": ["authz:evaluate"],
-                "application_id": UserId::generate().to_string()
-            }),
-            "credential.api_key_application_invalid",
-        ),
-    ] {
-        let refused = world
-            .as_administrator(Method::POST, &keys, Some(body))
-            .await;
-        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{code}");
-        assert_eq!(refused.code(), code);
-    }
-
-    let made = world
+    let create = world
         .as_administrator(
             Method::POST,
             &keys,
-            Some(serde_json::json!({ "name": "Reports on the build server", "scopes": ["users:read"] })),
+            Some(serde_json::json!({"name":"Reports","scopes":["users:read"]})),
         )
         .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let secret = made.body["api_key"].as_str().expect("the key").to_owned();
-    assert!(
-        secret.starts_with("hodor_ak_") && secret.len() == 73,
-        "{secret}"
-    );
-    assert_eq!(made.body["status"], "active");
-    assert_eq!(
-        made.body["hint"],
-        format!("…{}", &secret[secret.len() - 4..])
-    );
-    let key_id = made.body["id"].as_str().expect("id").to_owned();
-
-    // Never shown again.
-    let listed = world.as_administrator(Method::GET, &keys, None).await;
-    assert_eq!(listed.status, StatusCode::OK);
-    assert_eq!(listed.body["items"][0]["id"], key_id.as_str());
-    assert!(!listed.body.to_string().contains(&secret[9..]));
-    assert!(listed.body["items"][0].get("api_key").is_none());
-
-    // The key does nothing until its holder holds a role, and then only
-    // what its scopes say.
-    let bearer = format!("Bearer {secret}");
-    let with_key = |method: Method, path: &str| {
-        let path = format!("/tenants/acme/api/v1/administration{path}");
-        let bearer = bearer.clone();
-        let world = &world;
-        async move {
-            world
-                .send(
-                    method,
-                    &path,
-                    Some(&bearer),
-                    Some(serde_json::json!({ "email": "new@example.com" })),
-                )
-                .await
-        }
-    };
-    let reply = with_key(Method::GET, "/users").await;
-    assert_eq!(reply.status, StatusCode::FORBIDDEN, "no role yet");
-    world
-        .authorization
-        .assign(
-            &world.acme,
-            account.parse().expect("an identifier"),
-            Role::TenantAdministrator,
-            Caller::system(),
-        )
-        .await
-        .expect("a role");
-    assert_eq!(with_key(Method::GET, "/users").await.status, StatusCode::OK);
-    for (method, path) in [(Method::GET, "/groups"), (Method::POST, "/users")] {
-        let reply = with_key(method.clone(), path).await;
-        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
-        assert_eq!(reply.code(), "admin.forbidden");
-    }
-    let elsewhere = world
-        .send(
-            Method::GET,
-            "/tenants/globex/api/v1/administration/users",
-            Some(&format!("Bearer {secret}")),
-            None,
-        )
-        .await;
-    assert_eq!(elsewhere.status, StatusCode::UNAUTHORIZED, "another tenant");
-
-    // Rotated: both work for the overlap.
-    let rotated = world
+    assert_eq!(create.code(), "credential.workload_spiffe_required");
+    let rotate = world
         .as_administrator(
             Method::POST,
-            &format!("{keys}/{key_id}:rotate"),
-            Some(serde_json::json!({ "keep_previous_days": 1 })),
-        )
-        .await;
-    assert_eq!(rotated.status, StatusCode::CREATED, "{}", rotated.body);
-    let next = rotated.body["api_key"]
-        .as_str()
-        .expect("the key")
-        .to_owned();
-    assert_ne!(next, secret);
-    let next_id = rotated.body["id"].as_str().expect("id").to_owned();
-    assert_eq!(with_key(Method::GET, "/users").await.status, StatusCode::OK);
-    let reply = world
-        .send(
-            Method::GET,
-            "/tenants/acme/api/v1/administration/users",
-            Some(&format!("Bearer {next}")),
+            &format!("{keys}/{}:rotate", UserId::generate()),
             None,
         )
         .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    let again = world
-        .as_administrator(Method::POST, &format!("{keys}/{key_id}:rotate"), None)
-        .await;
-    assert_eq!(again.status, StatusCode::CONFLICT);
-    assert_eq!(again.code(), "credential.api_key_not_rotatable");
-
-    // Disabling the holder stops its keys; enabling lets them work again.
-    world
-        .as_administrator(
-            Method::POST,
-            &format!("/service-accounts/{account}:disable"),
-            None,
-        )
-        .await;
-    let reply = with_key(Method::GET, "/users").await;
-    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(reply.code(), "admin.not_authenticated");
-    world
-        .as_administrator(
-            Method::POST,
-            &format!("/service-accounts/{account}:enable"),
-            None,
-        )
-        .await;
-    assert_eq!(with_key(Method::GET, "/users").await.status, StatusCode::OK);
-
-    // Revoked: refused at once, and listed as revoked.
-    let revoked = world
-        .as_administrator(Method::DELETE, &format!("{keys}/{key_id}"), None)
-        .await;
-    assert_eq!(revoked.status, StatusCode::NO_CONTENT);
-    assert_eq!(
-        with_key(Method::GET, "/users").await.status,
-        StatusCode::UNAUTHORIZED
-    );
-    let listed = world.as_administrator(Method::GET, &keys, None).await;
-    let statuses: Vec<(&str, &str)> = listed.body["items"]
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|key| {
-            (
-                key["id"].as_str().expect("id"),
-                key["status"].as_str().expect("status"),
-            )
-        })
-        .collect();
-    assert_eq!(
-        statuses,
-        [(next_id.as_str(), "active"), (key_id.as_str(), "revoked")]
-    );
-
-    // A key is reached only under its own workload and kind.
-    let agent_path = format!("/agents/{account}/api-keys");
-    assert_eq!(
-        world
-            .as_administrator(Method::GET, &agent_path, None)
-            .await
-            .code(),
-        "identity.workload_not_found"
-    );
-    let other = world
-        .as_administrator(
-            Method::POST,
-            "/service-accounts",
-            Some(serde_json::json!({ "name": "Other", "owners": [ana.to_string()] })),
-        )
-        .await;
-    let other = other.body["id"].as_str().expect("id").to_owned();
-    let missing = world
-        .as_administrator(
-            Method::DELETE,
-            &format!("/service-accounts/{other}/api-keys/{next_id}"),
-            None,
-        )
-        .await;
-    assert_eq!(missing.code(), "credential.api_key_not_found");
-
-    // Deleting the holder revokes its keys.
-    world
-        .as_administrator(
-            Method::DELETE,
-            &format!("/service-accounts/{account}"),
-            None,
-        )
-        .await;
-    let reply = world
-        .send(
-            Method::GET,
-            "/tenants/acme/api/v1/administration/users",
-            Some(&format!("Bearer {next}")),
-            None,
-        )
-        .await;
-    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(rotate.code(), "credential.workload_spiffe_required");
+    let list = world.as_administrator(Method::GET, &keys, None).await;
+    assert_eq!(list.body["items"], serde_json::json!([]));
 }
 
 #[tokio::test]
@@ -7877,7 +7571,7 @@ async fn only_an_agents_client_is_given_the_token_exchange_grant_with_its_rules(
         serde_json::json!({
             "name": "Assistant", "type": "confidential",
             "grant_types": ["client_credentials", "urn:ietf:params:oauth:grant-type:token-exchange"],
-            "principal": principal,
+            "principal": principal, "spiffe_id":"spiffe://workloads.test/agent",
             "exchange_rules": rules
         })
     };
@@ -7914,7 +7608,7 @@ async fn only_an_agents_client_is_given_the_token_exchange_grant_with_its_rules(
             &clients,
             Some(serde_json::json!({
                 "name": "Export", "type": "confidential",
-                "grant_types": ["client_credentials"], "principal": account
+                "grant_types": ["client_credentials"], "principal": account, "spiffe_id":"spiffe://workloads.test/export"
             })),
         )
         .await;

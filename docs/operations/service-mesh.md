@@ -343,7 +343,7 @@ Leave `mesh.provider` empty. ztunnel keeps the caller's address, so the gateway 
 
 ## Linkerd
 
-> DNS-only `linkerd_identity` examples below describe historical deployments. Use a JWT-SVID for a service account or agent. A Linkerd DNS identity alone cannot issue workload tokens.
+> Use a JWT-SVID for a service account or agent. A Linkerd DNS identity alone cannot issue workload tokens.
 
 Linkerd names a workload by a DNS name, `<service account>.<namespace>.serviceaccount.identity.linkerd.<trust domain>`, and its proxy writes the caller's identity in `l5d-client-id`, removing any value a caller sent. It checks no token and asks no outside decision, so a decision reaches Hodor by one of three paths ([Decision 0029](../decisions/0029-hodor-in-a-service-mesh.md#linkerd-gets-three-paths-since-it-can-ask-no-outside-decision)).
 
@@ -371,40 +371,26 @@ spec:
 ```
 
 ```bash
-hodor-cli mesh linkerd-policy --tenant acme --application <application identifier> \
+hodor-cli mesh linkerd-policy --tenant acme --spiffe-trust-domain workloads.example --application <application identifier> \
   --namespace shop --server orders-http --output policies/orders.yaml
 kubectl apply --filename policies/orders.yaml
 ```
 
-The command prints `added <identity>` and `removed <identity>` against the file it wrote last time, then `wrote <file>`, or `unchanged <file>`. Only service accounts whose clients are bound to a Linkerd identity, with `linkerd_identity` or `tls_client_auth`, appear. Once a `Server` exists, Linkerd refuses every caller of its port that no policy lets in, so the gateway, if it calls Orders, needs a policy of its own. The policy trails Hodor's roles until the command runs again and its file is applied: run it after each change of roles, or on a schedule. When nobody holds a role, the file lets in one identity no workload has, so that applying it takes away what an earlier run let in.
+The command prints `added <identity>` and `removed <identity>` against the file it wrote last time, then `wrote <file>`, or `unchanged <file>`. Select the SPIFFE trust domain for this cluster explicitly. The command maps `spiffe://workloads.example/ns/shop/sa/web` to `web.shop.serviceaccount.identity.linkerd.cluster.local` for Linkerd policy output. It ignores other domains, other paths and legacy DNS-only bindings. Use `--linkerd-domain` if your mesh uses a suffix other than `cluster.local`. Only select a domain whose Kubernetes names identify the same service accounts in this cluster. Regenerate and reapply existing policies after migration. Once a `Server` exists, Linkerd refuses every caller of its port that no policy lets in, so the gateway, if it calls Orders, needs a policy of its own. The policy trails Hodor's roles until the command runs again and its file is applied: run it after each change of roles, or on a schedule. When nobody holds a role, the file lets in one identity no workload has, so that applying it takes away what an earlier run let in.
 
-**Between workloads, fine-grained: the application asks.** The application reads `l5d-client-id`, which its own proxy wrote, and asks the Authorization API about that identity with a token of its own client:
-
-```http
-POST /tenants/acme/api/v1/authorization/evaluate
-Authorization: Bearer <a token of Orders' client with authz:evaluate>
-Content-Type: application/json
-
-{
-  "subject": { "type": "workload_identity", "id": "web.shop.serviceaccount.identity.linkerd.cluster.local" },
-  "resource": { "type": "order", "id": "42" },
-  "action": "read"
-}
-```
-
-Hodor resolves the identity to the service account whose clients are bound to it. An identity no client binds is a subject Hodor does not know, and is denied by the native engine. Believe `l5d-client-id` only on a port the proxy handles: a port in `config.linkerd.io/skip-inbound-ports` reaches the application without the proxy, and a caller could write the header itself.
+**Application decisions.** When asking the Authorization API about a workload, supply the verified SPIFFE ID as the `workload_identity` subject. A DNS header alone cannot establish this identity.
 
 ### Giving workloads their identity at Hodor
 
-With Hodor in the same Linkerd mesh, `mesh.provider: linkerd`, a workload gets a token with its `client_id` alone. Its client uses `linkerd_identity`, bound to the workload's identity, in a tenant that trusts `cluster.local` as checked by the mesh:
+For Linkerd, configure the tenant's SPIFFE trust bundle and obtain a JWT-SVID for each token request. The Linkerd proxy can continue providing transport security.
 
 ```bash
 hodor-cli client add --tenant acme --application <application identifier> --name "Orders in Linkerd" \
   --type confidential --grant client_credentials --principal <service account identifier> \
-  --method linkerd_identity --linkerd-identity orders.shop.serviceaccount.identity.linkerd.cluster.local
+  --method spiffe_jwt --spiffe-id spiffe://workloads.example/ns/shop/sa/orders
 ```
 
-Linkerd forwards no certificate, so such a client cannot ask for bound tokens. `hodor-ext-authz` and `hodor-cert-manager-issuer` prove who they are to Hodor the same way, with `hodor-ext-authz.hodor.serviceaccount.identity.linkerd.cluster.local` for the release `hodor`.
+The [authorization adapter](hodor-ext-authz.md#using-a-rotated-jwt-svid) and [certificate issuer](hodor-cert-manager-issuer.md#how-it-proves-who-it-is-to-hodor) can read a rotated JWT-SVID from a file.
 
 ### Running Hodor inside
 
@@ -427,11 +413,8 @@ networkPolicy:
 | Example | What ran it |
 |---|---|
 | `mesh.provider: linkerd` with `gatewayIdentities` and the network policy on | **Continuous integration**, by the demonstration of Milestone 11, Envoy Gateway in front and meshed: Hodor's pods and `hodor-ext-authz`'s with their proxy, the migration job completed, port 4143 open to each one's own callers; two clients outside the mesh behind the gateway limited apart, one locked out while the other signs in and is known by its own address; a workload of the mesh writing `X-Forwarded-For` known by the pod's own address. **Tried by hand on kind**: the way out restricted to the control plane and the database |
-| `hodor-ext-authz` getting its tokens with `linkerd_identity`, its proxy asserting its identity to Hodor's | **Continuous integration**, by the demonstration of Milestone 11 |
 | `hodor-cli mesh linkerd-policy`, its file applied to a `Server`, and a workload with no role refused by Linkerd | **Continuous integration**, by the demonstration of Milestone 11: before the `Server`, a workload with no role reaches Orders, whose proxy names it in `l5d-client-id`; after the file is applied, Linkerd refuses it with `403` and lets in the workload whose service account holds the role. **Tested against the real server**, its documents checked against Linkerd's custom resource definitions |
 | What the proxy hands Hodor: `l5d-client-id` removed for a caller outside the mesh; the delay on port 587 | **Tried by hand on kind** |
-| A token with `linkerd_identity` for a workload of its own | **Tested against the real server**, with the proxy played by the test. In Linkerd, only `hodor-ext-authz`'s, above |
-| The application asking about `l5d-client-id` | **Tested against the real server**: a workload named by its identity through `evaluate`. **Not tried** in Linkerd |
 
 ## Consul
 
@@ -445,7 +428,7 @@ The chart's `examples/kuma.yaml` selects a Mesh with `mesh.kumaMesh`, defaults t
 
 The chart creates a [MeshProxyPatch](https://kuma.io/docs/2.14.x/policies/meshproxypatch/) in the control plane namespace. It selects data planes by namespace and the labels in `protection.selector`. Set `protection.clusterName` to the exact outbound cluster in the Orders proxy configuration. The patch places the gRPC filter before the inbound HTTP router. A TCP listener cannot use it. Inspect the resulting listener and the destination principal before opening traffic.
 
-Both profiles use `extAuthz.only`, HTTPS and a [mounted application key](hodor-ext-authz.md#using-an-application-api-key). The examples require a bearer token. Neither profile trusts a forwarded certificate header automatically. In both cases restrict the adapter port to authorized proxies with mesh policies and network isolation. Test a missing token, a wrong audience, an explicit policy denial and an unavailable adapter before rollout.
+Both profiles use `extAuthz.only`, HTTPS and a [rotating JWT-SVID](hodor-ext-authz.md#using-a-rotated-jwt-svid). The examples require a bearer token. Neither profile trusts a forwarded certificate header automatically. In both cases restrict the adapter port to authorized proxies with mesh policies and network isolation. Test a missing token, a wrong audience, an explicit policy denial and an unavailable adapter before rollout.
 
 | Example | What ran it |
 |---|---|
@@ -596,8 +579,8 @@ The adapter adds about a quarter of a millisecond. **Whether the target is met i
 |---|---|---|---|---|
 | Istio, with sidecars | Continuous integration: `RequestAuthentication` | Continuous integration: `hodor-ext-authz` as the provider of an `AuthorizationPolicy` of action `CUSTOM` | Continuous integration: `spiffe_x509`, bound tokens, a forged header ignored; a JWT-SVID from SPIRE; `hodor-ext-authz`'s own | Continuous integration with `mesh.provider`, the ingress gateway and the network policy, and with `trustedProxies` and no gateway |
 | Istio, ambient | Not tried | Not tried | A JWT-SVID needs no mesh; nothing else reaches Hodor | What ztunnel and a waypoint hand Hodor tried by hand on kind |
-| Linkerd | Not possible: Envoy Gateway in front, in continuous integration | Continuous integration: Envoy Gateway in front, and the policies of `hodor-cli mesh linkerd-policy` applied. The application asking tested against the real server | Continuous integration: `hodor-ext-authz`'s, with `linkerd_identity` | Continuous integration with `mesh.provider`, Envoy Gateway in front and the network policy |
-| Consul and Kuma | Adapter JWT validation | Helm rendering only | Application API key | No live cluster test |
+
+| Consul and Kuma | Adapter JWT validation | Helm rendering only | JWT-SVID | No live cluster test |
 | Envoy Gateway | Continuous integration, in front of Linkerd, the key set inline | Continuous integration, in front of Linkerd, the token checked by `hodor-ext-authz` too | Not a mesh | Continuous integration, meshed by Linkerd |
 
 Never tried anywhere: a cluster of several nodes, a network plugin other than kind's, Istio's classic sidecars, Istio's gateways made from the Gateway API, Istio with the way out restricted by the network policy, Kuma, Cilium and any mesh not named here. A mesh built on Envoy that forwards `X-Forwarded-Client-Cert` and speaks Envoy's external authorization should work with a suitable proxy trust configuration. Verify it in staging.

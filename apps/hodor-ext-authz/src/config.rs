@@ -76,6 +76,7 @@ struct ApplicationFile {
     destination: String,
     client_id: Option<String>,
     api_key_file: Option<String>,
+    svid_file: Option<String>,
     #[serde(default)]
     require_token: bool,
     #[serde(default)]
@@ -133,16 +134,25 @@ pub struct Route {
 /// How the adapter proves its identity to the Authorization API.
 #[derive(Debug, Clone)]
 pub enum Credential {
-    /// Client credentials with a forwarded mesh identity.
-    Mesh(String),
+    /// Client credentials with a forwarded SPIFFE certificate or a JWT-SVID.
+    Mesh(String, Option<String>),
     /// A sensitive Authorization header loaded from a mounted Secret.
     ApiKey(reqwest::header::HeaderValue),
 }
 
 impl Credential {
     fn read(application: &ApplicationFile, url: &str) -> Result<Self, ConfigError> {
+        if let Some(path) = &application.svid_file
+            && (path.is_empty()
+                || application.client_id.is_none()
+                || application.api_key_file.is_some())
+        {
+            return Err(refused("svid_file requires a path and a client_id"));
+        }
         match (&application.client_id, &application.api_key_file) {
-            (Some(client), None) if !client.is_empty() => Ok(Self::Mesh(client.clone())),
+            (Some(client), None) if !client.is_empty() => {
+                Ok(Self::Mesh(client.clone(), application.svid_file.clone()))
+            }
             (None, Some(path)) if !path.is_empty() => {
                 if !url.starts_with("https://") {
                     return Err(refused("api_key_file requires an HTTPS hodor.url"));

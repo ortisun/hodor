@@ -1647,24 +1647,29 @@ async fn oauth_form(
     client: (&str, &str),
     pairs: &[(&str, &str)],
 ) -> (StatusCode, serde_json::Value) {
-    use base64::Engine as _;
-    let basic =
-        base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", client.0, client.1));
-    let response = Client::new()
+    let request = Client::new()
         .post(format!(
             "{}/tenants/{}/oauth2/{endpoint}",
             world.server.base, tenant.slug
         ))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .header("authorization", format!("Basic {basic}"))
-        .body(
+        .header("content-type", "application/x-www-form-urlencoded");
+    let response = if client.1.starts_with("spiffe://") {
+        request.body(support::spiffe::form(
+            tenant.slug,
+            client.0,
+            client.1,
+            pairs,
+        ))
+    } else {
+        request.basic_auth(client.0, Some(client.1)).body(
             form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(pairs)
                 .finish(),
         )
-        .send()
-        .await
-        .expect("response");
+    }
+    .send()
+    .await
+    .expect("response");
     let status = response.status();
     (
         status,
@@ -2517,6 +2522,7 @@ async fn service_account_with_a_client(
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
+    support::spiffe::trust(&world.database, &tenant.context).await;
     let (status, client) = world
         .admin(
             tenant,
@@ -2526,7 +2532,7 @@ async fn service_account_with_a_client(
             Some(serde_json::json!({
                 "name": "Nightly export", "type": "confidential",
                 "grant_types": ["client_credentials"], "allowed_scopes": ["read"],
-                "principal": account
+                "spiffe_id":support::spiffe::id(&account), "principal": account
             })),
         )
         .await;
@@ -2535,7 +2541,7 @@ async fn service_account_with_a_client(
         account,
         (
             client["id"].as_str().expect("id").to_owned(),
-            client["client_secret"].as_str().expect("secret").to_owned(),
+            client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
         ),
     )
 }
@@ -3283,18 +3289,9 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
     let (acme, globex) = (&world.acme, &world.globex);
     let (account, _) = service_account_with_a_client(&world, acme).await;
     let (theirs, _) = service_account_with_a_client(&world, globex).await;
-    let (status, made) = world
-        .admin(
-            acme,
-            &acme.administrator_token,
-            Method::POST,
-            &format!("/service-accounts/{account}/api-keys"),
-            Some(serde_json::json!({ "name": "Reports", "scopes": ["users:read"] })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{made}");
-    let key = made["api_key"].as_str().expect("the key").to_owned();
-    let key_id = made["id"].as_str().expect("id").to_owned();
+    // An active API key persisted by a previous release cannot authenticate anywhere.
+    let (key_id, key) =
+        support::legacy_key(&world.database, &acme.context, &account, "users:read", None).await;
     AuthorizationService::new(
         Arc::new(world.database.app().clone()),
         Arc::new(PgRoleAssignmentStore),
@@ -3309,7 +3306,11 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
     .await
     .expect("a role");
     let (status, _) = world.admin(acme, &key, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::OK, "it works where it belongs");
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "retired even in the issuing tenant"
+    );
 
     // Presented to Globex, at its administration interface and at its
     // Authorization API, it is not known.
@@ -3357,6 +3358,10 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
         let (status, body) = world
             .admin(globex, globex_token, method.clone(), &path, None)
             .await;
+        if path.contains(&theirs) && method == Method::POST {
+            assert_eq!(body["code"], "credential.workload_spiffe_required");
+            continue;
+        }
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
         assert!(
             body["code"] == "identity.workload_not_found"
@@ -3388,9 +3393,9 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
         .await;
     assert_eq!(keys["items"].as_array().map(Vec::len), Some(1), "{keys}");
 
-    // And it still works where it belongs.
+    // The inventory remains visible, but the credential is still refused.
     let (status, _) = world.admin(acme, &key, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 /// The person's access token in a tenant, from a code of its third-party
@@ -3475,6 +3480,7 @@ async fn agent_with_its_token(world: &World, tenant: &Tenant) -> ((String, Strin
             Some(serde_json::json!({ "name": "Assistant", "first_party": true })),
         )
         .await;
+    support::spiffe::trust(&world.database, &tenant.context).await;
     let (status, client) = world
         .admin(
             tenant,
@@ -3490,7 +3496,7 @@ async fn agent_with_its_token(world: &World, tenant: &Tenant) -> ((String, Strin
                     "client_credentials", "urn:ietf:params:oauth:grant-type:token-exchange"
                 ],
                 "allowed_scopes": ["invoices:read"],
-                "principal": agent["id"],
+                "spiffe_id":support::spiffe::id(agent["id"].as_str().expect("id")), "principal": agent["id"],
                 "exchange_rules": [{ "subject_audience": AUDIENCE, "audience": AUDIENCE }]
             })),
         )
@@ -3498,7 +3504,7 @@ async fn agent_with_its_token(world: &World, tenant: &Tenant) -> ((String, Strin
     assert_eq!(status, StatusCode::CREATED, "{client}");
     let pair = (
         client["id"].as_str().expect("id").to_owned(),
-        client["client_secret"].as_str().expect("secret").to_owned(),
+        client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
     );
     let (status, own) = oauth_form(
         world,
@@ -7588,6 +7594,7 @@ async fn signing_client(world: &World, tenant: &Tenant) -> (String, String) {
     )
     .await
     .expect("role");
+    support::spiffe::trust(&world.database, &tenant.context).await;
     let (status, client) = world
         .admin(
             tenant,
@@ -7600,7 +7607,7 @@ async fn signing_client(world: &World, tenant: &Tenant) -> (String, String) {
             Some(serde_json::json!({
                 "name": "cert-manager issuer",
                 "type": "confidential",
-                "principal": account["id"],
+                "spiffe_id":support::spiffe::id(account["id"].as_str().expect("id")), "principal": account["id"],
                 "grant_types": ["client_credentials"],
                 "allowed_scopes": ["certificate-authority:sign"],
             })),
@@ -7609,16 +7616,12 @@ async fn signing_client(world: &World, tenant: &Tenant) -> (String, String) {
     assert_eq!(status, StatusCode::CREATED, "{client}");
     (
         client["id"].as_str().expect("id").to_owned(),
-        client["client_secret"]
-            .as_str()
-            .expect("a secret")
-            .to_owned(),
+        client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
     )
 }
 
 #[tokio::test]
 async fn a_signing_token_of_one_tenant_signs_nothing_at_another() {
-    use base64::Engine as _;
     use hodor_adapters_crypto::testing::certificates::{MeshIntermediate, MeshRequest};
     let world = world_with(&[
         ("HODOR_SECRET_KEYS", ROOT_KEY),
@@ -7630,20 +7633,19 @@ async fn a_signing_token_of_one_tenant_signs_nothing_at_another() {
     // the same audience, and a service account that signs.
     let (client, secret) = signing_client(&world, acme).await;
     signing_client(&world, globex).await;
-    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{client}:{secret}"));
-    let response = Client::new()
-        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
-        .header("authorization", format!("Basic {basic}"))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(
-            "grant_type=client_credentials&resource=urn%3Ahodor%3Acertificate-authority\
-             &scope=certificate-authority%3Asign",
-        )
-        .send()
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::OK);
-    let answer: serde_json::Value = response.json().await.expect("JSON");
+    let (status, answer) = oauth_form(
+        &world,
+        acme,
+        "token",
+        (&client, &secret),
+        &[
+            ("grant_type", "client_credentials"),
+            ("resource", "urn:hodor:certificate-authority"),
+            ("scope", "certificate-authority:sign"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     let signing = answer["access_token"].as_str().expect("a token").to_owned();
 
     let mesh = MeshIntermediate::new(&MeshRequest::authority("istio-ca"));
@@ -11117,20 +11119,17 @@ async fn a_backchannel_authentication_request_means_nothing_in_another_tenant() 
         )
         .await
         .expect("role");
-        let (status, made) = world
-            .admin(
-                tenant,
+        support::spiffe::trust(&world.database, &tenant.context).await;
+        devices.push(
+            support::spiffe::admin_token(
+                &world.server.base,
+                tenant.slug,
                 &tenant.administrator_token,
-                Method::POST,
-                &format!("/service-accounts/{account}/api-keys"),
-                Some(serde_json::json!({
-                    "name": "Telephone application",
-                    "scopes": ["backchannel-authentication:answer"],
-                })),
+                &account,
+                "backchannel-authentication:answer",
             )
-            .await;
-        assert_eq!(status, StatusCode::CREATED, "{made}");
-        devices.push(made["api_key"].as_str().expect("the key").to_owned());
+            .await,
+        );
     }
     let (acme_device, globex_device) = (&devices[0], &devices[1]);
     // Listed only for Acme's Ana, by Acme's service.

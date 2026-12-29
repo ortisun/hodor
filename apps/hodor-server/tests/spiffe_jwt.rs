@@ -1,4 +1,4 @@
-//! A service account's client proves who it is with a JWT-SVID
+//! A service account or agent client proves who it is with a JWT-SVID
 //! (`spiffe_jwt`, draft-ietf-oauth-spiffe-client-auth-03), against the real
 //! server binary and a real database: the trust domain and the client set
 //! up through the administration interface, the JWT-SVID signed by a key
@@ -8,8 +8,6 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "The SPIFFE
 //! identifier of a client" and "Checking a JWT-SVID".
 
-use aws_lc_rs::rand::{SecureRandom as _, SystemRandom};
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
@@ -24,13 +22,12 @@ use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, 
 use hodor_kernel::{Caller, SystemClock, TenantContext};
 use hodor_oauth::api::{SPIFFE_ASSERTION_TYPE, SPIFFE_CLIENT_AUTHENTICATION_DRAFT};
 use hodor_tenant::api::{CreateTenant, TenantService};
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 mod support;
+use support::spiffe::Authority;
 use support::{Server, start_server_with};
 
 /// A root key for tests only, written here in the clear.
@@ -42,7 +39,8 @@ const IMPORT: &str = "spiffe://cluster.local/ns/payroll/sa/import";
 struct World {
     server: Server,
     /// Kept alive for as long as the server runs.
-    _database: TestDatabase,
+    database: TestDatabase,
+    tenant: TenantContext,
     /// The tenant administrator's token for the administration interface.
     administrator: String,
     /// The person who owns the workloads.
@@ -117,7 +115,8 @@ async fn world() -> World {
     let server = start_server_with(&database, &[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
     World {
         server,
-        _database: database,
+        database,
+        tenant,
         administrator: secret.expose().to_owned(),
         ana: people[0].to_string(),
     }
@@ -186,66 +185,6 @@ impl World {
     }
 }
 
-/// An authority of a trust domain: a P-256 key made here, as SPIRE would
-/// sign JWT-SVIDs with.
-struct Authority {
-    kid: String,
-    pkcs8: Vec<u8>,
-    public: Vec<u8>,
-}
-
-impl Authority {
-    fn new(kid: &str) -> Self {
-        let pkcs8 =
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
-                .expect("a key");
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref())
-            .expect("the key reads");
-        Self {
-            kid: kid.to_owned(),
-            pkcs8: pkcs8.as_ref().to_vec(),
-            public: pair.public_key().as_ref().to_vec(),
-        }
-    }
-
-    /// The bundle of a trust domain whose JWT-SVIDs this authority signs.
-    fn bundle(&self) -> Value {
-        // An uncompressed point: 4, then x and y.
-        let (x, y) = self.public[1..].split_at(32);
-        json!({
-            "spiffe_sequence": 1,
-            "spiffe_refresh_hint": 300,
-            "keys": [{
-                "use": "jwt-svid", "kty": "EC", "crv": "P-256", "kid": self.kid,
-                "x": URL_SAFE_NO_PAD.encode(x), "y": URL_SAFE_NO_PAD.encode(y),
-            }],
-        })
-    }
-
-    /// A JWT-SVID of `subject` for `audience`, living five minutes.
-    fn svid(&self, subject: &str, audience: &str) -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("after 1970")
-            .as_secs();
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some(self.kid.clone());
-        // Each JWT-SVID differs from the one before, as SPIRE's do.
-        let mut nonce = [0_u8; 16];
-        SystemRandom::new().fill(&mut nonce).expect("random bytes");
-        let nonce = URL_SAFE_NO_PAD.encode(nonce);
-        jsonwebtoken::encode(
-            &header,
-            &json!({
-                "sub": subject, "aud": [audience], "iat": now, "exp": now + 300,
-                "x-nonce": nonce,
-            }),
-            &EncodingKey::from_ec_der(&self.pkcs8),
-        )
-        .expect("a JWT-SVID")
-    }
-}
-
 /// The application that owns the resource server, and a service account.
 async fn exports_and_a_service_account(world: &World) -> (String, String) {
     let application = world
@@ -298,6 +237,15 @@ fn with_svid<'a>(
 
 #[tokio::test]
 async fn a_service_account_proves_who_it_is_with_a_jwt_svid_at_every_endpoint() {
+    proves_with_svid("service_account").await;
+}
+
+#[tokio::test]
+async fn an_agent_proves_who_it_is_with_a_jwt_svid_at_every_endpoint() {
+    proves_with_svid("agent").await;
+}
+
+async fn proves_with_svid(kind: &str) {
     let world = world().await;
     let cluster = Authority::new("cluster-2026-11");
     world
@@ -307,6 +255,16 @@ async fn a_service_account_proves_who_it_is_with_a_jwt_svid_at_every_endpoint() 
         )
         .await;
     let (application, account) = exports_and_a_service_account(&world).await;
+    let account = if kind == "agent" {
+        world
+            .created("/agents", json!({"name":"Assistant","owners":[world.ana]}))
+            .await["id"]
+            .as_str()
+            .expect("agent")
+            .to_owned()
+    } else {
+        account
+    };
     let client = world
         .created(
             &format!("/applications/{application}/clients"),
@@ -354,7 +312,7 @@ async fn a_service_account_proves_who_it_is_with_a_jwt_svid_at_every_endpoint() 
     let claims: Value =
         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64url")).expect("JSON");
     assert_eq!(claims["sub"], account.as_str());
-    assert_eq!(claims["principal_kind"], "service_account");
+    assert_eq!(claims["principal_kind"], kind);
     assert_eq!(claims["client_id"], client.as_str());
 
     // Presented a second time, it is refused.
@@ -505,7 +463,7 @@ async fn a_jwt_svid_of_another_trust_domain_identifier_or_issuer_is_refused() {
 }
 
 #[tokio::test]
-async fn a_client_is_bound_to_one_exact_identifier_of_a_service_account() {
+async fn a_spiffe_id_names_exactly_one_workload() {
     let world = world().await;
     let (application, account) = exports_and_a_service_account(&world).await;
     let clients = format!("/applications/{application}/clients");
@@ -547,7 +505,7 @@ async fn a_client_is_bound_to_one_exact_identifier_of_a_service_account() {
             "oauth.client_spiffe_id_invalid".to_owned()
         )
     );
-    // An agent proves who it is with its own credentials.
+    // A person cannot be a workload.
     let agent = world
         .created(
             "/agents",
@@ -556,14 +514,14 @@ async fn a_client_is_bound_to_one_exact_identifier_of_a_service_account() {
         .await;
     let agent = agent["id"].as_str().expect("id").to_owned();
     assert_eq!(
-        refused(client_body(&agent, EXPORT)).await,
+        refused(client_body(&world.ana, EXPORT)).await,
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             "oauth.client_principal_invalid".to_owned()
         )
     );
 
-    // One service account per identifier in the tenant (Decision 0058):
+    // One workload per identifier in the tenant (Decision 0058):
     // another client of the same service account may share it, a client
     // of another may not.
     let other = world
@@ -573,9 +531,16 @@ async fn a_client_is_bound_to_one_exact_identifier_of_a_service_account() {
         )
         .await;
     let other = other["id"].as_str().expect("id").to_owned();
-    let first = world.created(&clients, client_body(&account, EXPORT)).await;
+    world.created(&clients, client_body(&account, EXPORT)).await;
     assert_eq!(
         refused(client_body(&other, EXPORT)).await,
+        (
+            StatusCode::CONFLICT,
+            "oauth.client_spiffe_id_taken".to_owned()
+        )
+    );
+    assert_eq!(
+        refused(client_body(&agent, EXPORT)).await,
         (
             StatusCode::CONFLICT,
             "oauth.client_spiffe_id_taken".to_owned()
@@ -590,7 +555,7 @@ async fn a_client_is_bound_to_one_exact_identifier_of_a_service_account() {
             Some(json!({ "authentication_method": "client_secret_basic" })),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
     let second = world.created(&clients, client_body(&other, IMPORT)).await;
     let second = second["id"].as_str().expect("id").to_owned();
     let (status, answer) = world
@@ -602,27 +567,118 @@ async fn a_client_is_bound_to_one_exact_identifier_of_a_service_account() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     assert_eq!(answer["code"], "oauth.client_spiffe_id_taken");
+}
 
-    // Leaving `spiffe_jwt` takes the identifier away with it (Issue-107:
-    // the administration interface drops an identity the new method does
-    // not take, as it drops secrets and keys).
-    let first = first["id"].as_str().expect("id").to_owned();
-    let (status, answer) = world
+#[tokio::test]
+async fn existing_bindings_cannot_use_their_old_secret_and_can_be_migrated() {
+    let world = world().await;
+    let (application, account) = exports_and_a_service_account(&world).await;
+    let clients = format!("/applications/{application}/clients");
+    let mut body = client_body(&account, EXPORT);
+    body["authentication_method"] = json!("client_secret_post");
+    body.as_object_mut()
+        .expect("client object")
+        .remove("spiffe_id");
+    let (status, _) = world
+        .admin(Method::POST, &clients, Some(body.clone()))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    body.as_object_mut()
+        .expect("client object")
+        .remove("principal");
+    let client = world.created(&clients, body).await;
+    let id = client["id"].as_str().expect("id");
+    let secret = client["client_secret"].as_str().expect("client_secret");
+    let pairs = [
+        ("grant_type", "client_credentials"),
+        ("client_id", id),
+        ("client_secret", secret),
+    ];
+    assert_eq!(world.oauth("acme", "token", &pairs).await.0, StatusCode::OK);
+    // Simulate a binding made before the upgrade, retaining its working secret.
+    let updated = sqlx::query(
+        "UPDATE oauth.client SET principal_id = $1::text::uuid WHERE id = $2::text::uuid",
+    )
+    .bind(&account)
+    .bind(id)
+    .execute(world.database.owner())
+    .await
+    .expect("seed a legacy binding");
+    assert_eq!(updated.rows_affected(), 1);
+    let (status, error) = world.oauth("acme", "token", &pairs).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{error}");
+    assert_eq!(error["error"], "invalid_client");
+    let (status, result) = world
         .admin(
             Method::PATCH,
-            &format!("/clients/{first}"),
-            Some(json!({ "authentication_method": "client_secret_basic" })),
+            &format!("/clients/{id}"),
+            Some(json!({"authentication_method":"spiffe_jwt","spiffe_id":EXPORT})),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(answer["spiffe_id"], Value::Null);
-    let (status, answer) = world
-        .admin(
-            Method::PATCH,
-            &format!("/clients/{second}"),
-            Some(json!({ "spiffe_id": EXPORT })),
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["principal"], account);
+    assert_eq!(result["spiffe_id"], EXPORT);
+    assert_eq!(
+        world.oauth("acme", "token", &pairs).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn cutover_revokes_old_workload_tokens_and_keys_only() {
+    let world = world().await;
+    let (application, account) = exports_and_a_service_account(&world).await;
+    let client = world
+        .created(
+            &format!("/applications/{application}/clients"),
+            client_body(&account, EXPORT),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(answer["spiffe_id"], EXPORT);
+    let agent = world
+        .created("/agents", json!({"name":"Assistant","owners":[world.ana]}))
+        .await;
+    let (key, _) =
+        support::legacy_key(&world.database, &world.tenant, &account, "users:read", None).await;
+    let pool = world.database.owner();
+    for (token, principal) in [
+        ("service", Some(account.as_str())),
+        ("delegated", agent["id"].as_str()),
+        ("person", Some(world.ana.as_str())),
+        ("application", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO oauth.access_token (tenant_id,token_id,client_id,principal_id,expires_at)
+                   VALUES ($1,$2,$3::text::uuid,$4::text::uuid,now()+interval '5 minutes')",
+        )
+        .bind(world.tenant.tenant_id().as_uuid())
+        .bind(token)
+        .bind(client["id"].as_str().expect("id"))
+        .bind(principal)
+        .execute(pool)
+        .await
+        .expect("old access token");
+    }
+    let mut tx = pool.begin().await.expect("begin migration");
+    sqlx::raw_sql(include_str!("../../../migrations/0209_workload_spiffe.sql"))
+        .execute(&mut *tx)
+        .await
+        .expect("apply migration");
+    tx.commit().await.expect("commit migration");
+    let revoked: Vec<String> = sqlx::query_scalar(
+        "SELECT token_id FROM oauth.access_token WHERE revoked_at IS NOT NULL ORDER BY token_id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read workload tokens");
+    assert_eq!(revoked, ["delegated", "service"]);
+    let revoked: bool = sqlx::query_scalar(
+        "SELECT revoked_at IS NOT NULL FROM credential.api_key WHERE id=$1::text::uuid",
+    )
+    .bind(key)
+    .fetch_one(pool)
+    .await
+    .expect("read key revocation");
+    assert!(revoked);
+    let protected:bool = sqlx::query_scalar("SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE oid IN ('identity.user'::regclass,'oauth.access_token'::regclass,'credential.api_key'::regclass)").fetch_one(pool).await.expect("check forced row security");
+    assert!(protected);
 }

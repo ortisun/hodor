@@ -40,7 +40,8 @@ import secrets
 import sys
 import time
 
-from authorization import Administrator
+from authorization import Administrator, application as resource_application
+from spiffe import WorkloadIssuer
 from demo import SERVER, Failed, check, cli, request, shown, step, until
 from external_identities import post_form
 from requests_and_claims import ASSERTION_TYPE, Key
@@ -197,15 +198,22 @@ def ana_approves_on_her_account_page(tenant, ana, desk, auth_req_id):
 
 
 def a_device_service(admin, owner):
-    step("The tenant's authentication device service: a service account and its key")
+    step("The tenant's authentication device service: a service account and its SPIFFE client")
     account = admin.call("POST", "/service-accounts", {"name": "Telephone application", "owners": [owner]})
     cli("admin", "grant", "--tenant", admin.tenant, "--user", account["id"], "--role",
         "authentication_device_service")
-    key = admin.call("POST", f"/service-accounts/{account['id']}/api-keys", {
-        "name": "Telephone application", "scopes": ["backchannel-authentication:answer"],
-    })["api_key"]
-    shown("a service account holding authentication_device_service, with a key of one scope")
-    return Administrator(admin.tenant, key)
+    audience = "urn:hodor:administration"
+    scope = "backchannel-authentication:answer"
+    app, _ = resource_application(admin, "Administration", audience, [scope])
+    issuer = WorkloadIssuer(admin)
+    client = admin.call("POST", f"/applications/{app}/clients", {
+        "name": "Telephone application", "type": "confidential",
+        "grant_types": ["client_credentials"], "allowed_scopes": [scope],
+        "principal": account["id"], "spiffe_id": "spiffe://demo.test/services/phone",
+    })
+    answer = issuer.token(client, resource=audience, scope=scope)
+    check(answer.status == 200, "the device service gets an administration token for one scope")
+    return Administrator(admin.tenant, answer.json()["access_token"])
 
 
 def waiting_for(device, person):

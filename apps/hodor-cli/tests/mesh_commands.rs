@@ -13,7 +13,7 @@ use hodor_adapters_postgres::{Database, PgApplicationStore, PgClientStore, PgRes
 use hodor_kernel::{Caller, DomainError, Secret, SystemClock, TenantContext, TenantId, UserId};
 use hodor_oauth::api::{
     ApplicationId, ApplicationPorts, ApplicationService, AuthenticationMethod, ClientSettings,
-    ClientType, CreateClient, GrantType, LinkerdIdentity,
+    ClientType, CreateClient, GrantType, SpiffeId,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -248,9 +248,13 @@ async fn try_bound_client(
         vec![GrantType::ClientCredentials],
         Vec::new(),
     );
-    settings.authentication_method = AuthenticationMethod::LinkerdIdentity;
+    settings.authentication_method = AuthenticationMethod::SpiffeJwt;
     settings.principal = Some(principal.parse::<UserId>().expect("principal"));
-    settings.linkerd_identity = Some(LinkerdIdentity::parse(linkerd_identity).expect("identity"));
+    let account = linkerd_identity.split('.').next().expect("account");
+    settings.spiffe_id = Some(
+        SpiffeId::parse(&format!("spiffe://workloads.test/ns/shop/sa/{account}"))
+            .expect("identity"),
+    );
     let client = service
         .create_client(
             &tenant,
@@ -282,6 +286,8 @@ fn policy(
     let mut arguments = vec![
         "mesh",
         "linkerd-policy",
+        "--spiffe-trust-domain",
+        "workloads.test",
         "--tenant",
         slug,
         "--application",
@@ -787,7 +793,7 @@ async fn an_identity_shared_by_the_clients_of_one_service_account_is_written_onc
         let error = try_bound_client(&database, "acme", &other, principal, &identity(taken))
             .await
             .expect_err("an identity of another service account");
-        assert_eq!(error.code(), "oauth.client_linkerd_identity_taken");
+        assert_eq!(error.code(), "oauth.client_spiffe_id_taken");
     }
 
     let directory = scratch("shared");
@@ -872,6 +878,8 @@ async fn the_linkerd_policy_refuses_and_writes_nothing() {
                 &[
                     "mesh",
                     "linkerd-policy",
+                    "--spiffe-trust-domain",
+                    "workloads.test",
                     "--tenant",
                     "acme",
                     "--application",

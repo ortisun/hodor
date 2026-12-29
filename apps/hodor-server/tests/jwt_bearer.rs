@@ -205,8 +205,8 @@ async fn world() -> World {
         )
         .await;
     world.issuer_id = issuer["id"].as_str().expect("id").to_owned();
-    world
-        .admin(
+    let (status, refused) = world
+        .admin_answer(
             Method::POST,
             "/assertion-issuers",
             Some(json!({
@@ -222,6 +222,8 @@ async fn world() -> World {
             })),
         )
         .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused["code"], "oauth.assertion_issuer_subject_invalid");
     world
 }
 
@@ -414,18 +416,13 @@ async fn a_client_trades_an_assertion_once_for_a_token_for_the_person() {
 }
 
 #[tokio::test]
-async fn a_workload_is_named_by_its_binding_and_removing_the_issuer_stops_its_tokens() {
+async fn a_workload_requires_spiffe_and_removing_the_issuer_stops_person_tokens() {
     let world = world().await;
     let (status, answer) = world
         .trade(&world.assertion("https://ci.example", CI_JOB, &json!({})))
         .await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    let token = answer["access_token"].as_str().expect("token").to_owned();
-    let claims = claims_of(&token);
-    assert_eq!(claims["sub"], world.billing.to_string());
-    assert_eq!(claims["principal_kind"], "service_account");
-    assert_eq!(claims["scope"], "invoices:write");
-
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"], "invalid_grant");
     let (status, person) = world
         .trade(&world.assertion(PARTNER, &world.ana.to_string(), &json!({})))
         .await;
@@ -433,8 +430,7 @@ async fn a_workload_is_named_by_its_binding_and_removing_the_issuer_stops_its_to
     let of_person = person["access_token"].as_str().expect("token").to_owned();
     assert!(world.active(&of_person).await);
 
-    // Removing the partner stops its tokens and refuses its assertions;
-    // the other issuer's stay.
+    // Removing the partner stops its tokens and refuses its assertions.
     world
         .admin(
             Method::DELETE,
@@ -443,7 +439,6 @@ async fn a_workload_is_named_by_its_binding_and_removing_the_issuer_stops_its_to
         )
         .await;
     assert!(!world.active(&of_person).await);
-    assert!(world.active(&token).await);
     let (status, refused) = world
         .trade(&world.assertion(PARTNER, &world.ana.to_string(), &json!({})))
         .await;

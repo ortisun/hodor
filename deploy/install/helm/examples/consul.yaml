@@ -9,7 +9,9 @@ extAuthz:
   enabled: true
   only: true
   hodorUrl: https://login.example.com
-  apiKeySecretName: hodor-adapter-keys
+  # An external provider rotates a JWT-SVID for this one SPIFFE client.
+  replicas: 1
+  jwtSvidSecretName: hodor-adapter-svid
   tenant: acme
   token: bearer
   networkPolicy:
@@ -19,7 +21,7 @@ extAuthz:
             kubernetes.io/metadata.name: shop
   applications:
     - destination: spiffe://replace-me.consul/ns/default/dc/dc1/svc/orders
-      apiKeySecretKey: orders
+      clientId: 0193f1c2-6a1d-7c55-b0c8-6b1f2c9d4e01
       audience: https://orders.example.com
       requireToken: true
       protection:

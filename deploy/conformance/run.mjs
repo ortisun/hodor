@@ -47,6 +47,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { endpoints, serveTenant, verifiedSingleEndpoint } from "./tenant-hosts.mjs";
+import { deviceCredentials } from "./ciba-device.mjs";
 import { chromium } from "playwright";
 import { allowedResults, readExpected, readPlans, whatFailed } from "./runs.mjs";
 
@@ -975,6 +976,7 @@ async function runPlan(name, config, variant, browser, label = name, responseTyp
       continue;
     }
     if (name === "fapi-ciba-id1-test-plan" && cibaWaiting !== null) {
+      await refreshDeviceToken();
       await denyWaitingCiba();
     }
     const result = await runModule(plan.id, entry, browser);
@@ -1050,9 +1052,26 @@ const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-end
 // made what the approver needs.
 const CIBA_APPROVAL = "http://ciba-approver:8090/ciba?auth_req_id={auth_req_id}&action={action}";
 
-// The device service's key and the person, once the FAPI-CIBA tenant is
+// The device service's token and the person, once the FAPI-CIBA tenant is
 // made, so that the requests still waiting can be denied before each test.
 let cibaWaiting = null;
+
+// Renew between modules so that the pending request and the approver
+// always use the same token for the whole request lifetime (60 seconds).
+async function refreshDeviceToken() {
+  if (cibaWaiting.expires > Date.now() / 1000 + 120) return;
+  Object.assign(cibaWaiting, await cibaWaiting.issue());
+  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      ...(ownHosts && { CIBA_ADMIN_URL: "http://https:9081/api/v1/administration" }),
+      CIBA_DEVICE_SERVICE_TOKEN: cibaWaiting.token,
+      CIBA_USER_ID: cibaWaiting.user,
+      CIBA_CLIENT_ID: cibaWaiting.clients,
+    },
+  });
+}
 
 /**
  * Denies, as the device service, every request still waiting for the
@@ -1064,7 +1083,7 @@ async function denyWaitingCiba() {
     const response = await fetch(`${CIBA_ADMIN}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${cibaWaiting.key}`,
+        authorization: `Bearer ${cibaWaiting.token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -1144,9 +1163,6 @@ async function seedCiba(browser, mode, auth) {
     name: `Conformance device service ${randomUUID()}`, owners: [operator],
   });
   cli("admin", "grant", "--tenant", CIBA_TENANT, "--user", account.id, "--role", "authentication_device_service");
-  const deviceKey = (await cibaAdmin(token, "POST", `/service-accounts/${account.id}/api-keys`, {
-    name: "Conformance device service", scopes: ["backchannel-authentication:answer"],
-  })).api_key;
   const application = printed(
     cli("application", "add", "--tenant", CIBA_TENANT, "--name", "OpenID conformance suite, FAPI-CIBA", "--first-party"),
     "application",
@@ -1180,18 +1196,10 @@ async function seedCiba(browser, mode, auth) {
     { name: `Hodor conformance client authority, ${tag}, ${randomUUID()}`, certificate: authority });
   const [first, second] = [await client("first", issued[`${tag}-first`]),
     await client("second", issued[`${tag}-second`])];
-  cibaWaiting = { key: deviceKey, user: person.id };
+  const issue = await deviceCredentials(cibaAdmin.bind(null, token), issuerFor(CIBA_TENANT), application, account.id);
+  cibaWaiting = { issue, user: person.id, clients: `${first.id},${second.id}`, expires: 0 };
   step("The authentication device service the suite calls: ciba-approver");
-  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      ...(ownHosts && { CIBA_ADMIN_URL: "http://https:9081/api/v1/administration" }),
-      CIBA_DEVICE_SERVICE_KEY: deviceKey,
-      CIBA_USER_ID: person.id,
-      CIBA_CLIENT_ID: `${first.id},${second.id}`,
-    },
-  });
+  await refreshDeviceToken();
   // `offline_access`: the device service's approval names no session of
   // Hodor, and its refresh tokens last only with it (Decision 0100). The
   // level asked for is the one the device service vouches for.

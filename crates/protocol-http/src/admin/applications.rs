@@ -1004,18 +1004,12 @@ async fn principal_of(
     tenant: &TenantContext,
     given: &str,
     grants: &[GrantType],
-    method: AuthenticationMethod,
 ) -> Result<UserId, Box<Response>> {
-    // Only an agent acts on a person's behalf, and only a service account
-    // proves who it is with its SPIFFE identifier or its Linkerd identity.
     let exchanges = grants.contains(&GrantType::TokenExchange);
-    let spiffe = method.uses_workload_identity();
     let refused = || {
         failed(DomainError::invalid(
             "oauth.client_principal_invalid",
-            "a client's principal is a service account or an agent of the tenant; an agent \
-             with the token exchange grant, a service account with `spiffe_jwt`, \
-             `tls_client_auth`, `spiffe_x509` or `linkerd_identity`",
+            "a client acts as a service account or agent of this tenant. Only an agent can exchange tokens",
         ))
     };
     let id: UserId = given.parse().map_err(|_| refused())?;
@@ -1023,8 +1017,7 @@ async fn principal_of(
         Ok(user)
             if user.kind().is_workload()
                 && user.status() != UserStatus::Deleted
-                && (!exchanges || user.kind() == UserKind::Agent)
-                && (!spiffe || user.kind() == UserKind::ServiceAccount) =>
+                && (!exchanges || user.kind() == UserKind::Agent) =>
         {
             Ok(id)
         }
@@ -1134,6 +1127,8 @@ async fn create_client(
             if let Some(method) = new.authentication_method {
                 settings.authentication_method =
                     AuthenticationMethod::parse(&method).map_err(failed)?;
+            } else if new.principal.is_some() {
+                settings.authentication_method = AuthenticationMethod::SpiffeJwt;
             }
             if let Some(given) = &new.response_types {
                 settings.response_types = response_types(given)?;
@@ -1253,17 +1248,10 @@ async fn create_client(
             }
             settings.browser_access_tokens = new.browser_access_tokens.map(Into::into);
             if let Some(principal) = &new.principal {
-                settings.principal = Some(
-                    principal_of(
-                        &state,
-                        &tenant,
-                        principal,
-                        &settings.grant_types,
-                        settings.authentication_method,
-                    )
-                    .await?,
-                );
+                settings.principal =
+                    Some(principal_of(&state, &tenant, principal, &settings.grant_types).await?);
             }
+            settings.check_workload_binding().map_err(failed)?;
             let (client, secret) = state
                 .applications
                 .create_client(
@@ -1541,17 +1529,12 @@ async fn change_client(
                             if grants.contains(&GrantType::TokenExchange)
                                 || method.uses_workload_identity() =>
                         {
-                            Some(
-                                principal_of(&state, &tenant, &kept.to_string(), &grants, method)
-                                    .await?,
-                            )
+                            Some(principal_of(&state, &tenant, &kept.to_string(), &grants).await?)
                         }
                         kept => kept,
                     },
                     Some(None) => None,
-                    Some(Some(given)) => {
-                        Some(principal_of(&state, &tenant, given, &grants, method).await?)
-                    }
+                    Some(Some(given)) => Some(principal_of(&state, &tenant, given, &grants).await?),
                 },
                 exchange_rules: changes
                     .exchange_rules
@@ -1581,6 +1564,7 @@ async fn change_client(
                 tos_uri: now.tos_uri,
                 initiate_login_uri: now.initiate_login_uri,
             };
+            settings.check_workload_binding().map_err(failed)?;
             let client = state
                 .applications
                 .change_client(&tenant, id, settings, caller)

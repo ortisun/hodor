@@ -74,6 +74,11 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
+            {{- if eq $values.authentication.method "spiffe_jwt" }}
+            - name: jwt-svid
+              mountPath: /var/run/hodor-spiffe
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/hodor-cert-manager-issuer
               readOnly: true
@@ -86,6 +91,15 @@ spec:
           resources:
             {{- toYaml $values.resources | nindent 12 }}
       volumes:
+        {{- if eq $values.authentication.method "spiffe_jwt" }}
+        - name: jwt-svid
+          secret:
+            secretName: {{ $values.authentication.jwtSvidSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: svid
+                path: svid
+        {{- end }}
         - name: config
           configMap:
             name: {{ $name }}

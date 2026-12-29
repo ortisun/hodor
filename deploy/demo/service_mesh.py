@@ -31,6 +31,7 @@ docs/operations/quick-start.md.
 
 import base64
 import json
+from contextlib import ExitStack
 import os
 import secrets
 import string
@@ -58,6 +59,7 @@ from demo import (  # noqa: E402
 )
 from external_identities import completed, post_form, query_of  # noqa: E402
 from strong_authentication import REDIRECT_URI, Application, decode  # noqa: E402
+from spiffe import WorkloadIssuer  # noqa: E402
 from workload_identity import Cluster, lines_of, released  # noqa: E402
 
 HERE = Path(__file__).resolve().parent / "service-mesh"
@@ -90,8 +92,7 @@ class Mesh:
         self.istio = name == "istio"
         self.cluster = os.environ.get(f"HODOR_KIND_{name.upper()}_CLUSTER", f"hodor-milestone-11-{name}")
         self.proxy = "istio-proxy" if self.istio else "linkerd-proxy"
-        self.method, self.identity_flag = (("spiffe_x509", "--spiffe-id") if self.istio
-                                           else ("linkerd_identity", "--linkerd-identity"))
+        self.method = "spiffe_x509" if self.istio else "spiffe_jwt"
         self.gateway = ("Istio's ingress gateway" if self.istio else "Envoy Gateway")
         # Where the clients outside the mesh connect for login.example.com and
         # orders.example.com: the gateway's Service.
@@ -106,9 +107,8 @@ class Mesh:
         self.destination = self.identity("shop", "orders") if self.istio else "orders.example.com"
 
     def identity(self, namespace, account):
-        if self.istio:
-            return f"spiffe://cluster.local/ns/{namespace}/sa/{account}"
-        return f"{account}.{namespace}.serviceaccount.identity.linkerd.cluster.local"
+        domain = "cluster.local" if self.istio else "demo.test"
+        return f"spiffe://{domain}/ns/{namespace}/sa/{account}"
 
 
 def payload_of(token):
@@ -460,7 +460,7 @@ def orders_in_hodor(cluster, mesh, admin):
         identity = mesh.identity(namespace_name, kubernetes_account)
         said = cluster.cli("client", "add", "--tenant", tenant, "--application", orders, "--name", name,
                            "--type", "confidential", "--grant", "client_credentials", "--scope", scope,
-                           "--principal", account, "--method", mesh.method, mesh.identity_flag, identity)
+                           "--principal", account, "--method", mesh.method, "--spiffe-id", identity)
         check("secret" not in said, f"{name}'s client is bound to {identity}, with no secret")
         return account, lines_of(said)["client"]
 
@@ -559,6 +559,7 @@ def ext_authz_values(mesh, admin, setup, cluster):
     image_id = cluster.run("docker", "image", "inspect", "--format", "{{.Id}}", EXT_AUTHZ_IMAGE).stdout.strip()
     return {"extAuthz": {
         "enabled": True, "replicas": 1, "tenant": admin.tenant,
+        **({} if mesh.istio else {"jwtSvidSecretName": "hodor-demo-svid"}),
         "token": "bearer",
         "podDisruptionBudget": {"enabled": False},
         "podAnnotations": {"hodor.example/image": image_id},
@@ -778,7 +779,8 @@ def linkerd_policies(cluster, admin, setup, suffix):
             "initContainers": [{
                 "name": "cli", "image": IMAGE, "imagePullPolicy": "Never",
                 "command": ["/usr/local/bin/hodor-cli", "mesh", "linkerd-policy", "--tenant", admin.tenant,
-                            "--application", setup["application"], "--namespace", "shop", "--server", "orders-http",
+                            "--application", setup["application"], "--spiffe-trust-domain", "demo.test",
+                            "--namespace", "shop", "--server", "orders-http",
                             "--output", "/policies/orders.yaml"],
                 "env": template["containers"][0]["env"], "volumeMounts": [volume]}],
             "containers": [{"name": "files", "image": "python:3.13.9-alpine", "command": ["sleep", "infinity"],
@@ -825,12 +827,16 @@ def in_one_mesh(name, state, suffix):
     folder.mkdir()
     cluster = Cluster(folder)
     forwards = Forwards(cluster)
+    stack = ExitStack()
     try:
         a_kind_cluster(cluster, mesh)
         authority = the_mesh(cluster, mesh)
         hodor(cluster, mesh)
         forwards.start()
         admin = a_tenant(cluster, f"acme-{suffix}", suffix)
+        if not mesh.istio:
+            issuer = WorkloadIssuer(admin, f"{INSIDE}/tenants/{admin.tenant}")
+            issuer.project(cluster, "hodor", mesh.identity("hodor", "hodor-ext-authz"), stack)
         setup = orders_in_hodor(cluster, mesh, admin)
         people = two_people(cluster, admin, suffix)
         hodor(cluster, mesh, ext_authz_values(mesh, admin, setup, cluster))
@@ -847,6 +853,7 @@ def in_one_mesh(name, state, suffix):
         the_audit_log(cluster, admin)
     finally:
         forwards.stop()
+        stack.close()
     print(f"\nHodor in {name.capitalize()}: passed.")
 
 

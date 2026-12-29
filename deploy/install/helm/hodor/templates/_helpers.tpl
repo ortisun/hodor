@@ -304,6 +304,11 @@ topologySpreadConstraints:
 {{- if hasKey $seen $destination }}{{ fail "duplicate extAuthz destination" }}{{ end -}}
 {{- $_ := set $seen $destination true -}}
 {{- $entry := dict "destination" $destination "audience" (required "application audience is required" $app.audience) -}}
+{{- if $ext.jwtSvidSecretName -}}
+{{- if and $ext.only (not (hasPrefix "https://" $url)) }}{{ fail "An external JWT-SVID adapter needs HTTPS hodorUrl" }}{{ end -}}
+{{- if or $app.apiKeySecretKey (ne (len $ext.applications) 1) (ne (int $ext.replicas) 1) }}{{ fail "extAuthz.jwtSvidSecretName needs one replica, one application and a clientId" }}{{ end -}}
+{{- $_ := set $entry "svid_file" "/var/run/hodor-spiffe/svid" -}}
+{{- end -}}
 {{- if $app.apiKeySecretKey -}}
 {{- if or $app.clientId (not $ext.apiKeySecretName) (not (hasPrefix "https://" $url)) }}{{ fail "apiKeySecretKey requires extAuthz.apiKeySecretName, HTTPS hodorUrl and no clientId" }}{{ end -}}
 {{- $_ := set $entry "api_key_file" (printf "/var/run/hodor-api-keys/app-%d" $index) -}}
@@ -374,14 +379,17 @@ true
 {{- end -}}
 {{- $method := $values.authentication.method -}}
 {{- $authentication := dict "method" $method -}}
-{{- if eq $method "private_key_jwt" -}}
+{{- if eq $method "spiffe_jwt" -}}
+{{- $_ := required "certManagerIssuer.authentication.jwtSvidSecretName is required with spiffe_jwt" $values.authentication.jwtSvidSecretName -}}
+{{- $_ := set $authentication "svid_file" "/var/run/hodor-spiffe/svid" -}}
+{{- else if eq $method "private_key_jwt" -}}
 {{- $_ := required "certManagerIssuer.authentication.privateKeyJwt.secretName is required with private_key_jwt: the Secret that holds the client's key" $values.authentication.privateKeyJwt.secretName -}}
 {{- $_ := set $authentication "key_file" "/etc/hodor-cert-manager-issuer/key/key.pem" -}}
 {{- with $values.authentication.privateKeyJwt.keyId }}
 {{- $_ := set $authentication "key_id" . -}}
 {{- end }}
 {{- else if ne $method "forwarded" -}}
-{{- fail (printf "certManagerIssuer.authentication.method is forwarded or private_key_jwt; it is %q" $method) -}}
+{{- fail (printf "certManagerIssuer.authentication.method is forwarded, spiffe_jwt or private_key_jwt; it is %q" $method) -}}
 {{- end -}}
 {{- $hodor := dict "url" $url "tenant" $tenant "issuer" $issuer "timeout_milliseconds" (int $values.timeoutMilliseconds) -}}
 {{- $config := dict "hodor" $hodor "client" (dict "client_id" $clientId "authentication" $authentication) -}}

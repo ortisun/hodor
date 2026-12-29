@@ -112,8 +112,8 @@ impl Hodor {
         for attempt in 0..2 {
             let authorization = match credential {
                 Credential::ApiKey(key) => key.clone(),
-                Credential::Mesh(client) => {
-                    let token = self.token(application, client).await?;
+                Credential::Mesh(client, path) => {
+                    let token = self.token(application, client, path.as_deref()).await?;
                     let mut header =
                         reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
                             .map_err(|_| Failure("invalid token response".to_owned()))?;
@@ -134,7 +134,7 @@ impl Hodor {
             let status = answer.status();
             if status == StatusCode::UNAUTHORIZED
                 && attempt == 0
-                && matches!(credential, Credential::Mesh(_))
+                && matches!(credential, Credential::Mesh(..))
             {
                 self.forget(application);
                 continue;
@@ -170,7 +170,12 @@ impl Hodor {
 
     /// The application's access token: the one kept, while it has more
     /// than the margin left, or a new one.
-    async fn token(&self, application: usize, client: &str) -> Result<String, Failure> {
+    async fn token(
+        &self,
+        application: usize,
+        client: &str,
+        svid_file: Option<&str>,
+    ) -> Result<String, Failure> {
         let slot = self.slot(application)?;
         if let Some(held) = slot
             .lock()
@@ -181,12 +186,23 @@ impl Hodor {
             return Ok(held.token.clone());
         }
         let asked = Instant::now();
-        let form = form_urlencoded::Serializer::new(String::new())
-            .append_pair("grant_type", "client_credentials")
-            .append_pair("client_id", client)
-            .append_pair("resource", AUDIENCE)
-            .append_pair("scope", SCOPE)
-            .finish();
+        let form = {
+            let mut form = form_urlencoded::Serializer::new(String::new());
+            form.append_pair("grant_type", "client_credentials")
+                .append_pair("client_id", client)
+                .append_pair("resource", AUDIENCE)
+                .append_pair("scope", SCOPE);
+            if let Some(path) = svid_file {
+                let svid = std::fs::read_to_string(path)
+                    .map_err(|_| Failure("cannot read the JWT-SVID".to_owned()))?;
+                form.append_pair(
+                    "client_assertion_type",
+                    "urn:ietf:params:oauth:client-assertion-type:jwt-spiffe",
+                )
+                .append_pair("client_assertion", svid.trim());
+            }
+            form.finish()
+        };
         let answer = self
             .http
             .post(&self.token_endpoint)

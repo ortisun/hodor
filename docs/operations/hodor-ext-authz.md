@@ -83,13 +83,15 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=…&resource=urn%3Ahodor%3Aauthorization&scope=authz%3Aevaluate
 ```
 
-Its sidecar presents its certificate to Hodor's, and Hodor's proxy forwards the identity, which Hodor reads as [the caller's identity from a proxy](../api/api-spec.md#the-callers-identity-from-a-proxy) says. Every client of the configuration is bound to that one identity, with `tls_client_auth`, `spiffe_x509` or `linkerd_identity`, and acts as the same service account ([Decision 0058](../decisions/0058-hodor-ext-authz.md#an-identity-binds-the-clients-of-one-service-account)).
+Its sidecar presents its certificate to Hodor's, and Hodor's proxy forwards the identity, which Hodor reads as [the caller's identity from a proxy](../api/api-spec.md#the-callers-identity-from-a-proxy) says. Every client of the configuration is bound to that one identity, with `tls_client_auth` or `spiffe_x509` and a SPIFFE ID, and acts as the same service account ([Decision 0058](../decisions/0058-hodor-ext-authz.md#an-identity-binds-the-clients-of-one-service-account)).
 
 It keeps each client's access token until 30 seconds before it expires, and asks for a new one when `evaluate` answers `401`, once. It keeps the tenant's key set for five minutes, as [the subject](#the-subject) says. It keeps no decision.
 
-### Using an application API key
+### Using a rotated JWT-SVID
 
-Where Hodor cannot authenticate the adapter through a trusted mesh proxy, replace `client_id` with `api_key_file` in that application. Use a dedicated service account with no administrative roles and a key scoped only to `authz:evaluate` for that application. The adapter reads it once at startup, requires HTTPS for `hodor.url`, and presents the key directly to `evaluate`. It never exchanges the caller's token. A refused key denies the check. Rotate the mounted Secret and restart all adapter pods before revoking the previous key.
+Application API keys have been retired. Bind a `spiffe_jwt` client to the service account and its SPIFFE ID. Grant only `authz:evaluate`. Supply `client_id` and `svid_file` for the application. The adapter reads the file each time it needs a new access token.
+
+When using Helm, set `extAuthz.jwtSvidSecretName` to a Secret containing the key `svid`. The chart supports one application and one replica in this mode. An external provider must deliver a fresh JWT-SVID for each token request, including retries. The audience must equal the tenant's issuer URL. Hodor rejects reused assertions. Use a trusted proxy with SPIFFE certificates when you need multiple replicas sharing the same configuration.
 
 ### Setting it up in Hodor
 
@@ -148,7 +150,7 @@ The file:
 | `token` | `"bearer"`: the bearer token in `Authorization` is read, and its signature checked against the tenant's key set. `{"header": "<name>"}` and `{"metadata": {"namespace": …, "key": …}}`, written before, mean the same with one more rule each ([the subject](#the-subject)). Left out: no token is read, and the subject is always the caller's identity |
 | `applications[].destination` | The protected workload's identity, as Envoy gives it in `destination.principal`. Each one once |
 | `applications[].client_id` | The application's client, bound to the adapter's identity |
-| `applications[].api_key_file` | Mounted key file for this application. Choose exactly one of this and `client_id` |
+| `applications[].svid_file` | Path to a rotated JWT-SVID for this application. Omit for forwarded SPIFFE certificates. |
 | `applications[].require_token` | Defaults to false. True disables workload fallback and requires a token source |
 | `applications[].audience` | The audience of the application's resource server, as tokens for it name it in `aud`. Required, and not empty, even with no `token`, so that reading claims later never skips the check: claims whose `aud` does not hold it are denied |
 | `applications[].routes` | The route rules, in order. May be empty when every route sends context per route |
@@ -254,6 +256,5 @@ spec:
 | Missing | Until then |
 |---|---|
 | A cache of decisions | Every check is one `evaluate` (Decision 0029) |
-| A JWT-SVID as its credential | Use a forwarded identity or a mounted application key |
 | The request's attributes, such as the address or the headers, as `context` | Policies decide on the subject, the resource and the action |
 | Reloading the configuration without a restart | A change takes a restart |

@@ -460,11 +460,11 @@ describe("the general form of a client", () => {
     "GET /console/api/resource-servers": [json(200, { items: [] }), json(200, { items: [] })],
   });
 
-  it("creates a client of a secret with its first secret's lifetime, acting as a service account", async () => {
+  it("keeps secret-based clients separate from workloads", async () => {
     const { sent, user } = show(APPLICATION, {
       ...opened(),
       [`POST /console/api/applications/${BILLING}/clients`]: [
-        json(201, { ...clientBody({ principal: EXPORT }), client_secret: "hodor_cs_first" }),
+        json(201, { ...clientBody(), client_secret: "hodor_cs_first" }),
       ],
     });
     await user.click(await screen.findByRole("button", { name: en.addClient }));
@@ -474,18 +474,11 @@ describe("the general form of a client", () => {
     await user.click(within(dialog).getByLabelText(en.redirectUrisLabel));
     await user.paste("https://billing.example.com/callback");
     await user.click(within(dialog).getByRole("checkbox", { name: en.grants["client_credentials"] ?? "" }));
-    // Any confidential client may act as a service account or an agent.
-    const principal = within(dialog).getByLabelText(en.principalServiceAccountLabel);
-    await user.type(principal, "not an identifier");
+    expect(within(dialog).queryByLabelText(en.principalServiceAccountLabel)).toBeNull();
     const lifetime = within(dialog).getByLabelText(en.firstSecretLifetimeLabel);
     await user.clear(lifetime);
     await user.type(lifetime, "90");
     const create = within(dialog).getByRole("button", { name: en.addClient });
-    await user.click(create);
-    expect(await within(dialog).findByText(en.principalNotAnIdentifier)).toBeTruthy();
-    await user.clear(principal);
-    await user.click(principal);
-    await user.paste(EXPORT);
     await user.click(create);
     expect((await screen.findByTestId("shown-once")).textContent).toBe("hodor_cs_first");
     expect(sent.at(-1)?.body).toEqual({
@@ -499,7 +492,6 @@ describe("the general form of a client", () => {
       frontchannel_logout_session_required: false,
       allowed_origins: [],
       allowed_scopes: ["openid"],
-      principal: EXPORT,
       tls_client_certificate_bound_access_tokens: false,
       introspection_signed_response_alg: "ES256",
       ...UNPROTECTED,
@@ -531,13 +523,13 @@ describe("the general form of a client", () => {
     await user.click(within(dialog).getByLabelText(en.subjectValueLabel));
     await user.paste("billing.example.com");
     await user.click(within(dialog).getByRole("checkbox", { name: en.grants["authorization_code"] ?? "" }));
-    await user.click(within(dialog).getByRole("checkbox", { name: en.grants["urn:ietf:params:oauth:grant-type:token-exchange"] ?? "" }));
+    expect(within(dialog).queryByRole("checkbox", { name: en.grants["urn:ietf:params:oauth:grant-type:token-exchange"] ?? "" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: en.addClient }));
     await waitFor(() => expect(sent.some((request) => request.method === "POST")).toBe(true));
     expect(sent.at(-1)?.body).toMatchObject({
       authentication_method: "tls_client_auth",
       // No workload: it may sign people in, too.
-      grant_types: ["authorization_code", "client_credentials", "urn:ietf:params:oauth:grant-type:token-exchange"],
+      grant_types: ["authorization_code", "client_credentials"],
       tls_client_auth_subject_dn: null,
       tls_client_auth_san_dns: "billing.example.com",
       tls_client_auth_san_uri: null,
@@ -566,13 +558,7 @@ describe("the general form of a client", () => {
     // Beside it: the client presents only the assertions of the issuers that list it.
     expect(within(dialog).getByText(en.jwtBearerGrantHint)).toBeTruthy();
 
-    // Not for a client acting as a service account or an agent.
-    const principal = within(dialog).getByLabelText(en.principalServiceAccountLabel);
-    await user.click(principal);
-    await user.paste(EXPORT);
-    expect(grant()).toBeNull();
-    await user.clear(principal);
-    expect(grant()).toBeTruthy();
+    expect(within(dialog).queryByLabelText(en.principalServiceAccountLabel)).toBeNull();
 
     // Not under a security profile.
     await user.click(within(dialog).getByRole("radio", { name: en.securityProfiles["fapi2_security"] ?? "" }));

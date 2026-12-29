@@ -247,15 +247,15 @@ pub(crate) enum ClientCommand {
         /// The content encryption of its request objects.
         #[arg(long)]
         request_object_encryption_enc: Option<String>,
-        /// The service account or agent it acts as; only with the
-        /// `client_credentials` grant alone.
+        /// The service account or agent it acts as. Requires --spiffe-id.
+        /// Only agents may also exchange tokens.
         #[arg(long)]
         principal: Option<UserId>,
         /// An exchange rule of an agent's client, written
         /// `<subject audience>=><audience>`; given once for each.
         #[arg(long = "exchange-rule")]
         exchange_rules: Vec<String>,
-        /// The one SPIFFE identifier of a service account's client, such as
+        /// The workload's SPIFFE ID. The default method is `spiffe_jwt`. Example
         /// `spiffe://cluster.local/ns/payroll/sa/export`: required with the
         /// methods `spiffe_jwt` and `spiffe_x509`, allowed with
         /// `tls_client_auth`.
@@ -790,6 +790,8 @@ pub(crate) async fn run_client(
             }
             if let Some(method) = method {
                 settings.authentication_method = AuthenticationMethod::parse(&method)?;
+            } else if principal.is_some() {
+                settings.authentication_method = AuthenticationMethod::SpiffeJwt;
             }
             settings.post_logout_redirect_uris = post_logout_redirect_uris;
             settings.allowed_scopes = scopes;
@@ -884,18 +886,14 @@ pub(crate) async fn run_client(
             settings.browser_access_tokens = browser_access_tokens
                 .then(|| BrowserAccessTokens::asked(browser_access_token_scopes));
             if let Some(principal) = principal {
-                // Only an agent acts on a person's behalf, and only a
-                // service account proves who it is with its identity.
-                let kind = if settings.grant_types.contains(&GrantType::TokenExchange) {
-                    Some(UserKind::Agent)
-                } else if settings.authentication_method.uses_workload_identity() {
-                    Some(UserKind::ServiceAccount)
-                } else {
-                    None
-                };
+                let kind = settings
+                    .grant_types
+                    .contains(&GrantType::TokenExchange)
+                    .then_some(UserKind::Agent);
                 settings.principal =
                     Some(crate::workloads::principal_of(database, &tenant, principal, kind).await?);
             }
+            settings.check_workload_binding()?;
             let (client, secret) = service
                 .create_client(
                     &tenant,

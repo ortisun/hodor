@@ -167,22 +167,14 @@ impl AssertionSubjects for Subjects {
         }
     }
 
+    // A third-party JWT never proves the workload's SPIFFE identity.
+    // Refuse both new bindings and assertions against persisted bindings.
     async fn workload(
         &self,
-        tenant: &TenantContext,
-        workload: UserId,
+        _tenant: &TenantContext,
+        _workload: UserId,
     ) -> Result<Option<FoundSubject>, DomainError> {
-        Ok(self
-            .user(tenant, workload)
-            .await?
-            .filter(|found| found.kind().is_workload())
-            .map(|found| FoundSubject {
-                subject: AssertionSubject::Workload {
-                    id: found.id(),
-                    kind: found.kind().as_str(),
-                },
-                may_act: found.is_workload_that_may_act(),
-            }))
+        Ok(None)
     }
 
     async fn identity_provider(

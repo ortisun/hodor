@@ -1,6 +1,6 @@
 //! `hodor-cert-manager-issuer`'s client against the real server binary and
 //! a real database: an access token for the audience of the certificate
-//! authority, got with the client's key and with its mesh identity, signing
+//! authority, obtained with SPIFFE, signing
 //! an intermediate whose workloads Hodor then trusts; and every way such a
 //! token is refused.
 //!
@@ -133,6 +133,7 @@ async fn world() -> World {
         ],
     )
     .await;
+    support::spiffe::trust(&database, &tenant).await;
     let mut world = World {
         server,
         database,
@@ -266,29 +267,20 @@ impl World {
         .await
     }
 
-    /// The issuer's client, proving who it is with its key: the client,
-    /// and the issuer's configuration with the key's file.
-    async fn key_client(&self, principal: Option<&str>, key: &std::path::Path) -> Settings {
-        let key_text = std::fs::read_to_string(key).expect("the key");
-        let jwk = hodor_cert_manager_issuer::ClientKey::from_pem(&key_text, Some("k1".to_owned()))
-            .expect("a key")
-            .jwk();
-        let mut settings = json!({ "authentication_method": "private_key_jwt" });
-        if let Some(principal) = principal {
-            settings["principal"] = json!(principal);
-        }
-        let client = self.client(settings).await;
-        let id = client["id"].as_str().expect("id").to_owned();
-        self.admin(
-            Method::POST,
-            &format!("/clients/{id}/keys"),
-            Some(json!({ "jwk": jwk })),
-        )
-        .await;
-        self.settings(
-            &id,
-            json!({ "method": "private_key_jwt", "key_file": key, "key_id": "k1" }),
-        )
+    async fn mesh_issuer(&self, signer: &str) -> (Settings, Hodor) {
+        let client = self
+            .client(json!({
+                "authentication_method":"spiffe_x509",
+                "spiffe_id":ISSUER_IDENTITY,
+                "principal":signer
+            }))
+            .await;
+        let settings = self.settings(
+            client["id"].as_str().expect("id"),
+            json!({"method":"forwarded"}),
+        );
+        let issuer = Hodor::new(&settings, None, through_sidecar(&self.issuer_certificate()));
+        (settings, issuer)
     }
 
     fn settings(&self, client_id: &str, authentication: Value) -> Settings {
@@ -307,26 +299,29 @@ impl World {
         .expect("the issuer's configuration")
     }
 
-    /// A token of `client` with its secret, for these pairs.
-    async fn secret_token(&self, client: &Value, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
-        let basic = STANDARD.encode(format!(
-            "{}:{}",
-            client["id"].as_str().expect("id"),
-            client["client_secret"].as_str().expect("a secret")
-        ));
-        let response = Client::new()
+    /// A client bound to a principal uses its SVID. The negative control
+    /// is a client acting on its own behalf with a secret.
+    async fn client_token(&self, client: &Value, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
+        let id = client["id"].as_str().expect("id");
+        let mut fields = vec![("grant_type", "client_credentials")];
+        fields.extend_from_slice(pairs);
+        let request = Client::new()
             .post(format!("{}/tenants/acme/oauth2/token", self.server.base))
-            .header("authorization", format!("Basic {basic}"))
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(
-                form_urlencoded::Serializer::new(String::new())
-                    .append_pair("grant_type", "client_credentials")
-                    .extend_pairs(pairs)
-                    .finish(),
-            )
-            .send()
-            .await
-            .expect("response");
+            .header("content-type", "application/x-www-form-urlencoded");
+        let response = if let Some(spiffe_id) = client["spiffe_id"].as_str() {
+            request.body(support::spiffe::form("acme", id, spiffe_id, &fields))
+        } else {
+            request
+                .basic_auth(id, client["client_secret"].as_str())
+                .body(
+                    form_urlencoded::Serializer::new(String::new())
+                        .extend_pairs(fields)
+                        .finish(),
+                )
+        }
+        .send()
+        .await
+        .expect("response");
         let status = response.status();
         (status, response.json().await.unwrap_or(Value::Null))
     }
@@ -363,65 +358,6 @@ fn through_sidecar(certificate: &str) -> Client {
         .expect("a client")
 }
 
-/// A key of the issuer's client, in PEM, in a file of its own.
-fn key_file() -> tempfile_like::KeyFile {
-    tempfile_like::KeyFile::new()
-}
-
-mod tempfile_like {
-    use aws_lc_rs::rand::SystemRandom;
-    use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
-    use base64::Engine as _;
-    use base64::engine::general_purpose::STANDARD;
-    use std::path::{Path, PathBuf};
-
-    /// A key in a file removed when it is dropped.
-    pub(super) struct KeyFile(PathBuf);
-
-    impl KeyFile {
-        pub(super) fn new() -> Self {
-            let document = EcdsaKeyPair::generate_pkcs8(
-                &ECDSA_P256_SHA256_FIXED_SIGNING,
-                &SystemRandom::new(),
-            )
-            .expect("a key");
-            let body = STANDARD.encode(document.as_ref());
-            let lines: Vec<&str> = body
-                .as_bytes()
-                .chunks(64)
-                .map(|chunk| std::str::from_utf8(chunk).expect("ASCII"))
-                .collect();
-            let pem = format!(
-                "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
-                lines.join("\n")
-            );
-            let path = std::env::temp_dir().join(format!(
-                "hodor-issuer-key-{}-{}.pem",
-                std::process::id(),
-                uuid_like()
-            ));
-            std::fs::write(&path, pem).expect("the key's file");
-            Self(path)
-        }
-
-        pub(super) fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for KeyFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    fn uuid_like() -> String {
-        let mut bytes = [0_u8; 8];
-        aws_lc_rs::rand::fill(&mut bytes).expect("random");
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-}
-
 /// Does the worker's part: turns every waiting event into an audit record.
 async fn record_events(database: &TestDatabase) {
     let audit = AuditService::new(
@@ -445,20 +381,32 @@ async fn record_events(database: &TestDatabase) {
 }
 
 #[tokio::test]
-async fn the_issuers_client_signs_with_its_key_and_hodor_trusts_the_intermediates_workloads() {
+async fn the_issuer_reads_a_projected_jwt_svid_and_fails_closed_when_missing() {
     let world = world().await;
     let signer = world.service_account(true).await;
-    let key = key_file();
-    let settings = world.key_client(Some(&signer), key.path()).await;
-    let key_text = std::fs::read_to_string(key.path()).expect("the key");
-    let issuer = Hodor::new(
-        &settings,
-        Some(
-            hodor_cert_manager_issuer::ClientKey::from_pem(&key_text, Some("k1".to_owned()))
-                .expect("a key"),
-        ),
-        Client::new(),
+    let id = support::spiffe::id(&signer);
+    let client = world
+        .client(json!({"principal": signer, "spiffe_id": id}))
+        .await;
+    let path = std::env::temp_dir().join(format!("hodor-svid-{signer}"));
+    let settings = world.settings(
+        client["id"].as_str().expect("issuer client"),
+        json!({"method":"spiffe_jwt","svid_file":path}),
     );
+    let issuer = Hodor::new(&settings, None, reqwest::Client::new());
+    assert!(issuer.check_access().await.is_err());
+    let jwt = support::spiffe::authority().svid(&id, &settings.issuer);
+    std::fs::write(&path, jwt).expect("project SVID");
+    let access = issuer.check_access().await;
+    std::fs::remove_file(&path).expect("remove SVID");
+    access.expect("obtain signing token");
+}
+
+#[tokio::test]
+async fn the_issuer_signs_with_spiffe_and_hodor_trusts_the_intermediates_workloads() {
+    let world = world().await;
+    let signer = world.service_account(true).await;
+    let (_, issuer) = world.mesh_issuer(&signer).await;
     issuer.check_access().await.expect("a token");
 
     // A mesh's intermediate, as cert-manager asks for it.
@@ -688,32 +636,31 @@ async fn a_signing_token_bound_to_a_key_signs_as_dpop_with_a_proof_of_it() {
     let world = world().await;
     let signer = world.service_account(true).await;
     let client = world
-        .client(json!({ "principal": signer, "allowed_scopes": [SIGN] }))
+        .client(json!({ "principal": signer, "spiffe_id": support::spiffe::id(&signer), "allowed_scopes": [SIGN] }))
         .await;
     let key = DpopKey::generate();
     // The addresses a proof names are built from the public address.
     let token_endpoint = "http://localhost:8080/tenants/acme/oauth2/token";
     let signing = "http://localhost:8080/tenants/acme/api/v1/administration/certificate-authority/intermediates";
-    let basic = STANDARD.encode(format!(
-        "{}:{}",
-        client["id"].as_str().expect("id"),
-        client["client_secret"].as_str().expect("a secret")
-    ));
     let bound_token = |nonce: Option<String>| {
-        let (world, basic, key) = (&world, basic.clone(), &key);
+        let (world, client, key) = (&world, &client, &key);
         async move {
             let response = Client::new()
                 .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
-                .header("authorization", format!("Basic {basic}"))
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header(
                     "dpop",
                     key.proof_with_nonce("POST", token_endpoint, None, nonce.as_deref()),
                 )
-                .body(format!(
-                    "grant_type=client_credentials&resource={}&scope={}",
-                    form_urlencoded::byte_serialize(AUDIENCE.as_bytes()).collect::<String>(),
-                    form_urlencoded::byte_serialize(SIGN.as_bytes()).collect::<String>(),
+                .body(support::spiffe::form(
+                    "acme",
+                    client["id"].as_str().expect("id"),
+                    client["spiffe_id"].as_str().expect("spiffe_id"),
+                    &[
+                        ("grant_type", "client_credentials"),
+                        ("resource", AUDIENCE),
+                        ("scope", SIGN),
+                    ],
                 ))
                 .send()
                 .await
@@ -828,14 +775,14 @@ async fn a_signing_token_is_good_at_the_signing_operation_alone_and_only_of_a_si
         .await;
     let client = world
         .client(json!({
-            "principal": signer,
+            "principal": signer, "spiffe_id":support::spiffe::id(&signer),
             "allowed_scopes": [SIGN, "certificate-authority:status", "read"],
         }))
         .await;
     let token = |pairs: &'static [(&'static str, &'static str)]| {
         let (world, client) = (&world, client.clone());
         async move {
-            let (status, answer) = world.secret_token(&client, pairs).await;
+            let (status, answer) = world.client_token(&client, pairs).await;
             assert_eq!(status, StatusCode::OK, "{answer}");
             answer["access_token"].as_str().expect("a token").to_owned()
         }
@@ -894,7 +841,7 @@ async fn a_signing_token_is_good_at_the_signing_operation_alone_and_only_of_a_si
     // A client acting as no service account: not good here.
     let own = world.client(json!({})).await;
     let (status, answer) = world
-        .secret_token(&own, &[("resource", AUDIENCE), ("scope", SIGN)])
+        .client_token(&own, &[("resource", AUDIENCE), ("scope", SIGN)])
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, _) = sign(answer["access_token"].as_str().expect("a token").to_owned()).await;
@@ -902,10 +849,10 @@ async fn a_signing_token_is_good_at_the_signing_operation_alone_and_only_of_a_si
 
     // A service account without the role: forbidden.
     let unprivileged = world
-        .client(json!({ "principal": world.service_account(false).await }))
+        .client(json!({ "principal": world.service_account(false).await, "spiffe_id":"spiffe://workloads.test/unprivileged" }))
         .await;
     let (_, answer) = world
-        .secret_token(&unprivileged, &[("resource", AUDIENCE), ("scope", SIGN)])
+        .client_token(&unprivileged, &[("resource", AUDIENCE), ("scope", SIGN)])
         .await;
     let (status, answer) = sign(answer["access_token"].as_str().expect("a token").to_owned()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
@@ -949,11 +896,11 @@ impl World {
 /// in the cluster `HODOR_ISSUER_TEST_KUBECONFIG` names, and the chart's two
 /// kinds defined there. It runs in this process, against the real server.
 mod on_kubernetes {
-    use super::{AUDIENCE, MeshIntermediate, MeshRequest, SIGN, World, der_of, key_file, world};
+    use super::{AUDIENCE, MeshIntermediate, MeshRequest, SIGN, World, der_of, world};
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
     use hodor_cert_manager_issuer::kubernetes::{Kubernetes, certificate_requests, issuers, run};
-    use hodor_cert_manager_issuer::{ClientKey, Hodor, Reconciler, Settings, Signer};
+    use hodor_cert_manager_issuer::{Hodor, Reconciler, Settings, Signer};
     use k8s_openapi::api::core::v1::{Namespace, Secret};
     use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
     use kube::api::{Api, DeleteParams, DynamicObject, Patch, PatchParams, PostParams};
@@ -1080,19 +1027,6 @@ mod on_kubernetes {
         String::from_utf8(STANDARD.decode(encoded).expect("base64")).expect("PEM")
     }
 
-    /// The signing client of the issuer, by its key, in a world of its own.
-    async fn signing_hodor(world: &World, key: &std::path::Path) -> (Settings, Hodor) {
-        let signer = world.service_account(true).await;
-        let settings = world.key_client(Some(&signer), key).await;
-        let text = std::fs::read_to_string(key).expect("the key");
-        let hodor = Hodor::new(
-            &settings,
-            Some(ClientKey::from_pem(&text, Some("k1".to_owned())).expect("a key")),
-            reqwest::Client::new(),
-        );
-        (settings, hodor)
-    }
-
     #[tokio::test]
     #[ignore = "needs a Kubernetes cluster with cert-manager: HODOR_ISSUER_TEST_KUBECONFIG"]
     async fn the_issuer_signs_on_a_cluster_only_what_it_should() {
@@ -1125,8 +1059,8 @@ mod on_kubernetes {
 
         // Hodor's world, and its signing client.
         let world = world().await;
-        let key = key_file();
-        let (settings, hodor) = signing_hodor(&world, key.path()).await;
+        let signer = world.service_account(true).await;
+        let (settings, hodor) = world.mesh_issuer(&signer).await;
         let authority = world
             .admin(Method::GET, "/certificate-authority", None)
             .await;

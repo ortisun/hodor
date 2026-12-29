@@ -654,9 +654,7 @@ impl AuthenticationMethod {
 fn spiffe_id_required(reason: &'static str) -> DomainError {
     DomainError::invalid(
         "oauth.client_spiffe_id_invalid",
-        "a client using `spiffe_jwt` or `spiffe_x509` is bound to one SPIFFE identifier, one \
-         using `tls_client_auth` to one SPIFFE identifier or one Linkerd identity, and each \
-         acts as a service account; only such a client has one",
+        "a service account or agent requires a SPIFFE ID with `spiffe_jwt`, `spiffe_x509` or `tls_client_auth`",
     )
     .with_detail(reason)
 }
@@ -727,7 +725,7 @@ fn check_identities(
             Err(linkerd_identity_invalid(NO_LINKERD_IDENTITY))
         }
         _ if spiffe && !principal => Err(spiffe_id_required(
-            "a client bound to a SPIFFE identifier acts as a service account",
+            "a client bound to a SPIFFE identifier acts as a service account or agent",
         )),
         _ if linkerd && !principal => Err(linkerd_identity_invalid(
             "a client bound to a Linkerd identity acts as a service account",
@@ -1170,10 +1168,8 @@ pub struct ClientSettings {
     /// What an agent's client may exchange for which audience; empty
     /// unless it has the token exchange grant.
     pub exchange_rules: Vec<ExchangeRule>,
-    /// The one SPIFFE identifier whose JWT-SVIDs prove who the client is,
-    /// for a client using `spiffe_jwt` only. Whether its principal is a
-    /// service account is checked by whoever binds it, through the
-    /// identity context.
+    /// Exact SPIFFE ID of the workload proved by a JWT-SVID or forwarded
+    /// certificate. A legacy binding missing this field cannot authenticate.
     pub spiffe_id: Option<SpiffeId>,
     /// The one Linkerd identity Linkerd's proxy, or a certificate a proxy
     /// forwards, must name, for a client using `linkerd_identity`, or
@@ -1394,6 +1390,27 @@ fn without_repeats<T: PartialEq>(values: Vec<T>) -> Vec<T> {
 }
 
 impl ClientSettings {
+    /// Check the effective binding, including clients loaded from older databases.
+    /// A client acting solely for its application has no workload principal.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_spiffe_id_invalid` for a non-SPIFFE workload.
+    pub fn check_workload_binding(&self) -> Result<(), DomainError> {
+        if self.principal.is_some()
+            && !(self.spiffe_id.is_some()
+                && (self.authentication_method.uses_spiffe_id()
+                    || self.authentication_method == AuthenticationMethod::TlsClientAuth)
+                && self.linkerd_identity.is_none()
+                && self.certificate_subject.is_none())
+        {
+            return Err(spiffe_id_required(
+                "every workload authenticates with its SPIFFE ID",
+            ));
+        }
+        Ok(())
+    }
+
     /// The workload's identity the client is bound to, if any.
     #[must_use]
     pub fn workload_identity(&self) -> Option<WorkloadIdentity> {

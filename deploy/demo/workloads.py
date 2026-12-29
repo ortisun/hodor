@@ -3,12 +3,12 @@
 
 Runs against the development stack and does what an administrator, an
 operator, a service, an agent, a person and a receiver of webhooks would
-do: a service account with a client, an API key and a role, allowed by the
-Authorization API with its token and with its key; an agent that exchanges
+do: a service account with a SPIFFE client and a role, allowed by the
+Authorization API with its token, an agent that exchanges
 a person's token for one it holds on their behalf, whose `act` claim and
 audit record name it, and an exchange for a wider scope refused; a webhook
 endpoint that receives the event of a sign-in, signed, then, while it is
-stopped, retries, a delivery set aside and delivered again; and a key and a
+stopped, retries, a delivery set aside and delivered again; and a token and a
 webhook of one tenant refused by another. Every answer is checked; the
 first one that is not what it should be stops the demonstration with a
 non-zero exit status.
@@ -39,6 +39,7 @@ from demo import (
     step, until
 )
 from external_identities import completed, post_form, query_of
+from spiffe import WorkloadIssuer
 from strong_authentication import REDIRECT_URI, Application
 
 RECEIVER = os.environ.get("HODOR_WEBHOOK_RECEIVER_URL", "http://localhost:9600")
@@ -154,8 +155,7 @@ def two_tenants(tenant, other, suffix):
 
 
 def a_service_account(admin, owner):
-    step("A service account, its client, its key and its role")
-    tenant = admin.tenant
+    step("A service account, its SPIFFE client and its role")
     application(admin, "Authorization API", API, ["authz:evaluate"])
     payroll, payroll_server = application(admin, "Payroll", PAYROLL, ["payroll:read", "payroll:approve"])
     admin.call("PUT", f"/resource-servers/{payroll_server}/permissions/invoice:approve",
@@ -171,7 +171,7 @@ def a_service_account(admin, owner):
         "type": "confidential",
         "grant_types": ["client_credentials"],
         "allowed_scopes": ["authz:evaluate"],
-        "principal": account["id"],
+        "principal": account["id"], "spiffe_id": "spiffe://demo.test/services/export",
     })
     check(client["principal"] == account["id"], "a client of Payroll acts as the service account")
     admin.call("POST", "/role-assignments", {
@@ -180,39 +180,26 @@ def a_service_account(admin, owner):
     })
     held = admin.call("GET", f"/users/{account['id']}/role-assignments")["items"]
     check([item["role"]["name"] for item in held] == ["approver"], "the service account holds the approver role")
-    said = lines_of(cli("service-account", "key", "create", "--tenant", tenant, "--id", account["id"],
-                        "--name", "Payroll checks", "--scope", "authz:evaluate", "--application", payroll))
-    key = said.get("api-key", "")
-    check(key.startswith("hodor_ak_") and len(key) == 73, "the command-line tool printed the key once")
-    shown(f"key {said.get('key')}, …{key[-4:]}, expires {said.get('expires')}")
-    listed = admin.call("GET", f"/service-accounts/{account['id']}/api-keys")["items"]
-    check([item["hint"] for item in listed] == ["…" + key[-4:]] and key not in json.dumps(listed),
-          "the administration interface lists the key by its last four characters, never the key")
-    return account["id"], {"id": client["id"], "secret": client["client_secret"]}, key
+    check("client_secret" not in client, "no shared secret was issued")
+    return account["id"], client
 
 
-def evaluated_with_its_token_and_its_key(tenant, account, client, key):
-    step("Evaluated with its token and with its key")
-    answer = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token",
-                       {"grant_type": "client_credentials", "resource": API, "scope": "authz:evaluate"},
-                       basic(client["id"], client["secret"]))
+def evaluated_with_its_token(tenant, account, client, issuer):
+    step("Evaluated with a token obtained using a JWT-SVID")
+    answer = issuer.token(client, resource=API, scope="authz:evaluate")
     check(answer.status == 200, f"the client gets a token by client credentials (answered {answer.status})")
     token = answer.json()["access_token"]
-    claims = Application(tenant, client["id"], client["secret"]).checked(token, "the access token")
+    claims = Application(tenant, client["id"], None).checked(token, "the access token")
     check(claims.get("sub") == account and claims.get("principal_kind") == "service_account",
           "the token names the service account in sub, with principal_kind")
     subject = {"type": "user", "id": account}
     invoice = {"type": "invoice", "id": "invoice-42"}
     decided(evaluate(tenant, token, subject, "approve", invoice), "ALLOW", "matching_role",
             "with its token, the service account may approve")
-    decided(evaluate(tenant, key, subject, "approve", invoice), "ALLOW", "matching_role",
-            "and with its key")
-    forged = key[:-1] + ("0" if key[-1] != "0" else "1")
-    answer = evaluate(tenant, forged, subject, "approve", invoice)
-    check(answer.status == 401, f"the same key with one character changed is refused: {answer.status}")
+    return token
 
 
-def an_agent_acts_for_a_person(admin, owner, address):
+def an_agent_acts_for_a_person(admin, owner, address, issuer):
     step("An agent acts for a person, through token exchange")
     tenant = admin.tenant
     assistant, _ = application(admin, "Assistant", ASSISTANT, ["payroll:read"])
@@ -229,7 +216,7 @@ def an_agent_acts_for_a_person(admin, owner, address):
         "type": "confidential",
         "grant_types": ["client_credentials", TOKEN_EXCHANGE],
         "allowed_scopes": ["payroll:read", "payroll:approve"],
-        "principal": agent,
+        "principal": agent, "spiffe_id": "spiffe://demo.test/agents/assistant",
         "exchange_rules": [{"subject_audience": ASSISTANT, "audience": PAYROLL}],
     })
     check(client["exchange_rules"] == [{"subject_audience": ASSISTANT, "audience": PAYROLL}],
@@ -253,26 +240,25 @@ def an_agent_acts_for_a_person(admin, owner, address):
     check(ASSISTANT in audiences(person_token) and "payroll:read" in person_token.get("scope", "").split(),
           "the person's token is for the assistant, with payroll:read")
 
-    own = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token", {"grant_type": "client_credentials"},
-                    basic(client["id"], client["client_secret"]))
+    own = issuer.token(client)
     check(own.status == 200, f"the agent's client gets the agent's own token by client credentials ({own.status})")
     actor = own.json()["access_token"]
 
     def exchange(**extra):
-        return post_form(f"{SERVER}/tenants/{tenant}/oauth2/token", {
+        return issuer.token(client, **{
             "grant_type": TOKEN_EXCHANGE,
             "subject_token": subject,
             "subject_token_type": ACCESS_TOKEN_TYPE,
             "actor_token": actor,
             "actor_token_type": ACCESS_TOKEN_TYPE,
             **extra,
-        }, basic(client["id"], client["client_secret"]))
+        })
 
     exchanged = exchange(audience=PAYROLL, scope="payroll:read")
     good = exchanged.status == 200 and exchanged.json().get("issued_token_type") == ACCESS_TOKEN_TYPE
     check(good, "the agent exchanges the person's token for one for Payroll"
           + ("" if good else f" (answered {exchanged.status} {exchanged.text})"))
-    held = Application(tenant, client["id"], client["client_secret"]).checked(
+    held = Application(tenant, client["id"], None).checked(
         exchanged.json()["access_token"], "the exchanged token")
     shown(f"sub {held.get('sub')}, act {json.dumps(held.get('act'))}, aud {held.get('aud')}")
     check(held.get("sub") == person_token.get("sub") and audiences(held) == [PAYROLL],
@@ -376,12 +362,12 @@ def retried_set_aside_and_delivered_again(admin, endpoint, secret, path, address
     return delivery["id"]
 
 
-def tenants_apart(other_admin, account, key, endpoint, delivery):
-    step("A key and a webhook of one tenant refused by another")
+def tenants_apart(other_admin, account, token, endpoint, delivery):
+    step("A token and a webhook of one tenant refused by another")
     other = other_admin.tenant
-    answer = evaluate(other, key, {"type": "user", "id": account}, "approve", {"type": "invoice", "id": "invoice-42"})
-    check(answer.status == 401, f"the key is refused by the Authorization API of {other}: {answer.status}")
-    answer = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/users", headers={"Authorization": f"Bearer {key}"})
+    answer = evaluate(other, token, {"type": "user", "id": account}, "approve", {"type": "invoice", "id": "invoice-42"})
+    check(answer.status == 401, f"the token is refused by the Authorization API of {other}: {answer.status}")
+    answer = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/users", headers={"Authorization": f"Bearer {token}"})
     refused(answer, 401, "admin.not_authenticated", f"and by the administration interface of {other}")
     found = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/webhook-endpoints/{endpoint}", headers=other_admin.headers)
     refused(found, 404, "webhooks.endpoint_not_found", f"the administrator of {other} finds no such endpoint")
@@ -394,7 +380,7 @@ def tenants_apart(other_admin, account, key, endpoint, delivery):
 
 def the_audit_log(admin, agent, person):
     step("The audit log")
-    wanted = {"credential.api_key_created", "oauth.token_exchanged", "webhooks.endpoint_registered",
+    wanted = {"oauth.token_exchanged", "webhooks.endpoint_registered",
               "webhooks.delivery_set_aside", "webhooks.redelivery_requested"}
 
     def records():
@@ -420,13 +406,14 @@ def main():
         check(receiver_answers(), f"the stack's receiver of webhooks answers at {RECEIVER}")
         admin, other_admin, tenant_id = two_tenants(tenant, other, suffix)
         person = a_person(admin, address)
-        account, client, key = a_service_account(admin, person)
-        evaluated_with_its_token_and_its_key(tenant, account, client, key)
-        agent, subject, exchange = an_agent_acts_for_a_person(admin, person, address)
+        issuer = WorkloadIssuer(admin)
+        account, client = a_service_account(admin, person)
+        token = evaluated_with_its_token(tenant, account, client, issuer)
+        agent, subject, exchange = an_agent_acts_for_a_person(admin, person, address, issuer)
         a_wider_exchange_refused(exchange)
         endpoint, secret, path = a_webhook_endpoint(admin, tenant_id, address)
         delivery = retried_set_aside_and_delivered_again(admin, endpoint, secret, path, address)
-        tenants_apart(other_admin, account, key, endpoint, delivery)
+        tenants_apart(other_admin, account, token, endpoint, delivery)
         the_audit_log(admin, agent, subject)
     except Failed as failure:
         print(f"\nThe demonstration stopped: {failure}", file=sys.stderr)

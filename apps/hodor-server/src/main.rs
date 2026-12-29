@@ -2722,6 +2722,7 @@ fn api_keys(database: &Database) -> ApiKeyService {
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     )
+    .retired()
 }
 
 /// Who an assertion of the JWT bearer grant names, over the identity and
@@ -2798,20 +2799,11 @@ fn administration(
     let applications_for_subjects = applications.clone();
     let authority = authority(config, database)?;
     let keys = keys(config, database)?;
-    // The signing of intermediates takes an access token for the
-    // authority's audience, checked against the tenant's keys.
-    let certificate_signing = match (&authority, &keys) {
-        (Some(_), Some(keys)) => Some(resource_access(
-            config,
-            database,
-            keys.clone(),
-            applications.clone(),
-        )),
-        _ => None,
-    };
     Ok(AdminState {
+        workload_access: keys
+            .as_ref()
+            .map(|keys| resource_access(config, database, keys.clone(), applications.clone())),
         authority,
-        certificate_signing,
         claim_mappers: ClaimMapperService::new(ClaimMapperPorts {
             units_of_work: units(),
             clients: Arc::new(PgClientStore),
