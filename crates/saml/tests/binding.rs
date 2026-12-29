@@ -85,3 +85,51 @@ fn redirect_checks_the_original_encoding_including_relay_state() {
     }
     assert!(BrowserRequest::parse(&query, false).is_none());
 }
+
+#[test]
+fn logout_requires_an_authenticated_fresh_request_for_the_exact_destination() {
+    use hodor_saml::{LogoutRedirect, LogoutRequest};
+    let key = RsaSigningKey::from_pkcs8_pem(include_str!(
+        "../../../deploy/dev-saml-provider/signing-key.pem"
+    ))
+    .expect("key");
+    let pins = [IdentityProviderKey::from_certificate(include_str!(
+        "../../../deploy/dev-saml-provider/certificate.pem"
+    ))
+    .expect("cert")];
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let destination = "https://idp.example/logout";
+    let request = LogoutRequest {
+        id: "_logout".into(),
+        issuer: "urn:books".into(),
+        subject: "a&b".into(),
+        format: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent".into(),
+        index: "_session".into(),
+    };
+    let message = LogoutRedirect::request(&request, destination, now);
+    let signature = key
+        .sign(SignatureAlgorithm::RsaSha256, message.signing_input())
+        .expect("signature");
+    let url = message.signed(&signature);
+    let (_, query) = url.split_once('?').expect("query");
+    let incoming = BrowserRequest::parse(query, true).expect("browser request");
+    let parsed = incoming.logout(destination, now, &pins).expect("verified");
+    assert_eq!(parsed.subject, request.subject);
+    assert_eq!(parsed.index, request.index);
+    assert_eq!(incoming.logout_issuer().as_deref(), Some("urn:books"));
+    assert!(incoming.logout(destination, now, &[]).is_none());
+    assert!(
+        incoming
+            .logout("https://idp.example/other", now, &pins)
+            .is_none()
+    );
+    assert!(
+        incoming
+            .logout(destination, now + time::Duration::minutes(2), &pins)
+            .is_none()
+    );
+    let unsigned =
+        BrowserRequest::parse(query.split('&').next().expect("request"), true).expect("parsed");
+    assert!(unsigned.logout(destination, now, &pins).is_none());
+    assert!(unsigned.logout(destination, now, &[]).is_none());
+}

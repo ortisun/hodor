@@ -17,6 +17,7 @@
 mod binding;
 mod idp;
 mod key;
+mod logout;
 mod metadata;
 mod names;
 mod refusal;
@@ -32,6 +33,7 @@ pub use idp::{
     LoginRequest, LoginResponse, NameIdFormat, RsaKey, identity_provider_metadata, login_request,
 };
 pub use key::{CertificateError, IdentityProviderKey};
+pub use logout::{LogoutRedirect, LogoutRequest};
 pub use metadata::{
     metadata, metadata_naming, read_service_provider, read_service_provider_with_pins,
 };
