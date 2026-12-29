@@ -1136,7 +1136,7 @@ This context calls the `identity`, `credential`, `session`, `tenant` and `notifi
 | `enrollment_kind` | `text` | `authenticator_application`, `security_key` or `passkey`; null unless the sign-in began an enrollment that is not finished |
 | `new_password_required` | `boolean` | Whether the sign-in waits for `new_password` once its steps are satisfied (migration 0155) |
 | `enrollment_id` | `uuid` | The enrollment of the application, or the registration of the key, in the credential context; not a database foreign key. Null exactly when `enrollment_kind` is |
-| `flow_name` | `text` | `built-in` or `tenant`. Migration 0200 renames the `sign-in` of rows written before to `built-in` (Issue-191) |
+| `flow_name` | `text` | `built-in` or `tenant`. Migrations 0200 and 0208 rename the old `sign-in` flow to `built-in` (Issue-191) |
 | `rejections` | `integer` | |
 | `status` | `text` | `in_progress`, `completed`, `failed`, `cancelled` |
 | `started_at`, `expires_at` | `timestamptz` | |
@@ -1206,7 +1206,7 @@ Added by migration 0199, Issue-190.
 
 ### `authentication.flow`, `authentication.flow_version` and `authentication.flow_publication`
 
-Migration 0200, Issue-191. It also renames the flow of the transactions written before it from `sign-in` to `built-in`.
+Migration 0200, Issue-191. It also renames the flow of earlier transactions from `sign-in` to `built-in`. Forced row-level security can hide those transactions from the schema owner. Migration 0208 repeats the update for any remaining `sign-in` rows across tenants. Within one transaction the owner lifts the force setting for that table, updates the rows and restores the setting. Tenant policies stay enabled throughout.
 
 | Table | Columns | Notes |
 |---|---|---|

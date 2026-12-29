@@ -274,6 +274,8 @@ Nothing tenant-specific is configured through deployment files, so adding a tena
 
 ## Upgrades
 
+**From 0.7.0 to 0.8.0**, follow the [tenant endpoint migration](tenant-endpoints.md). The issuer changes and migrations 0200 and 0208 rename the built-in sign-in flow in pending transactions. Stop the old servers and workers before the migration. The usual rolling upgrade and image-only rollback below do not apply to this transition.
+
 1. The chart runs `hodor-cli migrate` as a pre-upgrade job. Migrations are *expand* only in the release that introduces them.
 2. Server and worker roll out; old and new versions run side by side against the expanded schema.
 3. The *contract* migration (dropping what the old version needed) ships in the next release.
