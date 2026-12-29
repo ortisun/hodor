@@ -35,5 +35,5 @@ pub use refusal::{Reason, Refusal};
 pub use request::{AuthenticationRequest, request_id};
 pub use response::{
     Assertion, Attribute, Expected, MAX_POSTED_BYTES, MAX_RESPONSE_BYTES, ServiceProvider,
-    check_response,
+    check_response, check_response_during_rollover,
 };

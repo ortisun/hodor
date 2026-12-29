@@ -266,3 +266,32 @@ mod incoming;
 
 #[path = "corpus/issued.rs"]
 mod issued;
+
+#[test]
+fn only_configured_keys_work_during_and_after_a_rollover() {
+    let old = identity_provider();
+    let new = TestIdentityProvider::rsa(ISSUER);
+    let ec = TestIdentityProvider::ecdsa(ISSUER);
+    let sp = service_provider();
+    let expected = Expected {
+        service_provider: &sp,
+        issuer: ISSUER,
+        key: &old.key(),
+        request_id: REQUEST,
+        now: now(),
+    };
+    for provider in [old, &new, &ec, impostor()] {
+        let posted = encode(&provider.respond(&ResponseDraft::good(&sp, provider, REQUEST, now())));
+        let during =
+            hodor_saml::check_response_during_rollover(&posted, &expected, &[new.key(), ec.key()]);
+        assert_eq!(during.is_ok(), provider.key() != impostor().key());
+        let after = check_response(
+            &posted,
+            &Expected {
+                key: &new.key(),
+                ..expected
+            },
+        );
+        assert_eq!(after.is_ok(), provider.key() == new.key());
+    }
+}

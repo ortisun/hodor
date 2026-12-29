@@ -171,16 +171,37 @@ impl Attribute {
 ///
 /// A [`Refusal`] with the reason of the first check that failed.
 pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion, Refusal> {
-    verify(posted, expected, |view, assertion, signatures| {
-        // Decision 0019. This applies to every inbound response, including
-        // when the testing feature is enabled.
-        let signature = match signatures {
-            [] => return Err(Reason::Unsigned.into()),
-            [one] => *one,
-            _ => return Err(Reason::Wrapping.into()),
-        };
-        Ok([inspect_signature(view, assertion, signature, expected)?])
-    })
+    check_response_during_rollover(posted, expected, &[])
+}
+
+/// Accept any one configured signing key during rollover. Parse the document
+/// once and never use embedded key material to select a trusted key.
+///
+/// # Errors
+/// Refuses an invalid response or more than three additional pins.
+pub fn check_response_during_rollover(
+    posted: &str,
+    expected: &Expected<'_>,
+    additional: &[IdentityProviderKey],
+) -> Result<Assertion, Refusal> {
+    if additional.len() > 3 {
+        return Err(Reason::Signature.into());
+    }
+    verify(
+        posted,
+        expected,
+        additional,
+        |view, assertion, signatures| {
+            // Decision 0019. This applies to every inbound response, including
+            // when the testing feature is enabled.
+            let signature = match signatures {
+                [] => return Err(Reason::Unsigned.into()),
+                [one] => *one,
+                _ => return Err(Reason::Wrapping.into()),
+            };
+            Ok([inspect_signature(view, assertion, signature)?])
+        },
+    )
 }
 
 /// Test the solicited IdP output with both signatures on the original document.
@@ -190,7 +211,7 @@ pub fn check_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion
 /// Refuses either missing or invalid signature and any failed assertion check.
 #[cfg(feature = "testing")]
 pub fn check_issued_response(posted: &str, expected: &Expected<'_>) -> Result<Assertion, Refusal> {
-    verify(posted, expected, |view, assertion, signatures| {
+    verify(posted, expected, &[], |view, assertion, signatures| {
         let [outer, inner] = signatures else {
             return Err(if signatures.len() < 2 {
                 Reason::Unsigned
@@ -199,8 +220,8 @@ pub fn check_issued_response(posted: &str, expected: &Expected<'_>) -> Result<As
             }
             .into());
         };
-        let assertion_plan = inspect_signature(view, assertion, *inner, expected)?;
-        let response_plan = inspect_signature(view, assertion, *outer, expected)?;
+        let assertion_plan = inspect_signature(view, assertion, *inner)?;
+        let response_plan = inspect_signature(view, assertion, *outer)?;
         if !response_plan.response_is_signed || assertion_plan.response_is_signed {
             return Err(Reason::Wrapping.into());
         }
@@ -215,6 +236,7 @@ pub fn check_issued_response(posted: &str, expected: &Expected<'_>) -> Result<As
 fn verify<const N: usize>(
     posted: &str,
     expected: &Expected<'_>,
+    additional: &[IdentityProviderKey],
     inspect: impl for<'a> FnOnce(
         DocumentView<'a>,
         Node<'a, 'a>,
@@ -249,38 +271,59 @@ fn verify<const N: usize>(
     })?;
     let plan = &plans[0];
 
-    // Step 11: the signature, with the configured key only.
-    let key = VerificationKey {
-        algorithm: plan.algorithm,
-        public_key_bytes: expected.key.subject_public_key_info().to_vec(),
-        certificate_der: None,
-        name: None,
-    };
-    let verifier = security.verifier().map_err(|_| Reason::Signature)?;
-    let evidence = verifier
-        .key(&key)
-        .verify(
-            &document,
-            &VerificationRequest {
-                expected_targets: &plans.each_ref().map(|p| p.signed),
-                signatures: SignatureRequirement::Exactly(N),
-                ..Default::default()
-            },
-        )
-        .map_err(|_| Reason::Signature)?;
-    if !evidence.accepted(&document).unwrap_or(false) {
-        return Err(failure(&evidence).into());
+    // Step 11: only keys pinned to this issuer, on the same document.
+    let mut reason = Reason::Algorithm;
+    for pin in std::iter::once(expected.key).chain(additional) {
+        let Some(key) = verification_key(pin, plan.algorithm) else {
+            continue;
+        };
+        let evidence = security
+            .verifier()
+            .map_err(|_| Reason::Signature)?
+            .key(&key)
+            .verify(
+                &document,
+                &VerificationRequest {
+                    expected_targets: &plans.each_ref().map(|p| p.signed),
+                    signatures: SignatureRequirement::Exactly(N),
+                    ..Default::default()
+                },
+            )
+            .map_err(|_| Reason::Signature)?;
+        if !evidence.accepted(&document).unwrap_or(false) {
+            reason = failure(&evidence);
+            if reason == Reason::Digest {
+                break;
+            }
+            continue;
+        }
+        if plan.response_is_signed
+            && !evidence
+                .covers_element(&document, plan.assertion)
+                .unwrap_or(false)
+        {
+            return Err(Reason::Wrapping.into());
+        }
+        // Steps 12 to 17: what the signed assertion says.
+        return document.with_view(|view| read(view, plan, expected));
     }
-    if plan.response_is_signed
-        && !evidence
-            .covers_element(&document, plan.assertion)
-            .unwrap_or(false)
-    {
-        return Err(Reason::Wrapping.into());
-    }
+    Err(reason.into())
+}
 
-    // Steps 12 to 17: what the signed assertion says.
-    document.with_view(|view| read(view, plan, expected))
+pub(crate) fn verification_key(
+    pin: &IdentityProviderKey,
+    algorithm: SignatureAlgorithm,
+) -> Option<VerificationKey> {
+    match (algorithm, pin.kind()) {
+        (SignatureAlgorithm::RsaSha256 | SignatureAlgorithm::RsaPssSha256, KeyKind::Rsa)
+        | (SignatureAlgorithm::EcdsaSha256, KeyKind::EllipticCurveP256) => Some(VerificationKey {
+            algorithm,
+            public_key_bytes: pin.subject_public_key_info().to_vec(),
+            certificate_der: None,
+            name: None,
+        }),
+        _ => None,
+    }
 }
 
 /// The `SecureSaml` profile of `xml-sec`, restricted to the limits above.
@@ -427,7 +470,6 @@ fn inspect_signature(
     view: DocumentView<'_>,
     assertion: Node<'_, '_>,
     signature: Node<'_, '_>,
-    expected: &Expected<'_>,
 ) -> Result<Plan, Refusal> {
     // Step 6: require a direct signature on the assertion or response.
     let response = view.document().root_element();
@@ -518,10 +560,10 @@ fn inspect_signature(
     if !elements(method).is_empty() {
         return Err(Reason::Algorithm.into());
     }
-    let algorithm = match (method.attribute("Algorithm"), expected.key.kind()) {
-        (Some(RSA_SHA256), KeyKind::Rsa) => SignatureAlgorithm::RsaSha256,
-        (Some(RSA_PSS_SHA256), KeyKind::Rsa) => SignatureAlgorithm::RsaPssSha256,
-        (Some(ECDSA_SHA256), KeyKind::EllipticCurveP256) => SignatureAlgorithm::EcdsaSha256,
+    let algorithm = match method.attribute("Algorithm") {
+        Some(RSA_SHA256) => SignatureAlgorithm::RsaSha256,
+        Some(RSA_PSS_SHA256) => SignatureAlgorithm::RsaPssSha256,
+        Some(ECDSA_SHA256) => SignatureAlgorithm::EcdsaSha256,
         _ => return Err(Reason::Algorithm.into()),
     };
 
