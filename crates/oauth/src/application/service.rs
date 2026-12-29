@@ -40,7 +40,7 @@ pub use managed::{ChangeRegistration, ChangedRegistration, ManageRegistration};
 pub use registered::{
     MOST_REGISTRATIONS_PER_ADDRESS, REGISTRATION_WINDOW, RegisterClient, RegisteredClient,
 };
-pub use saml::{SamlAdmission, SamlSignOn};
+pub use saml::{RegisterSamlClient, SamlAdmission, SamlSignOn};
 
 /// What is needed to create a client.
 #[derive(Debug, Clone)]

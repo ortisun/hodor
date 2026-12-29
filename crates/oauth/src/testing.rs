@@ -219,6 +219,25 @@ impl ApplicationStore for InMemoryApplications {
         items.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
         Ok(items)
     }
+    async fn rotate_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+        previous: &[String],
+        next: &[String],
+    ) -> Result<bool, DomainError> {
+        let mut rows = lock(&self.saml);
+        let Some(client) = rows.get_mut(&(uow.tenant().tenant_id(), id)) else {
+            return Ok(false);
+        };
+        if client.application_id != application || client.signing_certificates != previous {
+            return Ok(false);
+        }
+        client.signing_certificates = next.to_vec();
+        Ok(true)
+    }
+
     async fn remove_saml(
         &self,
         uow: &mut dyn UnitOfWork,

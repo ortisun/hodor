@@ -84,6 +84,19 @@ pub trait ApplicationStore: Send + Sync {
         application: ApplicationId,
     ) -> Result<Vec<SamlClient>, DomainError>;
 
+    /// Replace the signing pins only if the caller read the current set.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn rotate_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+        previous: &[String],
+        next: &[String],
+    ) -> Result<bool, DomainError>;
+
     /// Remove a registration only from its own application.
     ///
     /// # Errors

@@ -44,6 +44,13 @@ pub enum OauthEvent {
         /// SAML registration.
         client_id: SamlClientId,
     },
+    /// The approved signing keys of a SAML service provider changed.
+    SamlSigningKeysChanged {
+        /// Owner of the registration.
+        application_id: ApplicationId,
+        /// Updated registration.
+        client_id: SamlClientId,
+    },
     /// A SAML service provider was removed.
     SamlClientRemoved {
         /// Application that owned this registration.
@@ -731,6 +738,7 @@ impl DomainEvent for OauthEvent {
     fn event_type(&self) -> &'static str {
         match self {
             Self::SamlClientRegistered { .. } => "oauth.saml_client_registered",
+            Self::SamlSigningKeysChanged { .. } => "oauth.saml_signing_keys_changed",
             Self::SamlClientRemoved { .. } => "oauth.saml_client_removed",
             Self::SamlConsentDecided { .. } => "oauth.saml_consent_decided",
             Self::SamlRequestAccepted { .. } => "oauth.saml_request_accepted",

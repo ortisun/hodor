@@ -252,6 +252,8 @@ pub struct SamlClient {
     pub assertion_consumer_service: String,
     /// Explicit attribute and identifier policy.
     pub release: SamlRelease,
+    /// Empty for unsigned requests, otherwise one of these pins must verify.
+    pub signing_certificates: Vec<String>,
 }
 
 impl SamlClient {
@@ -260,6 +262,7 @@ impl SamlClient {
         entity_id: &str,
         consumer: &str,
         release: SamlRelease,
+        signing_certificates: Vec<String>,
     ) -> Result<Self, DomainError> {
         use crate::domain::client::{ClientType, check_redirect_uri};
         if entity_id.is_empty()
@@ -292,6 +295,7 @@ impl SamlClient {
             entity_id: entity_id.to_owned(),
             assertion_consumer_service: consumer.to_owned(),
             release,
+            signing_certificates,
         })
     }
 

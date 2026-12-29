@@ -32,7 +32,9 @@ pub use idp::{
     LoginRequest, LoginResponse, NameIdFormat, RsaKey, identity_provider_metadata, login_request,
 };
 pub use key::{CertificateError, IdentityProviderKey};
-pub use metadata::{metadata, metadata_naming, read_service_provider};
+pub use metadata::{
+    metadata, metadata_naming, read_service_provider, read_service_provider_with_pins,
+};
 pub use refusal::{Reason, Refusal};
 pub use request::{AuthenticationRequest, request_id};
 pub use response::{

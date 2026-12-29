@@ -4,8 +4,19 @@ use crate::domain::application::{ApplicationId, SamlClient, SamlClientId, SamlRe
 use crate::domain::event::OauthEvent;
 use hodor_kernel::{Caller, DomainError, TenantContext};
 
+/// A service provider and its registration policy.
+#[derive(Debug)]
+pub struct RegisterSamlClient<'a> {
+    pub entity: &'a str,
+    pub consumer: &'a str,
+    pub release: SamlRelease,
+    pub signing_certificates: Vec<String>,
+}
+
 /// One request, freshly parsed on both visits. A launch has no external consumer.
 pub struct SamlSignOn<'a> {
+    /// Check against the current pins under the same lock as replay protection.
+    pub authenticate: &'a (dyn Fn(&[String]) -> bool + Sync),
     pub issuer: &'a str,
     pub consumer: Option<&'a str>,
     pub id: &'a str,
@@ -65,6 +76,7 @@ impl ApplicationService {
             || client.destination(request.consumer).is_none()
             || (request.email && !client.release.email_name_id)
             || (ask && request.passive)
+            || (request.consumer.is_some() && !(request.authenticate)(&client.signing_certificates))
         {
             return Err(refused());
         }
@@ -134,12 +146,16 @@ impl ApplicationService {
         &self,
         tenant: &TenantContext,
         application_id: ApplicationId,
-        entity: &str,
-        consumer: &str,
-        release: SamlRelease,
+        registration: RegisterSamlClient<'_>,
         caller: Caller,
     ) -> Result<SamlClient, DomainError> {
-        let client = SamlClient::register(application_id, entity, consumer, release)?;
+        let client = SamlClient::register(
+            application_id,
+            registration.entity,
+            registration.consumer,
+            registration.release,
+            registration.signing_certificates,
+        )?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.applications
             .get(uow.as_mut(), application_id)
@@ -177,6 +193,47 @@ impl ApplicationService {
         self.applications
             .saml_clients(uow.as_mut(), application_id)
             .await
+    }
+
+    /// Replace the complete set atomically. Rotation cannot turn off signing.
+    ///
+    /// # Errors
+    /// Refuses a stale or unknown registration and an empty new set.
+    pub async fn rotate_saml_keys(
+        &self,
+        tenant: &TenantContext,
+        application_id: ApplicationId,
+        client_id: SamlClientId,
+        previous: &[String],
+        next: &[String],
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        if !(1..=4).contains(&next.len()) {
+            return Err(DomainError::invalid(
+                "oauth.saml_keys_invalid",
+                "give one to four signing certificates",
+            ));
+        }
+        let mut uow = self.units_of_work.begin(tenant).await?;
+        if !self
+            .applications
+            .rotate_saml(uow.as_mut(), application_id, client_id, previous, next)
+            .await?
+        {
+            return Err(DomainError::conflict(
+                "oauth.saml_keys_changed",
+                "the registration or its signing keys have changed",
+            ));
+        }
+        self.record(
+            uow.as_mut(),
+            caller,
+            &[OauthEvent::SamlSigningKeysChanged {
+                application_id,
+                client_id,
+            }],
+        )?;
+        uow.commit().await
     }
 
     /// Remove a SAML client without affecting the application's other clients.

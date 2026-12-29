@@ -14,8 +14,8 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hodor_federation::api::{
-    SamlLoginResponse, SamlNameIdFormat, SamlRsaKey, identity_provider_metadata, login_request,
-    saml_request_id,
+    SamlBrowserRequest, SamlLoginResponse, SamlNameIdFormat, SamlRsaKey,
+    identity_provider_metadata, saml_request_id, signing_keys,
 };
 use hodor_identity::api::IdentityService;
 use hodor_kernel::{Actor, Caller, Clock, CorrelationId, PublicKey, RandomSource, TenantContext};
@@ -130,15 +130,8 @@ struct Launch {
 /// session-bound digest is stored. Reparse and recheck them on return.
 #[derive(Serialize, Deserialize)]
 enum Start {
-    Launch {
-        entity: String,
-        id: String,
-    },
-    Service {
-        value: String,
-        redirect: bool,
-        relay: Option<String>,
-    },
+    Launch { entity: String, id: String },
+    Service { raw: String, redirect: bool },
 }
 
 #[derive(Deserialize)]
@@ -300,21 +293,8 @@ fn fields(input: &[u8], redirect: bool) -> Option<Start> {
     if input.len() > 96 * 1024 {
         return None;
     }
-    let (mut request, mut relay) = (None, None);
-    for (name, value) in form_urlencoded::parse(input) {
-        match name.as_ref() {
-            "SAMLRequest" if request.is_none() => request = Some(value.into_owned()),
-            "RelayState"
-                if relay.is_none() && value.len() <= 80 && !value.chars().any(char::is_control) =>
-            {
-                relay = Some(value.into_owned())
-            }
-            _ => return None,
-        }
-    }
     Some(Start::Service {
-        value: request?,
-        relay,
+        raw: std::str::from_utf8(input).ok()?.to_owned(),
         redirect,
     })
 }
@@ -361,23 +341,22 @@ impl SamlIdp {
                 None,
             ),
         };
-        let (request, entity, id, relay) = match start {
+        let (request, entity, id, binding) = match start {
             Start::Launch { entity, id } => (None, entity, id, None),
-            Start::Service {
-                value,
-                redirect,
-                relay,
-            } => {
-                let request = login_request(
-                    &value,
-                    redirect,
-                    &format!("{issuer}/saml/idp/sso"),
-                    self.clock.now(),
-                )
-                .ok_or(bad)?;
+            Start::Service { raw, redirect } => {
+                let binding = SamlBrowserRequest::parse(&raw, redirect).ok_or(bad)?;
+                let request = binding
+                    .login(&format!("{issuer}/saml/idp/sso"), self.clock.now())
+                    .ok_or(bad)?;
                 let (entity, id) = (request.issuer.clone(), request.id.clone());
-                (Some(request), entity, id, relay)
+                (Some(request), entity, id, Some(binding))
             }
+        };
+        let relay = binding.as_ref().and_then(SamlBrowserRequest::relay);
+        let authenticate = |pins: &[String]| {
+            binding
+                .as_ref()
+                .is_some_and(|b| signing_keys(pins).is_ok_and(|keys| b.authenticates(&keys)))
         };
         let format = request
             .as_ref()
@@ -397,6 +376,7 @@ impl SamlIdp {
             .accept_saml_request(
                 &tenant,
                 SamlSignOn {
+                    authenticate: &authenticate,
                     issuer: &entity,
                     consumer: request.as_ref().map(|r| r.consumer.as_str()),
                     id: &id,
@@ -480,7 +460,7 @@ impl SamlIdp {
         .map_err(|_| unavailable)?
         .ok_or(unavailable)?;
         let mut parameters = vec![("SAMLResponse", signed.as_str())];
-        if let Some(value) = relay.as_deref() {
+        if let Some(value) = relay {
             parameters.push(("RelayState", value));
         }
         Ok(form_post_page(&recipient, &parameters))

@@ -2655,6 +2655,7 @@ dependencies = [
  "hodor-observability",
  "hodor-protocol-http",
  "hodor-provisioning",
+ "hodor-saml",
  "hodor-session",
  "hodor-tenant",
  "hodor-test-containers",

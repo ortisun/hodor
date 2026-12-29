@@ -368,6 +368,11 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::ApplicationsWrite,
     ),
     (
+        "PATCH",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
         "DELETE",
         "/applications/{application_id}/saml-clients/{client_id}",
         Permission::ApplicationsWrite,
@@ -1771,9 +1776,14 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "a creation",
     ),
     (
+        "PATCH",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        "a conditional replacement requiring the previous signing pins",
+    ),
+    (
         "DELETE",
         "/applications/{application_id}/saml-clients/{client_id}",
-        "an immutable registration with no individual read",
+        "a registration with no individual read",
     ),
     (
         "POST",

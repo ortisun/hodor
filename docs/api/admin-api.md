@@ -2547,6 +2547,7 @@ Each application can have up to 20 SAML service providers. An administrator regi
 |---|---|---|
 | `GET /applications/{application_id}/saml-clients` | `applications:read` | The application's registrations in `items` |
 | `POST /applications/{application_id}/saml-clients` | `applications:write` | `201` with the registration and its new `id` |
+| `PATCH /applications/{application_id}/saml-clients/{client_id}` | `applications:write` | `204` after replacing the signing certificates |
 | `DELETE /applications/{application_id}/saml-clients/{client_id}` | `applications:write` | `204` after removal |
 
 To register by hand, post an entity identifier and the exact HTTPS address that accepts SAML responses over HTTP-POST.
@@ -2558,9 +2559,11 @@ To register by hand, post an entity identifier and the exact HTTPS address that 
 }
 ```
 
-To import, replace the entity and consumer fields with `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. The current profile refuses metadata that declares signed authentication requests. Sign-on requires an enabled application and an active tenant session. Third-party applications require consent for every sign-on. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
+To import, replace the entity and consumer fields with `metadata_xml` with the contents of a trusted service provider metadata document. Hodor reads one entity with a single SAML 2.0 service provider descriptor. If several HTTP-POST consumers are present, mark exactly one default. Only the selected address is registered. If the descriptor declares signed authentication requests, supply `signing_certificates` separately. Hodor ignores certificates embedded in the descriptor. Sign-on requires an enabled application and an active tenant session. Third-party applications require consent for every sign-on. Obtain the metadata over an authenticated channel and check the entity and destination. Import does not establish trust in a metadata signature or fetch remote URLs.
 
-Both registration methods accept two optional settings. Existing clients keep the defaults after migration 0211.
+Both methods accept the following settings. Existing clients keep their previous sign-on behavior after migration 0214.
+
+- `signing_certificates` defaults to `[]` for unsigned requests. Supply one to four distinct signing keys as PEM or bare base64 X.509 certificates, each up to 16 KiB, to require signed requests. A signed request without a matching pin is refused.
 
 - `email_name_id` defaults to `false`. Enable it only when a service provider needs an email identifier. The request must explicitly select the email format and the person must have a verified primary email.
 - `attributes` defaults to `{}`. Map up to 20 SAML attribute names to [claim mapper](#claim-mappers) sources. A session has no organization context, so organization sources are refused. Names follow the scope syntax. The sum of names and maximum source sizes must fit in 16 KiB. Missing values are omitted, arrays produce multiple values and structured values use JSON text. Mapping an email attribute is separate from selecting an email NameID. Include its verification flag if the recipient needs it.
@@ -2576,6 +2579,8 @@ Both registration methods accept two optional settings. Existing clients keep th
   }
 }
 ```
+
+To rotate a client's keys, PATCH the registration with `previous_signing_certificates` containing the exact current list, in order, and `signing_certificates` containing the replacement. First include both keys, switch the application to the new key, then keep only the new key. A stale list or missing registration returns `409`. The replacement cannot be empty. An existing unsigned registration can opt in by giving `[]` as the previous list. The client ID, subject mapping and replay records survive rotation. The audit event is `oauth.saml_signing_keys_changed`.
 
 Mixed input, invalid addresses and ambiguous metadata return `422`. A duplicate entity in this tenant or a full application returns `409`. A missing application or registration returns `404`. Removing and registering again gives a new client ID. These changes are audited.
 

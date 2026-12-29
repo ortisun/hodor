@@ -26100,6 +26100,15 @@
                         "format": "uri",
                         "pattern": "^https://"
                       },
+                      "signing_certificates": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests."
+                      },
                       "email_name_id": {
                         "type": "boolean",
                         "default": false,
@@ -26124,6 +26133,15 @@
                     "properties": {
                       "metadata_xml": {
                         "type": "string"
+                      },
+                      "signing_certificates": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests."
                       },
                       "email_name_id": {
                         "type": "boolean",
@@ -26222,6 +26240,119 @@
       }
     },
     "/applications/{application_id}/saml-clients/{client_id}": {
+      "patch": {
+        "operationId": "rotateSamlSigningKeys",
+        "summary": "Replace the signing certificates of a SAML service provider",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "previous_signing_certificates",
+                  "signing_certificates"
+                ],
+                "properties": {
+                  "previous_signing_certificates": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Exact current list, in order."
+                  },
+                  "signing_certificates": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests.",
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Recorded as `oauth.saml_signing_keys_changed`."
+          },
+          "400": {
+            "description": "Invalid signing certificates.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The registration or its signing pins have changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "operationId": "removeSamlClient",
         "summary": "Remove a SAML service provider",
@@ -37410,6 +37541,7 @@
           "application_id",
           "entity_id",
           "assertion_consumer_service",
+          "signing_certificates",
           "email_name_id",
           "attributes"
         ],
@@ -37430,6 +37562,15 @@
             "type": "string",
             "format": "uri",
             "pattern": "^https://"
+          },
+          "signing_certificates": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests."
           },
           "email_name_id": {
             "type": "boolean",

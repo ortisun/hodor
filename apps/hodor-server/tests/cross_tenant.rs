@@ -16296,3 +16296,105 @@ async fn saml_browser_sign_on(peer: &str, acs: &str) {
     .expect("test session");
     assert!(child.wait().expect("browser test").success());
 }
+
+#[tokio::test]
+async fn saml_signed_requests_follow_the_current_pins_even_after_consent() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use hodor_saml::testing::{TestIdentityProvider, signature_template};
+    use time::format_description::well_known::Rfc3339;
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let entity = "urn:test:books";
+    let acs = "https://books.example.org/acs";
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":false}),
+    )
+    .await;
+    let old = TestIdentityProvider::rsa(entity);
+    let next = TestIdentityProvider::ecdsa(entity);
+    let path = format!("/applications/{app}/saml-clients");
+    let both = [old.certificate_pem(), next.certificate_pem()];
+    let client=created(&world,tenant,&path,serde_json::json!({"entity_id":entity,"assertion_consumer_service":acs,"signing_certificates":both})).await;
+    let endpoint = format!("{path}/{client}");
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let now = time::OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .expect("time");
+    let signed = |provider: &TestIdentityProvider, id: &str| {
+        let template = signature_template(id, provider.signature_algorithm(), true);
+        let form = saml_form(entity, acs, &now, id, &template);
+        let (_, input) = form_urlencoded::parse(form.as_bytes())
+            .next()
+            .expect("request");
+        let xml =
+            String::from_utf8(STANDARD.decode(input.as_bytes()).expect("encoding")).expect("xml");
+        form_urlencoded::Serializer::new(String::new())
+            .append_pair("SAMLRequest", &STANDARD.encode(provider.sign(&xml)))
+            .finish()
+    };
+    let sso = "/tenants/acme/saml/idp/sso";
+    let unsigned = saml_form(entity, acs, &now, "_before", "");
+    assert_eq!(
+        browser.navigate(Method::POST, sso, Some(&unsigned)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, question) = browser
+        .navigate(Method::POST, sso, Some(&signed(&old, "_before")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let pending = format!("ticket={}&choice=allow", saml_ticket(&question));
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&signed(&next, "_next")))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let rotate = serde_json::json!({"previous_signing_certificates":both,"signing_certificates":[next.certificate_pem()]});
+    for expected in [StatusCode::NO_CONTENT, StatusCode::CONFLICT] {
+        let (status, body) = call(
+            &world,
+            tenant,
+            Method::PATCH,
+            endpoint.clone(),
+            Some(rotate.clone()),
+        )
+        .await;
+        assert_eq!(status, expected, "{body}");
+    }
+    assert_eq!(
+        browser
+            .navigate(
+                Method::POST,
+                "/tenants/acme/saml/idp/consent",
+                Some(&pending)
+            )
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&signed(&old, "_after")))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, question) = browser
+        .navigate(Method::POST, sso, Some(&signed(&next, "_after")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, answer) = browser
+        .navigate(
+            Method::POST,
+            "/tenants/acme/saml/idp/consent",
+            Some(&format!("ticket={}&choice=allow", saml_ticket(&question))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(answer.contains("SAMLResponse"));
+}

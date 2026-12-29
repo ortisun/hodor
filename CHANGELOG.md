@@ -8,6 +8,8 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 - Hodor can act as a [SAML identity provider](docs/architecture/contexts/federation.md#hodor-as-an-identity-provider) for an active browser session. Register a service provider manually or from metadata. Applications can request a pairwise, transient or explicitly enabled verified email identifier and receive configured attributes. People confirm third-party requests and launches from Hodor. Issuance stops when the session would expire in the same whole second as the assertion is issued. Apply migrations 0210 through 0212 before enabling this profile.
 
+- SAML applications can require signed HTTP-Redirect or HTTP-POST authentication requests. Applications and identity providers can overlap signing certificates during rotation. Apply migrations 0213 and 0214 before upgrading. [Registration and rotation](docs/api/admin-api.md#saml-clients).
+
 ### Changed
 
 - **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.

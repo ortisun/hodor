@@ -51,7 +51,7 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             "/applications/{application}/saml-clients/{client}",
-            delete(remove_saml_client),
+            delete(remove_saml_client).patch(rotate_saml_keys),
         )
         .route(
             "/applications",
@@ -1089,6 +1089,8 @@ const SAML_CLIENT: &str = "/applications/{application_id}/saml-clients/{client_i
 #[serde(deny_unknown_fields)]
 struct RegisterSaml {
     #[serde(default)]
+    signing_certificates: Vec<String>,
+    #[serde(default)]
     email_name_id: bool,
     #[serde(default)]
     attributes: serde_json::Map<String, serde_json::Value>,
@@ -1099,6 +1101,7 @@ struct RegisterSaml {
 
 #[derive(Serialize)]
 struct SamlRegistration {
+    signing_certificates: Vec<String>,
     email_name_id: bool,
     attributes: serde_json::Value,
     id: String,
@@ -1113,6 +1116,7 @@ impl From<hodor_oauth::api::SamlClient> for SamlRegistration {
             id: client.id.to_string(),
             application_id: client.application_id.to_string(),
             entity_id: client.entity_id,
+            signing_certificates: client.signing_certificates,
             email_name_id: client.release.email_name_id,
             attributes: client.release.mappings(),
             assertion_consumer_service: client.assertion_consumer_service,
@@ -1168,7 +1172,7 @@ async fn register_saml_client(
                 input.assertion_consumer_service,
             ) {
                 (Some(xml), None, None) => {
-                    let sp = hodor_federation::api::read_service_provider(&xml).ok_or_else(invalid)?;
+                    let sp = hodor_federation::api::read_service_provider_with_pins(&xml,!input.signing_certificates.is_empty()).ok_or_else(invalid)?;
                     (sp.entity_id().to_owned(), sp.assertion_consumer_address().to_owned())
                 }
                 (None, Some(entity), Some(consumer)) => (entity, consumer),
@@ -1177,13 +1181,53 @@ async fn register_saml_client(
             if consumer.parse::<axum::http::Uri>().is_err() {
                 return Err(invalid());
             }
+            hodor_federation::api::signing_keys(&input.signing_certificates).map_err(failed)?;
             let release = hodor_oauth::api::SamlRelease::parse(input.email_name_id, &input.attributes.into()).map_err(failed)?;
             let client = state
                 .applications
-                .register_saml_client(&tenant, app, &entity, &consumer, release, caller)
+                .register_saml_client(&tenant, app,hodor_oauth::api::RegisterSamlClient{entity:&entity,consumer:&consumer,release,signing_certificates:input.signing_certificates},caller)
                 .await
                 .map_err(failed)?;
             Ok((StatusCode::CREATED, Json(SamlRegistration::from(client))).into_response())
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotateSamlKeys {
+    previous_signing_certificates: Vec<String>,
+    signing_certificates: Vec<String>,
+}
+
+async fn rotate_saml_keys(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PATCH", SAML_CLIENT).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let client = parameter(&parameters, "client").ok_or_else(client_not_found)?;
+            let input: RotateSamlKeys = body(&bytes)?;
+            hodor_federation::api::signing_keys(&input.signing_certificates).map_err(failed)?;
+            state
+                .applications
+                .rotate_saml_keys(
+                    &tenant,
+                    app,
+                    client,
+                    &input.previous_signing_certificates,
+                    &input.signing_certificates,
+                    caller,
+                )
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
         }
         .await,
     )

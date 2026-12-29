@@ -56,6 +56,13 @@ pub fn metadata_naming(entity_id: &str, assertion_consumers: &[&str]) -> String 
 /// configuration, never a trust decision based on an embedded signature.
 #[must_use]
 pub fn read_service_provider(xml: &str) -> Option<ServiceProvider> {
+    read_service_provider_with_pins(xml, false)
+}
+
+/// A descriptor requiring signed authentication requests is usable only
+/// with explicit trusted keys. Never infer trust from an embedded KeyInfo.
+#[must_use]
+pub fn read_service_provider_with_pins(xml: &str, pinned: bool) -> Option<ServiceProvider> {
     use crate::response::{MAX_RESPONSE_BYTES, compile_profile, is};
     use xml_sec::{XmlSecurity, api::Operation, provider::RustCryptoProvider};
     if xml.len() > MAX_RESPONSE_BYTES {
@@ -83,10 +90,11 @@ pub fn read_service_provider(xml: &str) -> Option<ServiceProvider> {
             .filter(|n| is(*n, METADATA, "SPSSODescriptor"));
         let sp = providers.next()?;
         if providers.next().is_some()
-            || !matches!(
-                sp.attribute("AuthnRequestsSigned"),
-                None | Some("false" | "0")
-            )
+            || match sp.attribute("AuthnRequestsSigned") {
+                None | Some("false" | "0") => false,
+                Some("true" | "1") => !pinned,
+                _ => true,
+            }
             || !sp
                 .attribute("protocolSupportEnumeration")?
                 .split_ascii_whitespace()
@@ -172,6 +180,12 @@ mod import_tests {
         let sp = read_service_provider(&xml).expect("default consumer");
         assert_eq!(sp.entity_id(), "urn:example:service");
         assert_eq!(sp.assertion_consumer_address(), first);
+        let required = xml.replace(
+            r#"AuthnRequestsSigned="false""#,
+            r#"AuthnRequestsSigned="true""#,
+        );
+        assert!(read_service_provider_with_pins(&required, true).is_some());
+        assert!(read_service_provider_with_pins(&required, false).is_none());
         for malformed in [
             xml.replace(
                 r#"AuthnRequestsSigned="false""#,
