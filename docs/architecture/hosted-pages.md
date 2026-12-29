@@ -338,7 +338,7 @@ The pages exist in English (`en`) and Brazilian Portuguese (`pt-BR`). The langua
 
 The pages are built from the components of the [design system](../design/design-system.md): Astryx components under the Hodor theme, in its light or its dark mode.
 
-**Choosing the appearance.** Every page ends, after the language, with a second select field of the browser's own, "Appearance": "Same as this device", "Light" and "Dark". Until the person chooses, the pages follow the device's setting (`prefers-color-scheme`), and change with it. A choice is shown at once and remembered in local storage under `hodor-pages-mode`, as the language is. Nine of them are used: `Card`, `Heading`, `Text`, `VStack`, `TextInput`, `CheckboxInput`, `Banner`, `Button` and `Link`. The pages reach them through a few parts of their own (`Frame`, `Form`, `Field`, `Notice`, `Submit`, `Words`), so that a page says what it shows and each Astryx component is configured in one place.
+**Choosing the appearance.** Every page ends, after the language, with a second select field of the browser's own, "Appearance": "System", "Light" and "Dark". Until the person chooses, the pages follow the device's setting (`prefers-color-scheme`), and change with it. A choice is shown at once and remembered in local storage under `hodor-pages-mode`, as the language is. Nine of them are used: `Card`, `Heading`, `Text`, `VStack`, `TextInput`, `CheckboxInput`, `Banner`, `Button` and `Link`. The pages reach them through a few parts of their own (`Frame`, `Form`, `Field`, `Notice`, `Submit`, `Words`), so that a page says what it shows and each Astryx component is configured in one place.
 
 The styles are compiled files: Astryx's two style sheets, the compiled Hodor theme, and one small style sheet of the pages for the layout of a page. The pages' own code writes no inline style, and no theme is defined in the browser ([design system, section 10](../design/design-system.md#10-how-it-is-built)).
 
@@ -376,9 +376,9 @@ Both are files with the content in their name, kept by the browser for good afte
 
 - Every page can be used with the keyboard alone, in the order a person reads it.
 - When a page opens or shows something else, focus moves to its heading, so that a screen reader announces it. When a form asks for something to be typed first, focus moves to that field instead: a person types the address, presses Enter, types the password and presses Enter.
-- Every field has a visible label. An error about a field is tied to the field; an error about the whole form is announced as an alert.
+- Every form field has a visible label. An error about a field is tied to the field; an error about the whole form is announced as an alert.
 - Fields carry the `autocomplete` values password managers rely on: `username`, `current-password`, `new-password`, `email`, `name`, `one-time-code`.
-- Where the design system has no component, the pages use the browser's own control with a visible label: the select fields of the language and the appearance, and the disclosure element of the history of agreements.
+- The footer uses native selects with accessible labels, an icon and the current choice in view. The history of agreements uses a native disclosure.
 - The pages are checked by an automated accessibility checker in the browser tests, against Web Content Accessibility Guidelines 2.2 level AA.
 
 ## How the pages are served

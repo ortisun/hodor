@@ -19,7 +19,7 @@ When your organization signs you in with its provider, your password, your passk
 
 ## To see your sessions and their applications
 
-1. On the account page, choose **Your sessions and their applications**.
+1. On the account page, choose **Sessions and apps**.
 2. Each session shows its device, such as "Firefox on Linux", the address it started from, when it started and when it was last used. The one marked **This browser** is the one you are using.
 3. Under each session are the applications you signed in to with it.
 
@@ -42,13 +42,13 @@ The applications of each ended session are told, as when you sign out.
 
 ## To read and withdraw what you agreed to
 
-1. On the account page, under **Applications you let in**, each application is listed with what it may do and until when.
+1. On the account page, under **Connected apps**, each application is listed with what it may do and until when.
 2. Choose **Withdraw** beside one: it loses access, and asks you again next time.
 3. Open **History of your agreements** to see each time you agreed, refused or withdrew, and when an administrator withdrew one for you.
 
 ## To link the identity you have at another provider
 
-1. On the account page, choose **Identities you sign in with elsewhere**.
+1. On the account page, choose **Linked accounts**.
 2. Choose **Link** and the provider, such as **Link Google**. Sign in again first if the page asks.
 3. Sign in at the provider. You come back to the page, which says the identity is linked.
 
@@ -61,7 +61,7 @@ You may sign in through a provider for the first time with the address you alrea
 1. On the same sign-in page, sign in to your account as usual: your address and password, or your passkey, or another provider you linked before. Give your second factor if the page asks.
 2. You are signed in, and Google is linked: from then on **Continue with Google** signs you in to this account.
 
-A code or a link by email does not link the provider: it proves your mailbox, which Google already vouched for. If you sign in that way, you are signed in and nothing is linked; link Google from **Identities you sign in with elsewhere** instead. If you do not recognize the account, do not sign in to it: someone may have made it with your address. Ask the tenant's administrators.
+A code or a link by email does not link the provider: it proves your mailbox, which Google already vouched for. If you sign in that way, you are signed in and nothing is linked; link Google from **Linked accounts** instead. If you do not recognize the account, do not sign in to it: someone may have made it with your address. Ask the tenant's administrators.
 
 Your organization may have set its own provider to link the accounts of its domain by itself: then you are signed in at once, and the provider is linked.
 
@@ -73,14 +73,14 @@ You cannot unlink your last way in: when you have no password, no passkey and no
 
 ## To download your data
 
-1. On the account page, choose **Your data**. Sign in again first if the page asks.
+1. On the account page, choose **Export data or delete account**. Sign in again first if the page asks.
 2. Choose **Download your data**. Your browser saves a file, `hodor-<tenant>-data.json`.
 
 The file holds everything the tenant's Hodor keeps about you, in JSON, a format programs read: your profile, names and addresses, the attributes the tenant keeps of you, the addresses and usernames you sign in with, the groups and organizations you belong to, your factors, without any secret, your sessions and the applications in each, what you agreed to, the identities you linked, and the records of the audit log about you, up to the latest 10,000. It holds nothing of anyone else: when an administrator acted on your account, the record says that another user did, not who. Keep the file safe: it says a great deal about you.
 
 ## To delete your account
 
-1. On the account page, choose **Your data**. Sign in again first if the page asks.
+1. On the account page, choose **Export data or delete account**. Sign in again first if the page asks.
 2. Under **Delete your account**, read how long the tenant waits, type `delete` and choose **Delete your account**.
 
 You are signed out of every session and every application at once, and a message tells your address when the deletion will be done. Until then nothing is deleted: **signing in again keeps your account**, and the applications ask you to sign in again as after any sign-out. Once the moment passes, your names, addresses, attributes, password, factors, sessions, agreements and linked identities are deleted for good, and nobody can sign in as you. What stays is your identifier, a code that names nobody, on the records of the audit log, which the tenant keeps as long as its rules say, with the addresses your requests came from. Applications you used keep what they hold of you themselves: ask each of them.
@@ -89,7 +89,7 @@ An administrator of the tenant can also delete your account at once, or download
 
 ## To choose the language and appearance
 
-At the bottom of every page, choose **Language** and **Appearance**. The pages change at once and remember your choice in this browser, for every tenant of this address. Until you choose, they follow your browser's language and your device's light or dark setting.
+At the bottom of the page, use the globe menu to change your language. The menu beside it switches between **System**, **Light** and **Dark**. The pages change at once and remember your choice in this browser, for every tenant of this address. Until you choose, they follow your browser's language and your device's light or dark setting.
 
 ## What else you are told
 

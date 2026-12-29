@@ -4,6 +4,10 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ## [Unreleased]
 
+### Changed
+
+- Updated sign-in and account navigation in English and Brazilian Portuguese. The admin console adds filters for loaded users and date and time controls for audit records.
+
 ## [0.8.0] - 2026-12-28
 
 This pre-release completes [Milestones 24 to 27](docs/product/progress.md#milestone-24--every-provider-and-the-way-to-the-right-one). Tenants can route people to their identity provider, serve sign-in pages on their own domain, customize messages and change the sign-in flow. Applications can sign people in on devices, exchange a trusted issuer's assertion for a token and ask for consent to specific actions. Verified domains, Apple, Microsoft accounts across organizations and domain routing first shipped in [0.7.0](#070---2026-12-05).

@@ -12,7 +12,7 @@ Suspend a person who must not sign in for now, let them back in, change their na
 
 #### With the administration console
 
-1. Under **Directory**, choose **Users**, then the person.
+1. Under **Directory**, choose **Users**. Search by name, email or identifier and optionally select a status. Both filters apply to the users already loaded. Choose **Load more** to include the next page, then select the person.
 2. Choose **Suspend**, type the reason, and type the person's address to confirm.
 3. Choose **Suspend user**.
 
