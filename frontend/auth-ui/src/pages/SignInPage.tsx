@@ -345,6 +345,8 @@ export function SignInPage({
   const [passkeyNoAnswer, setPasskeyNoAnswer] = useState(false);
   /** The conditional request that offers passkeys in the identifier field, while it waits. */
   const offering = useRef<AbortController | null>(null);
+  // Aborting the browser prompt does not stop a challenge already updating the sign-in.
+  const pendingChallenges = useRef(new Set<Promise<unknown>>());
   /** The ways to sign in by email the tenant offers. */
   const [byEmailOffered, setByEmailOffered] = useState<{ code: boolean; link: boolean }>({
     code: false,
@@ -1003,7 +1005,10 @@ export function SignInPage({
         return;
       }
       try {
-        const options = await client.passkeyOptions();
+        const challenge = client.passkeyOptions();
+        const pending = pendingChallenges.current;
+        pending.add(challenge);
+        const options = await challenge.finally(() => pending.delete(challenge));
         if (controller.signal.aborted) {
           return;
         }
@@ -1107,7 +1112,11 @@ export function SignInPage({
         <Form
           key={`directory-${view.shown}`}
           onSubmit={(event) =>
-            submit(event, () => client.signInWithDirectory(directory.alias, identifier, password))
+            submit(event, async () => {
+              // Wait for the sign-in update, never for the authenticator. Do not replay a password.
+              await Promise.allSettled(pendingChallenges.current);
+              return client.signInWithDirectory(directory.alias, identifier, password);
+            })
           }
         >
           <Field

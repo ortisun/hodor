@@ -2113,6 +2113,38 @@ describe("a directory on the sign-in page", () => {
       ],
     });
 
+  it.each(["ready", "failed"])("sends a directory password once after the passkey challenge is %s", async (result) => {
+    const credential = Object.assign(function PublicKeyCredential() {}, {
+      isConditionalMediationAvailable: () => Promise.resolve(true),
+    });
+    vi.stubGlobal("PublicKeyCredential", credential);
+    try {
+      const { props, go, user } = page({
+        "GET /sign-in/providers": [offered],
+        "GET /session": [nobody],
+        "GET /sign-in": [pending("identifier")],
+        "POST /sign-in/providers/company/password": [json(200, { status: "completed" })],
+      });
+      let finish!: () => void;
+      const challenge = new Promise<Record<string, unknown>>((resolve, reject) => {
+        finish = () => (result === "ready" ? resolve({}) : reject(new Error("unavailable")));
+      });
+      const options = vi.spyOn(props.client, "passkeyOptions").mockReturnValue(challenge);
+      const signIn = vi.spyOn(props.client, "signInWithDirectory");
+      render(<SignInPage {...props} notice={null} />);
+      await waitFor(() => expect(options).toHaveBeenCalledOnce());
+      await user.click(await screen.findByRole("button", { name: en.continueWith("Company") }));
+      await user.type(screen.getByLabelText(en.directoryIdentifierLabel("Company")), "dora");
+      await user.type(screen.getByLabelText(en.passwordLabel), "her password{Enter}");
+      expect(signIn).not.toHaveBeenCalled();
+      finish();
+      await waitFor(() => expect(go).toHaveBeenCalledWith("account"));
+      expect(signIn).toHaveBeenCalledExactlyOnceWith("company", "dora", "her password");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("asks for a username and a password here, and never leaves", async () => {
     const { props, sent, go, leave, user } = page({
       "GET /sign-in/providers": [offered],

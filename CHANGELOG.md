@@ -91,6 +91,8 @@ This pre-release completes [Milestones 24 to 27](docs/product/progress.md#milest
 
 ### Fixed
 
+- Directory sign-in waits for any pending passkey challenge request before sending the password. This prevents a concurrent update from interrupting sign-in and asking the person to enter their password again.
+
 - Migration 0208 completes the rename of the built-in flow for pending sign-ins that row-level security hid from the schema owner during migration 0200.
 
 - A dialog of the admin console gives the focus back to the button that opened it when it closes, by Escape, by **Cancel**, by its close button or after its form was sent. A dialog whose first field takes the focus as it opens, such as every form, left the focus on the page itself, and a person on the keyboard alone had to find their place again from the start of the page. Issue-178's keyboard test found it, and 0.7.0 listed it among what it is not ready for.
