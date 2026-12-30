@@ -302,6 +302,17 @@ impl LoginResponse<'_> {
         key: RsaKey<'_>,
         sign: impl Fn(&[u8]) -> Option<Vec<u8>>,
     ) -> Option<String> {
+        self.signed_for(key, sign, None)
+    }
+
+    /// Sign the assertion, optionally encrypt it for the registered recipient,
+    /// then sign the response containing exactly what is sent.
+    pub fn signed_for(
+        &self,
+        key: RsaKey<'_>,
+        sign: impl Fn(&[u8]) -> Option<Vec<u8>>,
+        recipient_key: Option<&crate::EncryptionKey>,
+    ) -> Option<String> {
         let until = self.expires.min(self.now + Duration::minutes(2));
         // instant() writes whole UTC seconds. A later fractional expiry
         // can otherwise produce identical NotBefore and NotOnOrAfter.
@@ -336,7 +347,7 @@ impl LoginResponse<'_> {
                 r#"<samlp:Response xmlns:samlp="{PROTOCOL}" xmlns:saml="{ASSERTION}" ID="{response_id}" Version="2.0" IssueInstant="{now}" Destination="{recipient}"{correlation}>"#,
                 r#"<saml:Issuer>{issuer}</saml:Issuer>{response_signature}<samlp:Status>"#,
                 r#"<samlp:StatusCode Value="{SUCCESS}"/></samlp:Status>"#,
-                r#"<saml:Assertion ID="{assertion_id}" Version="2.0" IssueInstant="{now}"><saml:Issuer>{issuer}"#,
+                r#"<saml:Assertion{namespace} ID="{assertion_id}" Version="2.0" IssueInstant="{now}"><saml:Issuer>{issuer}"#,
                 r#"</saml:Issuer>{assertion_signature}<saml:Subject><saml:NameID Format="{format}">{subject}</saml:NameID>"#,
                 r#"<saml:SubjectConfirmation Method="{BEARER}">"#,
                 r#"<saml:SubjectConfirmationData{correlation} Recipient="{recipient}" NotOnOrAfter="{until}"/>"#,
@@ -351,6 +362,11 @@ impl LoginResponse<'_> {
             PROTOCOL = PROTOCOL,
             SUCCESS = SUCCESS,
             response_id = escape(self.response_id),
+            namespace = if recipient_key.is_some() {
+                format!(r#" xmlns:saml="{ASSERTION}""#)
+            } else {
+                String::new()
+            },
             assertion_id = escape(self.assertion_id),
             response_signature = signature_template(self.response_id, RSA_SHA256, false),
             assertion_signature = signature_template(self.assertion_id, RSA_SHA256, false),
@@ -373,9 +389,21 @@ impl LoginResponse<'_> {
             .signature_template_selection(SignatureTemplateSelection::LastDescendant)
             .sign_template(&xml)
             .ok()?;
+        let mut output = assertion.output;
+        if let Some(recipient) = recipient_key {
+            // Only the fixed template above is signed here. Its text and
+            // attribute values have all been XML-escaped.
+            let start = output.find("<saml:Assertion ")?;
+            let end = output.find("</saml:Assertion>")? + "</saml:Assertion>".len();
+            let encrypted = recipient.encrypt(output.get(start..end)?.as_bytes())?;
+            output.replace_range(
+                start..end,
+                &format!("<saml:EncryptedAssertion>{encrypted}</saml:EncryptedAssertion>"),
+            );
+        }
         let response = SignContext::new(&signer)
             .signature_template_selection(SignatureTemplateSelection::FirstDescendant)
-            .sign_template(&assertion.output)
+            .sign_template(&output)
             .ok()?;
         Some(STANDARD.encode(response.output))
     }

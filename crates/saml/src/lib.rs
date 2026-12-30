@@ -15,6 +15,7 @@
 //! crate.
 
 mod binding;
+mod encryption;
 mod idp;
 mod key;
 mod logout;
@@ -29,6 +30,7 @@ mod text;
 pub mod testing;
 
 pub use binding::BrowserRequest;
+pub use encryption::EncryptionKey;
 pub use idp::{
     LoginRequest, LoginResponse, NameIdFormat, RsaKey, identity_provider_metadata, login_request,
 };

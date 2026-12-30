@@ -9,6 +9,14 @@ fn signed(initiated: bool) -> String {
 }
 
 fn sign_for(initiated: bool, remaining: Duration) -> Option<String> {
+    issue(initiated, remaining, None)
+}
+
+fn issue(
+    initiated: bool,
+    remaining: Duration,
+    recipient: Option<&hodor_saml::EncryptionKey>,
+) -> Option<String> {
     let key = RsaSigningKey::from_pkcs8_pem(include_str!(
         "../../../deploy/dev-saml-provider/signing-key.pem"
     ))
@@ -44,12 +52,13 @@ fn sign_for(initiated: bool, remaining: Duration) -> Option<String> {
         now,
         expires: now + remaining,
     };
-    let encoded = response.signed(
+    let encoded = response.signed_for(
         RsaKey {
             modulus: &modulus,
             exponent: &exponent,
         },
         |bytes| key.sign(SignatureAlgorithm::RsaSha256, bytes).ok(),
+        recipient,
     )?;
     Some(String::from_utf8(STANDARD.decode(encoded).expect("base64")).expect("xml"))
 }
@@ -149,4 +158,88 @@ fn xmlsec1_verifies_both_envelopes() {
             assert!(child.wait().expect("verification").success(), "{target}");
         }
     }
+}
+
+fn encrypted() -> String {
+    let key = hodor_saml::EncryptionKey::from_certificate(include_str!(
+        "../../../deploy/dev-saml-provider/certificate.pem"
+    ))
+    .expect("RSA certificate");
+    issue(false, Duration::hours(1), Some(&key)).expect("encrypted")
+}
+
+#[test]
+fn encryption_is_fresh_and_never_exposes_assertion_fields() {
+    let xml = encrypted();
+    assert_ne!(xml, encrypted());
+    assert!(xml.contains("<saml:EncryptedAssertion>"));
+    for field in [
+        "<saml:Assertion ",
+        "ana@example.org",
+        "R&amp;D",
+        "_assertion",
+    ] {
+        assert!(!xml.contains(field));
+    }
+    let ec = hodor_saml::testing::TestIdentityProvider::ecdsa("urn:ec");
+    assert!(hodor_saml::EncryptionKey::from_certificate(ec.certificate_pem()).is_none());
+}
+
+#[test]
+#[ignore = "requires the independent xmlsec1 executable"]
+fn xmlsec1_opens_the_assertion_and_verifies_both_signatures() {
+    use std::{
+        io::Write as _,
+        process::{Command, Stdio},
+    };
+    let run = |args: &[&str], xml: &[u8]| {
+        let mut child = Command::new("xmlsec1")
+            .args(args)
+            .arg("/dev/stdin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("xmlsec1");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(xml)
+            .expect("xml");
+        let result = child.wait_with_output().expect("result");
+        assert!(result.status.success(), "{args:?}");
+        result.stdout
+    };
+    let verify = |target: &str, xml: &[u8]| {
+        run(
+            &[
+                "--verify",
+                "--lax-key-search",
+                "--pubkey-cert-pem",
+                "../../deploy/dev-saml-provider/certificate.pem",
+                "--id-attr:ID",
+                target,
+                "--node-xpath",
+                &format!("//*[local-name()='{target}']/*[local-name()='Signature']"),
+            ],
+            xml,
+        );
+    };
+    let xml = encrypted();
+    verify("Response", xml.as_bytes());
+    let opened = run(
+        &[
+            "--decrypt",
+            "--lax-key-search",
+            "--privkey-pem",
+            "../../deploy/dev-saml-provider/signing-key.pem",
+        ],
+        xml.as_bytes(),
+    );
+    assert!(
+        std::str::from_utf8(&opened)
+            .expect("xml")
+            .contains("ana@example.org")
+    );
+    verify("Assertion", &opened);
 }

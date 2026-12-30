@@ -2618,6 +2618,7 @@ dependencies = [
  "time",
  "x509-parser",
  "xml-sec",
+ "zeroize",
 ]
 
 [[package]]
