@@ -10,3 +10,11 @@ $config = [
         ],
     ],
 ];
+
+if (getenv('TEST_ACS')) {
+    $config['reader'] = [
+        'exampleauth:StaticSource',
+        'email' => ['reader@example.org'],
+        'name' => ['Test Reader'],
+    ];
+}

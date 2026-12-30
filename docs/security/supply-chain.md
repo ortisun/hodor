@@ -18,7 +18,7 @@ The workspace uses Rust 1.101.0. The server, external authorization and certific
 
 ## npm packages
 
-Three applications are built with npm: the hosted pages (`frontend/auth-ui`), the admin console (`frontend/admin-console`) and the design system showcase (`frontend/design-system/showcase`). The OpenID conformance runner in `deploy/conformance` also uses npm, but only in continuous integration, and it never ships.
+Three applications are built with npm: the hosted pages (`frontend/auth-ui`), the admin console (`frontend/admin-console`) and the design system showcase (`frontend/design-system/showcase`). The OpenID conformance runner in `deploy/conformance` and the SAML interoperability tests in `deploy/test-environment/saml` also use npm. Both stay outside the shipped image.
 
 | Check | Tool | Fails when |
 |---|---|---|

@@ -7,7 +7,7 @@ ADD --checksum=sha256:b99ae702f1af5b0645e13ddecf11e7e9954e24988d30c4e34014327d81
     https://github.com/simplesamlphp/simplesamlphp/releases/download/v2.5.6/simplesamlphp-2.5.6-full.tar.gz /tmp/simple.tar.gz
 RUN tar -xzf /tmp/simple.tar.gz --strip-components=1 && rm /tmp/simple.tar.gz
 COPY config.php authsources.php config/
-COPY saml20-idp-remote.php metadata/
-COPY books.php public/
+COPY saml20-idp-remote.php saml20-idp-hosted.php saml20-sp-remote.php metadata/
+COPY books.php reader.php public/
 USER nobody
 CMD ["php84", "-S", "0.0.0.0:8080", "-t", "public"]

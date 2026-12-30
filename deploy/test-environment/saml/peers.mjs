@@ -10,7 +10,7 @@ const callback = "https://books.example.org/callback";
 const docker = (...args) =>
   execFileSync("docker", args, { encoding: "utf8" }).trim();
 
-async function ready(url) {
+export async function ready(url) {
   for (let attempt = 0; attempt < 90; attempt++) {
     try {
       const response = await fetch(url, {
@@ -24,7 +24,42 @@ async function ready(url) {
     }
     await delay(500);
   }
-  throw new Error("Service provider did not start");
+  throw new Error("SAML peer did not start");
+}
+
+export async function routePeer(page, base, origin, allowed = []) {
+  await page.route(origin + "/**", async (route) => {
+    const url = new URL(route.request().url());
+    const response = await route.fetch({
+      url: base + url.pathname + url.search,
+      headers: {
+        ...(await route.request().allHeaders()),
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": url.host,
+      },
+      maxRedirects: 0,
+    });
+    // Playwright routes only the first URL in an HTTP redirect chain.
+    // Start a new navigation for each GET so all hops stay in the lab.
+    const location = response.headers().location;
+    if (location && [301, 302, 303].includes(response.status())) {
+      const target = new URL(location, url);
+      if (![origin, ...allowed].includes(target.origin)) return route.abort();
+      const body =
+        "<script>location.replace(" +
+        JSON.stringify(target.href) +
+        ")</script>";
+      return route.fulfill({
+        status: 200,
+        headers: {
+          "set-cookie": response.headers()["set-cookie"] ?? "",
+          "content-type": "text/html",
+        },
+        body,
+      });
+    }
+    await route.fulfill({ response });
+  });
 }
 
 export async function checkPeer({ page, peer, acs, issuer, entity, idpCert }) {
@@ -43,7 +78,7 @@ export async function checkPeer({ page, peer, acs, issuer, entity, idpCert }) {
           "TEST_CERT=" + cert,
           "-e",
           "TEST_SALT=" + randomBytes(24).toString("hex"),
-          "hodor:simplesamlphp-test",
+          process.env.SIMPLE_TEST_IMAGE || "hodor:simplesamlphp-test",
         ]
       : keycloak(dir, origin, issuer, entity, cert);
     id = docker("run", "--rm", "-d", "-p", "127.0.0.1::8080", ...args);
@@ -55,45 +90,13 @@ export async function checkPeer({ page, peer, acs, issuer, entity, idpCert }) {
           : "/realms/books/.well-known/openid-configuration"),
     );
     let posted = false;
-    await page.route(origin + "/**", async (route) => {
-      const url = new URL(route.request().url());
-      if (url.href === acs && route.request().method() === "POST")
-        posted = true;
-      const response = await route.fetch({
-        url: base + url.pathname + url.search,
-        headers: {
-          ...(await route.request().allHeaders()),
-          "x-forwarded-proto": "https",
-          "x-forwarded-host": url.host,
-        },
-        maxRedirects: 0,
-      });
-      // Playwright routes only the first URL in an HTTP redirect chain.
-      // Start a new navigation for each GET so all hops stay in the lab.
-      const location = response.headers().location;
-      if (location && [301, 302, 303].includes(response.status())) {
-        const target = new URL(location, url);
-        if (
-          ![origin, new URL(issuer).origin, new URL(callback).origin].includes(
-            target.origin,
-          )
-        )
-          return route.abort();
-        const body =
-          "<script>location.replace(" +
-          JSON.stringify(target.href) +
-          ")</script>";
-        return route.fulfill({
-          status: 200,
-          headers: {
-            "set-cookie": response.headers()["set-cookie"] ?? "",
-            "content-type": "text/html",
-          },
-          body,
-        });
-      }
-      await route.fulfill({ response });
+    page.on("request", (request) => {
+      if (request.url() === acs && request.method() === "POST") posted = true;
     });
+    await routePeer(page, base, origin, [
+      new URL(issuer).origin,
+      new URL(callback).origin,
+    ]);
     if (simple) {
       await page.goto(origin + "/books.php");
       await page.getByRole("button", { name: "Allow once" }).click();

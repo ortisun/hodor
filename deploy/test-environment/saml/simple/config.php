@@ -7,3 +7,8 @@ $config = [
     'session.cookie.secure' => true,
     'session.cookie.samesite' => 'None',
 ];
+
+if (getenv('TEST_ACS')) {
+    $config['enable.saml20-idp'] = true;
+    $config['module.enable'] = ['exampleauth' => true];
+}

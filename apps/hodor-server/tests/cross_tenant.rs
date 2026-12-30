@@ -16269,12 +16269,15 @@ async fn register_books(world: &World, acs: &str) {
         serde_json::json!({"name":"Books","first_party":false}),
     )
     .await;
+    let registration = serde_json::json!({
+        "metadata_xml":hodor_saml::metadata_naming("urn:test:books", &[acs]),
+        "attributes":{"team":{"kind":"constant","value":"Sales"}}
+    });
     created(
         world,
         tenant,
         &format!("/applications/{app}/saml-clients"),
-        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":acs,
-            "attributes":{"team":{"kind":"constant","value":"Sales"}}}),
+        registration,
     )
     .await;
 }
@@ -16641,6 +16644,126 @@ async fn register_saml_provider(world: &World) -> hodor_saml::testing::TestIdent
     provider
 }
 
+#[tokio::test]
+#[ignore = "requires Chromium and the SimpleSAMLphp test image"]
+async fn saml_browser_sign_on_with_simplesamlphp_as_identity_provider() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let issuer = "https://simple.example.org/saml2/idp/metadata.php";
+    let certificate = include_str!("../../../deploy/dev-saml-provider/certificate.pem");
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    created(
+        &world,
+        &world.acme,
+        "/identity-providers",
+        serde_json::json!({
+            "alias":"corp", "kind":"saml", "display_name":"SimpleSAMLphp",
+            "issuer":issuer,
+            "trusts_email":true, "creates_users":true,
+            "saml":{
+                "single_sign_on_address":"https://simple.example.org/saml2/idp/SSOService.php",
+                "certificate":certificate
+            }
+        }),
+    )
+    .await;
+    let mut browser = Browser::not_following(&world.server);
+    let base = "/tenants/acme/interaction/sign-in";
+    let path = format!("{base}/providers/corp");
+    assert_eq!(
+        browser.send(Method::POST, base, None).await.0,
+        StatusCode::CREATED
+    );
+    let (status, chosen) = browser.send(Method::POST, &path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut child = Command::new("node")
+        .arg("../../deploy/test-environment/saml/identity-provider.mjs")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("Node.js");
+    child
+        .stdin
+        .take()
+        .expect("pipe")
+        .write_all(chosen["redirect"].as_str().expect("redirect").as_bytes())
+        .expect("request");
+    let output = child.wait_with_output().expect("browser test");
+    assert!(output.status.success());
+    let form = String::from_utf8(output.stdout).expect("form");
+    let (id, _) = saml_request_fields(chosen["redirect"].as_str().expect("redirect"));
+    let sp = hodor_federation::api::saml_service_provider("http://localhost:8080", "acme", "corp");
+    let value = form_urlencoded::parse(form.as_bytes())
+        .find(|(name, _)| name == "SAMLResponse")
+        .expect("SAMLResponse")
+        .1;
+    let assertion = hodor_saml::check_response(
+        &value,
+        &hodor_saml::Expected {
+            service_provider: &sp,
+            issuer,
+            key: &hodor_saml::IdentityProviderKey::from_certificate(certificate).expect("fixture"),
+            request_id: &id,
+            now: time::OffsetDateTime::now_utc(),
+        },
+    )
+    .expect("SimpleSAMLphp assertion");
+    assert_eq!(assertion.name_id(), "reader@example.org");
+    let result = finish_saml_post(&mut browser, &path, &form).await;
+    assert!(
+        browser.cookies.contains_key(SESSION_COOKIE),
+        "callback status {}",
+        result["status"]
+    );
+    let (status, session) = browser
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(session["user_id"].is_string());
+}
+
+async fn finish_saml_post(browser: &mut Browser, path: &str, form: &str) -> serde_json::Value {
+    let (status, location, text) = browser
+        .navigate(Method::POST, &format!("{path}/saml"), Some(form))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{text}");
+    let location = location.expect("callback");
+    let params = form_urlencoded::parse(location.split_once('?').expect("query").1.as_bytes())
+        .into_owned()
+        .collect::<std::collections::HashMap<String, String>>();
+    let (status, body) = browser
+        .send(
+            Method::POST,
+            &format!("{path}/callback"),
+            Some(serde_json::json!({"state":params["state"],"receipt":params["receipt"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+fn saml_request_fields(redirect: &str) -> (String, String) {
+    use base64::Engine as _;
+    let sent = form_urlencoded::parse(redirect.split_once('?').expect("query").1.as_bytes())
+        .into_owned()
+        .collect::<std::collections::HashMap<String, String>>();
+    let compressed = base64::engine::general_purpose::STANDARD
+        .decode(&sent["SAMLRequest"])
+        .expect("base64");
+    let request =
+        String::from_utf8(miniz_oxide::inflate::decompress_to_vec(&compressed).expect("deflate"))
+            .expect("xml");
+    let id = request
+        .split_once(" ID=\"")
+        .expect("id")
+        .1
+        .split_once('"')
+        .expect("end")
+        .0;
+    (id.to_owned(), sent["RelayState"].clone())
+}
+
 async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
     use base64::Engine as _;
     use hodor_saml::{
@@ -16661,30 +16784,12 @@ async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
     assert_eq!(status, StatusCode::CREATED);
     let (status, chosen) = browser.send(Method::POST, &path, None).await;
     assert_eq!(status, StatusCode::OK, "{chosen}");
-    let query = |url: &str| {
-        form_urlencoded::parse(url.split_once('?').expect("query").1.as_bytes())
-            .into_owned()
-            .collect::<std::collections::HashMap<String, String>>()
-    };
-    let sent = query(chosen["redirect"].as_str().expect("redirect"));
-    let compressed = base64::engine::general_purpose::STANDARD
-        .decode(&sent["SAMLRequest"])
-        .expect("base64");
-    let request =
-        String::from_utf8(miniz_oxide::inflate::decompress_to_vec(&compressed).expect("deflate"))
-            .expect("xml");
-    let id = request
-        .split_once(" ID=\"")
-        .expect("id")
-        .1
-        .split_once('"')
-        .expect("end")
-        .0;
+    let (id, relay) = saml_request_fields(chosen["redirect"].as_str().expect("redirect"));
     let sp = hodor_federation::api::saml_service_provider("http://localhost:8080", "acme", "corp");
     let draft = ResponseDraft {
         name_id: "corp-person".into(),
         attributes: vec![("email".into(), vec!["corp-person@example.org".into()])],
-        ..ResponseDraft::good(&sp, &provider, id, time::OffsetDateTime::now_utc())
+        ..ResponseDraft::good(&sp, &provider, &id, time::OffsetDateTime::now_utc())
     };
     let mut response = provider.respond(&draft);
     if protect == Protection::OtherTenant {
@@ -16738,21 +16843,9 @@ async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
     }
     let form = form_urlencoded::Serializer::new(String::new())
         .append_pair("SAMLResponse", &encode(&response))
-        .append_pair("RelayState", &sent["RelayState"])
+        .append_pair("RelayState", &relay)
         .finish();
-    let (status, location, text) = browser
-        .navigate(Method::POST, &format!("{path}/saml"), Some(&form))
-        .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{text}");
-    let params = query(&location.expect("callback"));
-    let (status, body) = browser
-        .send(
-            Method::POST,
-            &format!("{path}/callback"),
-            Some(serde_json::json!({"state":params["state"],"receipt":params["receipt"]})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = finish_saml_post(&mut browser, &path, &form).await;
     if protect == Protection::OtherTenant {
         assert_eq!(body["status"], "rejected");
         assert!(!browser.cookies.contains_key(SESSION_COOKIE));

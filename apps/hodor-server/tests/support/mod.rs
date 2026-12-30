@@ -159,7 +159,10 @@ pub(crate) async fn start_server_with(
         .copied()
         .partition(|(name, _)| *name == "HODOR_BREACHED_PASSWORDS_FILE");
     let list = list.first().map_or(BREACHED_PASSWORDS, |(_, value)| *value);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hodor-server"));
+    // Interoperability CI runs the exact release binary from the container image.
+    let executable = std::env::var_os("HODOR_TEST_SERVER_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_hodor-server").into());
+    let mut command = Command::new(executable);
     if !list.is_empty() {
         command.env("HODOR_BREACHED_PASSWORDS_FILE", list);
     }

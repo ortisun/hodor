@@ -72,6 +72,7 @@ jobs:
           frontend/admin-console/package-lock.json
           frontend/design-system/showcase/package-lock.json
           deploy/conformance/package-lock.json
+          deploy/test-environment/saml/package-lock.json
 
   console:
     name: Admin console
