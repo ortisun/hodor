@@ -114,19 +114,26 @@ Baseline: RFC 9700 and RFC 6819.
 
 ## SAML
 
+The browser carries messages between independent parties. Only the tenant configuration identifies trusted peers, keys and destinations. A valid signature establishes the sender and the covered content. The application must still check the intended recipient, browser session and permitted data release. See the [review guide](saml-review.md), [fixed corpus](saml-attack-corpus.md) and [ordered response checks](../architecture/contexts/federation.md#checking-the-response).
+
 | Identifier | Threat | Control |
 |---|---|---|
-| Threat-SAML-01 | XML signature wrapping | Verify the signature, then read data only from the exact signed element by its resolved reference; reject documents with duplicate identifiers; schema validation first |
-| Threat-SAML-02 | XXE and entity expansion | DTDs and external entities disabled in the parser; size and depth limits |
-| Threat-SAML-03 | Assertion replay | `InResponseTo` matched to a stored request; `NotOnOrAfter`; assertion identifier cache |
-| Threat-SAML-04 | Audience and destination confusion | `AudienceRestriction`, `Destination` and `Recipient` must match this service provider exactly |
-| Threat-SAML-05 | Unsigned or partially signed responses | Require a signed assertion (or signed response containing it); no fallback to unsigned |
-| Threat-SAML-06 | Weak algorithms | Reject SHA-1 and RSA PKCS#1 v1.5 key transport; allow-list of algorithms |
-| Threat-SAML-07 | Comment and canonicalization tricks in NameID | Canonicalize before comparison; treat text nodes with comments as invalid |
-| Threat-SAML-08 | RelayState open redirect | RelayState is an opaque server-side reference |
-| Threat-SAML-09 | Unsolicited (initiated by the identity provider) responses | Disabled by default; when enabled, restricted to a landing page with no privileged continuation |
+| Threat-SAML-01 | XML signature wrapping | Require one direct assertion and one signature on inbound login. Check the unique ID, exact reference, allowed transforms and verification evidence for the element consumed. Enforce the supported structure explicitly |
+| Threat-SAML-02 | Entity expansion, parser disagreement or resource exhaustion | Apply byte limits, disable external resources, reject DTDs and require agreement between both XML backends. Bound depth, nodes and in-scope namespaces, including on opened fragments |
+| Threat-SAML-03 | Reuse of an assertion or completion in a different browser | Match both request references and check validity times. Atomically claim the pending authorization once. Require the receipt and original sign-in cookie to finish once ([receipt flow](../architecture/contexts/federation.md#when-the-response-arrives)) |
+| Threat-SAML-04 | Confusion between tenants or relying parties | Derive endpoints from the tenant issuer. Check the configured issuer, exact audience, destination and bearer recipient. Resolve applications and keys in that tenant |
+| Threat-SAML-05 | Unsigned data or a key chosen by a message | Verify against the configured provider pins, including any overlap. On issuance sign both the assertion and the response with the tenant key |
+| Threat-SAML-06 | Algorithm substitution | Restrict signature and digest algorithms, transforms and key types. Require AES-256-GCM and RSA-OAEP with SHA-256 and MGF1-SHA256 for XML encryption |
+| Threat-SAML-07 | Different readings of a subject | Refuse comments and processing instructions on inbound login. Read NameID from the verified assertion under the profile's namespace and structure rules |
+| Threat-SAML-08 | Relay state used as a redirect | Use opaque state for pending sign-in. Return a peer's state only to its registered endpoint. A POST request signature does not authenticate relay state |
+| Threat-SAML-09 | Unsolicited sign-in | Always refuse unsolicited inbound responses. For [outbound launch](../architecture/contexts/federation.md#launch-and-consent), require an active session, a registered application and fresh consent. Omit request correlation and relay state |
+| Threat-SAML-10 | Request substitution or stale authorization | Check the destination, age, request ID and exact registered consumer. Enforce current pins on Redirect or POST when configured. Recheck the request and registration after consent. Bind the single-use decision to the tenant, session, client and application version |
+| Threat-SAML-11 | Disclosure of attributes or correlation between applications | Limit release to configured mappings. Use application-specific persistent subjects or fresh transient ones. Email requires explicit configuration and verification. Third-party requests and every launch require confirmation |
+| Threat-SAML-12 | Logout of another browser or tenant | Require a signed Redirect request with current pins, fresh time, exact issuer and destination, NameID, format and session index for the active session. Associate upstream logout only after authentication completes |
+| Threat-SAML-13 | Wrong encryption recipient or disclosure after failure | Require encryption when the application has an encryption pin. Stop on failure. Open only permitted elements with the tenant's active or retiring key, check signature coverage in the signed representation and use a common encrypted-message refusal after opening begins |
+| Threat-SAML-14 | Misleading metadata or key changes | Restrict metadata import to administration. Validate the selected entity and consumer as for manual registration. Distribute public keys over a trusted channel and remove old pins after overlap |
 
-SAML is the highest-risk protocol in the plan because of XML Signature. See the [critical review](../architecture/critical-review.md).
+**Remaining exposure.** Administrators must verify peer ownership and keys. Applications without signing pins accept unsigned authentication requests. Outgoing SP authentication requests are unsigned. Inbound encryption is optional and outer routing information remains visible. Browser restrictions can prevent [logout notifications](../architecture/contexts/federation.md#saml-single-logout) from reaching another site even when local revocation succeeds. Independent review of both profiles and their use of `xml-sec` remains required.
 
 ## Social login and federation
 

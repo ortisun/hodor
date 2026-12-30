@@ -65,7 +65,8 @@ The numbered rows preserve the original product specification's deliverables. Th
 | 20 | Multi-tenant Isolation Strategy | [architecture/multi-tenancy.md](architecture/multi-tenancy.md) |
 | 21 | Threat Model | [security/threat-model.md](security/threat-model.md) |
 | — | Outbound HTTP: the one guarded way out to addresses other people chose | [security/outbound-http.md](security/outbound-http.md) |
-| — | The SAML attack corpus: every response a SAML service provider must refuse | [security/saml-attack-corpus.md](security/saml-attack-corpus.md) |
+| — | Reviewing SAML in both roles | [security/saml-review.md](security/saml-review.md) |
+| — | The SAML attack corpus for incoming and issued responses | [security/saml-attack-corpus.md](security/saml-attack-corpus.md) |
 | — | Secrets at rest: how the secrets Hodor must read back are kept encrypted, and how keys are changed | [security/secrets-at-rest.md](security/secrets-at-rest.md) |
 | — | Supply chain: what Hodor is built from, and how crates, npm packages and actions are checked | [security/supply-chain.md](security/supply-chain.md) |
 | 22 | Database Model | [architecture/database.md](architecture/database.md) |

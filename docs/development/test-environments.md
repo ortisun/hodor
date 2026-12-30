@@ -96,6 +96,8 @@ What the scripts start, and where they keep the forwarding processes of the Kube
 
 ## Hodor as the SAML identity provider
 
+To inspect both roles on one local server, start the [disposable review deployment](../security/saml-review.md#run-a-disposable-deployment).
+
 The cross-tenant test starts a disposable PostgreSQL database and the real server. It supplies a signed-in session to Chromium. Node-SAML creates a Redirect request and checks both signatures, the audience and request correlation. A second sign-on starts from Hodor. Both must reach the pinned consumer, deliver the mapped team and identify the same person. Replay must fail.
 
 Two more tests start independent service providers on random loopback ports. Keycloak acts as a SAML broker with signature validation enabled. After first login and profile completion, the local OpenID Connect client must receive an authorization code. The [SimpleSAMLphp](https://simplesamlphp.org/download/) application must establish a session and read the mapped team. Both tests start at the service provider. Each removes its own container on exit and leaves the separate Compose lab below alone.

@@ -2,7 +2,7 @@
 
 [Decision 0014](../decisions/0014-saml-deferred-with-spike.md) asks for the attacks on a SAML service provider to be written down, as tests, before any feature code. This page is that list. Each case is a SAML response that must be refused, with the reason it must give; none may be removed or weakened to make an implementation pass.
 
-The corpus covers responses Hodor receives as a **service provider** and responses Hodor signs as an **identity provider**. The threats are [Threat-SAML-01 to Threat-SAML-09](threat-model.md). The inbound checks are listed in [the federation context](../architecture/contexts/federation.md#checking-the-response).
+The corpus covers responses Hodor receives as a **service provider** and responses Hodor signs as an **identity provider**. See the [SAML threat model](threat-model.md#saml) and the [review guide](saml-review.md) for the related controls and tests in both roles. The inbound checks are listed in [the federation context](../architecture/contexts/federation.md#checking-the-response).
 
 ## Where the tests are
 
