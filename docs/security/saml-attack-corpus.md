@@ -100,11 +100,18 @@ One case is not refused, and its test says why:
 
 ## Encrypted assertions
 
-Encrypted assertions are [not accepted](../decisions/0019-saml-signature-verification.md) in Milestone 2: a response that carries one is refused whole, with no attempt to decrypt it.
+The [encrypted profile](../architecture/contexts/federation.md#saml-encryption) in `crates/saml/tests/corpus.rs` exercises the service provider with an RSA recipient and a separate provider signing key. The original shared case still checks that an empty encrypted envelope cannot be accepted. The person sees the usual refusal for every failure.
 
-| Case | The change | Refused because | Reason |
-|---|---|---|---|
-| `encrypted-assertion` | The assertion is an `EncryptedAssertion` | Not accepted | `encrypted` |
+| Case | Expected result |
+|---|---|
+| `signed_then_encrypted` | Accept a signed assertion encrypted whole, an encrypted NameID, an encrypted attribute or both fields together. Recover the exact identifiers and email |
+| `signature_covers_the_encrypted_elements` | Accept a signed response covering an encrypted assertion or a signed assertion covering encrypted fields. Reject a changed signature with `encrypted` |
+| `encrypted-assertion` | Reject the incomplete container with `encrypted` |
+| `too_many_fields_are_refused_before_opening_any_key` | Refuse 17 encrypted fields before any private-key operation |
+| `only_the_encrypted_profile_is_accepted` | Reject nested encryption, another key, RSA v1.5, AES-CBC, AES-128-GCM, MGF1-SHA1, retrieval and cipher references, altered ciphertext, wrong placement, another assertion, a changed subject, a different signer or a different request with `encrypted` |
+| `encryption_does_not_replace_a_valid_signature_or_audience` | Reject missing or multiple signatures, wrong audience, expiry and a request mismatch with `encrypted` |
+
+Run `cargo test --locked -p hodor-saml --test issuer -- --include-ignored` with `xmlsec1` installed. The independent consumer verifies the response, decrypts the assertion and verifies the inner signature. The server's `cross_tenant` tests also cover a different tenant's key, receipt handling, rotation during a sign-in and logout after the encrypted sign-in.
 
 ## What a refusal looks like
 

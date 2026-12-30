@@ -520,6 +520,24 @@ The consumer must match the registered address exactly. Hodor refuses a requeste
 
 Applications without signing pins send unsigned requests. Configuring one or more pins requires a valid signature on every application request, including when the browser returns from consent. For Redirect, Hodor checks the original encoded `SAMLRequest`, optional `RelayState` and `SigAlg` in binding order. For POST, it checks one enveloped XML signature referencing the root request. The signature on a POST does not cover relay state. The tenant registration determines the only destination. The [registration API](../../api/admin-api.md#saml-clients) replaces a client's pins atomically.
 
+### SAML encryption
+
+As an identity provider, Hodor encrypts the entire assertion when an administrator pins an RSA `encryption_certificate` on a [SAML registration](../../api/admin-api.md#saml-clients). Hodor signs the assertion, encrypts it with a fresh content key and nonce, and signs the response containing the encrypted assertion. If encryption fails, issuance stops. The outer issuer, destination, request correlation and status remain visible. The identifier, session index and released attributes are inside the encrypted assertion.
+
+As a service provider, Hodor publishes the tenant's active RSA encryption public key in its SP metadata as an `RSAKeyValue` with `use="encryption"`. The key service can also open messages for a retiring version during the tenant's overlap period. Configure the provider to send a single signature, as required by [Decision 0019](../../decisions/0019-saml-signature-verification.md). Receiving encrypted responses is optional. The same checks still apply to plaintext login responses.
+
+The [XML Encryption 1.1](https://www.w3.org/TR/xmlenc-core1/) profile is deliberately narrow.
+
+| Setting | Required value |
+|---|---|
+| Element content | AES-256-GCM, 12-byte nonce followed by ciphertext and a 16-byte tag |
+| Content key | One inline `xenc:EncryptedKey` inside `ds:KeyInfo`, RSA-OAEP with explicit SHA-256 digest and MGF1-SHA256 |
+| Ciphertext | Inline `CipherValue` for both key and content. No reference, retrieval, label or transform |
+| Placement | One `EncryptedAssertion` directly under `Response`, or up to 16 encrypted fields in a single assertion. `EncryptedID` belongs in `Subject` and `EncryptedAttribute` in `AttributeStatement` |
+| Plaintext | One self-contained element with its namespace bindings. It must be the expected `Assertion`, `NameID` or `Attribute`. Nested encryption is refused |
+
+The two parsers check the wire document, each opened fragment and the resulting document with the same resource limits. The only replacements are complete elements at the byte ranges identified by the parser. The [signature checks](#checking-the-response) require exactly one signature on the assertion or the enclosing response. If the peer signed before encryption, verification uses the opened document. If the peer signed encrypted children, verification uses the original document and requires the same signed parent and coverage of the encrypted data. An encrypted response must still pass the usual request, issuer, time, subject and audience checks. The [corpus](../../security/saml-attack-corpus.md#encrypted-assertions) includes both signature placements and rejection cases.
+
 ### SAML single logout
 
 The tenant accepts signed HTTP-Redirect `LogoutRequest` messages in the browser that owns the active session. The addresses below are relative to the tenant issuer.
@@ -626,9 +644,10 @@ The checks are made by the crate `hodor-saml` when the response arrives, in this
 | Order | Check | Reason |
 |---|---|---|
 | 1 | The response is valid base64 of UTF-8 text, at most 256 kibibytes | `size`, `malformed` |
-| 2 | It is XML that both parsers of `xml-sec` read the same way, with no document type declaration, at most 64 elements deep, at most 4,096 nodes and at most 32 namespace prefixes in scope at once. Real responses have about a hundred nodes; without the last limit, the work of parsing grows with elements times prefixes and a response within the size costs seconds. Everything after this reads that one parsed tree | `malformed`, `document_type`, `depth`, `size` |
+| 2 | It is XML that both parsers of `xml-sec` read the same way, with no document type declaration, at most 64 elements deep, at most 4,096 nodes and at most 32 namespace prefixes in scope at once. Real responses have about a hundred nodes; without the last limit, the work of parsing grows with elements times prefixes and a response within the size costs seconds. Each representation is parsed once. The next step applies only to encrypted responses | `malformed`, `document_type`, `depth`, `size` |
+| 2a | For [encrypted elements](#saml-encryption), check their positions and algorithms, open them with the tenant key service and require the expected element types. All failures from this point in an encrypted response share one reason | `encrypted` |
 | 3 | No processing instruction and no comment anywhere | `processing_instruction`, `comment` |
-| 4 | The root is a `Response` in the SAML protocol namespace, version 2.0; nothing in it is encrypted; its status is `Success`. The status is read before the signature is checked, only ever to refuse | `structure`, `encrypted`, `status` |
+| 4 | The root is a `Response` in the SAML protocol namespace, version 2.0; no encrypted wrapper remains and its status is `Success`. The status is read before the signature is checked, only ever to refuse | `structure`, `encrypted`, `status` |
 | 5 | **Exactly one `Assertion` in the whole document**, and it is a child of the response. None at all is `structure` | `wrapping`, `structure` |
 | 6 | **Exactly one `Signature` in the whole document**, a child of the assertion or of the response, holding only `SignedInfo`, `SignatureValue` and `KeyInfo` | `unsigned`, `wrapping` |
 | 7 | The element signed carries an `ID` that is a plain name (a letter or an underscore, then letters, digits, underscores, hyphens and periods), so that it means the same to Hodor and to `xml-sec`, which decodes percent escapes in a reference. No other element carries that value as an identifier, whatever the spelling or the namespace of the attribute | `reference`, `duplicate_identifier` |
@@ -645,7 +664,7 @@ The checks are made by the crate `hodor-saml` when the response arrives, in this
 
 Times are compared with one minute of tolerance for clocks that differ.
 
-Everything Hodor uses afterwards is read from the assertion found in step 5, which is the element the signature was checked on or is inside it: the `NameID`, the attributes, the session index. Text is read as the parser read it, once.
+Hodor reads the NameID, attributes and session index from the single assertion in step 5. Each value must be covered directly by the signature or come from an authenticated, encrypted element covered by it.
 
 ### What Hodor takes from the response
 
@@ -1266,7 +1285,7 @@ A check holds that a rule offers a provider or Hodor's own ways.
 | Reusing connections to a directory between sign-ins | When the volume calls for it |
 | Synchronizing people and groups from a directory | Phase 6 |
 | SAML on the pages, in the administration interface and the command-line tool, in the demonstration | Issue-49 |
-| Signing outgoing authentication requests, encrypted assertions and unsolicited inbound responses | When an identity provider that needs them is to be supported |
+| Signing outgoing authentication requests and accepting unsolicited inbound responses | When an identity provider that needs them is to be supported |
 | Signature algorithms beyond `RS256`, `PS256` and `ES256`; encrypted ID tokens; the UserInfo endpoint | When a provider that needs them is to be supported |
 | A cache of provider descriptions and keys shared between server instances. Each instance keeps its own | With Redis, when instances are many |
 | Routing conditions on the flow itself, such as the assurance an application asks for, beside the network | Flow editing, Milestone 26 |

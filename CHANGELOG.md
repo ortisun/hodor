@@ -12,6 +12,8 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 - [SAML single logout](docs/architecture/contexts/federation.md#saml-single-logout) is available in both roles. Configure an HTTPS logout endpoint and signing keys to participate. Signed HTTP-Redirect requests end the browser session shared with OpenID Connect. The browser notifies other participants on a best-effort basis. Apply migrations 0215 through 0217 before upgrading.
 
+- [SAML encryption](docs/architecture/contexts/federation.md#saml-encryption) supports signed assertions encrypted for registered applications and inbound encrypted assertions, NameIDs and attributes. Apply migration 0218 before upgrading. Existing applications keep their signing behavior unless an administrator sets `encryption_certificate`.
+
 ### Changed
 
 - **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.
