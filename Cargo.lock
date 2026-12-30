@@ -2067,7 +2067,7 @@ checksum = "85cee263a262c89b17538eb1e14bda909041bd04697952806b2e5511afa42fc6"
 
 [[package]]
 name = "hodor-adapters-crypto"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-dns"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hickory-resolver",
@@ -2115,7 +2115,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-geolocation"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "hodor-session",
  "maxminddb",
@@ -2123,7 +2123,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-http"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-kernel",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-kms"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-ldap"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-adapters-ldap",
@@ -2174,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-policy-check"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-adapters-crypto",
@@ -2187,7 +2187,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-postgres"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2221,7 +2221,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-sms"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2235,7 +2235,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-adapters-smtp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-kernel",
@@ -2250,14 +2250,14 @@ dependencies = [
 
 [[package]]
 name = "hodor-architecture-tests"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cargo_metadata",
 ]
 
 [[package]]
 name = "hodor-audit"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-audit",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-authentication"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-authentication",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-authorization"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-authorization",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-authorization-native"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "cel",
@@ -2318,7 +2318,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-authorization-opa"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-cert-manager-issuer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-credential"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2414,7 +2414,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-ext-authz"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-federation"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2453,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-identity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-identity",
@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-kernel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-keys"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-notification"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-kernel",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-oauth"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-observability"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "hodor-test-containers",
  "opentelemetry",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-protocol-http"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-provisioning"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-identity",
@@ -2606,23 +2606,26 @@ dependencies = [
 
 [[package]]
 name = "hodor-saml"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "form_urlencoded",
  "hodor-saml",
  "miniz_oxide 0.9.1",
+ "proptest",
  "rcgen",
  "thiserror",
  "time",
+ "tokio",
  "x509-parser",
  "xml-sec",
+ "zeroize",
 ]
 
 [[package]]
 name = "hodor-server"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2655,6 +2658,7 @@ dependencies = [
  "hodor-observability",
  "hodor-protocol-http",
  "hodor-provisioning",
+ "hodor-saml",
  "hodor-session",
  "hodor-tenant",
  "hodor-test-containers",
@@ -2663,6 +2667,7 @@ dependencies = [
  "jsonwebtoken",
  "k8s-openapi",
  "kube",
+ "miniz_oxide 0.9.1",
  "opentelemetry",
  "reqwest",
  "serde_json",
@@ -2676,7 +2681,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-session"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "hodor-kernel",
@@ -2689,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-tenant"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2705,7 +2710,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-test-containers"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "testcontainers",
  "tokio",
@@ -2713,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-webhooks"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2727,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "hodor-worker"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "axum",

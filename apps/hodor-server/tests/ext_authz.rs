@@ -1306,15 +1306,18 @@ decision := "ALLOW" if input.resource.id == "44"
 }
 
 #[tokio::test]
-async fn a_mounted_application_key_can_replace_the_forwarded_identity() {
+async fn a_mounted_legacy_key_cannot_replace_the_forwarded_identity() {
     let world = world().await;
-    let made = world.admin(Method::POST, &format!("/service-accounts/{}/api-keys", world.adapter_account),
-        Some(json!({"name":"Orders proxy","application_id":world.orders_app,"scopes":["authz:evaluate"]}))).await;
-    let value = made["api_key"].as_str().expect("key");
-    let path = std::env::temp_dir().join(format!(
-        "hodor-ext-authz-{}",
-        made["id"].as_str().expect("id")
-    ));
+    let (id, key) = support::legacy_key(
+        &world._database,
+        &world.acme,
+        &world.adapter_account,
+        "authz:evaluate",
+        Some(&world.orders_app),
+    )
+    .await;
+    let value = key.as_str();
+    let path = std::env::temp_dir().join(format!("hodor-ext-authz-{id}"));
     let mut file = std::fs::File::create_new(&path).expect("temporary file");
     std::io::Write::write_all(&mut file, value.as_bytes()).expect("key file");
     let mut settings = Settings::from_json(&json!({
@@ -1332,17 +1335,38 @@ async fn a_mounted_application_key_can_replace_the_forwarded_identity() {
     let mut adapter = connect(address).await;
     let ana = world.token_for(&world.ana, ORDERS_AUDIENCE).await;
     let read = || check("", ORDERS, "GET", "/orders/1", Some(&ana));
-    assert!(ask(&mut adapter, read()).await);
-    world
-        .admin(
-            Method::DELETE,
-            &format!(
-                "/service-accounts/{}/api-keys/{}",
-                world.adapter_account,
-                made["id"].as_str().expect("valid test fixture")
-            ),
-            None,
-        )
-        .await;
     assert!(!ask(&mut adapter, read()).await);
+}
+
+#[tokio::test]
+async fn the_adapter_authenticates_with_a_projected_jwt_svid() {
+    let world = world().await;
+    support::spiffe::trust(&world._database, &world.acme).await;
+    let id = support::spiffe::id(&world.adapter_account);
+    let client = world.id_of(&format!("/applications/{}/clients", world.orders_app),
+        json!({"name":"projected","type":"confidential","grant_types":["client_credentials"],
+               "allowed_scopes":["authz:evaluate"],"principal":world.adapter_account,"spiffe_id":id})).await;
+    let path = std::env::temp_dir().join(format!("hodor-ext-svid-{client}"));
+    let settings = Settings::from_json(&json!({
+        "hodor":{"url":world.server.base,"tenant":"acme","issuer":world.issuer(),"timeout_milliseconds":30000},
+        "token":"bearer",
+        "applications":[{"destination":ORDERS,"client_id":client,"svid_file":path,"audience":ORDERS_AUDIENCE,
+            "routes":[{"methods":["GET"],"path":"/orders/{id}","resource_type":"order","action":"read"}]}]
+    }).to_string()).expect("settings");
+    let (address, _stop) = start_adapter(settings, Client::new()).await;
+    let mut adapter = connect(address).await;
+    let ana = world.token_for(&world.ana, ORDERS_AUDIENCE).await;
+    let read = || check("", ORDERS, "GET", "/orders/1", Some(&ana));
+    assert!(!ask(&mut adapter, read()).await);
+    let svid = support::spiffe::authority().svid(&id, &world.issuer());
+    let mut file = std::fs::File::create_new(&path).expect("temporary file");
+    std::io::Write::write_all(&mut file, svid.as_bytes()).expect("project SVID");
+    // The adapter reaches a random loopback port, but the installation
+    // publishes a different issuer. Only that issuer is a valid audience.
+    assert!(!ask(&mut adapter, read()).await);
+    let svid = support::spiffe::authority().svid(&id, "http://localhost:8080/tenants/acme");
+    std::fs::write(&path, svid).expect("rotate SVID");
+    let accepted = ask(&mut adapter, read()).await;
+    std::fs::remove_file(path).expect("remove SVID");
+    assert!(accepted);
 }

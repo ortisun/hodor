@@ -78,30 +78,26 @@ const CONFIDENTIAL_METHODS = [
   "spiffe_jwt",
   "spiffe_x509",
   "tls_client_auth",
-  "linkerd_identity",
 ] as const;
 
 /**
  * The methods by which a client proves its workload's identity, given by
- * its mesh or SPIRE: such a client acts as a service account, asks only
- * for client credentials, and has no secret.
+ * its mesh or SPIRE. Agents can also exchange tokens.
  */
-const WORKLOAD_METHODS: readonly string[] = ["spiffe_jwt", "spiffe_x509", "tls_client_auth", "linkerd_identity"];
+const WORKLOAD_METHODS: readonly string[] = ["spiffe_jwt", "spiffe_x509", "tls_client_auth"];
 
 /**
  * Which identity a method binds the client to; `tls_client_auth` takes
  * any: a workload's, or a subject value of a certificate, for a client
  * that is no workload.
  */
-type IdentityKind = "spiffe" | "linkerd" | "subject";
+type IdentityKind = "spiffe" | "subject";
 
 function identityOf(method: string, chosen: IdentityKind): IdentityKind | null {
   switch (method) {
     case "spiffe_jwt":
     case "spiffe_x509":
       return "spiffe";
-    case "linkerd_identity":
-      return "linkerd";
     case "tls_client_auth":
       return chosen;
     default:
@@ -148,7 +144,10 @@ interface Props {
 export function ClientForm({ client, current, submit, onClose, text }: Props) {
   const [type, setType] = useState(current?.type ?? "confidential");
   const [name, setName] = useState(current?.name ?? "");
-  const [method, setMethod] = useState(current?.authenticationMethod ?? "client_secret_basic");
+  const boundWorkload = current?.principal != null;
+  const [method, setMethod] = useState(
+    boundWorkload && current.spiffeId === null ? "spiffe_jwt" : current?.authenticationMethod ?? "client_secret_basic",
+  );
   const [grants, setGrants] = useState<string[]>(current?.grantTypes ?? ["authorization_code"]);
   const [redirects, setRedirects] = useState((current?.redirectUris ?? []).join("\n"));
   const [afterLogout, setAfterLogout] = useState((current?.postLogoutRedirectUris ?? []).join("\n"));
@@ -158,17 +157,12 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
   const [scopes, setScopes] = useState((current?.allowedScopes ?? ["openid"]).join(" "));
   const [principal, setPrincipal] = useState(current?.principal ?? "");
   const [chosenIdentity, setChosenIdentity] = useState<IdentityKind>(
-    current?.tlsSubject != null
-      ? "subject"
-      : current !== null && current.spiffeId === null && current.linkerdIdentity !== null
-        ? "linkerd"
-        : "spiffe",
+    current?.tlsSubject != null && !boundWorkload ? "subject" : "spiffe",
   );
   const [member, setMember] = useState<TlsSubjectMember>(current?.tlsSubject?.member ?? "subject_dn");
   const [subjectValue, setSubjectValue] = useState(current?.tlsSubject?.value ?? "");
   const [secretDays, setSecretDays] = useState(String(SECRET_DAYS));
   const [spiffeId, setSpiffeId] = useState(current?.spiffeId ?? "");
-  const [linkerdIdentity, setLinkerdIdentity] = useState(current?.linkerdIdentity ?? "");
   const [bound, setBound] = useState(current?.certificateBoundAccessTokens ?? false);
   const [introspection, setIntrospection] = useState(current?.introspectionAlgorithm ?? "ES256");
   const [dpop, setDpop] = useState(current?.dpopBoundAccessTokens ?? false);
@@ -226,20 +220,16 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
   const identity = identityOf(chosenMethod, chosenIdentity);
   // A client of a certificate's subject value is no workload.
   const ofWorkload = WORKLOAD_METHODS.includes(chosenMethod) && identity !== "subject";
-  // Any other confidential client may act as a service account or an agent, if given one.
-  const mayActAs = !isPublic && !ofWorkload;
   const firstSecret = current === null && SECRET_METHODS.includes(chosenMethod);
   const days = wholeIn(secretDays);
   const daysRight = !firstSecret || (days !== null && days >= 1 && days <= 730);
-  // A client of a Linkerd identity has no certificate to bind its tokens to.
-  const mayBind = chosenMethod !== "linkerd_identity";
   // An assertion speaks for whom it names: never for a client that acts as
   // a service account or an agent, nor under a security profile.
-  const mayTradeAssertions = !isPublic && !ofWorkload && principal.trim() === "" && profile === "none";
+  const mayTradeAssertions = !isPublic && !ofWorkload && profile === "none";
   const offered = GRANTS.filter((grant) =>
     ofWorkload
       ? WORKLOAD_GRANTS.includes(grant)
-      : !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)) && (grant !== JWT_BEARER_GRANT || mayTradeAssertions),
+      : grant !== EXCHANGE_GRANT && !(isPublic && CONFIDENTIAL_GRANTS.includes(grant)) && (grant !== JWT_BEARER_GRANT || mayTradeAssertions),
   );
   const chosenGrants = offered.filter((grant) => grants.includes(grant));
   // Only a request for a code may be pushed.
@@ -247,9 +237,8 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
   const filled =
     name.trim() !== "" &&
     chosenGrants.length > 0 &&
-    (!ofWorkload || principal.trim() !== "") &&
+    (!ofWorkload || (principal.trim() !== "" && chosenGrants.includes("client_credentials"))) &&
     (identity !== "spiffe" || spiffeId.trim() !== "") &&
-    (identity !== "linkerd" || linkerdIdentity.trim() !== "") &&
     (identity !== "subject" || subjectValue.trim() !== "") &&
     daysRight;
 
@@ -274,7 +263,7 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
     setMethod(chosen);
     if (WORKLOAD_METHODS.includes(chosen) && !(chosen === "tls_client_auth" && chosenIdentity === "subject")) {
       // A workload's client asks for client credentials.
-      setGrants(["client_credentials"]);
+      setGrants((previous) => previous.includes(EXCHANGE_GRANT) ? ["client_credentials", EXCHANGE_GRANT] : ["client_credentials"]);
     }
   }
 
@@ -283,7 +272,7 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
     if (busy || !filled) {
       return;
     }
-    if ((ofWorkload || principal.trim() !== "") && !isIdentifier(principal.trim())) {
+    if (ofWorkload && !isIdentifier(principal.trim())) {
       setNotPrincipal(true);
       return;
     }
@@ -303,20 +292,13 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
         allowedOrigins: linesOf(origins),
         allowedScopes: scopesOf(scopes),
         authorizationDetailsTypes: sentTypes,
-        // Emptied, a client that acted as someone and is no workload sends an empty one, which
-        // removes it; left empty, it sends none, which leaves its principal as it is.
-        principal:
-          ofWorkload || (mayActAs && principal.trim() !== "")
-            ? principal
-            : mayActAs && (current?.principal ?? null) !== null
-              ? ""
-              : null,
+        principal: ofWorkload ? principal : null,
         spiffeId: identity === "spiffe" ? spiffeId : null,
-        linkerdIdentity: identity === "linkerd" ? linkerdIdentity : null,
+        linkerdIdentity: null,
         tlsSubject: identity === "subject" ? { member, value: subjectValue } : null,
         // 365 days unless changed: then none is sent, and the server gives the same.
         secretLifetimeDays: firstSecret && days !== null && days !== SECRET_DAYS ? days : null,
-        certificateBoundAccessTokens: mayBind && bound,
+        certificateBoundAccessTokens: bound,
         // A public client may not introspect: it sends none.
         introspectionAlgorithm: isPublic ? null : introspection,
         dpopBoundAccessTokens: dpop,
@@ -364,7 +346,7 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
           </VStack>
           {isPublic ? null : (
             <RadioList label={text.methodLabel} value={method} onChange={chooseMethod} size="sm">
-              {CONFIDENTIAL_METHODS.map((value) => (
+              {CONFIDENTIAL_METHODS.filter((value) => !boundWorkload || WORKLOAD_METHODS.includes(value)).map((value) => (
                 <RadioListItem
                   key={value}
                   value={value}
@@ -393,16 +375,15 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
               />
             </>
           ) : null}
-          {chosenMethod === "tls_client_auth" ? (
+          {chosenMethod === "tls_client_auth" && !boundWorkload ? (
             <VStack gap={1}>
               <Text>{text.identityKindLabel}</Text>
               <SegmentedControl
                 label={text.identityKindLabel}
                 value={chosenIdentity}
-                onChange={(value) => setChosenIdentity(value === "linkerd" || value === "subject" ? value : "spiffe")}
+                onChange={(value) => setChosenIdentity(value === "subject" ? value : "spiffe")}
               >
                 <SegmentedControlItem value="spiffe" label={text.spiffeIdLabel} />
-                <SegmentedControlItem value="linkerd" label={text.linkerdIdentityLabel} />
                 <SegmentedControlItem value="subject" label={text.subjectValueChoice} />
               </SegmentedControl>
             </VStack>
@@ -430,22 +411,6 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
               />
             </>
           ) : null}
-          {mayActAs ? (
-            <TextInput
-              label={text.principalServiceAccountLabel}
-              description={text.principalOptionalHint}
-              value={principal}
-              onChange={(typed) => {
-                setPrincipal(typed);
-                setNotPrincipal(false);
-              }}
-              status={notPrincipal ? { type: "error", message: text.principalNotAnIdentifier } : undefined}
-              autoComplete="off"
-              autoCapitalize="none"
-              hasSpellCheck={false}
-              width="100%"
-            />
-          ) : null}
           {firstSecret ? (
             <TextInput
               label={text.firstSecretLifetimeLabel}
@@ -463,18 +428,6 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
               description={text.spiffeIdHint}
               value={spiffeId}
               onChange={setSpiffeId}
-              autoComplete="off"
-              autoCapitalize="none"
-              hasSpellCheck={false}
-              width="100%"
-            />
-          ) : null}
-          {identity === "linkerd" ? (
-            <TextInput
-              label={text.linkerdIdentityLabel}
-              description={text.linkerdIdentityHint}
-              value={linkerdIdentity}
-              onChange={setLinkerdIdentity}
               autoComplete="off"
               autoCapitalize="none"
               hasSpellCheck={false}
@@ -572,14 +525,12 @@ export function ClientForm({ client, current, submit, onClose, text }: Props) {
               </Text>
             </VStack>
           )}
-          {mayBind ? (
-            <VStack gap={1}>
-              <Switch label={text.certificateBoundLabel} value={bound} onChange={setBound} />
-              <Text type="supporting" color="secondary">
-                {text.certificateBoundHint}
-              </Text>
-            </VStack>
-          ) : null}
+          <VStack gap={1}>
+            <Switch label={text.certificateBoundLabel} value={bound} onChange={setBound} />
+            <Text type="supporting" color="secondary">
+              {text.certificateBoundHint}
+            </Text>
+          </VStack>
           <VStack gap={1}>
             <Switch label={text.dpopBoundLabel} value={dpop} onChange={setDpop} />
             <Text type="supporting" color="secondary">

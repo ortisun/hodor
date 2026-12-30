@@ -1,3 +1,4 @@
+import { ArrowRight, type LucideIcon } from "lucide-react";
 import { Button } from "@astryxdesign/core/Button";
 import type { Messages } from "../messages";
 
@@ -17,6 +18,7 @@ export function Submit({ label, busy, text, disabled = false }: SubmitProps) {
   return (
     <Button
       type="submit"
+      endContent={label === text.continue && !busy ? <ArrowRight size={17} aria-hidden="true" /> : undefined}
       variant="primary"
       size="lg"
       width="100%"
@@ -28,6 +30,7 @@ export function Submit({ label, busy, text, disabled = false }: SubmitProps) {
 }
 
 interface ActionProps {
+  icon?: LucideIcon;
   label: string;
   /** How much the action stands out. A page has one primary action at most. */
   variant?: "primary" | "secondary" | "ghost";
@@ -36,6 +39,17 @@ interface ActionProps {
 }
 
 /** A button that does something other than sending the form. */
-export function Action({ label, variant = "secondary", busy = false, onClick }: ActionProps) {
-  return <Button variant={variant} size="lg" width="100%" label={label} isLoading={busy} onClick={onClick} />;
+export function Action({ icon: Icon, label, variant = "secondary", busy = false, onClick }: ActionProps) {
+  return (
+    <Button
+      icon={Icon ? <Icon aria-hidden="true" size={18} /> : undefined}
+      className={variant === "secondary" ? "auth-alternative" : undefined}
+      variant={variant}
+      size="lg"
+      width="100%"
+      label={label}
+      isLoading={busy}
+      onClick={onClick}
+    />
+  );
 }

@@ -8,7 +8,7 @@
 //! "Clients that act as a workload".
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_adapters_crypto::{OsRandom, Sha256Digest};
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
@@ -35,6 +35,7 @@ const API: &str = "urn:hodor:authorization";
 const PAYROLL: &str = "urn:example:payroll";
 
 struct World {
+    issuer: String,
     server: Server,
     /// Kept alive for as long as the server runs.
     database: TestDatabase,
@@ -116,8 +117,14 @@ async fn configured_world(settings: &[(&str, &str)]) -> World {
     .expect("token");
     let mut environment = vec![("HODOR_SECRET_KEYS", ROOT_KEY)];
     environment.extend_from_slice(settings);
+    support::spiffe::trust(&database, &tenant).await;
     let server = start_server_with(&database, &environment).await;
+    let public = settings
+        .iter()
+        .find(|(name, _)| *name == "HODOR_PUBLIC_URL")
+        .map_or("http://localhost:8080", |(_, value)| *value);
     World {
+        issuer: format!("{public}/tenants/acme"),
         server,
         database,
         tenant,
@@ -158,26 +165,25 @@ impl World {
         answer
     }
 
-    /// A form to an OAuth endpoint, with the client's secret.
+    /// A form to an OAuth endpoint, with a fresh JWT-SVID.
     async fn oauth(
         &self,
         endpoint: &str,
         client: &(String, String),
         pairs: &[(&str, &str)],
     ) -> (StatusCode, Value) {
-        let basic = STANDARD.encode(format!("{}:{}", client.0, client.1));
         let response = Client::new()
             .post(format!(
                 "{}/tenants/acme/oauth2/{endpoint}",
                 self.server.base
             ))
-            .header("authorization", format!("Basic {basic}"))
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(
-                form_urlencoded::Serializer::new(String::new())
-                    .extend_pairs(pairs)
-                    .finish(),
-            )
+            .body(support::spiffe::form_for(
+                &self.issuer,
+                &client.0,
+                &client.1,
+                pairs,
+            ))
             .send()
             .await
             .expect("response");
@@ -335,7 +341,7 @@ async fn payroll_and_its_service_account(world: &World) -> (String, (String, Str
             Some(json!({
                 "name": "Nightly export", "type": "confidential",
                 "grant_types": ["client_credentials"], "allowed_scopes": ["authz:evaluate"],
-                "principal": account
+                "principal": account, "spiffe_id": support::spiffe::id(&account)
             })),
         )
         .await;
@@ -353,10 +359,7 @@ async fn payroll_and_its_service_account(world: &World) -> (String, (String, Str
         account,
         (
             client["id"].as_str().expect("id").to_owned(),
-            client["client_secret"]
-                .as_str()
-                .expect("a secret")
-                .to_owned(),
+            client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
         ),
         payroll["id"].as_str().expect("id").to_owned(),
     )
@@ -515,7 +518,7 @@ async fn a_service_account_or_an_agent_cannot_sign_in_through_the_interaction_in
                 "name": "Web", "type": "confidential",
                 "grant_types": ["authorization_code"],
                 "redirect_uris": ["https://web.example.com/callback"],
-                "principal": account["id"]
+                "principal": account["id"], "spiffe_id": "spiffe://workloads.test/service/web"
             })),
         )
         .await;
@@ -524,46 +527,34 @@ async fn a_service_account_or_an_agent_cannot_sign_in_through_the_interaction_in
 }
 
 #[tokio::test]
-async fn a_service_accounts_api_key_asks_the_authorization_api_and_the_administration_interface() {
+async fn workload_administration_requires_spiffe_audience_scope_and_role() {
     let world = world().await;
-    let (account, _, payroll) = payroll_and_its_service_account(&world).await;
-    let made = world
-        .admin(
+    let (account, client) = payroll_with_a_service_account(&world).await;
+    let (status, refused) = world
+        .admin_with(
+            &world.administrator,
             Method::POST,
             &format!("/service-accounts/{account}/api-keys"),
-            Some(json!({
-                "name": "Payroll checks", "scopes": ["authz:evaluate", "users:read"],
-                "application_id": payroll
-            })),
+            Some(json!({"name":"Reports","scopes":["users:read"]})),
         )
         .await;
-    let key = made["api_key"].as_str().expect("the key, once").to_owned();
-    // Recognized by its prefix, as a secret scanner would.
-    let pattern = key.strip_prefix("hodor_ak_").expect("the prefix");
-    assert!(
-        pattern.len() == 64
-            && pattern
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-        "{key}"
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused["code"], "credential.workload_spiffe_required");
+    let admin = support::spiffe::admin_token(
+        &world.server.base,
+        "acme",
+        &world.administrator,
+        &account,
+        "users:read",
+    )
+    .await;
+    assert_eq!(
+        world
+            .admin_with(&admin, Method::GET, "/users", None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
     );
-    let listed = world
-        .admin(
-            Method::GET,
-            &format!("/service-accounts/{account}/api-keys"),
-            None,
-        )
-        .await;
-    assert!(!listed.to_string().contains(pattern), "shown once");
-
-    // The Authorization API takes it in place of a token, for Payroll.
-    let (status, decision) = world.evaluate(&key, &account).await;
-    assert_eq!(status, StatusCode::OK, "{decision}");
-    assert_eq!(decision["decision"], "ALLOW");
-
-    // The administration interface takes it once its holder holds a role.
-    let (status, _) = world.admin_with(&key, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
     AuthorizationService::new(
         Arc::new(world.database.app().clone()),
         Arc::new(PgRoleAssignmentStore),
@@ -571,77 +562,119 @@ async fn a_service_accounts_api_key_asks_the_authorization_api_and_the_administr
     )
     .assign(
         &world.tenant,
-        account.parse().expect("an identifier"),
+        account.parse().expect("account ID"),
         Role::TenantAuditor,
         Caller::system(),
     )
     .await
-    .expect("a role");
-    let (status, users) = world.admin_with(&key, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::OK, "{users}");
-    let (status, _) = world.admin_with(&key, Method::GET, "/groups", None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "not among its scopes");
-
-    // A value with the prefix that is no key is refused like any other.
-    let forged = format!("hodor_ak_{}", "f".repeat(64));
-    assert_eq!(
-        world.evaluate(&forged, &account).await.0,
-        StatusCode::UNAUTHORIZED
-    );
-
-    // An expired key is refused.
-    let second = world
-        .admin(
-            Method::POST,
-            &format!("/service-accounts/{account}/api-keys"),
-            Some(json!({ "name": "Short lived", "scopes": ["users:read"] })),
-        )
-        .await;
-    let short = second["api_key"].as_str().expect("the key").to_owned();
+    .expect("issue administration token");
     assert_eq!(
         world
-            .admin_with(&short, Method::GET, "/users", None)
+            .admin_with(&admin, Method::GET, "/users", None)
             .await
             .0,
         StatusCode::OK
     );
-    sqlx::query(
-        "UPDATE credential.api_key SET expires_at = created_at + interval '1 millisecond'
-         WHERE id = $1",
-    )
-    .bind(
-        second["id"]
-            .as_str()
-            .expect("id")
-            .parse::<sqlx::types::Uuid>()
-            .expect("a uuid"),
-    )
-    .execute(world.database.owner())
-    .await
-    .expect("expired");
-    let (status, refused) = world.admin_with(&short, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(refused["code"], "admin.not_authenticated");
+    assert_eq!(
+        world
+            .admin_with(&admin, Method::GET, "/applications", None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let other = world.token(&client).await.1;
+    assert_eq!(
+        world
+            .admin_with(
+                other["access_token"].as_str().expect("access_token"),
+                Method::GET,
+                "/users",
+                None
+            )
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
 
-    // A revoked key is refused at once, by both.
-    let (status, _) = world
-        .admin_with(
-            &world.administrator,
-            Method::DELETE,
-            &format!(
-                "/service-accounts/{account}/api-keys/{}",
-                made["id"].as_str().expect("id")
-            ),
-            None,
-        )
+#[tokio::test]
+async fn giving_group_mappings_needs_the_group_scope_even_for_an_administrator() {
+    let world = world().await;
+    let (account, _) = payroll_with_a_service_account(&world).await;
+    let finance = world
+        .admin(Method::POST, "/groups", Some(json!({"name":"Finance"})))
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    AuthorizationService::new(
+        Arc::new(world.database.app().clone()),
+        Arc::new(PgRoleAssignmentStore),
+        Arc::new(SystemClock),
+    )
+    .assign(
+        &world.tenant,
+        account.parse().expect("account ID"),
+        Role::TenantAdministrator,
+        Caller::system(),
+    )
+    .await
+    .expect("issue administration token");
+    let token = support::spiffe::admin_token(
+        &world.server.base,
+        "acme",
+        &world.administrator,
+        &account,
+        "identity-providers:read identity-providers:write",
+    )
+    .await;
+    let provider = json!({"alias":"corporate","display_name":"Example","issuer":"https://accounts.example.com","client_id":"hodor","client_secret":"test-secret"});
+    let mut mapped = provider.clone();
+    mapped["group_mappings"] =
+        json!([{"claim":"groups","value":"finance-staff","group_id":finance["id"]}]);
     assert_eq!(
-        world.evaluate(&key, &account).await.0,
-        StatusCode::UNAUTHORIZED
+        world
+            .admin_with(
+                &token,
+                Method::POST,
+                "/identity-providers",
+                Some(mapped.clone())
+            )
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, created) = world
+        .admin_with(&token, Method::POST, "/identity-providers", Some(provider))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let path = format!(
+        "/identity-providers/{}",
+        created["id"].as_str().expect("id")
     );
     assert_eq!(
-        world.admin_with(&key, Method::GET, "/users", None).await.0,
-        StatusCode::UNAUTHORIZED
+        world
+            .admin_with(
+                &token,
+                Method::PATCH,
+                &path,
+                Some(json!({"group_mappings":[]}))
+            )
+            .await
+            .0,
+        StatusCode::FORBIDDEN
     );
+    assert_eq!(
+        world
+            .admin_with(
+                &token,
+                Method::PATCH,
+                &path,
+                Some(json!({"on_disable":"unlink"}))
+            )
+            .await
+            .0,
+        StatusCode::OK
+    );
+    mapped["alias"] = json!("partner");
+    world
+        .admin(Method::POST, "/identity-providers", Some(mapped))
+        .await;
 }

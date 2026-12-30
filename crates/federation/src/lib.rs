@@ -32,8 +32,8 @@ pub mod api {
         Given, NamedRoutingRule, Route, RouteQuestion, RoutingPorts, RoutingService,
     };
     pub use crate::application::saml::{
-        MAX_SAML_POSTED_BYTES, SamlClient, saml_assertion_consumer_address, saml_metadata_address,
-        saml_service_provider,
+        MAX_SAML_POSTED_BYTES, SamlClient, SamlDecryption, saml_assertion_consumer_address,
+        saml_metadata_address, saml_service_provider,
     };
     pub use crate::application::service::{
         CLIENT_SECRET as CLIENT_SECRET_PURPOSE, ChangeProvider, CreateProvider, FederationService,
@@ -43,6 +43,9 @@ pub mod api {
         PolicyProgress, THROUGH_ACCOUNT_PAGE,
     };
     pub use crate::application::sign_in::CODE_VERIFIER as CODE_VERIFIER_PURPOSE;
+    pub use crate::application::sign_in::logout::{
+        SAML_SESSION_PURPOSE, SamlAssociation, SamlSessionStore, Upstream, UpstreamSession,
+    };
     pub use crate::application::sign_in::{
         EXTERNAL_STEP, ExternalIdentityAuthenticator, ExternalSignIn, LINK_MARK, LinkAnswer,
         ListedLink, OfferedProvider, callback_address,
@@ -66,7 +69,7 @@ pub mod api {
         MAX_AUTOMATIC_LINKING_DOMAINS, MAX_CUSTOM_ATTRIBUTES, MicrosoftSettings,
         PERSONAL_ACCOUNTS_TENANT, ProviderId, ProviderKind, ProviderSettings, ProviderSnapshot,
         ProviderStatus, SETTING_NAMES, SamlSettings, claims_from, custom_values_from,
-        directory_host, is_tenant_identifier,
+        directory_host, is_tenant_identifier, signing_keys,
     };
     pub use crate::domain::routing::{
         CheckedRuleInput, DEFAULT_PRIORITY, LONGEST_RULE_NAME, MOST_ROUTING_RULES,
@@ -76,5 +79,13 @@ pub mod api {
         domain_of_address, routes_by_address, routing_rule_invalid,
         routing_rule_modified_concurrently, routing_rule_not_found, too_many_routing_rules,
         tried_for, unknown_provider,
+    };
+    pub use hodor_saml::{
+        BrowserRequest as SamlBrowserRequest, EncryptedElement as SamlEncryptedElement,
+        EncryptionKey as SamlEncryptionKey, LoginRequest as SamlLoginRequest,
+        LoginResponse as SamlLoginResponse, LogoutRedirect as SamlLogoutRedirect,
+        LogoutRequest as SamlLogoutRequest, NameIdFormat as SamlNameIdFormat, RsaKey as SamlRsaKey,
+        identity_provider_metadata, login_request, read_service_provider,
+        read_service_provider_with_pins, request_id as saml_request_id,
     };
 }

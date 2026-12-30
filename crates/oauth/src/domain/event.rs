@@ -1,7 +1,7 @@
 //! What the OAuth context tells the rest of the system. Events carry
 //! identifiers, names and audiences; never a secret or its hash.
 
-use crate::domain::application::ApplicationId;
+use crate::domain::application::{ApplicationId, SamlClientId};
 use crate::domain::authorization::GrantId;
 use crate::domain::authorization_details::AuthorizationDetailsTypeId;
 use crate::domain::backchannel::LogoutDeliveryId;
@@ -25,6 +25,39 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum OauthEvent {
+    /// One browser decision on the release of an assertion.
+    SamlConsentDecided {
+        /// The registered client.
+        client_id: SamlClientId,
+        /// Whether the person approved this sign-on.
+        approved: bool,
+    },
+    /// A fresh authentication request was accepted for signing.
+    SamlRequestAccepted {
+        /// The selected client.
+        client_id: SamlClientId,
+    },
+    /// A SAML service provider was registered.
+    SamlClientRegistered {
+        /// Application that owns this registration.
+        application_id: ApplicationId,
+        /// SAML registration.
+        client_id: SamlClientId,
+    },
+    /// The approved signing keys of a SAML service provider changed.
+    SamlSigningKeysChanged {
+        /// Owner of the registration.
+        application_id: ApplicationId,
+        /// Updated registration.
+        client_id: SamlClientId,
+    },
+    /// A SAML service provider was removed.
+    SamlClientRemoved {
+        /// Application that owned this registration.
+        application_id: ApplicationId,
+        /// SAML registration.
+        client_id: SamlClientId,
+    },
     /// An application was registered.
     ApplicationCreated {
         /// The application.
@@ -704,6 +737,11 @@ pub struct DescribedAssertionIssuer {
 impl DomainEvent for OauthEvent {
     fn event_type(&self) -> &'static str {
         match self {
+            Self::SamlClientRegistered { .. } => "oauth.saml_client_registered",
+            Self::SamlSigningKeysChanged { .. } => "oauth.saml_signing_keys_changed",
+            Self::SamlClientRemoved { .. } => "oauth.saml_client_removed",
+            Self::SamlConsentDecided { .. } => "oauth.saml_consent_decided",
+            Self::SamlRequestAccepted { .. } => "oauth.saml_request_accepted",
             Self::ApplicationCreated { .. } => "oauth.application_created",
             Self::ApplicationChanged { .. } => "oauth.application_changed",
             Self::ApplicationEnabled { .. } => "oauth.application_enabled",

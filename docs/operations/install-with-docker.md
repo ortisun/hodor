@@ -41,7 +41,7 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image instead:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.7.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.8.0 .
 ```
 
 The first build takes several minutes. The image holds the three programs, the hosted pages and the admin console.
@@ -77,7 +77,7 @@ openssl rand -hex 24
 Make the key with the image you built, and write it after an identifier of your choice, such as `2026-11:` followed by what is printed:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli hodor:0.7.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli hodor:0.8.0 secrets generate-key
 ```
 
 Keep a copy of the key outside the machine. What it encrypted cannot be read without it; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later.
@@ -213,6 +213,8 @@ docker compose -f deploy/install/docker/compose.yaml exec --no-TTY postgres pg_d
 Keep the backups and the key of `HODOR_SECRET_KEYS` in different places, both outside the machine. A backup is worth what its last restore was worth: try one.
 
 ### Upgrading
+
+**From 0.7.0 to 0.8.0**, follow the [tenant endpoint migration](tenant-endpoints.md) before running these commands. Stop the old server and worker before starting the new Compose services.
 
 1. Get the new version of the code. With a published version, its image is `ghcr.io/ortisun/hodor:<version>`; otherwise build its image under a new tag, as in [step 1](#1-get-the-image).
 2. Write the new tag in `HODOR_IMAGE`.

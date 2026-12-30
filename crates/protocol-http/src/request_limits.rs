@@ -94,6 +94,13 @@ pub(crate) fn endpoint_of(method: &Method, path: &str) -> Option<LimitedEndpoint
     let post = method == Method::POST;
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match segments.as_slice() {
+        ["saml", "idp", "launch"] if method == Method::GET => {
+            Some(LimitedEndpoint::IdentityProvider)
+        }
+        ["saml", "idp", "consent"] if post => Some(LimitedEndpoint::IdentityProvider),
+        ["saml", "idp", "sso"] if post || method == Method::GET => {
+            Some(LimitedEndpoint::IdentityProvider)
+        }
         ["oauth2", "token"] if post => Some(LimitedEndpoint::Token),
         ["oauth2", "par"] if post => Some(LimitedEndpoint::PushedRequest),
         ["oauth2", "bc-authorize"] if post => Some(LimitedEndpoint::BackchannelAuthentication),
@@ -384,6 +391,26 @@ mod tests {
         for (method, path, expected) in [
             (&post, "/oauth2/token", Some(LimitedEndpoint::Token)),
             (&get, "/oauth2/token", None),
+            (
+                &get,
+                "/saml/idp/sso",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &post,
+                "/saml/idp/sso",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &get,
+                "/saml/idp/launch",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &post,
+                "/saml/idp/consent",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
             (&post, "/mcp", Some(LimitedEndpoint::AuthorizationApi)),
             (&post, "/oauth2/par", Some(LimitedEndpoint::PushedRequest)),
             (

@@ -457,6 +457,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "a hash of a random receipt",
     ),
     (
+        "oauth.saml_request",
+        "consent_hash",
+        "a digest of the session-bound consent ticket",
+    ),
+    (
         "oauth.client_secret",
         "secret_hash",
         "a hash of a random client secret",

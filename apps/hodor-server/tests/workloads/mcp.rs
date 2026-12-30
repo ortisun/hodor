@@ -64,13 +64,13 @@ async fn machine_token(world: &World, application: &str, principal: &str, scope:
             &format!("/applications/{application}/clients"),
             Some(json!({
                 "name":principal, "type":"confidential","grant_types":["client_credentials"],
-                "principal":principal, "allowed_scopes":["mcp:identity","mcp:check"]
+                "principal":principal, "spiffe_id":support::spiffe::id(principal), "allowed_scopes":["mcp:identity","mcp:check"]
             })),
         )
         .await;
     let credentials = (
         client["id"].as_str().expect("id").to_owned(),
-        client["client_secret"].as_str().expect("secret").to_owned(),
+        client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
     );
     let (status, issued) = world
         .oauth(

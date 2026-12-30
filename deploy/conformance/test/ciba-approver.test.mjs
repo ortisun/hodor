@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { approverOf, approverServer } from "../ciba-approver.mjs";
 
-const KEY = "hodor_ak_the-service";
+const TOKEN = "device.access.token";
 const PERSON = "0193f1c2-0000-7000-8000-000000000001";
 const SUITE_CLIENT = "client-of-the-suite";
 
@@ -61,7 +61,7 @@ async function fakeAdmin({ waiting = [], listedEmpty = 0, answerStatus = 200, li
 async function helperFor(admin, options = {}) {
   const answer = approverOf({
     admin: admin.base,
-    apiKey: KEY,
+    accessToken: TOKEN,
     userId: PERSON,
     clientId: SUITE_CLIENT,
     waitMs: 1_000,
@@ -91,7 +91,7 @@ test("approves the newest request of the suite's client through the operation, v
     admin.seen.map(({ method, path }) => `${method} ${path}`),
     [`GET /users/${PERSON}/backchannel-authentication-requests`, "POST /backchannel-authentication-requests/r-new:approve"],
   );
-  assert.ok(admin.seen.every((seen) => seen.authorization === `Bearer ${KEY}`));
+  assert.ok(admin.seen.every((seen) => seen.authorization === `Bearer ${TOKEN}`));
   assert.deepEqual(admin.seen[1].body, { user_id: PERSON, assurance: "multi_factor" });
   // The identifier only the client holds never reaches Hodor.
   assert.ok(admin.seen.every((seen) => !JSON.stringify(seen).includes("what-the-client-holds")));
@@ -168,7 +168,7 @@ test("answers 502 with what Hodor said when it refuses", async (t) => {
   assert.equal(body.hodor.body.code, "oauth.backchannel_assurance_not_allowed");
 });
 
-test("answers 502 when the key may not list", async (t) => {
+test("answers 502 when the token may not list", async (t) => {
   const admin = await fakeAdmin({ listStatus: 403 });
   const helper = await helperFor(admin);
   t.after(() => {

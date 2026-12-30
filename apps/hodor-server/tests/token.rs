@@ -327,10 +327,11 @@ async fn token(
                 .finish(),
         );
     if let Some((id, secret)) = basic {
-        request = request.header(
-            "authorization",
-            format!("Basic {}", STANDARD.encode(format!("{id}:{secret}"))),
-        );
+        request = if secret.starts_with("spiffe://") {
+            request.body(support::spiffe::form(slug, id, secret, pairs))
+        } else {
+            request.basic_auth(id, Some(secret))
+        };
     }
     let response = request.send().await.expect("response");
     let status = response.status();
@@ -884,10 +885,11 @@ async fn ask_about(
                 .finish(),
         );
     if let Some(secret) = secret {
-        request = request.header(
-            "authorization",
-            format!("Basic {}", STANDARD.encode(format!("{id}:{secret}"))),
-        );
+        request = if secret.starts_with("spiffe://") {
+            request.body(support::spiffe::form(slug, id, secret, &[("token", token)]))
+        } else {
+            request.basic_auth(id, Some(secret))
+        };
     }
     let response = request.send().await.expect("response");
     let status = response.status();
@@ -1306,7 +1308,7 @@ const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
 
 /// An agent of the tenant, and its client allowed client credentials and
 /// token exchange from Payroll's audience to itself. Answers the agent and
-/// the client's identifier and secret.
+/// the client and SPIFFE identifiers.
 async fn agent_with_a_client(
     database: &TestDatabase,
     tenant: &Tenant,
@@ -1336,6 +1338,10 @@ async fn agent_with_a_client(
         Vec::new(),
     );
     settings.allowed_scopes = vec!["payroll:read".to_owned()];
+    support::spiffe::trust(database, &tenant.context).await;
+    let id = support::spiffe::id(agent);
+    settings.spiffe_id = Some(hodor_oauth::api::SpiffeId::parse(&id).expect("SPIFFE ID"));
+    settings.authentication_method = hodor_oauth::api::AuthenticationMethod::SpiffeJwt;
     settings.principal = Some(agent);
     settings.exchange_rules = vec![hodor_oauth::api::ExchangeRule {
         subject_audience: AUDIENCE.to_owned(),
@@ -1355,13 +1361,8 @@ async fn agent_with_a_client(
         )
         .await
         .expect("client");
-    (
-        agent,
-        (
-            client.id().to_string(),
-            secret.expect("a secret").expose().to_owned(),
-        ),
-    )
+    assert!(secret.is_none());
+    (agent, (client.id().to_string(), id))
 }
 
 fn exchange_form<'a>(

@@ -566,7 +566,7 @@ async fn an_administrators_token_is_refused_by_every_operation_of_another_tenant
             tried += 1;
         }
     }
-    assert_eq!(tried, 302, "every documented operation was tried");
+    assert_eq!(tried, 306, "every documented operation was tried");
 
     // The token is good where it belongs, and nothing happened in Globex:
     // it has its two users, both active.
@@ -1647,24 +1647,29 @@ async fn oauth_form(
     client: (&str, &str),
     pairs: &[(&str, &str)],
 ) -> (StatusCode, serde_json::Value) {
-    use base64::Engine as _;
-    let basic =
-        base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", client.0, client.1));
-    let response = Client::new()
+    let request = Client::new()
         .post(format!(
             "{}/tenants/{}/oauth2/{endpoint}",
             world.server.base, tenant.slug
         ))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .header("authorization", format!("Basic {basic}"))
-        .body(
+        .header("content-type", "application/x-www-form-urlencoded");
+    let response = if client.1.starts_with("spiffe://") {
+        request.body(support::spiffe::form(
+            tenant.slug,
+            client.0,
+            client.1,
+            pairs,
+        ))
+    } else {
+        request.basic_auth(client.0, Some(client.1)).body(
             form_urlencoded::Serializer::new(String::new())
                 .extend_pairs(pairs)
                 .finish(),
         )
-        .send()
-        .await
-        .expect("response");
+    }
+    .send()
+    .await
+    .expect("response");
     let status = response.status();
     (
         status,
@@ -2517,6 +2522,7 @@ async fn service_account_with_a_client(
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
+    support::spiffe::trust(&world.database, &tenant.context).await;
     let (status, client) = world
         .admin(
             tenant,
@@ -2526,7 +2532,7 @@ async fn service_account_with_a_client(
             Some(serde_json::json!({
                 "name": "Nightly export", "type": "confidential",
                 "grant_types": ["client_credentials"], "allowed_scopes": ["read"],
-                "principal": account
+                "spiffe_id":support::spiffe::id(&account), "principal": account
             })),
         )
         .await;
@@ -2535,7 +2541,7 @@ async fn service_account_with_a_client(
         account,
         (
             client["id"].as_str().expect("id").to_owned(),
-            client["client_secret"].as_str().expect("secret").to_owned(),
+            client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
         ),
     )
 }
@@ -3283,18 +3289,9 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
     let (acme, globex) = (&world.acme, &world.globex);
     let (account, _) = service_account_with_a_client(&world, acme).await;
     let (theirs, _) = service_account_with_a_client(&world, globex).await;
-    let (status, made) = world
-        .admin(
-            acme,
-            &acme.administrator_token,
-            Method::POST,
-            &format!("/service-accounts/{account}/api-keys"),
-            Some(serde_json::json!({ "name": "Reports", "scopes": ["users:read"] })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{made}");
-    let key = made["api_key"].as_str().expect("the key").to_owned();
-    let key_id = made["id"].as_str().expect("id").to_owned();
+    // An active API key persisted by a previous release cannot authenticate anywhere.
+    let (key_id, key) =
+        support::legacy_key(&world.database, &acme.context, &account, "users:read", None).await;
     AuthorizationService::new(
         Arc::new(world.database.app().clone()),
         Arc::new(PgRoleAssignmentStore),
@@ -3309,7 +3306,11 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
     .await
     .expect("a role");
     let (status, _) = world.admin(acme, &key, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::OK, "it works where it belongs");
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "retired even in the issuing tenant"
+    );
 
     // Presented to Globex, at its administration interface and at its
     // Authorization API, it is not known.
@@ -3357,6 +3358,10 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
         let (status, body) = world
             .admin(globex, globex_token, method.clone(), &path, None)
             .await;
+        if path.contains(&theirs) && method == Method::POST {
+            assert_eq!(body["code"], "credential.workload_spiffe_required");
+            continue;
+        }
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
         assert!(
             body["code"] == "identity.workload_not_found"
@@ -3388,9 +3393,9 @@ async fn a_service_accounts_api_key_of_one_tenant_means_nothing_in_another() {
         .await;
     assert_eq!(keys["items"].as_array().map(Vec::len), Some(1), "{keys}");
 
-    // And it still works where it belongs.
+    // The inventory remains visible, but the credential is still refused.
     let (status, _) = world.admin(acme, &key, Method::GET, "/users", None).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 /// The person's access token in a tenant, from a code of its third-party
@@ -3475,6 +3480,7 @@ async fn agent_with_its_token(world: &World, tenant: &Tenant) -> ((String, Strin
             Some(serde_json::json!({ "name": "Assistant", "first_party": true })),
         )
         .await;
+    support::spiffe::trust(&world.database, &tenant.context).await;
     let (status, client) = world
         .admin(
             tenant,
@@ -3490,7 +3496,7 @@ async fn agent_with_its_token(world: &World, tenant: &Tenant) -> ((String, Strin
                     "client_credentials", "urn:ietf:params:oauth:grant-type:token-exchange"
                 ],
                 "allowed_scopes": ["invoices:read"],
-                "principal": agent["id"],
+                "spiffe_id":support::spiffe::id(agent["id"].as_str().expect("id")), "principal": agent["id"],
                 "exchange_rules": [{ "subject_audience": AUDIENCE, "audience": AUDIENCE }]
             })),
         )
@@ -3498,7 +3504,7 @@ async fn agent_with_its_token(world: &World, tenant: &Tenant) -> ((String, Strin
     assert_eq!(status, StatusCode::CREATED, "{client}");
     let pair = (
         client["id"].as_str().expect("id").to_owned(),
-        client["client_secret"].as_str().expect("secret").to_owned(),
+        client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
     );
     let (status, own) = oauth_form(
         world,
@@ -7588,6 +7594,7 @@ async fn signing_client(world: &World, tenant: &Tenant) -> (String, String) {
     )
     .await
     .expect("role");
+    support::spiffe::trust(&world.database, &tenant.context).await;
     let (status, client) = world
         .admin(
             tenant,
@@ -7600,7 +7607,7 @@ async fn signing_client(world: &World, tenant: &Tenant) -> (String, String) {
             Some(serde_json::json!({
                 "name": "cert-manager issuer",
                 "type": "confidential",
-                "principal": account["id"],
+                "spiffe_id":support::spiffe::id(account["id"].as_str().expect("id")), "principal": account["id"],
                 "grant_types": ["client_credentials"],
                 "allowed_scopes": ["certificate-authority:sign"],
             })),
@@ -7609,16 +7616,12 @@ async fn signing_client(world: &World, tenant: &Tenant) -> (String, String) {
     assert_eq!(status, StatusCode::CREATED, "{client}");
     (
         client["id"].as_str().expect("id").to_owned(),
-        client["client_secret"]
-            .as_str()
-            .expect("a secret")
-            .to_owned(),
+        client["spiffe_id"].as_str().expect("SPIFFE ID").to_owned(),
     )
 }
 
 #[tokio::test]
 async fn a_signing_token_of_one_tenant_signs_nothing_at_another() {
-    use base64::Engine as _;
     use hodor_adapters_crypto::testing::certificates::{MeshIntermediate, MeshRequest};
     let world = world_with(&[
         ("HODOR_SECRET_KEYS", ROOT_KEY),
@@ -7630,20 +7633,19 @@ async fn a_signing_token_of_one_tenant_signs_nothing_at_another() {
     // the same audience, and a service account that signs.
     let (client, secret) = signing_client(&world, acme).await;
     signing_client(&world, globex).await;
-    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{client}:{secret}"));
-    let response = Client::new()
-        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
-        .header("authorization", format!("Basic {basic}"))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(
-            "grant_type=client_credentials&resource=urn%3Ahodor%3Acertificate-authority\
-             &scope=certificate-authority%3Asign",
-        )
-        .send()
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::OK);
-    let answer: serde_json::Value = response.json().await.expect("JSON");
+    let (status, answer) = oauth_form(
+        &world,
+        acme,
+        "token",
+        (&client, &secret),
+        &[
+            ("grant_type", "client_credentials"),
+            ("resource", "urn:hodor:certificate-authority"),
+            ("scope", "certificate-authority:sign"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     let signing = answer["access_token"].as_str().expect("a token").to_owned();
 
     let mesh = MeshIntermediate::new(&MeshRequest::authority("istio-ca"));
@@ -11117,20 +11119,17 @@ async fn a_backchannel_authentication_request_means_nothing_in_another_tenant() 
         )
         .await
         .expect("role");
-        let (status, made) = world
-            .admin(
-                tenant,
+        support::spiffe::trust(&world.database, &tenant.context).await;
+        devices.push(
+            support::spiffe::admin_token(
+                &world.server.base,
+                tenant.slug,
                 &tenant.administrator_token,
-                Method::POST,
-                &format!("/service-accounts/{account}/api-keys"),
-                Some(serde_json::json!({
-                    "name": "Telephone application",
-                    "scopes": ["backchannel-authentication:answer"],
-                })),
+                &account,
+                "backchannel-authentication:answer",
             )
-            .await;
-        assert_eq!(status, StatusCode::CREATED, "{made}");
-        devices.push(made["api_key"].as_str().expect("the key").to_owned());
+            .await,
+        );
     }
     let (acme_device, globex_device) = (&devices[0], &devices[1]);
     // Listed only for Acme's Ana, by Acme's service.
@@ -15712,4 +15711,1256 @@ async fn one_tenants_messages_and_sender_are_its_own() {
 
     let (_, still) = call(&world, acme, Method::GET, version.to_owned(), None).await;
     assert_eq!(still["source"], "tenant");
+}
+
+#[tokio::test]
+async fn saml_clients_belong_to_one_application_and_tenant() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let (a, b) = (&world.acme, &world.globex);
+    let make = |tenant| {
+        created(
+            &world,
+            tenant,
+            "/applications",
+            serde_json::json!({"name":"Payroll","first_party":true}),
+        )
+    };
+    let one = make(a).await;
+    let two = make(b).await;
+    let path = |app: &str| format!("/applications/{app}/saml-clients");
+    let acs = "https://payroll.example.org/acs?x=1&y=2";
+    let registration =
+        serde_json::json!({"entity_id":"urn:example:payroll","assertion_consumer_service":acs});
+    let client = created(&world, a, &path(&one), registration.clone()).await;
+    let (status, _) = call(&world, b, Method::GET, path(&one), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &world,
+        a,
+        Method::POST,
+        path(&one),
+        Some(registration.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let xml = r#"<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="urn:example:payroll">
+        <SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+        <AssertionConsumerService index="0" Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"
+           Location="https://payroll.example.org/acs?x=1&amp;y=2"/>
+        </SPSSODescriptor></EntityDescriptor>"#;
+    let imported = created(
+        &world,
+        b,
+        &path(&two),
+        serde_json::json!({"metadata_xml":xml}),
+    )
+    .await;
+    assert_ne!(client, imported);
+    for body in [
+        serde_json::json!({"entity_id":"urn:invalid","assertion_consumer_service":"http://app.example/acs"}),
+        serde_json::json!({"entity_id":"urn:invalid","metadata_xml":xml}),
+        serde_json::json!({"metadata_xml":xml,"attributes":{"role":{"kind":"organization","attribute":"id"}}}),
+        serde_json::json!({"metadata_xml":xml,"attributes":{"mail":{"kind":"unknown"}}}),
+        serde_json::json!({"metadata_xml":"<!DOCTYPE md><md/>"}),
+    ] {
+        let (status, _) = call(&world, a, Method::POST, path(&one), Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let remove = |id: &str| format!("{}/{id}", path(&two));
+    assert_eq!(
+        call(&world, b, Method::DELETE, remove(&client), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, list) = call(&world, b, Method::GET, path(&two), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"][0]["assertion_consumer_service"], acs);
+    assert_eq!(list["items"][0]["entity_id"], registration["entity_id"]);
+    assert!(list["items"][0].get("metadata_xml").is_none());
+    assert_eq!(
+        call(&world, b, Method::DELETE, remove(&imported), None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&world, b, Method::GET, path(&two), None).await.1["items"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        call(&world, a, Method::GET, path(&one), None).await.1["items"][0]["id"],
+        client
+    );
+}
+
+#[tokio::test]
+async fn saml_sso_pins_the_tenant_recipient_and_request() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let acs = "https://books.example.org/acs";
+    created(
+        &world,
+        tenant,
+        &format!("/applications/{app}/saml-clients"),
+        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":acs}),
+    )
+    .await;
+    let mut browser = Browser::not_following(&world.server);
+    let (status, _, metadata) = browser
+        .navigate(Method::GET, "/tenants/acme/saml/idp/metadata", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let issuer = "http://localhost:8080/tenants/acme/saml/idp/metadata";
+    assert!(metadata.contains(issuer) && metadata.contains("RSAKeyValue"));
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
+    let request = |dest: &str| saml_login_form("urn:test:books", dest, &now);
+    let sso = "/tenants/acme/saml/idp/sso";
+    let valid = request(acs);
+    assert_eq!(
+        browser.navigate(Method::POST, sso, Some(&valid)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (_, login) = browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    assert_eq!(login["status"], "completed");
+    for body in [
+        request("https://books.example.org/acs/other"),
+        format!("{valid}&SAMLRequest=duplicate"),
+        format!("{valid}&Signature=ignored"),
+    ] {
+        let (status, _, reply) = browser.navigate(Method::POST, sso, Some(&body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!reply.contains("SAMLResponse"));
+    }
+    let (status, _, html) = browser.navigate(Method::POST, sso, Some(&valid)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(acs) && html.contains("RelayState"));
+    let xml = saml_response_xml(&html);
+    assert_eq!(xml.matches("<ds:SignatureValue>").count(), 2);
+    for wanted in [
+        "InResponseTo=\"_req1\"",
+        issuer,
+        "urn:test:books",
+        acs,
+        "nameid-format:persistent",
+    ] {
+        assert!(xml.contains(wanted), "missing {wanted}");
+    }
+    assert!(!xml.contains(EMAIL));
+    assert_eq!(
+        browser.navigate(Method::POST, sso, Some(&valid)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, login) = browser.sign_in(world.globex.slug, EMAIL, PASSWORD).await;
+    assert_eq!(login["status"], "completed");
+    assert_eq!(
+        browser
+            .navigate(Method::POST, "/tenants/globex/saml/idp/sso", Some(&valid))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+fn saml_response_xml(html: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let value = html
+        .split_once("name=\"SAMLResponse\" value=\"")
+        .expect("response")
+        .1
+        .split('"')
+        .next()
+        .expect("value");
+    String::from_utf8(STANDARD.decode(value).expect("base64")).expect("XML")
+}
+
+#[tokio::test]
+async fn saml_subjects_are_pairwise_per_application_or_fresh_per_request() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let acs = "https://books.example.org/acs";
+    for (name, entities) in [
+        ("Books", &["urn:books", "urn:books:mobile"][..]),
+        ("Other", &["urn:other"][..]),
+    ] {
+        let app = created(
+            &world,
+            tenant,
+            "/applications",
+            serde_json::json!({"name":name,"first_party":true}),
+        )
+        .await;
+        for entity in entities {
+            created(
+                &world,
+                tenant,
+                &format!("/applications/{app}/saml-clients"),
+                serde_json::json!({"entity_id":entity,"assertion_consumer_service":acs}),
+            )
+            .await;
+        }
+    }
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
+    let transient =
+        r#"<p:NameIDPolicy Format="urn:oasis:names:tc:SAML:2.0:nameid-format:transient"/>"#;
+    let mut subjects = Vec::new();
+    for (entity, id, policy) in [
+        ("urn:books", "_books", ""),
+        ("urn:books:mobile", "_mobile", ""),
+        ("urn:other", "_other", ""),
+        ("urn:books", "_first", transient),
+        ("urn:books", "_second", transient),
+    ] {
+        let form = saml_form(entity, acs, &now, id, policy);
+        let (status, _, html) = browser
+            .navigate(Method::POST, "/tenants/acme/saml/idp/sso", Some(&form))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let xml = saml_response_xml(&html);
+        assert!(xml.contains(&format!("<saml:Audience>{entity}</saml:Audience>")));
+        assert_eq!(xml.matches(&format!("InResponseTo=\"{id}\"")).count(), 2);
+        let format = if policy.is_empty() {
+            "persistent"
+        } else {
+            "transient"
+        };
+        let (_, tail) = xml
+            .split_once(&format!("nameid-format:{format}\">"))
+            .expect("requested format");
+        let (subject, _) = tail.split_once("</saml:NameID>").expect("subject");
+        assert!(!subject.is_empty() && subject != EMAIL && subject != tenant.ana.to_string());
+        subjects.push(subject.to_owned());
+    }
+    assert_eq!(subjects[0], subjects[1]);
+    subjects.sort();
+    subjects.dedup();
+    assert_eq!(subjects.len(), 4);
+}
+
+#[tokio::test]
+async fn saml_email_requires_both_registration_and_verification() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let path = format!("/applications/{app}/saml-clients");
+    let acs = "https://books.example.org/acs";
+    for (entity, email) in [("urn:books", true), ("urn:other", false)] {
+        created(
+            &world,
+            tenant,
+            &path,
+            serde_json::json!({
+                "entity_id":entity, "assertion_consumer_service":acs, "email_name_id":email,
+                "attributes":{"mail":{"kind":"attribute","attribute":"email"},
+                    "department":{"kind":"constant","value":["R&D","Sales"]},
+                    "missing":{"kind":"custom_attribute","attribute":"missing"}}
+            }),
+        )
+        .await;
+    }
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let sso = "/tenants/acme/saml/idp/sso";
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
+    let form = |entity, id| {
+        saml_form(
+            entity,
+            acs,
+            &now,
+            id,
+            r#"<p:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress"/>"#,
+        )
+    };
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&form("urn:books", "_unverified")))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let identity = IdentityService::new(
+        Arc::new(world.database.app().clone()),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    );
+    let ana = identity
+        .get(&tenant.context, tenant.ana)
+        .await
+        .expect("ana");
+    let email = ana
+        .primary_identifier(IdentifierKind::Email)
+        .expect("email");
+    identity
+        .verify_identifier(&tenant.context, tenant.ana, email.id, Caller::system())
+        .await
+        .expect("verified");
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&form("urn:other", "_disabled")))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, html) = browser
+        .navigate(Method::POST, sso, Some(&form("urn:books", "_verified")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let xml = saml_response_xml(&html);
+    assert!(xml.contains("emailAddress\">ana@example.com</saml:NameID>"));
+    assert!(xml.contains("Name=\"mail\"><saml:AttributeValue>ana@example.com"));
+    assert!(xml.contains(">R&amp;D<") && xml.contains(">Sales<"));
+    assert!(!xml.contains("missing"));
+}
+
+fn saml_login_form(entity: &str, dest: &str, now: &str) -> String {
+    saml_form(entity, dest, now, "_req1", "")
+}
+
+fn saml_form(entity: &str, dest: &str, now: &str, id: &str, policy: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let xml = format!(
+        concat!(
+            r#"<p:AuthnRequest xmlns:p="urn:oasis:names:tc:SAML:2.0:protocol" ID="{id}" Version="2.0""#,
+            r#" IssueInstant="{now}" Destination="http://localhost:8080/tenants/acme/saml/idp/sso""#,
+            r#" AssertionConsumerServiceURL="{dest}" ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST">"#,
+            r#"<Issuer xmlns="urn:oasis:names:tc:SAML:2.0:assertion">{entity}</Issuer>{policy}</p:AuthnRequest>"#
+        ),
+        id = id,
+        policy = policy,
+        entity = entity,
+        dest = dest,
+        now = now
+    );
+    form_urlencoded::Serializer::new(String::new())
+        .append_pair("SAMLRequest", &STANDARD.encode(xml))
+        .append_pair("RelayState", "state")
+        .finish()
+}
+
+#[tokio::test]
+async fn saml_sign_on_requires_consent_for_partners_and_refuses_disabled_apps() {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let mut browser = Browser::not_following(&world.server);
+    let (_, login) = browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    assert_eq!(login["status"], "completed");
+    let acs = "https://sp.example/consume";
+    let sso = "/tenants/acme/saml/idp/sso";
+    for (name, first_party) in [("Partner", false), ("Inactive", true)] {
+        let app = created(
+            &world,
+            tenant,
+            "/applications",
+            serde_json::json!({"name":name,"first_party":first_party}),
+        )
+        .await;
+        let entity = format!("urn:test:{name}");
+        created(
+            &world,
+            tenant,
+            &format!("/applications/{app}/saml-clients"),
+            serde_json::json!({"entity_id":entity,"assertion_consumer_service":acs}),
+        )
+        .await;
+        if first_party {
+            let path = format!("/applications/{app}:disable");
+            assert_eq!(
+                call(&world, tenant, Method::POST, path, None).await.0,
+                StatusCode::OK
+            );
+        }
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).expect("instant");
+        let body = saml_login_form(&entity, acs, &now);
+        let (status, _, response) = browser.navigate(Method::POST, sso, Some(&body)).await;
+        assert!(!response.contains("SAMLResponse"));
+        if first_party {
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            continue;
+        }
+        assert_eq!(status, StatusCode::OK);
+        assert!(response.contains("Partner") && response.contains(acs));
+        let consent = "/tenants/acme/saml/idp/consent";
+        let ticket = saml_ticket(&response);
+        let allow = format!("ticket={ticket}&choice=allow");
+        let deny = format!("ticket={ticket}&choice=deny");
+        let mut other = Browser::not_following(&world.server);
+        other.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+        assert_eq!(
+            other.navigate(Method::POST, consent, Some(&allow)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            browser.navigate(Method::POST, consent, Some(&deny)).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            browser
+                .navigate(Method::POST, consent, Some(&allow))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            browser.navigate(Method::POST, sso, Some(&body)).await.0,
+            StatusCode::BAD_REQUEST
+        );
+
+        let next = saml_form(&entity, acs, &now, "_second", "");
+        let (_, _, prompt) = browser.navigate(Method::POST, sso, Some(&next)).await;
+        let allow = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+        let (status, _, html) = browser.navigate(Method::POST, consent, Some(&allow)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains("RelayState"));
+        assert_eq!(
+            saml_response_xml(&html)
+                .matches("InResponseTo=\"_second\"")
+                .count(),
+            2
+        );
+        assert_eq!(
+            browser
+                .navigate(Method::POST, consent, Some(&allow))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+}
+
+fn saml_ticket(page: &str) -> &str {
+    page.split_once("name=\"ticket\" value=\"")
+        .expect("consent form")
+        .1
+        .split('"')
+        .next()
+        .expect("ticket")
+}
+
+#[tokio::test]
+async fn saml_launch_uses_only_the_registered_destination_and_a_fresh_decision() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let acs = "https://books.example.org/acs";
+    created(
+        &world,
+        tenant,
+        &format!("/applications/{app}/saml-clients"),
+        serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":acs,
+          "attributes":{"team":{"kind":"constant","value":"Sales"}}}),
+    )
+    .await;
+    let mut browser = Browser::not_following(&world.server);
+    let launch = "/tenants/acme/saml/idp/launch?entity_id=urn:test:books";
+    let consent = "/tenants/acme/saml/idp/consent";
+    assert_eq!(
+        browser.navigate(Method::GET, launch, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    assert_eq!(
+        browser
+            .navigate(
+                Method::GET,
+                &format!("{launch}&acs=https://other.example"),
+                None
+            )
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, prompt) = browser.navigate(Method::GET, launch, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!prompt.contains("SAMLResponse") && prompt.contains("team"));
+    let allow = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+    let (status, _, html) = browser.navigate(Method::POST, consent, Some(&allow)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let xml = saml_response_xml(&html);
+    assert!(!xml.contains("InResponseTo") && !html.contains("RelayState"));
+    assert!(xml.contains(acs) && xml.contains("urn:test:books") && xml.contains(">Sales<"));
+    assert_eq!(
+        browser
+            .navigate(Method::POST, consent, Some(&allow))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (_, _, prompt) = browser.navigate(Method::GET, launch, None).await;
+    let pending = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+    assert_ne!(pending, allow);
+    assert_eq!(
+        call(
+            &world,
+            tenant,
+            Method::POST,
+            format!("/applications/{app}:disable"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        browser
+            .navigate(Method::POST, consent, Some(&pending))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Chromium, Node-SAML and OpenSSL 3, see docs/development/test-environments.md"]
+async fn saml_browser_sign_on_with_node_saml_as_service_provider() {
+    saml_browser_sign_on("node", "https://books.example.org/acs").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Chromium, Docker and OpenSSL 3, see docs/development/test-environments.md"]
+async fn saml_browser_sign_on_with_keycloak_as_service_provider() {
+    saml_browser_sign_on(
+        "keycloak",
+        "https://keycloak.example.org/realms/books/broker/hodor/endpoint",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the SimpleSAMLphp test image, see docs/development/test-environments.md"]
+async fn saml_browser_sign_on_with_simplesamlphp_as_service_provider() {
+    saml_browser_sign_on(
+        "simple",
+        "https://simple.example.org/module.php/saml/sp/saml2-acs.php/books",
+    )
+    .await;
+}
+
+async fn register_books(world: &World, acs: &str) {
+    let tenant = &world.acme;
+    let app = created(
+        world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":false}),
+    )
+    .await;
+    let registration = serde_json::json!({
+        "metadata_xml":hodor_saml::metadata_naming("urn:test:books", &[acs]),
+        "attributes":{"team":{"kind":"constant","value":"Sales"}}
+    });
+    created(
+        world,
+        tenant,
+        &format!("/applications/{app}/saml-clients"),
+        registration,
+    )
+    .await;
+}
+
+// Keep the same server and registrations available for local inspection.
+// The advertised issuer is fixed, while the HTTP listener is ephemeral.
+#[tokio::test]
+#[ignore = "disposable deployment for docs/security/saml-review.md"]
+#[expect(
+    clippy::print_stderr,
+    reason = "tell the reviewer the ephemeral local URLs and inspection window"
+)]
+async fn saml_review_deployment() {
+    let seconds = std::env::var("SAML_REVIEW_SECONDS")
+        .map_or(0, |s| s.parse::<u64>().expect("whole seconds"));
+    assert!(seconds <= 3600, "review window exceeds one hour");
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    register_books(&world, "https://books.example.org/acs").await;
+    let _provider = register_saml_provider(&world).await;
+    let mut browser = Browser::not_following(&world.server);
+    for (path, descriptor, usage) in [
+        (
+            "/tenants/acme/saml/idp/metadata",
+            "IDPSSODescriptor",
+            "signing",
+        ),
+        (
+            "/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
+            "SPSSODescriptor",
+            "encryption",
+        ),
+    ] {
+        let (status, _, xml) = browser.navigate(Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(xml.contains(descriptor));
+        assert!(xml.contains(&format!(r#"entityID="http://localhost:8080{path}""#)));
+        assert!(xml.contains(&format!(r#"KeyDescriptor use="{usage}""#)));
+        eprintln!("{descriptor} {}{path}", world.server.base);
+    }
+    browser.sign_in(world.acme.slug, EMAIL, PASSWORD).await;
+    let (status, _, prompt) = browser
+        .navigate(
+            Method::GET,
+            "/tenants/acme/saml/idp/launch?entity_id=urn:test:books",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(prompt.contains("team") && !prompt.contains("SAMLResponse"));
+    eprintln!("Review server ready for {seconds} seconds");
+    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+}
+
+async fn saml_browser_sign_on(peer: &str, acs: &str) {
+    use std::process::{Command, Stdio};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    register_books(&world, acs).await;
+    let tenant = &world.acme;
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let mut child = Command::new("node")
+        .arg("../../deploy/test-environment/saml/service-provider.mjs")
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("Node.js");
+    serde_json::to_writer(
+        child.stdin.take().expect("pipe"),
+        &serde_json::json!({
+            "base":world.server.base, "session":browser.cookies[SESSION_COOKIE],
+            "peer":peer, "acs":acs
+        }),
+    )
+    .expect("test session");
+    assert!(child.wait().expect("browser test").success());
+}
+
+#[tokio::test]
+async fn saml_signed_requests_follow_the_current_pins_even_after_consent() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use hodor_saml::testing::{TestIdentityProvider, signature_template};
+    use time::format_description::well_known::Rfc3339;
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let entity = "urn:test:books";
+    let acs = "https://books.example.org/acs";
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":false}),
+    )
+    .await;
+    let old = TestIdentityProvider::rsa(entity);
+    let next = TestIdentityProvider::ecdsa(entity);
+    let path = format!("/applications/{app}/saml-clients");
+    let both = [old.certificate_pem(), next.certificate_pem()];
+    let client=created(&world,tenant,&path,serde_json::json!({"entity_id":entity,"assertion_consumer_service":acs,"signing_certificates":both})).await;
+    let endpoint = format!("{path}/{client}");
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let now = time::OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .expect("time");
+    let signed = |provider: &TestIdentityProvider, id: &str| {
+        let template = signature_template(id, provider.signature_algorithm(), true);
+        let form = saml_form(entity, acs, &now, id, &template);
+        let (_, input) = form_urlencoded::parse(form.as_bytes())
+            .next()
+            .expect("request");
+        let xml =
+            String::from_utf8(STANDARD.decode(input.as_bytes()).expect("encoding")).expect("xml");
+        form_urlencoded::Serializer::new(String::new())
+            .append_pair("SAMLRequest", &STANDARD.encode(provider.sign(&xml)))
+            .finish()
+    };
+    let sso = "/tenants/acme/saml/idp/sso";
+    let unsigned = saml_form(entity, acs, &now, "_before", "");
+    assert_eq!(
+        browser.navigate(Method::POST, sso, Some(&unsigned)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, question) = browser
+        .navigate(Method::POST, sso, Some(&signed(&old, "_before")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let pending = format!("ticket={}&choice=allow", saml_ticket(&question));
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&signed(&next, "_next")))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let rotate = serde_json::json!({"previous_signing_certificates":both,"signing_certificates":[next.certificate_pem()]});
+    for expected in [StatusCode::NO_CONTENT, StatusCode::CONFLICT] {
+        let (status, body) = call(
+            &world,
+            tenant,
+            Method::PATCH,
+            endpoint.clone(),
+            Some(rotate.clone()),
+        )
+        .await;
+        assert_eq!(status, expected, "{body}");
+    }
+    assert_eq!(
+        browser
+            .navigate(
+                Method::POST,
+                "/tenants/acme/saml/idp/consent",
+                Some(&pending)
+            )
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        browser
+            .navigate(Method::POST, sso, Some(&signed(&old, "_after")))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, question) = browser
+        .navigate(Method::POST, sso, Some(&signed(&next, "_after")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, answer) = browser
+        .navigate(
+            Method::POST,
+            "/tenants/acme/saml/idp/consent",
+            Some(&format!("ticket={}&choice=allow", saml_ticket(&question))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(answer.contains("SAMLResponse"));
+}
+
+#[tokio::test]
+async fn saml_logout_ends_the_openid_session_and_notifies_the_other_clients() {
+    saml_logout_round_trip(true).await;
+}
+
+#[tokio::test]
+async fn saml_participants_receive_signed_requests_on_openid_logout() {
+    saml_logout_round_trip(false).await;
+}
+
+async fn saml_logout_round_trip(from_saml: bool) {
+    use hodor_saml::{LogoutRedirect, LogoutRequest, testing::TestIdentityProvider};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let (client, tokens, mut browser) = pairwise_tokens(&world, tenant).await;
+    with_frontchannel_address(&world, tenant, &client.0).await;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let mut entries = Vec::new();
+    for name in ["books", "reports"] {
+        let entity = format!("urn:test:{name}");
+        let sp = TestIdentityProvider::rsa(&entity);
+        created(&world,tenant,&format!("/applications/{app}/saml-clients"),serde_json::json!({
+            "entity_id":entity,"assertion_consumer_service":format!("https://{name}.example.org/acs"),
+            "single_logout_service":format!("https://{name}.example.org/logout"),
+            "signing_certificates":[sp.certificate_pem()]
+        })).await;
+        let (status, _, prompt) = browser
+            .navigate(
+                Method::GET,
+                &format!("/tenants/acme/saml/idp/launch?entity_id={entity}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let ticket = format!("ticket={}&choice=allow", saml_ticket(&prompt));
+        let (status, _, html) = browser
+            .navigate(
+                Method::POST,
+                "/tenants/acme/saml/idp/consent",
+                Some(&ticket),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let xml = saml_response_xml(&html);
+        let subject = xml
+            .split_once("nameid-format:persistent\">")
+            .expect("subject")
+            .1
+            .split_once("</saml:NameID>")
+            .expect("subject")
+            .0
+            .to_owned();
+        let index = xml
+            .split_once("SessionIndex=\"")
+            .expect("index")
+            .1
+            .split_once('"')
+            .expect("index")
+            .0
+            .to_owned();
+        entries.push((sp, subject, index));
+    }
+    let old_cookie = browser.cookies[SESSION_COOKIE].clone();
+    if from_saml {
+        let (sp, subject, index) = &entries[0];
+        let url = |index: &str| {
+            let message = LogoutRequest {
+                id: "_end".into(),
+                issuer: sp.entity_id().to_owned(),
+                subject: subject.clone(),
+                format: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent".into(),
+                index: index.to_owned(),
+            };
+            sp.logout_url(LogoutRedirect::request(
+                &message,
+                "http://localhost:8080/tenants/acme/saml/idp/slo",
+                time::OffsetDateTime::now_utc(),
+            ))
+            .trim_start_matches("http://localhost:8080")
+            .to_owned()
+        };
+        let valid = url(index);
+        let unsigned = valid.split_once('&').expect("signature").0;
+        for refused in [unsigned, &url(&entries[1].2)] {
+            assert_eq!(
+                browser.navigate(Method::GET, refused, None).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let (status, _, page) = browser.navigate(Method::GET, &valid, None).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.contains("https://billing.example.com/frontchannel-logout?"));
+        assert!(page.contains("https://reports.example.org/logout?SAMLRequest="));
+        assert!(page.contains("https://books.example.org/logout?SAMLResponse="));
+        assert!(!page.contains("https://books.example.org/logout?SAMLRequest="));
+    } else {
+        let hint = tokens["id_token"].as_str().expect("id token");
+        let (status, location, _) = browser
+            .navigate(Method::GET, &end_session_path(tenant.slug, hint), None)
+            .await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(
+            location.as_deref(),
+            Some("/tenants/acme/account/signed-out?continue=logout")
+        );
+        let (_, reply) = browser
+            .send(Method::GET, "/tenants/acme/interaction/signed-out", None)
+            .await;
+        let frames = reply["frames"].as_array().expect("frames");
+        assert_eq!(frames.len(), 3);
+        for name in ["books", "reports"] {
+            assert!(frames.iter().any(|f| f.as_str().is_some_and(|url| {
+                url.starts_with(&format!("https://{name}.example.org/logout?SAMLRequest="))
+                    && url.contains("&Signature=")
+            })));
+        }
+    }
+    browser
+        .cookies
+        .insert(SESSION_COOKIE.to_owned(), old_cookie);
+    assert_eq!(
+        browser
+            .send(Method::GET, "/tenants/acme/interaction/session", None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn saml_upstream_logout_is_bound_to_the_verified_session() {
+    saml_upstream_round_trip(true, Protection::Plain).await;
+}
+
+#[tokio::test]
+async fn saml_upstream_receives_a_signed_request_on_browser_logout() {
+    saml_upstream_round_trip(false, Protection::Plain).await;
+}
+
+#[tokio::test]
+async fn saml_encrypted_assertion_survives_tenant_key_rotation() {
+    saml_upstream_round_trip(true, Protection::Rotated).await;
+}
+
+#[tokio::test]
+async fn saml_encrypted_attributes_and_identifier_complete_one_sign_in() {
+    saml_upstream_round_trip(false, Protection::Fields).await;
+}
+
+#[tokio::test]
+async fn saml_encrypted_for_another_tenant_cannot_create_a_session() {
+    saml_upstream_round_trip(false, Protection::OtherTenant).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Protection {
+    Plain,
+    Rotated,
+    Fields,
+    OtherTenant,
+}
+
+async fn register_saml_provider(world: &World) -> hodor_saml::testing::TestIdentityProvider {
+    let provider = hodor_saml::testing::TestIdentityProvider::rsa("urn:test:corp");
+    created(
+        world,
+        &world.acme,
+        "/identity-providers",
+        serde_json::json!({
+            "alias": "corp", "kind": "saml", "display_name": "Corp",
+            "issuer": provider.entity_id(), "trusts_email": true, "creates_users": true,
+            "saml": {
+                "single_sign_on_address": "https://corp.example.org/sso",
+                "certificate": provider.certificate_pem(),
+                "single_logout_address": "https://corp.example.org/logout"
+            }
+        }),
+    )
+    .await;
+    provider
+}
+
+#[tokio::test]
+#[ignore = "requires Chromium and the SimpleSAMLphp test image"]
+async fn saml_browser_sign_on_with_simplesamlphp_as_identity_provider() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let issuer = "https://simple.example.org/saml2/idp/metadata.php";
+    let certificate = include_str!("../../../deploy/dev-saml-provider/certificate.pem");
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    created(
+        &world,
+        &world.acme,
+        "/identity-providers",
+        serde_json::json!({
+            "alias":"corp", "kind":"saml", "display_name":"SimpleSAMLphp",
+            "issuer":issuer,
+            "trusts_email":true, "creates_users":true,
+            "saml":{
+                "single_sign_on_address":"https://simple.example.org/saml2/idp/SSOService.php",
+                "certificate":certificate
+            }
+        }),
+    )
+    .await;
+    let mut browser = Browser::not_following(&world.server);
+    let base = "/tenants/acme/interaction/sign-in";
+    let path = format!("{base}/providers/corp");
+    assert_eq!(
+        browser.send(Method::POST, base, None).await.0,
+        StatusCode::CREATED
+    );
+    let (status, chosen) = browser.send(Method::POST, &path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut child = Command::new("node")
+        .arg("../../deploy/test-environment/saml/identity-provider.mjs")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("Node.js");
+    child
+        .stdin
+        .take()
+        .expect("pipe")
+        .write_all(chosen["redirect"].as_str().expect("redirect").as_bytes())
+        .expect("request");
+    let output = child.wait_with_output().expect("browser test");
+    assert!(output.status.success());
+    let form = String::from_utf8(output.stdout).expect("form");
+    let (id, _) = saml_request_fields(chosen["redirect"].as_str().expect("redirect"));
+    let sp = hodor_federation::api::saml_service_provider("http://localhost:8080", "acme", "corp");
+    let value = form_urlencoded::parse(form.as_bytes())
+        .find(|(name, _)| name == "SAMLResponse")
+        .expect("SAMLResponse")
+        .1;
+    let assertion = hodor_saml::check_response(
+        &value,
+        &hodor_saml::Expected {
+            service_provider: &sp,
+            issuer,
+            key: &hodor_saml::IdentityProviderKey::from_certificate(certificate).expect("fixture"),
+            request_id: &id,
+            now: time::OffsetDateTime::now_utc(),
+        },
+    )
+    .expect("SimpleSAMLphp assertion");
+    assert_eq!(assertion.name_id(), "reader@example.org");
+    let result = finish_saml_post(&mut browser, &path, &form).await;
+    assert!(
+        browser.cookies.contains_key(SESSION_COOKIE),
+        "callback status {}",
+        result["status"]
+    );
+    let (status, session) = browser
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(session["user_id"].is_string());
+}
+
+async fn finish_saml_post(browser: &mut Browser, path: &str, form: &str) -> serde_json::Value {
+    let (status, location, text) = browser
+        .navigate(Method::POST, &format!("{path}/saml"), Some(form))
+        .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{text}");
+    let location = location.expect("callback");
+    let params = form_urlencoded::parse(location.split_once('?').expect("query").1.as_bytes())
+        .into_owned()
+        .collect::<std::collections::HashMap<String, String>>();
+    let (status, body) = browser
+        .send(
+            Method::POST,
+            &format!("{path}/callback"),
+            Some(serde_json::json!({"state":params["state"],"receipt":params["receipt"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+fn saml_request_fields(redirect: &str) -> (String, String) {
+    use base64::Engine as _;
+    let sent = form_urlencoded::parse(redirect.split_once('?').expect("query").1.as_bytes())
+        .into_owned()
+        .collect::<std::collections::HashMap<String, String>>();
+    let compressed = base64::engine::general_purpose::STANDARD
+        .decode(&sent["SAMLRequest"])
+        .expect("base64");
+    let request =
+        String::from_utf8(miniz_oxide::inflate::decompress_to_vec(&compressed).expect("deflate"))
+            .expect("xml");
+    let id = request
+        .split_once(" ID=\"")
+        .expect("id")
+        .1
+        .split_once('"')
+        .expect("end")
+        .0;
+    (id.to_owned(), sent["RelayState"].clone())
+}
+
+async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
+    use base64::Engine as _;
+    use hodor_saml::{
+        LogoutRedirect, LogoutRequest,
+        testing::{ResponseDraft, encode},
+    };
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let provider = register_saml_provider(&world).await;
+    let mut browser = Browser::not_following(&world.server);
+    let base = "/tenants/acme/interaction/sign-in";
+    let path = format!("{base}/providers/corp");
+    let (status, _, metadata) = browser
+        .navigate(Method::GET, &format!("{path}/saml/metadata"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(metadata.contains("http://localhost:8080/tenants/acme/saml/sp/corp/slo"));
+    let (status, _) = browser.send(Method::POST, base, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, chosen) = browser.send(Method::POST, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{chosen}");
+    let (id, relay) = saml_request_fields(chosen["redirect"].as_str().expect("redirect"));
+    let sp = hodor_federation::api::saml_service_provider("http://localhost:8080", "acme", "corp");
+    let draft = ResponseDraft {
+        name_id: "corp-person".into(),
+        attributes: vec![("email".into(), vec!["corp-person@example.org".into()])],
+        ..ResponseDraft::good(&sp, &provider, &id, time::OffsetDateTime::now_utc())
+    };
+    let mut response = provider.respond(&draft);
+    if protect == Protection::OtherTenant {
+        let jwks = published_encryption_keys(&world, &world.globex).await;
+        let key = &jwks["RSA-OAEP-256"];
+        let component = |name: &str| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(
+                    key.parameter(name)
+                        .and_then(serde_json::Value::as_str)
+                        .expect("key parameter"),
+                )
+                .expect("base64url")
+        };
+        let other = hodor_saml::EncryptionKey::for_rsa(&component("n"), &component("e"));
+        response = other.protect(&response, "Assertion");
+    } else if protect != Protection::Plain {
+        let parameter = |name: &str| {
+            let value = metadata
+                .split_once(&format!("<ds:{name}>"))
+                .expect("RSA parameter")
+                .1
+                .split_once('<')
+                .expect("end")
+                .0;
+            base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .expect("base64")
+        };
+        let key = hodor_saml::EncryptionKey::for_rsa(&parameter("Modulus"), &parameter("Exponent"));
+        if protect == Protection::Fields {
+            response = key.protect(&key.protect(&response, "NameID"), "Attribute");
+        } else {
+            response = key.protect(&response, "Assertion");
+            let acme = &world.acme;
+            let (status, rotated) = world
+                .admin(
+                    acme,
+                    &acme.administrator_token,
+                    Method::POST,
+                    "/keys/enc:rotate",
+                    Some(serde_json::json!({"algorithm":"RSA-OAEP-256"})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{rotated}");
+            let (_, _, next) = browser
+                .navigate(Method::GET, &format!("{path}/saml/metadata"), None)
+                .await;
+            assert_ne!(metadata, next);
+        }
+    }
+    let form = form_urlencoded::Serializer::new(String::new())
+        .append_pair("SAMLResponse", &encode(&response))
+        .append_pair("RelayState", &relay)
+        .finish();
+    let body = finish_saml_post(&mut browser, &path, &form).await;
+    if protect == Protection::OtherTenant {
+        assert_eq!(body["status"], "rejected");
+        assert!(!browser.cookies.contains_key(SESSION_COOKIE));
+        return;
+    }
+    let old = browser.cookies[SESSION_COOKIE].clone();
+    let session = "/tenants/acme/interaction/session";
+    if from_provider {
+        let url = |index: &str| {
+            let request = LogoutRequest {
+                id: "_end".into(),
+                issuer: provider.entity_id().into(),
+                subject: draft.name_id.clone(),
+                format: draft.name_id_format.clone().expect("format"),
+                index: index.into(),
+            };
+            provider
+                .logout_url(LogoutRedirect::request(
+                    &request,
+                    "http://localhost:8080/tenants/acme/saml/sp/corp/slo",
+                    time::OffsetDateTime::now_utc(),
+                ))
+                .trim_start_matches("http://localhost:8080")
+                .to_owned()
+        };
+        let valid = url(draft.session_index.as_deref().expect("session"));
+        for refused in [valid.split_once('&').expect("signature").0, &url("_other")] {
+            assert_eq!(
+                browser.navigate(Method::GET, refused, None).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let (status, location, text) = browser.navigate(Method::GET, &valid, None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{text}");
+        let response = location.expect("signed response");
+        assert!(response.starts_with("https://corp.example.org/logout?SAMLResponse="));
+        assert!(response.contains("&Signature="));
+    } else {
+        assert_eq!(
+            browser.send(Method::GET, session, None).await.0,
+            StatusCode::OK
+        );
+        let (status, _) = browser.send(Method::DELETE, session, None).await;
+        assert!(status.is_success(), "{status}");
+        let (_, reply) = browser
+            .send(Method::GET, "/tenants/acme/interaction/signed-out", None)
+            .await;
+        let frame = reply["frames"][0].as_str().expect("upstream frame");
+        assert!(frame.starts_with("https://corp.example.org/logout?SAMLRequest="));
+        assert!(frame.contains("&Signature="));
+    }
+    browser.cookies.insert(SESSION_COOKIE.to_owned(), old);
+    assert_eq!(
+        browser.send(Method::GET, session, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn saml_encryption_is_pinned_at_registration_and_required_at_issuance() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let path = format!("/applications/{app}/saml-clients");
+    let entity = "urn:test:books";
+    let acs = "https://books.example.org/acs";
+    let registration = |cert: &str| {
+        serde_json::json!({
+            "entity_id":entity, "assertion_consumer_service":acs, "encryption_certificate":cert,
+            "attributes":{"team":{"kind":"constant","value":"private team"}}
+        })
+    };
+    let invalid = hodor_saml::testing::TestIdentityProvider::ecdsa(entity);
+    let (status, _) = call(
+        &world,
+        tenant,
+        Method::POST,
+        path.clone(),
+        Some(registration(invalid.certificate_pem())),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 422);
+    let recipient = hodor_saml::testing::TestIdentityProvider::rsa(entity);
+    created(
+        &world,
+        tenant,
+        &path,
+        registration(recipient.certificate_pem()),
+    )
+    .await;
+    let (_, clients) = call(&world, tenant, Method::GET, path, None).await;
+    assert_eq!(
+        clients["items"][0]["encryption_certificate"],
+        recipient.certificate_pem()
+    );
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let now = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("time");
+    let (status, _, page) = browser
+        .navigate(
+            Method::POST,
+            "/tenants/acme/saml/idp/sso",
+            Some(&saml_login_form(entity, acs, &now)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let xml = saml_response_xml(&page);
+    assert!(xml.contains("<saml:EncryptedAssertion>"));
+    assert!(!xml.contains("private team") && !xml.contains("<saml:Assertion "));
 }

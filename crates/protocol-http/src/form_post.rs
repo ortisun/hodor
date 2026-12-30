@@ -28,7 +28,7 @@ pub(crate) const FORM_POST_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; 
 
 /// Writes `text` for an HTML attribute or text: `&`, `<`, `>`, `"` and `'`
 /// as character references, every other character as it is.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let mut written = String::with_capacity(text.len());
     for character in text.chars() {
         match character {

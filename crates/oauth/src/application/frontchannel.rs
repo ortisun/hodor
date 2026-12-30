@@ -188,7 +188,23 @@ impl FrontChannelLogoutService {
         issuer: &str,
         session: SessionId,
     ) -> Result<Option<SignedOutHandle>, DomainError> {
-        let frames = self.frames_for(tenant, issuer, session).await?;
+        self.sign_out_with_saml(tenant, issuer, session, Vec::new())
+            .await
+    }
+
+    /// Keep sealed SAML redirects alongside the OpenID Connect frames.
+    ///
+    /// # Errors
+    /// Returns an error if storage fails.
+    pub async fn sign_out_with_saml(
+        &self,
+        tenant: &TenantContext,
+        issuer: &str,
+        session: SessionId,
+        additional: Vec<String>,
+    ) -> Result<Option<SignedOutHandle>, DomainError> {
+        let mut frames = self.frames_for(tenant, issuer, session).await?;
+        frames.extend(additional.into_iter().filter(|v| v.starts_with("saml:")));
         self.keep(tenant, session, frames).await
     }
 

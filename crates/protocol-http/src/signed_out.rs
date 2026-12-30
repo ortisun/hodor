@@ -32,6 +32,7 @@ pub const SIGNED_OUT_PAGE: &str = "/account/signed-out";
 /// the address the tenants' issuers start with.
 #[derive(Clone)]
 pub struct FrontChannel {
+    pub saml: crate::SamlLogout,
     /// The use cases of front-channel logout.
     pub service: FrontChannelLogoutService,
     /// The address people reach this installation at, without a path.
@@ -64,9 +65,13 @@ pub(crate) async fn sign_out_frames(
 ) -> Option<SignedOutHandle> {
     let front_channel = front_channel?;
     let issuer = here.issuer(&front_channel.public_url);
+    let saml = front_channel
+        .saml
+        .sealed_frames(tenant, &issuer, session)
+        .await;
     match front_channel
         .service
-        .sign_out(tenant, &issuer, session)
+        .sign_out_with_saml(tenant, &issuer, session, saml)
         .await
     {
         Ok(handle) => handle,
@@ -152,7 +157,7 @@ pub(crate) async fn kept_frames(
         return Vec::new();
     };
     match front_channel.service.frames(tenant, handle).await {
-        Ok(frames) => frames,
+        Ok(frames) => front_channel.saml.open_frames(tenant, frames).await,
         Err(error) => {
             tracing::warn!(
                 code = error.code(),

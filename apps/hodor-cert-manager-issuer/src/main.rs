@@ -98,7 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let settings = Settings::from_json(&text)?;
     let key = match &settings.authentication {
-        Authentication::Forwarded => None,
+        Authentication::Forwarded | Authentication::SpiffeJwt { .. } => None,
         Authentication::PrivateKeyJwt { key_file, key_id } => {
             Some(read_key(key_file, key_id.clone())?)
         }
@@ -146,6 +146,7 @@ async fn run(
         tenant = %settings.tenant,
         hodor = %settings.hodor_url,
         authentication = match settings.authentication {
+            Authentication::SpiffeJwt { .. } => "spiffe_jwt",
             Authentication::Forwarded => "forwarded",
             Authentication::PrivateKeyJwt { .. } => "private_key_jwt",
         },

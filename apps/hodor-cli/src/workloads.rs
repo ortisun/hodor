@@ -213,9 +213,7 @@ pub(crate) async fn principal_of(
     let refused = || {
         DomainError::invalid(
             "oauth.client_principal_invalid",
-            "a client's principal is a service account or an agent of the tenant; an agent \
-             with the token exchange grant, a service account with `spiffe_jwt`, \
-             `tls_client_auth`, `spiffe_x509` or `linkerd_identity`",
+            "a client acts as a service account or agent of this tenant. Only an agent can exchange tokens",
         )
     };
     match identity(database).get(tenant, principal).await {
@@ -301,6 +299,7 @@ fn keys(database: &Database) -> ApiKeyService {
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     )
+    .retired()
 }
 
 fn days(days: u32) -> Duration {

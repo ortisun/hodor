@@ -9,6 +9,9 @@ networkPolicy:
   enabled: true
 extAuthz:
   enabled: true
+  # An external provider rotates a JWT-SVID for this one SPIFFE client.
+  replicas: 1
+  jwtSvidSecretName: hodor-adapter-svid
   tenant: acme
   token: bearer
   networkPolicy:

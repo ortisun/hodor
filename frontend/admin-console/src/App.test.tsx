@@ -21,7 +21,6 @@ import {
   EXPORT,
   HOOK,
   REPORTS_KEY,
-  ROTATED_KEY,
   SET_ASIDE,
   WEBHOOKS,
   workloadBody,
@@ -1067,13 +1066,13 @@ describe("the page of a client", () => {
     });
   });
 
-  it("is changed to a forwarded certificate naming a Linkerd identity, and a client of a Linkerd identity binds no token", async () => {
-    const LINKERD = "web.shop.serviceaccount.identity.linkerd.cluster.local";
+  it("migrates a secret-based workload to a certificate and preserves its principal", async () => {
+    const SPIFFE = "spiffe://cluster.local/ns/shop/sa/web";
     const { sent, user } = show(`/tenants/acme/console/clients/${WEB}`, {
       "GET /console/api/me": [json(200, meBody())],
       [`GET /console/api/clients/${WEB}/claim-mappers`]: [json(200, { items: [] })],
       "GET /console/api/resource-servers": [json(200, { items: [] })],
-      [`GET /console/api/clients/${WEB}`]: [json(200, clientBody())],
+      [`GET /console/api/clients/${WEB}`]: [json(200, clientBody({ principal: EXPORT, grant_types: ["client_credentials"], redirect_uris: [] }))],
       [`PATCH /console/api/clients/${WEB}`]: [
         problem(422, "oauth.client_principal_invalid"),
         json(
@@ -1084,7 +1083,7 @@ describe("the page of a client", () => {
             redirect_uris: [],
             secrets: [],
             principal: EXPORT,
-            linkerd_identity: LINKERD,
+            spiffe_id: SPIFFE,
             tls_client_certificate_bound_access_tokens: true,
           }),
         ),
@@ -1093,24 +1092,19 @@ describe("the page of a client", () => {
     await user.click(await screen.findByRole("button", { name: en.changeSettings }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("switch", { name: en.certificateBoundLabel })).toBeTruthy();
-    await user.click(within(dialog).getByRole("radio", { name: en.methods["linkerd_identity"] ?? "" }));
-    expect(within(dialog).getByLabelText(en.linkerdIdentityLabel)).toBeTruthy();
-    expect(within(dialog).queryByRole("switch", { name: en.certificateBoundLabel })).toBeNull();
-
+    expect(within(dialog).queryByRole("radio", { name: en.methods["linkerd_identity"] ?? "" })).toBeNull();
+    expect(within(dialog).queryByRole("radio", { name: en.methods["client_secret_basic"] ?? "" })).toBeNull();
     await user.click(within(dialog).getByRole("radio", { name: en.methods["tls_client_auth"] ?? "" }));
-    expect(within(dialog).getByLabelText(en.spiffeIdLabel)).toBeTruthy();
-    await user.click(within(dialog).getByRole("radio", { name: en.linkerdIdentityLabel }));
-    expect(within(dialog).queryByLabelText(en.spiffeIdLabel)).toBeNull();
-    await user.click(within(dialog).getByLabelText(en.linkerdIdentityLabel));
-    await user.paste(LINKERD);
-    await user.click(within(dialog).getByLabelText(en.principalServiceAccountLabel));
-    await user.paste(EXPORT);
+    expect(within(dialog).queryByLabelText(en.linkerdIdentityLabel)).toBeNull();
+    expect((within(dialog).getByLabelText(en.principalServiceAccountLabel) as HTMLInputElement).value).toBe(EXPORT);
+    await user.click(within(dialog).getByLabelText(en.spiffeIdLabel));
+    await user.paste(SPIFFE);
     await user.click(within(dialog).getByRole("switch", { name: en.certificateBoundLabel }));
     const save = within(dialog).getByRole("button", { name: en.saveClient });
     await user.click(save);
     expect(await within(dialog).findByText(en.valueInvalid["oauth.client_principal_invalid"] ?? "")).toBeTruthy();
     await user.click(save);
-    expect(await screen.findByText(LINKERD)).toBeTruthy();
+    expect(await screen.findByText(SPIFFE)).toBeTruthy();
     expect(screen.getByText(en.certificateBound)).toBeTruthy();
     expect(sent.at(-1)?.body).toEqual({
       name: "Billing web site",
@@ -1123,7 +1117,7 @@ describe("the page of a client", () => {
       allowed_origins: [],
       allowed_scopes: ["openid"],
       principal: EXPORT,
-      linkerd_identity: LINKERD,
+      spiffe_id: SPIFFE,
       tls_client_certificate_bound_access_tokens: true,
       introspection_signed_response_alg: "ES256",
       ...UNPROTECTED,
@@ -1693,7 +1687,6 @@ describe("the groups and organizations of a user", () => {
 });
 
 describe("service accounts and agents", () => {
-  const KEY = "hodor_ak_0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab";
   const ana = () => json(200, userBody(ANA, "ana@example.com", { display_name: "Ana Lima" }));
   const page = (script: Parameters<typeof scripted>[0], permissions = WORKLOADS) => ({
     "GET /console/api/me": [json(200, meBody(permissions))],
@@ -1811,69 +1804,27 @@ describe("service accounts and agents", () => {
     ]);
   });
 
-  it("make a key shown once, rotate one shown once, and revoke one only with its name typed in full", async () => {
+  it("only allow revoking old keys after confirming the name", async () => {
     const listed = (items: unknown[]) => json(200, { items });
-    const { sent, user } = show(
+    const { user } = show(
       `/tenants/acme/console/service-accounts/${EXPORT}`,
       page({
         [`GET /console/api/service-accounts/${EXPORT}/api-keys`]: [
           listed([apiKeyBody(REPORTS_KEY, "Reports")]),
-          listed([apiKeyBody(ROTATED_KEY, "Payroll checks"), apiKeyBody(REPORTS_KEY, "Reports")]),
-          listed([apiKeyBody(ROTATED_KEY, "Reports"), apiKeyBody(REPORTS_KEY, "Reports", { replaced_by: ROTATED_KEY })]),
-          listed([apiKeyBody(ROTATED_KEY, "Reports", { status: "revoked", revoked_at: "2026-11-24T18:03:11Z" })]),
+          listed([apiKeyBody(REPORTS_KEY, "Reports", { status: "revoked", revoked_at: "2026-11-24T18:03:11Z" })]),
         ],
-        [`POST /console/api/service-accounts/${EXPORT}/api-keys`]: [
-          problem(422, "authorization.scope_needs_application"),
-          json(201, { ...apiKeyBody(ROTATED_KEY, "Payroll checks"), api_key: KEY }),
-        ],
-        [`POST /console/api/service-accounts/${EXPORT}/api-keys/${REPORTS_KEY}:rotate`]: [
-          json(201, { ...apiKeyBody(ROTATED_KEY, "Reports"), api_key: KEY }),
-        ],
-        [`DELETE /console/api/service-accounts/${EXPORT}/api-keys/${ROTATED_KEY}`]: [empty(204)],
+        [`DELETE /console/api/service-accounts/${EXPORT}/api-keys/${REPORTS_KEY}`]: [empty(204)],
       }),
     );
-    await user.click(await screen.findByRole("button", { name: en.createApiKey }));
-    let dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(en.apiKeyShownOnceConsequence)).toBeTruthy();
-    await user.type(within(dialog).getByLabelText(en.nameLabel), "Payroll checks");
-    await user.type(within(dialog).getByLabelText(en.apiKeyScopesLabel), "authz:evaluate{enter}users:read");
-    const make = within(dialog).getByRole("button", { name: en.createApiKey });
-    await user.click(make);
-    expect(await within(dialog).findByText(en.valueInvalid["authorization.scope_needs_application"] ?? "")).toBeTruthy();
-    await user.type(within(dialog).getByLabelText(`${en.apiKeyApplicationLabel} (${en.optional})`), BILLING);
-    await user.click(make);
-    expect((await screen.findByTestId("shown-once")).textContent).toBe(KEY);
-    expect(sent.filter((request) => request.method === "POST").at(-1)?.body).toEqual({
-      name: "Payroll checks",
-      scopes: ["authz:evaluate", "users:read"],
-      application_id: BILLING,
-      lifetime_days: 90,
-    });
-    await user.click(screen.getByRole("button", { name: en.secretKept }));
-    await waitFor(() => expect(screen.queryByText(KEY)).toBeNull());
-
-    const reports = await screen.findByRole("row", { name: /Reports/ });
-    await user.click(within(reports).getByRole("button", { name: en.rotateApiKey }));
-    dialog = await screen.findByRole("dialog");
-    // Ninety days and seven unless changed: the old key keeps working a day here.
-    expect(within(dialog).getByText(en.rotateApiKeyKeptFor(7))).toBeTruthy();
-    const keep = within(dialog).getByLabelText(en.rotateKeepPreviousLabel);
-    await user.clear(keep);
-    await user.type(keep, "1");
-    expect(within(dialog).getByText(en.rotateApiKeyKeptFor(1))).toBeTruthy();
-    await user.click(within(dialog).getByRole("button", { name: en.rotateApiKey }));
-    expect((await screen.findByTestId("shown-once")).textContent).toBe(KEY);
-    expect(sent.find((request) => request.path.endsWith(":rotate"))?.body).toEqual({ lifetime_days: 90, keep_previous_days: 1 });
-    await user.click(screen.getByRole("button", { name: en.secretKept }));
-    // The replaced key is not rotated again.
-    expect(await screen.findByText(en.keyReplaced)).toBeTruthy();
-
+    await screen.findByRole("button", { name: en.revokeApiKey });
+    expect(screen.queryByRole("button", { name: en.createApiKey })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.rotateApiKey })).toBeNull();
     const revoke = screen.getAllByRole("button", { name: en.revokeApiKey })[0];
     if (revoke === undefined) {
       throw new Error("no key to revoke");
     }
     await user.click(revoke);
-    dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog");
     const confirm = within(dialog).getByRole("button", { name: en.revokeApiKey });
     expect(confirm.getAttribute("aria-disabled")).toBe("true");
     await user.type(within(dialog).getByLabelText(en.typeToConfirm("Reports")), "Reports");

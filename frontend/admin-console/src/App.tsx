@@ -1,20 +1,13 @@
-import { AppShell } from "@astryxdesign/core/AppShell";
 import { Avatar } from "@astryxdesign/core/Avatar";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CommandPalette } from "@astryxdesign/core/CommandPalette";
 import { Heading } from "@astryxdesign/core/Heading";
-import { HStack } from "@astryxdesign/core/HStack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { IconButton } from "@astryxdesign/core/IconButton";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { Link } from "@astryxdesign/core/Link";
-import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { Text } from "@astryxdesign/core/Text";
 import { useToast } from "@astryxdesign/core/Toast";
-import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useHotkeys } from "@astryxdesign/core/hooks";
 import {
@@ -27,7 +20,10 @@ import {
   Building2,
   Clock,
   Cpu,
-  DoorOpen,
+  ChevronDown,
+  Menu,
+  X,
+  UserRound,
   FileCode,
   FileText,
   Fingerprint,
@@ -376,6 +372,15 @@ export function App(props: AppProps) {
 
 function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProps & { me: Me }) {
   const { tenant, base } = place;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const account = useRef<HTMLDivElement>(null);
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const active = navigation.current?.querySelector('[aria-current="page"]');
+    active?.scrollIntoView?.({ block: "nearest" });
+  }, [place.screen, menuOpen]);
+
   const [palette, setPalette] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [asking, setAsking] = useState<{ reason: StepUpReason; answer: (proven: boolean) => void } | null>(null);
@@ -426,7 +431,13 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   const path = useCallback((screen: Screen) => pathOf(base, screen), [base]);
   const say = useCallback((message: string) => void showToast({ body: message }), [showToast]);
 
-  useHotkeys([{ keys: "mod+k", onPress: () => setPalette(true), allowInInputs: true }]);
+  function search() {
+    account.current?.hidePopover?.();
+    setMenuOpen(false);
+    setPalette(true);
+  }
+
+  useHotkeys([{ keys: "mod+k", onPress: search, allowInInputs: true }]);
 
   // The start of the console is the first screen the person may open.
   const first = entries[0]?.screen;
@@ -439,7 +450,8 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
   // A pasted user identifier opens that user; anything else finds a screen.
   const source = useMemo(
     () => ({
-      bootstrap: () => entries.map((entry) => ({ id: pathOf(base, entry.screen), label: text.goTo(entry.label(text)) })),
+      bootstrap: () =>
+        entries.map((entry) => ({ id: pathOf(base, entry.screen), label: text.goTo(entry.label(text)) })),
       search: (query: string) => {
         const wanted = query.trim().toLowerCase();
         const screens = entries
@@ -482,6 +494,10 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
       return;
     }
     event.preventDefault();
+    if (menuOpen) {
+      setMenuOpen(false);
+      document.getElementById("console-content")?.focus();
+    }
     go(screen);
   }
 
@@ -497,105 +513,130 @@ function Frame({ place, client, text, mode, changeMode, go, leave, me }: AppProp
 
   return (
     <>
-      <AppShell
-        variant="section"
-        topNav={
-          <TopNav
-            label={text.scope}
-            heading={<TopNavHeading logo={<Icon icon={DoorOpen} color="accent" />} heading={text.product} />}
-            startContent={
-              <HStack gap={2} vAlign="center">
-                <Text type="supporting" color="secondary">
-                  {text.tenant}
-                </Text>
-                <Badge variant="cyan" label={<span className="console-mono">{tenant}</span>} />
-              </HStack>
-            }
-            endContent={
-              <HStack gap={3} vAlign="center">
-                <Button
-                  label={text.searchOrRun}
-                  icon={<Icon icon={Search} />}
-                  endContent={<Kbd keys="mod+k" />}
-                  onClick={() => setPalette(true)}
-                />
-                {me.roles.map((role) => (
-                  <Badge key={role} label={named(text.roles, role)} />
-                ))}
-                {session.state === "active" ? (
-                  <HStack gap={1} vAlign="center">
-                    <Icon icon={Clock} size="sm" color="secondary" />
-                    <Text type="supporting" color="secondary">
-                      <span title={text.sessionUntilHint(Math.round(session.idleSeconds / 60))}>
-                        {text.sessionUntil(moment(session.until, text))}
-                      </span>
-                    </Text>
-                  </HStack>
-                ) : null}
-                <IconButton
-                  variant="ghost"
-                  label={mode === "dark" ? text.switchToLight : text.switchToDark}
-                  icon={<Icon icon={mode === "dark" ? Sun : Moon} />}
-                  onClick={() => changeMode(next)}
-                />
-                <Avatar name={nameOf(me.user, text)} size="sm" />
-                <IconButton
-                  variant="ghost"
-                  label={text.signOut}
-                  tooltip={text.signOut}
-                  icon={<Icon icon={LogOut} />}
-                  isLoading={leaving}
-                  onClick={() => void signOut()}
-                />
-              </HStack>
-            }
-          />
-        }
-        sideNav={
-          <SideNav>
+      <div
+        className={`console-shell console-${mode}`}
+        onKeyDown={(event) => {
+          if (menuOpen && event.key === "Escape") {
+            setMenuOpen(false);
+            menuToggle.current?.focus();
+          }
+        }}
+      >
+        <a className="console-skip" href="#console-content">
+          {text.skipContent}
+        </a>
+        <header className="console-bar" aria-label={text.scope}>
+          <button
+            type="button"
+            ref={menuToggle}
+            className="console-toggle"
+            aria-label={text.toggleMenu}
+            aria-controls="console-menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+          <div className="console-tenant">
+            <Building2 size={17} aria-hidden="true" />
+            <span>{text.tenant}</span>
+            <strong>{tenant}</strong>
+          </div>
+          <button type="button" className="console-search" onClick={search}>
+            <Search size={17} aria-hidden="true" />
+            <span>{text.searchOrRun}</span>
+            <Kbd keys="mod+k" />
+          </button>
+          <button
+            type="button"
+            className="console-mode"
+            aria-label={mode === "dark" ? text.switchToLight : text.switchToDark}
+            onClick={() => changeMode(next)}
+          >
+            {mode === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+          <button type="button" className="console-identity" popoverTarget="console-account">
+            <span className="console-visually-hidden">{text.userMenu}</span>
+            <Avatar tooltip={false} name={nameOf(me.user, text)} size="md" />
+            <span className="console-who">
+              <strong>{nameOf(me.user, text)}</strong>
+              <span>{me.roles.map((role) => named(text.roles, role)).join(", ")}</span>
+            </span>
+            <ChevronDown size={16} />
+          </button>
+          <div popover="auto" ref={account} id="console-account" className="console-account">
+            <strong>{nameOf(me.user, text)}</strong>
+            {session.state === "active" ? (
+              <div title={text.sessionUntilHint(Math.round(session.idleSeconds / 60))}>
+                <Clock size={15} aria-hidden="true" />
+                {text.sessionUntil(moment(session.until, text))}
+              </div>
+            ) : null}
+            <a href={accountPath(base)}>
+              <UserRound size={17} />
+              {text.goToAccount}
+            </a>
+            <a href={securityPath(base)}>
+              <ShieldCheck size={17} />
+              {text.accountSecurityLink}
+            </a>
+            <button type="button" disabled={leaving} onClick={() => void signOut()}>
+              <LogOut size={17} />
+              {text.signOut}
+            </button>
+          </div>
+        </header>
+        <aside className="console-rail" id="console-menu" data-open={menuOpen}>
+          <div className="console-wordmark">{text.product}</div>
+          <nav ref={navigation} aria-label={text.navigation}>
             {SECTIONS.map((section) => {
               const shown = section.entries.filter((entry) => allowed(entry.needs));
               return shown.length === 0 ? null : (
-                <SideNavSection key={section.title(text)} title={section.title(text)}>
+                <div className="console-group" key={section.title(text)}>
+                  <div>{section.title(text)}</div>
                   {shown.map((entry) => (
-                    <SideNavItem
+                    <a
                       key={entry.screen.name}
-                      label={entry.label(text)}
-                      icon={entry.icon}
                       href={path(entry.screen)}
-                      isSelected={screen !== null && underOf(screen) === entry.screen.name}
+                      aria-current={screen !== null && underOf(screen) === entry.screen.name ? "page" : undefined}
                       onClick={(event) => open(event, entry.screen)}
-                    />
+                    >
+                      <entry.icon size={17} aria-hidden="true" />
+                      {entry.label(text)}
+                    </a>
                   ))}
-                </SideNavSection>
+                </div>
               );
             })}
-          </SideNav>
-        }
-      >
-        {idlingOut ? (
-          <div className="console-page">
-            <Banner
-              status="warning"
-              title={text.idleWarning}
-              role="status"
-              endContent={<Button label={text.staySignedIn} onClick={() => void client.me().catch(() => undefined)} />}
-            />
-          </div>
-        ) : null}
-        {screen !== null && opens(screen) ? show(screen, props) : null}
-        {screen === null || !opens(screen) ? (
-          <div className="console-page">
-            <VStack gap={3} hAlign="start">
-              <Heading level={1}>{text.notFoundTitle}</Heading>
-              <Banner status="info" title={text.notFound} />
-              <Link href={path({ name: "home" })} hasUnderline onClick={(event) => open(event, { name: "home" })}>
-                {text.goToStart}
-              </Link>
-            </VStack>
-          </div>
-        ) : null}
-      </AppShell>
+          </nav>
+        </aside>
+        <main id="console-content" tabIndex={-1}>
+          {idlingOut ? (
+            <div className="console-page">
+              <Banner
+                status="warning"
+                title={text.idleWarning}
+                role="status"
+                endContent={
+                  <Button label={text.staySignedIn} onClick={() => void client.me().catch(() => undefined)} />
+                }
+              />
+            </div>
+          ) : null}
+          {screen !== null && opens(screen) ? show(screen, props) : null}
+          {screen === null || !opens(screen) ? (
+            <div className="console-page">
+              <VStack gap={3} hAlign="start">
+                <Heading level={1}>{text.notFoundTitle}</Heading>
+                <Banner status="info" title={text.notFound} />
+                <Link href={path({ name: "home" })} hasUnderline onClick={(event) => open(event, { name: "home" })}>
+                  {text.goToStart}
+                </Link>
+              </VStack>
+            </div>
+          ) : null}
+        </main>
+      </div>
 
       {asking !== null ? (
         <StepUp

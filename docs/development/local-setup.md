@@ -41,6 +41,8 @@ cargo machete
 
 The integration tests need Docker running. Each test that touches the database starts its own PostgreSQL container, so the suite needs no setup and leaves nothing behind.
 
+The PostgreSQL adapter embeds the SQL migrations at build time. Cargo watches the whole `migrations/` directory so that adding a file rebuilds the adapter. Rebuild `hodor-cli` before running `migrate` from an existing checkout.
+
 The hosted pages have checks of their own, run from `frontend/auth-ui` after `npm ci`:
 
 ```bash

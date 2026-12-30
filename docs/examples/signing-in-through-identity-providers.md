@@ -73,7 +73,7 @@ If you are signed in from the quick-start, sign out first: <http://localhost:808
 
 1. On the sign-in page, choose **Continue with Development provider**. The browser goes to the provider, with a request that carries a `state`, a `nonce` and a PKCE challenge.
 2. The provider asks who you would like to be: a subject, an address, whether it vouches for the address, and a name. Keep what it suggests and choose **Sign in**.
-3. The browser comes back to Hodor, which exchanges the code, checks the ID token, and signs you in: *You are signed in*.
+3. The browser comes back to Hodor, which exchanges the code, checks the ID token, and signs you in: *My account*.
 
 The first time a subject signs in, Hodor creates a user for it, with the address the provider vouched for, and links the two. The next time, the same subject is the same user. Hodor finds people by provider and subject only, never by address: a provider vouching for the address of someone who registered with a password does not let anyone into their account. [Who the person is](../architecture/contexts/federation.md#who-the-person-is) has the rules.
 

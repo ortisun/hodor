@@ -36,7 +36,7 @@ export function Page({ title, lead, above, actions, children }: PageProps) {
   return (
     <div className="console-page">
       <VStack gap={5}>
-        <HStack justify="between" vAlign="end" wrap="wrap" gap={4}>
+        <HStack className="console-heading" justify="between" vAlign="center" wrap="wrap" gap={4}>
           <VStack gap={1}>
             {above}
             <Heading level={1}>{title}</Heading>
@@ -46,7 +46,7 @@ export function Page({ title, lead, above, actions, children }: PageProps) {
               </Text>
             ) : null}
           </VStack>
-          {actions ? <HStack gap={2}>{actions}</HStack> : null}
+          {actions ? <HStack gap={2} wrap="wrap">{actions}</HStack> : null}
         </HStack>
         {children}
       </VStack>

@@ -234,9 +234,9 @@ export const ptBRTenant: typeof enTenant = {
   grantDenied: "A concessão de suporte foi negada.",
   grantEndedSaid: "A concessão de suporte foi encerrada.",
 
-  auditChainTitle: "A cadeia",
+  auditChainTitle: "Integridade da auditoria",
   auditChainLead:
-    "O fim da cadeia do tenant e onde a retenção a cortou pela última vez. Uma exportação termina com o topo que a cadeia tinha quando foi feita.",
+    "Compare o último registro e seu hash com os dados da exportação. A política de retenção pode remover registros antigos.",
   chainHead: "Último registro",
   chainHeadHash: "Seu hash",
   chainAnchor: "Último corte",

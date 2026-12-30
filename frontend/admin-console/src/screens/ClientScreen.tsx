@@ -144,7 +144,7 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
   const found = loading.value;
   const mayChange = may(me.permissions, "changeClient");
   const enabled = found.status === "enabled";
-  const usesSecret = found.authenticationMethod === "client_secret_basic" || found.authenticationMethod === "client_secret_post";
+  const usesSecret = found.principal === null && (found.authenticationMethod === "client_secret_basic" || found.authenticationMethod === "client_secret_post");
   // Any confidential client may have keys: of any use with
   // `private_key_jwt`, of `use` `enc` otherwise, for encrypted answers.
   const usesKeys = found.type === "confidential";
@@ -183,6 +183,9 @@ export function ClientScreen({ id, client, me, text, go, path, say }: ScreenProp
       <Card>
         <VStack gap={3}>
           <Heading level={2}>{text.generalTitle}</Heading>
+          {found.principal !== null && found.spiffeId === null ? (
+            <Banner status="warning" title={text.workloadSpiffeRequired} />
+          ) : null}
           <MetadataList>
             <MetadataListItem label={text.clientTypeLabel}>{named(text.clientTypes, found.type)}</MetadataListItem>
             <MetadataListItem label={text.methodLabel}>{named(text.methods, found.authenticationMethod)}</MetadataListItem>

@@ -44,11 +44,11 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image and push it to your registry. Replace `registry.example.com` with your registry, here and in the steps that follow:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.7.0 .
+docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.8.0 .
 ```
 
 ```bash
-docker push registry.example.com/hodor:0.7.0
+docker push registry.example.com/hodor:0.8.0
 ```
 
 ## 2. Prepare the database
@@ -78,7 +78,7 @@ kubectl create namespace hodor
 Make the key that keeps the secrets of identity providers encrypted. It is written after an identifier of your choice, as `identifier:key`; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.7.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.8.0 secrets generate-key
 ```
 
 Then create the Secret, with your own addresses, passwords and key in place of the examples:
@@ -135,7 +135,7 @@ ingress:
 From 0.3.0, install the published chart of the version you want:
 
 ```bash
-helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.7.0 --namespace hodor --values hodor-values.yaml --wait
+helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.8.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 For an earlier version, or a checkout of `develop`, install the chart from the checkout:
@@ -501,11 +501,13 @@ With `networkPolicy.enabled` and `networkPolicy.egress.enabled`, its pod may als
 
 ## Upgrading
 
+**From 0.7.0 to 0.8.0**, follow the [tenant endpoint migration](tenant-endpoints.md) before running these commands. Suspend autoscaling and stop the old server and worker replicas before the pre-upgrade job runs. Check image tag overrides in your values file. A Helm rollback alone cannot restore the previous database or client configuration.
+
 1. With a published version, there is nothing to build. With an image of your own, build and push the image of the new version, as in [step 1](#1-get-the-image).
 2. Upgrade the release with the same values, and the chart of the new version. The published chart:
 
 ```bash
-helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.7.0 --namespace hodor --values hodor-values.yaml --wait
+helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.8.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 Or the chart of a checkout at the new version:
@@ -520,7 +522,7 @@ If [deployment](deployment.md#upgrades) lists a command for the version you upgr
 kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-cli secrets reseal
 ```
 
-The migration job runs first, against the database the old servers are still using; then the servers and workers are replaced one at a time. Upgrade one release at a time: [deployment](deployment.md#upgrades) explains why the migrations allow that and no more. Going back within one release is `helm rollback`.
+For upgrades that support a rolling deployment, the migration job runs first and then the servers and workers are replaced one at a time. [Upgrade one release at a time](deployment.md#upgrades).
 
 ## Uninstalling
 
@@ -541,11 +543,11 @@ kind create cluster --name hodor
 ```
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.7.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.8.0 .
 ```
 
 ```bash
-kind load docker-image hodor:0.7.0 --name hodor
+kind load docker-image hodor:0.8.0 --name hodor
 ```
 
 Create the namespace and the stand-ins, and wait for the database:

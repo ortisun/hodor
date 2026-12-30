@@ -6,7 +6,7 @@
 //! in its logout token.
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_adapters_crypto::{
     Argon2Parameters, Argon2idHasher, AwsLcHmacSha256, HashingLimits, LocalKeyProvider, OsRandom,
     SecretKeys, Sha256Digest,
@@ -271,20 +271,19 @@ fn form(pairs: &[(&str, &str)]) -> String {
 }
 
 async fn post(server: &Server, endpoint: &str, app: &App, pairs: &[(&str, &str)]) -> Value {
-    let response = reqwest::Client::new()
+    let request = reqwest::Client::new()
         .post(format!("{}/tenants/acme/oauth2/{endpoint}", server.base))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .header(
-            "authorization",
-            format!(
-                "Basic {}",
-                STANDARD.encode(format!("{}:{}", app.id, app.secret))
-            ),
-        )
-        .body(form(pairs))
-        .send()
-        .await
-        .expect("response");
+        .header("content-type", "application/x-www-form-urlencoded");
+    let response = if app.secret.starts_with("spiffe://") {
+        request.body(support::spiffe::form("acme", &app.id, &app.secret, pairs))
+    } else {
+        request
+            .basic_auth(&app.id, Some(&app.secret))
+            .body(form(pairs))
+    }
+    .send()
+    .await
+    .expect("response");
     let status = response.status();
     let body: Value = response.json().await.unwrap_or(Value::Null);
     assert_eq!(status, StatusCode::OK, "{endpoint}: {body}");
@@ -472,6 +471,10 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
         Vec::new(),
     );
     settings.allowed_scopes = vec!["payroll:read".to_owned()];
+    support::spiffe::trust(&database, &tenant.context).await;
+    let id = support::spiffe::id(agent);
+    settings.spiffe_id = Some(hodor_oauth::api::SpiffeId::parse(&id).expect("SPIFFE ID"));
+    settings.authentication_method = hodor_oauth::api::AuthenticationMethod::SpiffeJwt;
     settings.principal = Some(agent);
     settings.exchange_rules = vec![ExchangeRule {
         subject_audience: AUDIENCE.to_owned(),
@@ -491,9 +494,10 @@ async fn two_applications_of_one_sector_share_an_identifier_and_another_sector_d
         )
         .await
         .expect("client");
+    assert!(secret.is_none());
     let assistant = App {
         id: assistant.id().to_string(),
-        secret: secret.expect("a secret").expose().to_owned(),
+        secret: id,
         redirect: "",
     };
     let own = post(

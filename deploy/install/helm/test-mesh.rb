@@ -42,9 +42,11 @@ render("istio", "--set", "server.geolocationClaim=../outside", refused: true)
   if %w[consul kuma].include?(profile)
     raise unless objects.count { |o| o["kind"] == "Deployment" } == 1
     raise if objects.any? { |o| o["kind"] == "Job" }
-    raise unless app["api_key_file"] == "/var/run/hodor-api-keys/app-0" && !app.key?("client_id")
-    secret = pod["spec"]["volumes"].find { |v| v["name"] == "api-keys" }.fetch("secret")
-    raise unless secret["items"] == [{"key" => "orders", "path" => "app-0"}]
+  end
+  unless profile == "istio"
+    raise unless app["svid_file"] == "/var/run/hodor-spiffe/svid" && app.key?("client_id")
+    secret = pod["spec"]["volumes"].find { |v| v["name"] == "jwt-svid" }.fetch("secret")
+    raise unless secret["items"] == [{"key" => "svid", "path" => "svid"}]
   end
   case profile
   when "istio"
@@ -78,7 +80,7 @@ worker = resource(objects, "Deployment", "hodor-worker").dig("spec", "template",
 raise unless worker["volumes"].first.dig("emptyDir", "sizeLimit") == "64Mi"
 raise unless worker["containers"].first["volumeMounts"].first["mountPath"] == "/tmp"
 
-%w[extAuthz.hodorUrl=http://login.example.com extAuthz.apiKeySecretName= extAuthz.applications[0].clientId=two extAuthz.token=null extAuthz.timeoutMilliseconds=0].each do |invalid|
+%w[extAuthz.hodorUrl=http://login.example.com extAuthz.replicas=2 extAuthz.applications[0].clientId= extAuthz.applications[0].apiKeySecretKey=orders extAuthz.token=null extAuthz.timeoutMilliseconds=0].each do |invalid|
   render("consul", "--set", invalid, refused: true)
 end
 render("consul", "--set-string", "extAuthz.applications[0].requireToken=false", refused: true)
@@ -108,3 +110,11 @@ end
 end
 render("istio", "--kube-version", "1.26.9", refused: true)
 puts "Mesh and policy chart checks passed"
+
+issuer = "certManagerIssuer.enabled=true,certManagerIssuer.tenant=acme,certManagerIssuer.clientId=signer,certManagerIssuer.authentication.method=spiffe_jwt"
+render("istio", "--set", issuer, refused: true)
+objects = render("istio", "--set", issuer, "--set", "certManagerIssuer.authentication.jwtSvidSecretName=issuer-svid")
+pod = resource(objects, "Deployment", "hodor-cert-manager-issuer").dig("spec", "template", "spec")
+raise unless pod["volumes"].any? { |v| v.dig("secret", "secretName") == "issuer-svid" }
+config = JSON.parse(resource(objects, "ConfigMap", "hodor-cert-manager-issuer").dig("data", "config.json"))
+raise unless config["client"]["authentication"] == {"method" => "spiffe_jwt", "svid_file" => "/var/run/hodor-spiffe/svid"}

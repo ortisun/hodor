@@ -567,7 +567,7 @@ async fn names_without_a_certificate_are_believed_only_for_a_trust_domain_checke
 }
 
 #[tokio::test]
-async fn a_linkerd_identity_is_believed_only_exactly_and_only_for_the_mesh() {
+async fn a_legacy_linkerd_binding_is_refused_even_for_an_exact_match() {
     let world = world();
     let (tenant, application) = tenant(&world).await;
     trust(&world, &tenant, "cluster.local", CheckedSource::Mesh).await;
@@ -586,14 +586,16 @@ async fn a_linkerd_identity_is_believed_only_exactly_and_only_for_the_mesh() {
         linkerd(LINKERD_WEB),
     )
     .await;
-    ask(
-        &world,
-        &tenant,
-        web,
-        Some(ForwardedIdentity::Linkerd(LINKERD_WEB.to_owned())),
-    )
-    .await
-    .expect("a token");
+    refused(
+        ask(
+            &world,
+            &tenant,
+            web,
+            Some(ForwardedIdentity::Linkerd(LINKERD_WEB.to_owned())),
+        )
+        .await,
+    );
+
     refused(
         ask(
             &world,
@@ -635,7 +637,7 @@ async fn a_linkerd_identity_is_believed_only_exactly_and_only_for_the_mesh() {
 }
 
 #[tokio::test]
-async fn tls_client_auth_matches_one_uri_or_one_dns_name_of_a_certificate() {
+async fn tls_client_auth_requires_the_spiffe_uri_even_with_a_matching_dns_name() {
     let world = world();
     let (tenant, application) = tenant(&world).await;
     trust(
@@ -669,14 +671,16 @@ async fn tls_client_auth_matches_one_uri_or_one_dns_name_of_a_certificate() {
         linkerd(LINKERD_WEB),
     )
     .await;
-    ask(
-        &world,
-        &tenant,
-        by_dns,
-        certificate(&[], &["web.local", LINKERD_WEB], "mesh"),
-    )
-    .await
-    .expect("one of its DNS names");
+    refused(
+        ask(
+            &world,
+            &tenant,
+            by_dns,
+            certificate(&[], &["web.local", LINKERD_WEB], "mesh"),
+        )
+        .await,
+    );
+
     refused(
         ask(
             &world,

@@ -664,6 +664,9 @@
         "istioProvider": {
           "type": "string"
         },
+        "jwtSvidSecretName": {
+          "type": "string"
+        },
         "apiKeySecretName": {
           "type": "string"
         },
@@ -1006,8 +1009,12 @@
             "method": {
               "enum": [
                 "forwarded",
+                "spiffe_jwt",
                 "private_key_jwt"
               ]
+            },
+            "jwtSvidSecretName": {
+              "type": "string"
             },
             "privateKeyJwt": {
               "type": "object",

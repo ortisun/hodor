@@ -46,6 +46,14 @@ const DEFAULT_KEEP_PREVIOUS_DAYS: u32 = 7;
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route(
+            "/applications/{application}/saml-clients",
+            get(list_saml_clients).post(register_saml_client),
+        )
+        .route(
+            "/applications/{application}/saml-clients/{client}",
+            delete(remove_saml_client).patch(rotate_saml_keys),
+        )
+        .route(
             "/applications",
             get(list_applications).post(create_application),
         )
@@ -1004,18 +1012,12 @@ async fn principal_of(
     tenant: &TenantContext,
     given: &str,
     grants: &[GrantType],
-    method: AuthenticationMethod,
 ) -> Result<UserId, Box<Response>> {
-    // Only an agent acts on a person's behalf, and only a service account
-    // proves who it is with its SPIFFE identifier or its Linkerd identity.
     let exchanges = grants.contains(&GrantType::TokenExchange);
-    let spiffe = method.uses_workload_identity();
     let refused = || {
         failed(DomainError::invalid(
             "oauth.client_principal_invalid",
-            "a client's principal is a service account or an agent of the tenant; an agent \
-             with the token exchange grant, a service account with `spiffe_jwt`, \
-             `tls_client_auth`, `spiffe_x509` or `linkerd_identity`",
+            "a client acts as a service account or agent of this tenant. Only an agent can exchange tokens",
         ))
     };
     let id: UserId = given.parse().map_err(|_| refused())?;
@@ -1023,8 +1025,7 @@ async fn principal_of(
         Ok(user)
             if user.kind().is_workload()
                 && user.status() != UserStatus::Deleted
-                && (!exchanges || user.kind() == UserKind::Agent)
-                && (!spiffe || user.kind() == UserKind::ServiceAccount) =>
+                && (!exchanges || user.kind() == UserKind::Agent) =>
         {
             Ok(id)
         }
@@ -1081,6 +1082,209 @@ fn grant_types(values: &[String]) -> Result<Vec<GrantType>, Box<Response>> {
         .collect()
 }
 
+const SAML_CLIENTS: &str = "/applications/{application_id}/saml-clients";
+const SAML_CLIENT: &str = "/applications/{application_id}/saml-clients/{client_id}";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegisterSaml {
+    single_logout_service: Option<String>,
+    encryption_certificate: Option<String>,
+    #[serde(default)]
+    signing_certificates: Vec<String>,
+    #[serde(default)]
+    email_name_id: bool,
+    #[serde(default)]
+    attributes: serde_json::Map<String, serde_json::Value>,
+    metadata_xml: Option<String>,
+    entity_id: Option<String>,
+    assertion_consumer_service: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SamlRegistration {
+    single_logout_service: Option<String>,
+    encryption_certificate: Option<String>,
+    signing_certificates: Vec<String>,
+    email_name_id: bool,
+    attributes: serde_json::Value,
+    id: String,
+    application_id: String,
+    entity_id: String,
+    assertion_consumer_service: String,
+}
+
+impl From<hodor_oauth::api::SamlClient> for SamlRegistration {
+    fn from(client: hodor_oauth::api::SamlClient) -> Self {
+        Self {
+            id: client.id.to_string(),
+            application_id: client.application_id.to_string(),
+            entity_id: client.entity_id,
+            signing_certificates: client.signing_certificates,
+            single_logout_service: client.single_logout_service,
+            encryption_certificate: client.encryption_certificate,
+            email_name_id: client.release.email_name_id,
+            attributes: client.release.mappings(),
+            assertion_consumer_service: client.assertion_consumer_service,
+        }
+    }
+}
+
+async fn list_saml_clients(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", SAML_CLIENTS).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let clients = state
+                .applications
+                .saml_clients(&tenant, app)
+                .await
+                .map_err(failed)?;
+            Ok(Json(Items {
+                items: clients.into_iter().map(SamlRegistration::from).collect(),
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn register_saml_client(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "POST", SAML_CLIENTS).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let input: RegisterSaml = body(&bytes)?;
+            let invalid = || {
+                failed(DomainError::invalid(
+                    "oauth.saml_metadata_invalid",
+                    "give one service provider metadata document or an entity and a consumer address",
+                ))
+            };
+            let (entity, consumer) = match (
+                input.metadata_xml,
+                input.entity_id,
+                input.assertion_consumer_service,
+            ) {
+                (Some(xml), None, None) => {
+                    let sp = hodor_federation::api::read_service_provider_with_pins(
+                        &xml,
+                        !input.signing_certificates.is_empty(),
+                    ).ok_or_else(invalid)?;
+                    (sp.entity_id().to_owned(), sp.assertion_consumer_address().to_owned())
+                }
+                (None, Some(entity), Some(consumer)) => (entity, consumer),
+                _ => return Err(invalid()),
+            };
+            if consumer.parse::<axum::http::Uri>().is_err()
+                || input.single_logout_service.as_ref()
+                    .is_some_and(|s| s.parse::<axum::http::Uri>().is_err())
+            {
+                return Err(invalid());
+            }
+            if let Some(cert) = &input.encryption_certificate
+                && hodor_federation::api::SamlEncryptionKey::from_certificate(cert).is_none()
+            {
+                return Err(failed(DomainError::invalid(
+                    "oauth.saml_encryption_invalid",
+                    "an RSA encryption certificate is required",
+                )));
+            }
+            hodor_federation::api::signing_keys(&input.signing_certificates).map_err(failed)?;
+            let release = hodor_oauth::api::SamlRelease::parse(
+                input.email_name_id,
+                &input.attributes.into(),
+            ).map_err(failed)?;
+            let registration = hodor_oauth::api::RegisterSamlClient {
+                entity: &entity,
+                consumer: &consumer,
+                release,
+                signing_certificates: input.signing_certificates,
+                single_logout_service: input.single_logout_service,
+                encryption_certificate: input.encryption_certificate,
+            };
+            let client = state.applications
+                .register_saml_client(&tenant, app, registration, caller)
+                .await
+                .map_err(failed)?;
+            Ok((StatusCode::CREATED, Json(SamlRegistration::from(client))).into_response())
+        }
+        .await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotateSamlKeys {
+    previous_signing_certificates: Vec<String>,
+    signing_certificates: Vec<String>,
+}
+
+async fn rotate_saml_keys(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PATCH", SAML_CLIENT).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let client = parameter(&parameters, "client").ok_or_else(client_not_found)?;
+            let input: RotateSamlKeys = body(&bytes)?;
+            hodor_federation::api::signing_keys(&input.signing_certificates).map_err(failed)?;
+            state
+                .applications
+                .rotate_saml_keys(
+                    &tenant,
+                    app,
+                    client,
+                    &input.previous_signing_certificates,
+                    &input.signing_certificates,
+                    caller,
+                )
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+async fn remove_saml_client(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "DELETE", SAML_CLIENT).await?;
+            let app = parameter(&parameters, "application").ok_or_else(application_not_found)?;
+            let client = parameter(&parameters, "client").ok_or_else(client_not_found)?;
+            state
+                .applications
+                .remove_saml_client(&tenant, app, client, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
 async fn list_clients(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -1134,6 +1338,8 @@ async fn create_client(
             if let Some(method) = new.authentication_method {
                 settings.authentication_method =
                     AuthenticationMethod::parse(&method).map_err(failed)?;
+            } else if new.principal.is_some() {
+                settings.authentication_method = AuthenticationMethod::SpiffeJwt;
             }
             if let Some(given) = &new.response_types {
                 settings.response_types = response_types(given)?;
@@ -1253,17 +1459,10 @@ async fn create_client(
             }
             settings.browser_access_tokens = new.browser_access_tokens.map(Into::into);
             if let Some(principal) = &new.principal {
-                settings.principal = Some(
-                    principal_of(
-                        &state,
-                        &tenant,
-                        principal,
-                        &settings.grant_types,
-                        settings.authentication_method,
-                    )
-                    .await?,
-                );
+                settings.principal =
+                    Some(principal_of(&state, &tenant, principal, &settings.grant_types).await?);
             }
+            settings.check_workload_binding().map_err(failed)?;
             let (client, secret) = state
                 .applications
                 .create_client(
@@ -1541,17 +1740,12 @@ async fn change_client(
                             if grants.contains(&GrantType::TokenExchange)
                                 || method.uses_workload_identity() =>
                         {
-                            Some(
-                                principal_of(&state, &tenant, &kept.to_string(), &grants, method)
-                                    .await?,
-                            )
+                            Some(principal_of(&state, &tenant, &kept.to_string(), &grants).await?)
                         }
                         kept => kept,
                     },
                     Some(None) => None,
-                    Some(Some(given)) => {
-                        Some(principal_of(&state, &tenant, given, &grants, method).await?)
-                    }
+                    Some(Some(given)) => Some(principal_of(&state, &tenant, given, &grants).await?),
                 },
                 exchange_rules: changes
                     .exchange_rules
@@ -1581,6 +1775,7 @@ async fn change_client(
                 tos_uri: now.tos_uri,
                 initiate_login_uri: now.initiate_login_uri,
             };
+            settings.check_workload_binding().map_err(failed)?;
             let client = state
                 .applications
                 .change_client(&tenant, id, settings, caller)

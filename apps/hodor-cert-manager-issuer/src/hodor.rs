@@ -115,6 +115,7 @@ pub struct Hodor {
     issuer: String,
     client_id: String,
     key: Option<Arc<ClientKey>>,
+    svid_file: Option<std::path::PathBuf>,
     timeout: Duration,
     token: Arc<Mutex<Option<Held>>>,
 }
@@ -124,9 +125,10 @@ impl Hodor {
     /// client's key when it uses `private_key_jwt`.
     #[must_use]
     pub fn new(settings: &Settings, key: Option<ClientKey>, http: reqwest::Client) -> Self {
-        let key = match settings.authentication {
-            Authentication::Forwarded => None,
-            Authentication::PrivateKeyJwt { .. } => key.map(Arc::new),
+        let (key, svid_file) = match &settings.authentication {
+            Authentication::Forwarded => (None, None),
+            Authentication::SpiffeJwt { svid_file } => (None, Some(svid_file.clone())),
+            Authentication::PrivateKeyJwt { .. } => (key.map(Arc::new), None),
         };
         Self {
             http,
@@ -135,6 +137,7 @@ impl Hodor {
             issuer: settings.issuer.clone(),
             client_id: settings.client_id.clone(),
             key,
+            svid_file,
             timeout: settings.timeout,
             token: Arc::new(Mutex::new(None)),
         }
@@ -149,7 +152,15 @@ impl Hodor {
             .append_pair("client_id", &self.client_id)
             .append_pair("resource", AUDIENCE)
             .append_pair("scope", SCOPE);
-        if let Some(key) = &self.key {
+        if let Some(path) = &self.svid_file {
+            let svid = std::fs::read_to_string(path)
+                .map_err(|_| Failure::Unavailable("cannot read the JWT-SVID".to_owned()))?;
+            form.append_pair(
+                "client_assertion_type",
+                "urn:ietf:params:oauth:client-assertion-type:jwt-spiffe",
+            )
+            .append_pair("client_assertion", svid.trim());
+        } else if let Some(key) = &self.key {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| {

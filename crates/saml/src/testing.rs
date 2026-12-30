@@ -1,8 +1,7 @@
 //! An identity provider for tests: keys of its own, a certificate, and real
 //! signed responses.
 //!
-//! Compiled only with the `testing` feature, which is also the only way
-//! signing enters the build. Nothing here is used outside tests.
+//! Compiled only with the `testing` feature. Nothing here is used outside tests.
 
 #![allow(
     clippy::expect_used,
@@ -16,16 +15,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use time::{Duration, OffsetDateTime};
 use xml_sec::xmldsig::{
-    EcdsaP256SigningKey, HmacSigningKey, RsaSigningKey, SignContext, SigningKey,
-    X509CertificateKeyInfoWriter,
+    EcdsaP256SigningKey, HmacSigningKey, RsaSigningKey, SignContext, SignatureAlgorithm,
+    SignatureTemplateSelection, SigningKey, SigningPublicKeyInfo, X509CertificateKeyInfoWriter,
 };
 
 use crate::key::IdentityProviderKey;
-use crate::names::{
-    ASSERTION, BEARER, ECDSA_SHA256, ENVELOPED_SIGNATURE, EXCLUSIVE_CANONICALIZATION, PROTOCOL,
-    RSA_SHA256, SHA256, SIGNATURE, SUCCESS,
-};
+use crate::names::{ASSERTION, BEARER, ECDSA_SHA256, PROTOCOL, RSA_SHA256, SUCCESS};
 use crate::response::ServiceProvider;
+pub use crate::response::check_issued_response;
 use crate::text::{escape, instant};
 
 /// The public part of an RSA key of 1024 bits, its modulus and exponent,
@@ -118,10 +115,63 @@ impl TestIdentityProvider {
         }
     }
 
+    /// Sign an HTTP-Redirect logout message with the RSA fixture.
+    #[must_use]
+    pub fn logout_url(&self, message: crate::LogoutRedirect) -> String {
+        let PrivateKey::Rsa(pkcs8) = &self.private_key else {
+            panic!("RSA fixture")
+        };
+        let key = RsaSigningKey::from_pkcs8_der(pkcs8).expect("key");
+        let signature = key
+            .sign(SignatureAlgorithm::RsaSha256, message.signing_input())
+            .expect("signed");
+        message.signed(&signature)
+    }
+
+    /// Run the production IdP writer with this test provider's RSA key.
+    #[must_use]
+    pub fn issue(&self, response: &crate::LoginResponse<'_>) -> String {
+        let PrivateKey::Rsa(pkcs8) = &self.private_key else {
+            panic!("the IdP uses RSA")
+        };
+        let key = RsaSigningKey::from_pkcs8_der(pkcs8).expect("RSA fixture");
+        let SigningPublicKeyInfo::Rsa {
+            modulus, exponent, ..
+        } = key.public_key_info().expect("public key")
+        else {
+            panic!("expected RSA")
+        };
+        let encoded = response
+            .signed(
+                crate::RsaKey {
+                    modulus: &modulus,
+                    exponent: &exponent,
+                },
+                |bytes| key.sign(SignatureAlgorithm::RsaSha256, bytes).ok(),
+            )
+            .expect("the IdP signs the control response");
+        String::from_utf8(STANDARD.decode(encoded).expect("base64")).expect("XML")
+    }
+
     /// Fills the signature template in `xml`: the digest, the signature value
     /// and, when the template has an empty `KeyInfo`, the certificate.
     #[must_use]
     pub fn sign(&self, xml: &str) -> String {
+        self.sign_selected(xml, None)
+    }
+
+    /// Sign a two-template draft, including deliberately invalid fixtures
+    /// that the production IdP would never emit.
+    #[must_use]
+    pub fn sign_both(&self, xml: &str) -> String {
+        let assertion = self.sign_selected(xml, Some(SignatureTemplateSelection::LastDescendant));
+        self.sign_selected(
+            &assertion,
+            Some(SignatureTemplateSelection::FirstDescendant),
+        )
+    }
+
+    fn sign_selected(&self, xml: &str, selection: Option<SignatureTemplateSelection>) -> String {
         let rsa;
         let elliptic;
         let key: &dyn SigningKey = match &self.private_key {
@@ -136,7 +186,10 @@ impl TestIdentityProvider {
         };
         let writer =
             X509CertificateKeyInfoWriter::from_pem(&self.certificate_pem).expect("the certificate");
-        let context = SignContext::new(key);
+        let mut context = SignContext::new(key);
+        if let Some(selection) = selection {
+            context = context.signature_template_selection(selection);
+        }
         let context = if xml.contains("<ds:KeyInfo/>") {
             context.key_info_writer(&writer)
         } else {
@@ -168,6 +221,7 @@ impl TestIdentityProvider {
         let xml = draft.xml(self.signature_algorithm());
         match draft.signed {
             Signed::Nothing => xml,
+            Signed::Both => self.sign_both(&xml),
             Signed::Assertion | Signed::Response => self.sign(&xml),
         }
     }
@@ -221,6 +275,8 @@ pub enum Signed {
     Assertion,
     /// The response that contains it.
     Response,
+    /// Both, as in the Hodor IdP profile.
+    Both,
     /// Neither.
     Nothing,
 }
@@ -315,7 +371,7 @@ impl ResponseDraft {
         if let Some(issuer) = &self.response_issuer {
             xml.push_str(&format!("<saml:Issuer>{}</saml:Issuer>", escape(issuer)));
         }
-        if self.signed == Signed::Response {
+        if matches!(self.signed, Signed::Response | Signed::Both) {
             xml.push_str(&template(&self.response_id));
         }
         xml.push_str(&format!(
@@ -337,7 +393,7 @@ impl ResponseDraft {
             "<saml:Issuer>{}</saml:Issuer>",
             escape(&self.issuer)
         ));
-        if self.signed == Signed::Assertion {
+        if matches!(self.signed, Signed::Assertion | Signed::Both) {
             xml.push_str(&template(&self.assertion_id));
         }
         xml.push_str("<saml:Subject><saml:NameID");
@@ -407,26 +463,73 @@ impl ResponseDraft {
     }
 }
 
-/// An empty enveloped signature of the element with this identifier.
+/// Build a signature template for a test document.
 #[must_use]
 pub fn signature_template(id: &str, signature_algorithm: &str, key_info: bool) -> String {
-    format!(
-        concat!(
-            r#"<ds:Signature xmlns:ds="{signature}"><ds:SignedInfo>"#,
-            r#"<ds:CanonicalizationMethod Algorithm="{exclusive}"/>"#,
-            r#"<ds:SignatureMethod Algorithm="{algorithm}"/>"#,
-            r##"<ds:Reference URI="#{id}"><ds:Transforms>"##,
-            r#"<ds:Transform Algorithm="{enveloped}"/>"#,
-            r#"<ds:Transform Algorithm="{exclusive}"/>"#,
-            r#"</ds:Transforms><ds:DigestMethod Algorithm="{digest}"/><ds:DigestValue/>"#,
-            r#"</ds:Reference></ds:SignedInfo><ds:SignatureValue/>{key_info}</ds:Signature>"#
-        ),
-        signature = SIGNATURE,
-        exclusive = EXCLUSIVE_CANONICALIZATION,
-        algorithm = signature_algorithm,
-        id = escape(id),
-        enveloped = ENVELOPED_SIGNATURE,
-        digest = SHA256,
-        key_info = if key_info { "<ds:KeyInfo/>" } else { "" },
-    )
+    crate::idp::signature_template(id, signature_algorithm, key_info)
+}
+
+impl crate::EncryptionKey {
+    /// A peer encrypting to the tenant RSA parameters in its metadata.
+    #[must_use]
+    pub fn for_rsa(modulus: &[u8], exponent: &[u8]) -> Self {
+        use aws_lc_rs::rsa::{OaepPublicEncryptingKey, PublicEncryptingKey, PublicKeyComponents};
+        let public: PublicEncryptingKey = PublicKeyComponents {
+            n: modulus,
+            e: exponent,
+        }
+        .try_into()
+        .expect("public key");
+        Self(OaepPublicEncryptingKey::new(public).expect("OAEP"))
+    }
+
+    /// Replace one element in fixture XML with an inline encrypted wrapper.
+    #[must_use]
+    pub fn protect(&self, xml: &str, name: &str) -> String {
+        let wrapper = if name == "NameID" {
+            "EncryptedID".to_owned()
+        } else {
+            format!("Encrypted{name}")
+        };
+        let start = xml.find(&format!("<saml:{name} ")).expect("element");
+        let end_tag = format!("</saml:{name}>");
+        let end = start + xml[start..].find(&end_tag).expect("end") + end_tag.len();
+        let standalone =
+            xml[start..end].replacen(' ', &format!(r#" xmlns:saml="{ASSERTION}" "#), 1);
+        let data = self.encrypt(standalone.as_bytes()).expect("encrypt");
+        format!(
+            "{}<saml:{wrapper}>{data}</saml:{wrapper}>{}",
+            &xml[..start],
+            &xml[end..]
+        )
+    }
+}
+
+impl TestIdentityProvider {
+    /// Decrypt an encrypted element with the RSA fixture key.
+    #[must_use]
+    pub fn open_element(&self, part: crate::EncryptedElement) -> Option<Vec<u8>> {
+        use aws_lc_rs::{
+            aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
+            rsa::{OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey, PrivateDecryptingKey},
+        };
+        let PrivateKey::Rsa(pkcs8) = &self.private_key else {
+            return None;
+        };
+        let key =
+            OaepPrivateDecryptingKey::new(PrivateDecryptingKey::from_pkcs8(pkcs8).ok()?).ok()?;
+        let mut buf = vec![0; key.min_output_size()];
+        let recovered = key
+            .decrypt(&OAEP_SHA256_MGF1SHA256, &part.wrapped_key, &mut buf, None)
+            .ok()?;
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, recovered).ok()?);
+        let (iv, body) = part.data.split_at_checked(12)?;
+        key.open_in_place(
+            Nonce::try_assume_unique_for_key(iv).ok()?,
+            Aad::empty(),
+            &mut body.to_vec(),
+        )
+        .ok()
+        .map(|plain| plain.to_vec())
+    }
 }

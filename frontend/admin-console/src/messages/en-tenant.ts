@@ -234,9 +234,9 @@ export const enTenant = {
   grantEndedSaid: "The support grant is ended.",
 
   // The audit log's chain and its export.
-  auditChainTitle: "The chain",
+  auditChainTitle: "Audit log integrity",
   auditChainLead:
-    "The end of the tenant's chain and where retention last cut it. An export ends with the head it had when it was made.",
+    "Compare the latest record and its hash with your export. Retention rules may remove older records.",
   chainHead: "Last record",
   chainHeadHash: "Its hash",
   chainAnchor: "Last cut",

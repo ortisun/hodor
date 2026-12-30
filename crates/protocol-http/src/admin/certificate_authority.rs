@@ -510,7 +510,7 @@ async fn sign_intermediate(
             // the token endpoint here; the console knows people by their
             // session alone.
             let signing_token = state
-                .certificate_signing
+                .workload_access
                 .as_ref()
                 .filter(|_| state.by_session.is_none())
                 .zip(signing_token(&headers));

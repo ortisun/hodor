@@ -1,3 +1,5 @@
+import { Avatar } from "@astryxdesign/core/Avatar";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -11,7 +13,7 @@ import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { UserPlus } from "lucide-react";
+import { Search, UserPlus } from "lucide-react";
 import { type FormEvent, type MouseEvent, useCallback, useState } from "react";
 import { may } from "../actions";
 import type { Failure, Page as Paged, User } from "../client";
@@ -39,6 +41,18 @@ type Row = { id: string; user: User };
 export function UsersScreen({ client, me, text, go, path, say }: ScreenProps) {
   const first = useCallback(() => client.listUsers(), [client]);
   const [loading, again, replace] = useLoaded<Paged<User>>(first);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const loaded = loading.state === "loaded" ? loading.value.items : [];
+  const search = query.trim().toLocaleLowerCase(text.locale);
+  const filtered = loaded.filter(
+    (user) =>
+      (!status || user.status === status) &&
+      [user.id, user.displayName, ...user.identifiers.map((item) => item.value)].some((value) =>
+        value?.toLocaleLowerCase(text.locale).includes(search),
+      ),
+  );
+  const statuses = [...new Set(loaded.map((user) => user.status))];
   const [creating, setCreating] = useState(false);
   const [more, setMore] = useState<{ busy: boolean; failure: Failure | null }>({ busy: false, failure: null });
 
@@ -84,47 +98,107 @@ export function UsersScreen({ client, me, text, go, path, say }: ScreenProps) {
       {loading.state === "failed" ? <Failed failure={loading.failure} again={again} text={text} /> : null}
       {loading.state === "loaded" ? (
         <VStack gap={4}>
-          <Table<Row>
-            data={loading.value.items.map((user) => ({ id: user.id, user }))}
-            idKey="id"
-            hasHover
-            emptyState={<EmptyState title={text.noUsers} description={text.noUsersHint} isCompact />}
-            columns={[
-              {
-                key: "user",
-                header: text.columnUser,
-                renderCell: ({ user }) => (
-                  <Link href={path({ name: "user", id: user.id })} onClick={(event) => open(event, user)}>
-                    {nameOf(user, text)}
-                  </Link>
-                ),
-              },
-              {
-                key: "status",
-                header: text.columnStatus,
-                renderCell: ({ user }) => <StatusBadge status={user.status} text={text} />,
-              },
-              {
-                key: "identifiers",
-                header: text.columnIdentifiers,
-                renderCell: ({ user }) => (
-                  <VStack gap={1}>
-                    {user.identifiers.map((identifier) => (
-                      <HStack key={identifier.id} gap={2} vAlign="center">
-                        <Text>{identifier.value}</Text>
-                        {identifier.verified ? null : <Badge variant="warning" label={text.notVerified} />}
-                      </HStack>
-                    ))}
-                  </VStack>
-                ),
-              },
-              {
-                key: "created",
-                header: text.columnCreated,
-                renderCell: ({ user }) => <Text color="secondary">{moment(user.createdAt, text)}</Text>,
-              },
-            ]}
-          />
+          <div className="console-directory">
+            <div className="console-filters">
+              <TextInput
+                startIcon={Search}
+                label={text.filterUsers}
+                isLabelHidden
+                placeholder={text.userQuery}
+                value={query}
+                onChange={setQuery}
+                autoComplete="off"
+                hasClear
+                width="100%"
+              />
+              <Selector
+                label={text.columnStatus}
+                isLabelHidden
+                value={status}
+                onChange={setStatus}
+                options={[
+                  { value: "", label: text.allStatuses },
+                  ...statuses.map((value) => ({ value, label: named(text.status, value) })),
+                ]}
+              />
+              <span role="status">{text.matchedUsers(filtered.length, loaded.length)}</span>
+              {query || status ? (
+                <Button
+                  label={text.clearFilters}
+                  variant="ghost"
+                  onClick={() => {
+                    setQuery("");
+                    setStatus("");
+                  }}
+                />
+              ) : null}
+            </div>
+            <div className="console-results">
+              <Table<Row>
+                data={filtered.map((user) => ({ id: user.id, user }))}
+                idKey="id"
+                hasHover
+                emptyState={
+                  loaded.length === 0 ? (
+                    <EmptyState title={text.noUsers} description={text.noUsersHint} isCompact />
+                  ) : (
+                    <EmptyState title={text.noMatch} description={text.noMatchHint} isCompact />
+                  )
+                }
+                columns={[
+                  {
+                    key: "user",
+                    header: text.columnUser,
+                    renderCell: ({ user }) => (
+                      <div className="console-person">
+                        <span aria-hidden="true">
+                          <Avatar tooltip={false} name={nameOf(user, text)} size="md" />
+                        </span>
+                        <Link href={path({ name: "user", id: user.id })} onClick={(event) => open(event, user)}>
+                          {nameOf(user, text)}
+                        </Link>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: "status",
+                    header: text.columnStatus,
+                    width: { type: "pixel", value: 135 },
+                    renderCell: ({ user }) => <StatusBadge status={user.status} text={text} />,
+                  },
+                  {
+                    key: "identifiers",
+                    header: text.columnIdentifiers,
+                    renderCell: ({ user }) => (
+                      <VStack gap={1}>
+                        {user.identifiers.map((identifier) => (
+                          <HStack
+                            key={identifier.id}
+                            wrap="wrap"
+                            className={
+                              identifier.verified && identifier.value === nameOf(user, text)
+                                ? "console-repeated-identifier"
+                                : undefined
+                            }
+                            gap={2}
+                            vAlign="center"
+                          >
+                            <Text>{identifier.value}</Text>
+                            {identifier.verified ? null : <Badge variant="warning" label={text.notVerified} />}
+                          </HStack>
+                        ))}
+                      </VStack>
+                    ),
+                  },
+                  {
+                    key: "created",
+                    header: text.columnCreated,
+                    renderCell: ({ user }) => <Text color="secondary">{moment(user.createdAt, text)}</Text>,
+                  },
+                ]}
+              />
+            </div>
+          </div>
           {more.failure !== null ? <Failed failure={more.failure} text={text} /> : null}
           {loading.value.nextCursor !== null ? (
             <HStack justify="center">

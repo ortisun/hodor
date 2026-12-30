@@ -36,8 +36,27 @@ export const en = {
   product: "Hodor",
   console: "Admin console",
   loading: "Loading…",
+  skipContent: "Skip to content",
+  accountSecurityLink: "Account security",
+  userMenu: "Account menu",
+  toggleMenu: "Navigation menu",
+  filterUsers: "Search loaded users",
+  userQuery: "Name, email or identifier",
+  allStatuses: "All statuses",
+  clearFilters: "Clear filters",
+  noMatch: "No matching users",
+  noMatchHint: "Try a different name, identifier or status.",
+  dateTime: "Date and time (UTC)",
+  selectDate: "Choose date",
+  clearDate: "Clear date",
+  applyDate: "Use date",
+  timeUtc: "Time (UTC)",
+  dayToday: "Today (UTC)",
+  pastDay: "Last 24 hours",
+  pastWeek: "Last 7 days",
+  matchedUsers: (count: number, total: number) => `${count} of ${total} loaded`,
   scope: "Scope",
-  navigation: "Main",
+  navigation: "Side navigation",
   tenant: "Tenant",
 
   // Who may be here
@@ -106,7 +125,7 @@ export const en = {
   sessionUntil: (time: string) => `Console session until ${time}`,
   sessionUntilHint: (minutes: number) =>
     `The console session ends 12 hours after it started, or after ${minutes} minutes without use; then you prove who you are again.`,
-  searchOrRun: "Search or run a command",
+  searchOrRun: "Search commands",
   paletteHint: "Go to a screen, or paste a user identifier",
   goTo: (screen: string) => `Go to ${screen}`,
   openUser: (id: string) => `Open user ${id}`,
@@ -180,7 +199,7 @@ export const en = {
   loadMore: "Load more",
 
   // Users
-  usersLead: "The people and programs of this tenant, oldest first.",
+  usersLead: "Manage people and service accounts in this tenant.",
   createUser: "Create user",
   noUsers: "No users yet",
   noUsersHint: "People appear here when they register or when an administrator creates them.",
@@ -338,9 +357,9 @@ export const en = {
   typeToConfirm: (name: string) => `Type ${name} to confirm`,
 
   // Audit
-  auditLead: "Everything that happened in this tenant, as it was recorded: filter it, and read it oldest or newest first.",
-  noRecords: "No audit records yet",
-  noRecordsHint: "Records appear a moment after something happens.",
+  auditLead: "Find events by actor, action, source or date.",
+  noRecords: "No records found",
+  noRecordsHint: "Check your filters or wait for new events.",
   columnSequence: "Number",
   columnAction: "Action",
   columnActor: "Actor",
@@ -357,7 +376,7 @@ export const en = {
   close: "Close",
 
   // Identity providers
-  providersLead: "The services people of this tenant may sign in with, besides a password. Ordered by alias.",
+  providersLead: "Choose which identity providers people can use to sign in.",
   addProvider: "Add provider",
   noProviders: "No identity providers yet",
   noProvidersHint: "People sign in with a password only. Add a provider to let them sign in with an account they already have.",
@@ -430,7 +449,7 @@ export const en = {
   modifiedConcurrently: "Someone else changed this provider a moment ago. Open it again to see their change.",
 
   // Applications
-  applicationsLead: "What asks Hodor who someone is: web sites, mobile applications, services. Oldest first.",
+  applicationsLead: "Manage sites, apps and services that use Hodor for sign-in.",
   addApplication: "Register application",
   noApplications: "No applications yet",
   noApplicationsHint: "An application gets clients, which ask for tokens, and may expose a resource server.",
@@ -482,8 +501,7 @@ export const en = {
     client_secret_basic: "A secret Hodor gives it, sent in the Authorization header.",
     client_secret_post: "A secret Hodor gives it, sent in the form of the request.",
     private_key_jwt: "An assertion signed with its own private key, whose public key is added here.",
-    self_signed_tls_client_auth:
-      "A certificate of its own, forwarded by the proxy in front of Hodor, whose public key is added here.",
+    self_signed_tls_client_auth: "The proxy forwards a certificate with the SPIFFE ID of a workload or the registered subject of an application.",
     spiffe_jwt:
       "The JWT-SVID its mesh or SPIRE gives the workload, checked against the bundle of a trust domain this tenant trusts.",
     spiffe_x509:
@@ -583,8 +601,8 @@ export const en = {
   enableClientLead: "It gets tokens again.",
   clientDisabled: (name: string) => `${name} disabled.`,
   clientEnabled: (name: string) => `${name} enabled.`,
-  workloadMethodLead:
-    "A client that proves who it is with its workload's identity acts as a service account or an agent, asks for client credentials or, for an agent, token exchange, and has no secret.",
+  workloadSpiffeRequired: "Authentication blocked. Edit this client and enter the SPIFFE ID issued to its workload.",
+  workloadMethodLead: "Use the SPIFFE ID issued to the service account or agent. Only agents can exchange tokens on behalf of a person.",
   principalServiceAccountLabel: "Acts as",
   principalServiceAccountHint: "The identifier of the service account or the agent. Copy it from its page.",
   principalNotAnIdentifier: "This is not the identifier of a service account or an agent. Copy it from its page.",
@@ -819,9 +837,8 @@ export const en = {
   workloadsTitle: { service_account: "Service accounts", agent: "Agents" },
   workloadTitle: { service_account: "Service account", agent: "Agent" },
   workloadsLead: {
-    service_account:
-      "Programs of this tenant that act on their own, with clients, API keys and roles, and never sign in. Oldest first.",
-    agent: "Programs that act on behalf of people, with clients, API keys and roles, and never sign in. Oldest first.",
+    service_account: "Services, containers and virtual machines use SPIFFE to act with their own roles.",
+    agent: "Agents authenticate with SPIFFE. Delegation rules control when they can act on someone’s behalf.",
   },
   createWorkload: { service_account: "Create service account", agent: "Create agent" },
   createWorkloadTitle: { service_account: "Create a service account", agent: "Create an agent" },
@@ -838,8 +855,7 @@ export const en = {
   workloadKept: (name: string) => `The clients, API keys and roles of ${name} stay as they are: its identifier does not change.`,
   workloadCreated: (name: string) => `${name} created.`,
   workloadChanged: (name: string) => `${name} changed.`,
-  workloadClients:
-    "A client of the client credentials grant acts as it when it is created with its identifier as principal, through the administration interface or hodor-cli client add --principal.",
+  workloadClients: "To act as this workload, configure a confidential client with this identifier and its SPIFFE ID.",
   disableWorkload: "Disable",
   disableWorkloadTitle: (name: string) => `Disable ${name}`,
   workloadTokens: "Its clients and tokens",
@@ -860,12 +876,11 @@ export const en = {
 
   // API keys
   apiKeysTitle: "API keys",
-  apiKeysLead:
-    "Each key does what its scopes allow and its holder's roles allow, at the administration interface or the Authorization API. Newest first.",
+  apiKeysLead: "API keys are retired. Use a SPIFFE client for new requests. You can still review and revoke old keys.",
   createApiKey: "Make API key",
   createApiKeyTitle: (name: string) => `Make an API key for ${name}`,
   noApiKeys: "No API keys",
-  noApiKeysHint: "A key lets a program act as this workload without asking for a token.",
+  noApiKeysHint: "This workload has no previous API keys.",
   apiKeyHint: (hint: string) => `hodor_ak_${hint}`,
   columnScopes: "Scopes",
   neverUsed: "Never",
@@ -1064,7 +1079,7 @@ export const en = {
   trustDomainNotFound: "This trust domain does not exist in this tenant.",
   trustDomainNameTaken: "This tenant already has a trust domain of this name.",
   tooManyTrustDomains: "This tenant already has 50 trust domains, the most it may.",
-  spiffeIdTaken: "A client of another service account of this tenant is already bound to this SPIFFE identifier.",
+  spiffeIdTaken: "This SPIFFE ID already belongs to another service account or agent in this tenant.",
   linkerdIdentityTaken: "A client of another service account of this tenant is already bound to this Linkerd identity.",
 
   valueInvalid: {
@@ -1080,10 +1095,8 @@ export const en = {
     "oauth.resource_server_name_invalid": "The name must be 1 to 100 characters, without control characters.",
     "oauth.client_authentication_method_invalid":
       "A confidential client proves itself with a secret, its own key or its workload's identity; a public client with nothing.",
-    "oauth.client_principal_invalid":
-      "The principal must be a service account or an agent of this tenant that is not deleted; a client that proves its workload's identity acts as a service account.",
-    "oauth.client_spiffe_id_invalid":
-      "A SPIFFE identifier is spiffe://, the name of a trust domain and a path, written exactly, without /* at the end. A JWT-SVID or an X509-SVID needs one; a forwarded certificate needs it or a Linkerd identity, not both.",
+    "oauth.client_principal_invalid": "Choose a service account or agent in this tenant. Token exchange requires an agent.",
+    "oauth.client_spiffe_id_invalid": "Use a SPIFFE method and an exact ID such as spiffe://cluster.local/ns/shop/sa/orders. Wildcards are not allowed.",
     "oauth.client_linkerd_identity_invalid":
       "A Linkerd identity is written as Linkerd's proxy forwards it, and only a client of a Linkerd identity or a forwarded certificate has one.",
     "oauth.client_certificate_bound_access_tokens_invalid":

@@ -261,11 +261,18 @@ const PLATFORM =
 const DEVICE =
   "Not a tenant console's: the answer to a backchannel request, given for the person by the authentication device service the tenant trusts";
 
+const SAML_CLIENTS =
+  "Issue-203: SAML client registration, signing certificate rotation and removal currently use the administration API";
+
 const ASSERTION_ISSUERS =
   "Not a tenant console's: the issuers of assertions of the JWT bearer grant are named, changed and removed through the administration interface and hodor-cli assertion-issuer (Decision 0133)";
 
 /** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the later issue that brings it. */
 export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
+  "GET /applications/{application_id}/saml-clients": SAML_CLIENTS,
+  "POST /applications/{application_id}/saml-clients": SAML_CLIENTS,
+  "PATCH /applications/{application_id}/saml-clients/{client_id}": SAML_CLIENTS,
+  "DELETE /applications/{application_id}/saml-clients/{client_id}": SAML_CLIENTS,
   "GET /assertion-issuers": ASSERTION_ISSUERS,
   "POST /assertion-issuers": ASSERTION_ISSUERS,
   "GET /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,

@@ -1,7 +1,7 @@
 //! What the OAuth context needs from storage. Every method works inside
 //! the tenant the unit of work is bound to.
 
-use crate::domain::application::{Application, ApplicationId};
+use crate::domain::application::{Application, ApplicationId, SamlClient, SamlClientId};
 use crate::domain::authorization::{
     AuthorizationCode, CodeHash, Grant, GrantId, PendingAuthorization, PendingAuthorizationId,
 };
@@ -28,6 +28,111 @@ use hodor_session::api::SessionId;
 /// Stores applications.
 #[async_trait::async_trait]
 pub trait ApplicationStore: Send + Sync {
+    /// Select an enabled registration by issuer and lock it for use.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn saml_by_entity(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        entity: &str,
+    ) -> Result<Option<SamlClient>, DomainError>;
+
+    /// Remember the request for longer than its freshness window.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn reserve_saml_request(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: Option<[u8; 32]>,
+        now: Timestamp,
+    ) -> Result<bool, DomainError>;
+
+    /// Consume a pending decision without removing the replay marker.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn take_saml_consent(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: [u8; 32],
+        now: Timestamp,
+    ) -> Result<bool, DomainError>;
+
+    /// Reserve a tenant-local entity, atomically enforcing the per-application limit.
+    ///
+    /// # Errors
+    /// Returns a conflict for an existing entity or a full application.
+    async fn register_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: &SamlClient,
+    ) -> Result<(), DomainError>;
+
+    /// List the application's SAML registrations in entity order.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn saml_clients(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+    ) -> Result<Vec<SamlClient>, DomainError>;
+
+    /// Keep the latest signed-in session index for an application.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn remember_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        session: SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: Timestamp,
+        now: Timestamp,
+    ) -> Result<(), DomainError>;
+
+    /// Read enabled SAML participants under a shared lock.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn saml_participants(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: SessionId,
+        now: Timestamp,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError>;
+
+    /// Replace the signing pins only if the caller read the current set.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn rotate_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+        previous: &[String],
+        next: &[String],
+    ) -> Result<bool, DomainError>;
+
+    /// Remove a registration only from its own application.
+    ///
+    /// # Errors
+    /// Returns an error on storage failure.
+    async fn remove_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+    ) -> Result<bool, DomainError>;
+
     /// Stores a new application.
     ///
     /// # Errors

@@ -353,11 +353,15 @@ Other systems provision a tenant's users and groups, per RFC 7643 and RFC 7644. 
 
 ## SAML 2.0
 
+Paths are relative to the tenant issuer. The [identity provider profile](../architecture/contexts/federation.md#hodor-as-an-identity-provider) requires a browser session and an enabled application with a [registered service provider](admin-api.md#saml-clients). Use HTTP-Redirect when a cross-site POST would omit the session cookie. The browser receives an HTTP-POST form with the signed response and, if supplied, the relay state. The metadata publishes RSA public keys, without X.509 certificates.
+
 | Path | Purpose |
 |---|---|
 | `GET /saml/idp/metadata` | Identity provider metadata |
 | `GET, POST /saml/idp/sso` | Single sign-on (Redirect and POST bindings) |
-| `GET, POST /saml/idp/slo` | Single logout |
+| `GET /saml/idp/launch?entity_id=…` | Ask the person to start a sign-on to this registered service provider |
+| `POST /saml/idp/consent` | Submit the displayed form once, allowing or refusing the sign-on |
+| `GET, POST /saml/idp/slo` | Single logout (planned) |
 | `GET /saml/sp/{provider}/metadata` | Service provider metadata for a brokered identity provider |
 | `POST /saml/sp/{provider}/acs` | Assertion consumer service |
 | `GET, POST /saml/sp/{provider}/slo` | Single logout |

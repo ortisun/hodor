@@ -142,7 +142,7 @@ async fn an_operator_names_lists_and_removes_issuers_of_assertions() {
         run(&database, &arguments)
     };
     let binding = format!("repo:acme/billing={export}");
-    let issuer = value(
+    refused(
         &add(
             "acme",
             "https://ci.example.com",
@@ -154,6 +154,14 @@ async fn an_operator_names_lists_and_removes_issuers_of_assertions() {
                 "--binding",
                 &binding,
             ],
+        ),
+        "oauth.assertion_issuer_subject_invalid",
+    );
+    let issuer = value(
+        &add(
+            "acme",
+            "https://ci.example.com",
+            &["--key", KEY, "--subject-rule", "user_id"],
         ),
         "issuer",
     );
@@ -203,7 +211,7 @@ async fn an_operator_names_lists_and_removes_issuers_of_assertions() {
         ),
         "oauth.client_jwks_uri_forbidden",
     );
-    // A binding names a workload of the tenant, never a person.
+    // A workload binding cannot name a person either.
     let person = format!("repo:acme/other={ana}");
     refused(
         &add(
@@ -226,7 +234,7 @@ async fn an_operator_names_lists_and_removes_issuers_of_assertions() {
     let said = text(&listed.stdout);
     assert!(said.starts_with(&issuer), "{listed:?}");
     assert!(
-        said.contains("https://ci.example.com keys 1 workload_bindings"),
+        said.contains("https://ci.example.com keys 1 user_id"),
         "{listed:?}"
     );
 

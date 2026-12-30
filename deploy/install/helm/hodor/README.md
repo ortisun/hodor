@@ -58,14 +58,10 @@ For an **adapter-only release**, set `extAuthz.enabled`, `extAuthz.only` and `ex
 For either mode, register your resource server, application and policy in Hodor. Choose exactly one adapter credential per destination.
 
 - **Mesh identity** uses `clientId`. Bind that client to the adapter service account's identity and allow `authz:evaluate` on the Authorization API. Require authenticated proxies to strip client-provided identity headers and set the verified identity. Review the [identity configuration](../../../../docs/operations/hodor-ext-authz.md#how-it-proves-who-it-is-to-hodor).
-- **Application key** uses `extAuthz.apiKeySecretName` and the application's `apiKeySecretKey`. Set an HTTPS Hodor URL. Create a dedicated service account without administrative roles. With its ID in `ADAPTER_ACCOUNT` and the application ID in `ORDERS_APP`, run the following in a trusted shell with tracing disabled. Store the one-time value securely.
+- **JWT-SVID** uses a `spiffe_jwt` client with `clientId` and `extAuthz.jwtSvidSecretName`. Mount an externally rotated JWT-SVID in the Secret's `svid` key. Set the tenant issuer as the audience, and bind the client's exact SPIFFE ID to a service account with the `authz:evaluate` scope. This chart mode supports one application and one replica. Every token request requires a fresh JWT-SVID.
+- **Certificate signing** uses a separate service account with the `certificate_signer` role. Set `certManagerIssuer.authentication.method=spiffe_jwt` and `certManagerIssuer.authentication.jwtSvidSecretName`, or use a forwarded SPIFFE certificate.
 
-```bash
-hodor-cli service-account key create --tenant acme --id "$ADAPTER_ACCOUNT" \
-  --application "$ORDERS_APP" --name orders-adapter --scope authz:evaluate --lifetime-days 30
-# Save just the key in a private file outside the checkout, referenced by KEY_FILE.
-kubectl -n hodor create secret generic hodor-adapter-keys --from-file=orders="$KEY_FILE"
-```
+Existing application keys and Linkerd DNS identities cannot authenticate a workload. [Migrate existing bindings](../../../../docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before switching to these values.
 
 Restrict access to port 9191 to authorized proxies using mesh identity policies, mTLS and NetworkPolicies. The adapter trusts the principals in a check. Tighten the example namespace selectors to the relevant pods and allow required control plane, DNS, JWKS and Hodor connections.
 

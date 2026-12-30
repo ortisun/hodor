@@ -403,7 +403,7 @@ fn request(question: Question, asker: &Asker) -> Result<AuthorizationRequest, Do
 const WORKLOAD_IDENTITY: &str = "workload_identity";
 
 /// `value` with a subject named by a workload's identity replaced by the
-/// user it names: the service account the tenant's enabled clients bound to
+/// user it names: the workload the tenant's enabled clients bound to
 /// that identity act as, or, when none is bound, a user whose identifier is
 /// the identity itself, whom Hodor does not know. Any other value is given
 /// back as it came.
@@ -429,7 +429,7 @@ async fn resolve_workload(
              client is bound to it",
         ))
     })?;
-    let user = match applications.service_account_of(tenant, &identity).await {
+    let user = match applications.workload_of(tenant, &identity).await {
         Ok(Some(user)) => user.to_string(),
         Ok(None) => identity.as_str().to_owned(),
         Err(error) => return Err(Box::new(Problem::from(error))),

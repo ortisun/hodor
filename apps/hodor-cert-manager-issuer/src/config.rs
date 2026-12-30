@@ -58,6 +58,9 @@ struct ClientFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, tag = "method", rename_all = "snake_case")]
 enum AuthenticationFile {
+    SpiffeJwt {
+        svid_file: PathBuf,
+    },
     Forwarded,
     PrivateKeyJwt {
         key_file: PathBuf,
@@ -69,6 +72,11 @@ enum AuthenticationFile {
 /// How the issuer's client proves who it is at the token endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Authentication {
+    /// A fresh JWT-SVID issued for the tenant's issuer URL.
+    SpiffeJwt {
+        /// The workload provider rotates this file before token renewal.
+        svid_file: PathBuf,
+    },
     /// With nothing but `client_id`: the proxy in front of Hodor forwards
     /// the identity the issuer's sidecar presented.
     Forwarded,
@@ -141,6 +149,14 @@ impl Settings {
             ));
         }
         let authentication = match file.client.authentication {
+            AuthenticationFile::SpiffeJwt { svid_file } => {
+                if svid_file.as_os_str().is_empty() {
+                    return Err(refused(
+                        "client.authentication.svid_file must name the JWT-SVID file",
+                    ));
+                }
+                Authentication::SpiffeJwt { svid_file }
+            }
             AuthenticationFile::Forwarded => Authentication::Forwarded,
             AuthenticationFile::PrivateKeyJwt { key_file, key_id } => {
                 if key_file.as_os_str().is_empty() {

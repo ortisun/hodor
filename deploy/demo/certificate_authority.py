@@ -34,6 +34,7 @@ docs/operations/quick-start.md.
 import base64
 import hashlib
 import json
+from contextlib import ExitStack
 import os
 import re
 import shutil
@@ -44,6 +45,7 @@ import time
 from pathlib import Path
 
 from demo import Failed, check, request, shown, step, until
+from spiffe import WorkloadIssuer
 
 HERE = Path(__file__).resolve().parent / "certificate-authority"
 REPOSITORY = Path(__file__).resolve().parent.parent.parent
@@ -441,7 +443,7 @@ def an_authority(cluster, admin):
     return to_pem(root)
 
 
-def signing_clients(cluster, admin, state):
+def signing_clients(cluster, admin, linkerd, stack):
     step("A service account that signs, and a client of it for each cluster's issuer")
     application = admin.call("POST", "/applications", {"name": "Certificate authority", "first_party": True})["id"]
     admin.call("POST", "/resource-servers", {"application_id": application, "audience": AUTHORITY_AUDIENCE,
@@ -453,34 +455,22 @@ def signing_clients(cluster, admin, state):
     check(said.startswith("granted certificate_signer"),
           f"the service account cert-manager, {account}, holds certificate_signer and nothing else")
     clients = {}
-    for mesh in ("istio", "linkerd"):
-        keys = Path(state) / f"issuer-{mesh}"
-        keys.mkdir()
-        key = keys / "key.pem"
-        cluster.run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
-                    "-out", str(key))
-        key.chmod(0o644)
-        keys.chmod(0o755)
-        jwk = json.loads(cluster.run("docker", "run", "--rm", "--volume", f"{keys}:/keys:ro", ISSUER_IMAGE,
-                                     "jwk", "--key", "/keys/key.pem", "--key-id", mesh).stdout)
-        check(jwk.get("kid") == mesh and "d" not in jwk,
-              f"hodor-cert-manager-issuer jwk prints the public part of the {mesh} issuer's key")
+    authority = WorkloadIssuer(admin, f"{INSIDE}/tenants/{admin.tenant}")
+    for mesh, target in (("istio", cluster), ("linkerd", linkerd)):
+        subject = f"spiffe://demo.test/{mesh}/ns/cert-manager/sa/hodor-issuer-cert-manager-issuer"
+        authority.project(target, "cert-manager", subject, stack)
         client = admin.call("POST", f"/applications/{application}/clients", {
             "name": f"cert-manager of the {mesh} cluster", "type": "confidential", "principal": account,
             "grant_types": ["client_credentials"], "allowed_scopes": [SIGN],
-            "authentication_method": "private_key_jwt"})["id"]
-        admin.call("POST", f"/clients/{client}/keys", {"jwk": jwk})
-        clients[mesh] = (client, key)
-        shown(f"the {mesh} issuer's client, {client}, proves who it is with private_key_jwt")
+            "authentication_method": "spiffe_jwt", "spiffe_id": subject})["id"]
+        clients[mesh] = client
+        shown(f"the {mesh} issuer's client, {client}, authenticates as {subject}")
     return account, clients
 
 
-def issuer(cluster, admin, client, key, url):
+def issuer(cluster, admin, client, url):
     """`hodor-cert-manager-issuer`, from the chart alone, in the namespace
     of cert-manager, approved for by cert-manager's own approver."""
-    secret = cluster.kubectl("create", "secret", "generic", "hodor-cert-manager-issuer-key", "--namespace",
-                             "cert-manager", f"--from-file=key.pem={key}", "--dry-run=client", "--output", "json")
-    cluster.apply(secret)
     repository, _, tag = ISSUER_IMAGE.rpartition(":")
     released(cluster, "hodor-issuer", "cert-manager", "deploy/install/helm/hodor",
              "--set", "certManagerIssuer.enabled=true", "--set", "certManagerIssuer.only=true",
@@ -489,8 +479,8 @@ def issuer(cluster, admin, client, key, url):
              "--set", f"certManagerIssuer.tenant={admin.tenant}", "--set", f"certManagerIssuer.hodorUrl={url}",
              "--set", f"certManagerIssuer.issuer={INSIDE}/tenants/{admin.tenant}",
              "--set", f"certManagerIssuer.clientId={client}",
-             "--set", "certManagerIssuer.authentication.method=private_key_jwt",
-             "--set", "certManagerIssuer.authentication.privateKeyJwt.secretName=hodor-cert-manager-issuer-key",
+             "--set", "certManagerIssuer.authentication.method=spiffe_jwt",
+             "--set", "certManagerIssuer.authentication.jwtSvidSecretName=hodor-demo-svid",
              "--set", "certManagerIssuer.approveWithCertManager.enabled=true")
     cluster.rolled_out("cert-manager", "deployment/hodor-issuer-cert-manager-issuer")
 
@@ -791,7 +781,7 @@ def main():
     started = time.monotonic()
     suffix = format(int(time.time() * 1000), "x")
     tenant, other = f"acme-{suffix}", f"globex-{suffix}"
-    with tempfile.TemporaryDirectory(prefix="hodor-milestone-12-") as state:
+    with tempfile.TemporaryDirectory(prefix="hodor-milestone-12-") as state, ExitStack() as stack:
         istio, linkerd = Cluster(state, ISTIO_CLUSTER), Cluster(state, LINKERD_CLUSTER)
         forward = Forward(istio)
         try:
@@ -806,10 +796,10 @@ def main():
             on_the_local_key_provider(istio, forward, admin)
             openbao(istio, forward, admin)
             root = an_authority(istio, admin)
-            account, clients = signing_clients(istio, admin, state)
+            account, clients = signing_clients(istio, admin, linkerd, stack)
             step("hodor-cert-manager-issuer in both clusters")
-            issuer(istio, admin, *clients["istio"], INSIDE)
-            issuer(linkerd, admin, *clients["linkerd"], f"http://{istio.node_address()}:{HODOR_NODE_PORT}")
+            issuer(istio, admin, clients["istio"], INSIDE)
+            issuer(linkerd, admin, clients["linkerd"], f"http://{istio.node_address()}:{HODOR_NODE_PORT}")
             shown(f"the Linkerd cluster's reaches Hodor at a port of the Istio cluster's node, {HODOR_NODE_PORT}")
             istio.apply((HERE / "istio-intermediate.yaml").read_text())
             istio_intermediate, _ = istio_on_the_root(istio, forward, admin, root, state)

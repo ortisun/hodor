@@ -266,6 +266,7 @@ nav:
       - security/outbound-http.md
       - security/secrets-at-rest.md
       - security/saml-attack-corpus.md
+      - security/saml-review.md
       - security/supply-chain.md
   - Product:
       - Documentation map: README.md

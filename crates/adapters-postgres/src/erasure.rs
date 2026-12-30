@@ -14,7 +14,7 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 33] = [
+pub const ERASED_TABLES: [&str; 35] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
     "authentication.flow_report",
@@ -35,6 +35,7 @@ pub const ERASED_TABLES: [&str; 33] = [
     "federation.mapped_membership",
     "federation.pending_authorization",
     "federation.pending_link",
+    "federation.saml_session",
     "identity.break_glass_account",
     "identity.organization_invitation",
     "notification.message",
@@ -43,6 +44,7 @@ pub const ERASED_TABLES: [&str; 33] = [
     "oauth.consent",
     "oauth.consent_history",
     "oauth.device_authorization",
+    "oauth.saml_participant",
     "provisioning.user_attribute",
     "session.administrator_session",
     "session.known_device",
@@ -209,7 +211,7 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 33] = [
+const BY_PERSON: [&str; 35] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
@@ -233,6 +235,9 @@ const BY_PERSON: [&str; 33] = [
     "DELETE FROM session.administrator_session WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM session.sign_in_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM session.known_device WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM federation.saml_session WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.saml_participant AS p USING session.session AS s \
+     WHERE p.tenant_id = $1 AND s.tenant_id = p.tenant_id AND s.id = p.session_id AND s.user_id = $2",
     "DELETE FROM session.session WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND candidate_user_id = $2",
     "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND user_id = $2",

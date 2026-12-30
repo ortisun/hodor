@@ -5,7 +5,8 @@ use crate::api::{
     Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, ApplicationStore,
     Audience, Client, ClientId, ClientKey, ClientSecret, ClientSettings, ClientSnapshot,
     ClientStore, ClientType, GrantType, ResourceServer, ResourceServerId, ResourceServerSettings,
-    ResourceServerSnapshot, ResourceServerStore, ScopeDefinition, Status, WorkloadIdentity,
+    ResourceServerSnapshot, ResourceServerStore, SamlClient, SamlClientId, ScopeDefinition, Status,
+    WorkloadIdentity,
 };
 use hodor_kernel::{
     DomainError, RandomSource, TenantContext, TenantId, Timestamp, UnitOfWork, UnitOfWorkFactory,
@@ -99,9 +100,18 @@ fn modified(code: &'static str) -> DomainError {
     DomainError::conflict(code, "it was changed by someone else; read it again")
 }
 
+type Participants = BTreeMap<
+    (TenantId, hodor_session::api::SessionId, SamlClientId),
+    (hodor_kernel::SealedSecret, Timestamp),
+>;
+type SamlRequests = BTreeMap<(TenantId, SamlClientId, String), (Timestamp, Option<[u8; 32]>)>;
+
 /// Applications kept in memory.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryApplications {
+    participants: Arc<Mutex<Participants>>,
+    requests: Arc<Mutex<SamlRequests>>,
+    saml: Arc<Mutex<BTreeMap<(TenantId, SamlClientId), SamlClient>>>,
     rows: Arc<Mutex<BTreeMap<(TenantId, ApplicationId), Application>>>,
 }
 
@@ -113,6 +123,182 @@ impl InMemoryApplications {
 
 #[async_trait::async_trait]
 impl ApplicationStore for InMemoryApplications {
+    async fn saml_by_entity(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        entity: &str,
+    ) -> Result<Option<SamlClient>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows = lock(&self.rows);
+        Ok(lock(&self.saml)
+            .iter()
+            .find(|((owner, _), client)| {
+                *owner == tenant
+                    && client.entity_id == entity
+                    && rows
+                        .get(&(tenant, client.application_id))
+                        .is_some_and(Application::is_enabled)
+            })
+            .map(|(_, client)| client.clone()))
+    }
+    async fn reserve_saml_request(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: Option<[u8; 32]>,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let mut requests = lock(&self.requests);
+        requests.retain(|_, (until, _)| *until > now);
+        let key = (uow.tenant().tenant_id(), client, request.to_owned());
+        if requests.contains_key(&key) {
+            return Ok(false);
+        }
+        requests.insert(key, (now + Duration::minutes(7), consent));
+        Ok(true)
+    }
+
+    async fn take_saml_consent(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: [u8; 32],
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let mut requests = lock(&self.requests);
+        let key = (uow.tenant().tenant_id(), client, request.to_owned());
+        if let Some((until, challenge)) = requests.get_mut(&key)
+            && *until > now + Duration::minutes(2)
+            && *challenge == Some(consent)
+        {
+            *challenge = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn register_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: &SamlClient,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let mut rows = lock(&self.saml);
+        let mut count = 0;
+        for ((owner, _), existing) in rows.iter() {
+            if *owner == tenant {
+                if existing.entity_id == client.entity_id {
+                    return Err(DomainError::conflict(
+                        "oauth.saml_entity_taken",
+                        "the entity is already registered",
+                    ));
+                }
+                if existing.application_id == client.application_id {
+                    count += 1;
+                }
+            }
+        }
+        if count >= 20 {
+            return Err(DomainError::conflict(
+                "oauth.too_many_saml_clients",
+                "the application already has 20 SAML clients",
+            ));
+        }
+        rows.insert((tenant, client.id), client.clone());
+        Ok(())
+    }
+    async fn saml_clients(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+    ) -> Result<Vec<SamlClient>, DomainError> {
+        let mut items: Vec<_> = lock(&self.saml)
+            .iter()
+            .filter(|((owner, _), client)| {
+                *owner == uow.tenant().tenant_id() && client.application_id == application
+            })
+            .map(|(_, client)| client.clone())
+            .collect();
+        items.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
+        Ok(items)
+    }
+    async fn remember_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        session: hodor_session::api::SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: Timestamp,
+        _now: Timestamp,
+    ) -> Result<(), DomainError> {
+        lock(&self.participants).insert(
+            (uow.tenant().tenant_id(), session, client),
+            (binding, expires),
+        );
+        Ok(())
+    }
+
+    async fn saml_participants(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: hodor_session::api::SessionId,
+        now: Timestamp,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let apps = lock(&self.rows);
+        let clients = lock(&self.saml);
+        Ok(lock(&self.participants)
+            .iter()
+            .filter_map(|((owner, sid, id), (binding, expires))| {
+                let client = clients.get(&(tenant, *id))?;
+                (*owner == tenant
+                    && *sid == session
+                    && *expires > now
+                    && client.single_logout_service.is_some()
+                    && apps.get(&(tenant, client.application_id))?.is_enabled())
+                .then(|| (client.clone(), binding.clone()))
+            })
+            .collect())
+    }
+    async fn rotate_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+        previous: &[String],
+        next: &[String],
+    ) -> Result<bool, DomainError> {
+        let mut rows = lock(&self.saml);
+        let Some(client) = rows.get_mut(&(uow.tenant().tenant_id(), id)) else {
+            return Ok(false);
+        };
+        if client.application_id != application || client.signing_certificates != previous {
+            return Ok(false);
+        }
+        client.signing_certificates = next.to_vec();
+        Ok(true)
+    }
+
+    async fn remove_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+    ) -> Result<bool, DomainError> {
+        let key = (uow.tenant().tenant_id(), id);
+        let mut rows = lock(&self.saml);
+        if rows
+            .get(&key)
+            .is_some_and(|client| client.application_id == application)
+        {
+            rows.remove(&key);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     async fn insert(
         &self,
         uow: &mut dyn UnitOfWork,

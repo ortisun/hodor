@@ -11,17 +11,32 @@ use crate::domain::link::Subject;
 use crate::domain::provider::{
     IdentityProvider, LONGEST_CLAIM_VALUE, SamlSettings, claims_from, custom_values_from,
 };
-use hodor_kernel::{RandomSource, Secret, Timestamp};
+use hodor_kernel::{DomainError, PublicKey, RandomSource, Secret, TenantContext, Timestamp};
 use hodor_saml::{AuthenticationRequest, Expected, ServiceProvider};
 use std::sync::Arc;
 
 /// The largest SAML response accepted as it is posted, in bytes.
 pub const MAX_SAML_POSTED_BYTES: usize = hodor_saml::MAX_POSTED_BYTES;
 
+/// Opens XML Encryption elements without exposing the tenant private key.
+#[async_trait::async_trait]
+pub trait SamlDecryption: Send + Sync {
+    /// # Errors
+    /// Returns an error if the active encryption key cannot be loaded.
+    async fn public_key(&self, tenant: &TenantContext) -> Result<PublicKey, DomainError>;
+    /// All decryption failures are indistinguishable to the calling provider.
+    async fn open(
+        &self,
+        tenant: &TenantContext,
+        element: hodor_saml::EncryptedElement,
+    ) -> Option<Vec<u8>>;
+}
+
 /// The service provider side of SAML.
 #[derive(Clone)]
 pub struct SamlClient {
     random: Arc<dyn RandomSource>,
+    pub(super) decryption: Option<Arc<dyn SamlDecryption>>,
 }
 
 impl std::fmt::Debug for SamlClient {
@@ -89,7 +104,17 @@ impl SamlClient {
     /// Wires the client to its random source.
     #[must_use]
     pub fn new(random: Arc<dyn RandomSource>) -> Self {
-        Self { random }
+        Self {
+            random,
+            decryption: None,
+        }
+    }
+
+    /// Enable encrypted responses with this installation's key provider.
+    #[must_use]
+    pub fn with_decryption(mut self, keys: Arc<dyn SamlDecryption>) -> Self {
+        self.decryption = Some(keys);
+        self
     }
 
     /// A new receipt for a posted response: 256 random bits in hexadecimal.
@@ -136,27 +161,33 @@ impl SamlClient {
     /// Checks a response, as it arrives, against the request it must answer,
     /// and says who the person is. A refusal carries the reason of
     /// `hodor-saml`.
-    pub(crate) fn finish(
+    pub(crate) async fn finish(
+        &self,
+        tenant: &TenantContext,
         provider: &IdentityProvider,
-        settings: &SamlSettings,
         service_provider: &ServiceProvider,
         response: &str,
         request_id: &str,
         now: Timestamp,
-    ) -> Result<VerifiedIdentity, &'static str> {
+    ) -> Result<(VerifiedIdentity, Option<super::sign_in::logout::Upstream>), &'static str> {
         // The certificate was checked when it was stored; it is read again
         // here, and refused the same way if it can no longer be used.
-        let key = settings.key().map_err(|_| "certificate_unusable")?;
-        let assertion = hodor_saml::check_response(
+        let settings = settings_of(provider).ok_or("another_kind")?;
+        let keys = settings.keys().map_err(|_| "certificate_unusable")?;
+        let (key, additional) = keys.split_first().ok_or("certificate_unusable")?;
+        let assertion = hodor_saml::check_response_with_decryption(
             response,
             &Expected {
                 service_provider,
                 issuer: &provider.snapshot().settings.issuer,
-                key: &key,
+                key,
                 request_id,
                 now,
             },
+            additional,
+            |part| async move { self.decryption.as_ref()?.open(tenant, part).await },
         )
+        .await
         .map_err(|refusal| refusal.reason().as_str())?;
         let subject = Subject::parse(assertion.name_id()).map_err(|_| "subject")?;
         let text = |name: &str, longest: usize| {
@@ -166,34 +197,43 @@ impl SamlClient {
                 .filter(|value| !value.is_empty() && value.chars().count() <= longest)
                 .map(str::to_owned)
         };
-        Ok(VerifiedIdentity {
-            subject,
-            email: text(&settings.email_attribute, 254),
-            // SAML has no way of saying whether an address is vouched for;
-            // that is the provider's setting.
-            email_verified: false,
-            name: text(&settings.name_attribute, 200),
-            locale: None,
-            claims: claims_from(&settings.claim_attributes, |attribute| {
-                text(attribute, LONGEST_CLAIM_VALUE)
-            }),
-            custom: custom_values_from(
-                &provider.snapshot().settings.custom_attributes,
-                |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
-            ),
-            // Every `AttributeValue` of every attribute of that name.
-            groups: mapped_claims(&provider.snapshot().settings.group_mappings)
-                .into_iter()
-                .map(|claim| {
-                    let values = assertion
-                        .attributes()
-                        .iter()
-                        .filter(|attribute| attribute.name() == claim)
-                        .flat_map(|attribute| attribute.values().iter().cloned())
-                        .collect();
-                    (claim, GroupClaim::of_values(values))
-                })
-                .collect(),
-        })
+        let logout = super::sign_in::logout::Upstream::from_assertion(
+            provider,
+            settings,
+            service_provider,
+            &assertion,
+        );
+        Ok((
+            VerifiedIdentity {
+                subject,
+                email: text(&settings.email_attribute, 254),
+                // SAML has no way of saying whether an address is vouched for;
+                // that is the provider's setting.
+                email_verified: false,
+                name: text(&settings.name_attribute, 200),
+                locale: None,
+                claims: claims_from(&settings.claim_attributes, |attribute| {
+                    text(attribute, LONGEST_CLAIM_VALUE)
+                }),
+                custom: custom_values_from(
+                    &provider.snapshot().settings.custom_attributes,
+                    |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
+                ),
+                // Every `AttributeValue` of every attribute of that name.
+                groups: mapped_claims(&provider.snapshot().settings.group_mappings)
+                    .into_iter()
+                    .map(|claim| {
+                        let values = assertion
+                            .attributes()
+                            .iter()
+                            .filter(|attribute| attribute.name() == claim)
+                            .flat_map(|attribute| attribute.values().iter().cloned())
+                            .collect();
+                        (claim, GroupClaim::of_values(values))
+                    })
+                    .collect(),
+            },
+            logout,
+        ))
     }
 }

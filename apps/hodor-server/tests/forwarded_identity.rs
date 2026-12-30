@@ -219,8 +219,10 @@ impl World {
             "authentication_method": method,
             "grant_types": ["client_credentials"],
             "allowed_scopes": ["read"],
-            "principal": self.service_account().await,
         });
+        if identity.get("spiffe_id").is_some() && identity.get("principal").is_none() {
+            body["principal"] = json!(self.service_account().await);
+        }
         for (field, value) in identity.as_object().expect("an object") {
             body[field] = value.clone();
         }
@@ -485,12 +487,6 @@ async fn an_rfc_9440_certificate_with_its_chain_proves_a_tls_client_auth_client(
     let by_uri = world
         .client("tls_client_auth", json!({ "spiffe_id": WEB }))
         .await;
-    let by_dns = world
-        .client(
-            "tls_client_auth",
-            json!({ "linkerd_identity": LINKERD_WEB }),
-        )
-        .await;
     let leaf = intermediate.issue(&Leaf {
         uris: vec!["https://web.example".to_owned(), WEB.to_owned()],
         dns_names: vec![LINKERD_WEB.to_owned()],
@@ -503,7 +499,11 @@ async fn an_rfc_9440_certificate_with_its_chain_proves_a_tls_client_auth_client(
         ]
     };
     issued(&world.token(&by_uri, &with_chain(&leaf)).await);
-    issued(&world.token(&by_dns, &with_chain(&leaf)).await);
+    let dns_only = intermediate.issue(&Leaf {
+        dns_names: vec![LINKERD_WEB.to_owned()],
+        ..Leaf::default()
+    });
+    refused(&world.token(&by_uri, &with_chain(&dns_only)).await);
     refused(
         &world
             .token(&by_uri, &[("client-cert", byte_sequence(&leaf))])
@@ -577,61 +577,15 @@ async fn an_rfc_9440_certificate_with_its_chain_proves_a_tls_client_auth_client(
 }
 
 #[tokio::test]
-async fn a_linkerd_identity_proves_a_linkerd_identity_client_of_a_trust_domain_checked_by_the_mesh()
-{
+async fn linkerd_dns_alone_is_not_spiffe_even_behind_a_trusted_proxy() {
     let world = behind_proxy("l5d-client-id").await;
     world.trust("cluster.local", &[]).await;
-    let web = world
-        .client(
-            "linkerd_identity",
-            json!({ "linkerd_identity": LINKERD_WEB }),
-        )
-        .await;
-    issued(
+    let web = world.client("spiffe_x509", json!({"spiffe_id":WEB})).await;
+    refused(
         &world
             .token(&web, &[("l5d-client-id", LINKERD_WEB.to_owned())])
             .await,
     );
-    refused(
-        &world
-            .token(
-                &web,
-                &[(
-                    "l5d-client-id",
-                    "api.shop.serviceaccount.identity.linkerd.cluster.local".to_owned(),
-                )],
-            )
-            .await,
-    );
-    refused(
-        &world
-            .token(
-                &web,
-                &[
-                    ("l5d-client-id", LINKERD_WEB.to_owned()),
-                    (
-                        "l5d-client-id",
-                        "api.shop.serviceaccount.identity.linkerd.cluster.local".to_owned(),
-                    ),
-                ],
-            )
-            .await,
-    );
-    refused(&world.token(&web, &[]).await);
-
-    // A trust domain with a bundle is never taken on the proxy's word.
-    let mesh = TestAuthority::root("mesh");
-    world.trust("bundled.local", &[&mesh]).await;
-    let bundled = "web.shop.serviceaccount.identity.linkerd.bundled.local";
-    let bundled_client = world
-        .client("linkerd_identity", json!({ "linkerd_identity": bundled }))
-        .await;
-    refused(
-        &world
-            .token(&bundled_client, &[("l5d-client-id", bundled.to_owned())])
-            .await,
-    );
-
     let document = world.discovery().await;
     for member in [
         "token_endpoint_auth_methods_supported",
@@ -639,7 +593,7 @@ async fn a_linkerd_identity_proves_a_linkerd_identity_client_of_a_trust_domain_c
         "introspection_endpoint_auth_methods_supported",
     ] {
         let named = document[member].as_array().expect(member);
-        assert!(named.contains(&json!("linkerd_identity")), "{member}");
+        assert!(!named.contains(&json!("linkerd_identity")), "{member}");
         assert!(!named.contains(&json!("spiffe_x509")), "{member}");
     }
 }
@@ -648,19 +602,16 @@ async fn a_linkerd_identity_proves_a_linkerd_identity_client_of_a_trust_domain_c
 async fn the_header_from_a_peer_that_is_not_a_trusted_proxy_is_ignored() {
     let world = world(&[
         ("HODOR_TRUSTED_PROXIES", "10.0.0.0/8"),
-        ("HODOR_CLIENT_IDENTITY_HEADER", "l5d-client-id"),
+        ("HODOR_CLIENT_IDENTITY_HEADER", "x-forwarded-client-cert"),
     ])
     .await;
-    world.trust("cluster.local", &[]).await;
-    let web = world
-        .client(
-            "linkerd_identity",
-            json!({ "linkerd_identity": LINKERD_WEB }),
-        )
-        .await;
+    let mesh = TestAuthority::root("mesh");
+    world.trust("cluster.local", &[&mesh]).await;
+    let web = world.client("spiffe_x509", json!({"spiffe_id":WEB})).await;
+    let proof = envoy_element(&mesh.issue_pem(&Leaf::uri(WEB)), None, WEB);
     refused(
         &world
-            .token(&web, &[("l5d-client-id", LINKERD_WEB.to_owned())])
+            .token(&web, &[("x-forwarded-client-cert", proof)])
             .await,
     );
 }
@@ -684,23 +635,6 @@ async fn no_header_is_read_when_none_is_named() {
     ] {
         refused(&world.token(&web, &[header]).await);
     }
-    let linkerd = world
-        .client(
-            "linkerd_identity",
-            json!({ "linkerd_identity": "web.shop.serviceaccount.identity.linkerd.mesh.local" }),
-        )
-        .await;
-    refused(
-        &world
-            .token(
-                &linkerd,
-                &[(
-                    "l5d-client-id",
-                    "web.shop.serviceaccount.identity.linkerd.mesh.local".to_owned(),
-                )],
-            )
-            .await,
-    );
     let document = world.discovery().await;
     assert_eq!(
         document["token_endpoint_auth_methods_supported"],
@@ -784,61 +718,34 @@ async fn the_administration_interface_binds_a_client_to_one_identity() {
     assert_eq!(created["linkerd_identity"], Value::Null);
     assert!(created.get("client_secret").is_none());
     let path = format!("/clients/{}", created["id"].as_str().expect("id"));
-    // Given the other identity, the client is bound to it alone.
+    for change in [
+        json!({"linkerd_identity":LINKERD_WEB}),
+        json!({"authentication_method":"private_key_jwt"}),
+        json!({"authentication_method":"client_secret_basic"}),
+    ] {
+        let (status, answer) = world.admin_answer(Method::PATCH, &path, Some(change)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(answer["code"], spiffe_refused);
+    }
     let changed = world
         .admin(
             Method::PATCH,
             &path,
-            Some(json!({ "linkerd_identity": LINKERD_WEB })),
-        )
-        .await;
-    assert_eq!(changed["spiffe_id"], Value::Null);
-    assert_eq!(changed["linkerd_identity"], LINKERD_WEB);
-    let (status, answer) = world
-        .admin_answer(
-            Method::PATCH,
-            &path,
-            Some(json!({ "authentication_method": "spiffe_x509" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
-    assert_eq!(answer["code"], "oauth.client_spiffe_id_invalid");
-    let changed = world
-        .admin(
-            Method::PATCH,
-            &path,
-            Some(json!({ "authentication_method": "spiffe_x509", "spiffe_id": WEB })),
+            Some(json!({"authentication_method":"spiffe_x509"})),
         )
         .await;
     assert_eq!(changed["spiffe_id"], WEB);
-    // Moving to a method that takes no identity drops it.
-    let changed = world
-        .admin(
-            Method::PATCH,
-            &path,
-            Some(json!({ "authentication_method": "private_key_jwt" })),
-        )
-        .await;
-    assert_eq!(changed["spiffe_id"], Value::Null);
-    assert_eq!(changed["linkerd_identity"], Value::Null);
-
-    // One Linkerd identity, one service account of the tenant: `client`
-    // acts as a service account of its own, `with` as another.
-    world
-        .client(
-            "linkerd_identity",
-            json!({ "linkerd_identity": LINKERD_WEB }),
-        )
-        .await;
-    let (status, answer) = world
-        .admin_answer(
-            Method::POST,
-            &clients,
-            with(json!({ "authentication_method": "tls_client_auth", "linkerd_identity": LINKERD_WEB })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
-    assert_eq!(answer["code"], "oauth.client_linkerd_identity_taken");
+    for method in ["tls_client_auth", "linkerd_identity"] {
+        let (status, answer) = world
+            .admin_answer(
+                Method::POST,
+                &clients,
+                with(json!({"authentication_method":method,"linkerd_identity":LINKERD_WEB})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(answer["code"], spiffe_refused);
+    }
 
     let document = world.discovery().await;
     let named = &document["token_endpoint_auth_methods_supported"];
@@ -1034,7 +941,7 @@ async fn a_workload_under_a_signed_intermediate_is_accepted_and_refused_from_the
         .await;
 
     // The workload that signs: a service account holding only
-    // `certificate_signer`, with a key of the one scope
+    // `certificate_signer`, with a SPIFFE token of the one scope
     // `certificate-authority:sign`.
     let signer = world.service_account().await;
     AuthorizationService::new(
@@ -1050,16 +957,15 @@ async fn a_workload_under_a_signed_intermediate_is_accepted_and_refused_from_the
     )
     .await
     .expect("role");
-    let made = world
-        .admin(
-            Method::POST,
-            &format!("/service-accounts/{signer}/api-keys"),
-            Some(
-                json!({ "name": "cert-manager issuer", "scopes": ["certificate-authority:sign"] }),
-            ),
-        )
-        .await;
-    let key = made["api_key"].as_str().expect("the key").to_owned();
+    support::spiffe::trust(&world.database, &world.tenant).await;
+    let key = support::spiffe::admin_token(
+        &world.server.base,
+        "acme",
+        &world.administrator,
+        &signer,
+        "certificate-authority:sign",
+    )
+    .await;
     let (status, _) = admin_as(
         &world,
         &key,
@@ -1068,7 +974,7 @@ async fn a_workload_under_a_signed_intermediate_is_accepted_and_refused_from_the
         Some(json!({ "name": "more", "scopes": ["users:read"] })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // It signs a mesh's intermediate, and does nothing else.
     let mesh = MeshIntermediate::new(&MeshRequest::authority("istio-ca"));
@@ -1088,7 +994,7 @@ async fn a_workload_under_a_signed_intermediate_is_accepted_and_refused_from_the
         (Method::GET, "/users"),
     ] {
         let (status, _) = admin_as(&world, &key, method.clone(), path, None).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
     }
     let id = signed["id"].as_str().expect("id").to_owned();
     let (status, _) = admin_as(
@@ -1099,7 +1005,7 @@ async fn a_workload_under_a_signed_intermediate_is_accepted_and_refused_from_the
         Some(json!({ "reason": "not its to do" })),
     )
     .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // A workload of the mesh, under the intermediate, gets a token.
     let intermediate = der_of(signed["certificate"].as_str().expect("PEM"));
@@ -1538,4 +1444,32 @@ async fn without_a_second_address_discovery_names_no_aliases() {
             .get("mtls_endpoint_aliases")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn agents_can_prove_their_spiffe_identity_by_certificate() {
+    let world = behind_proxy("x-forwarded-client-cert").await;
+    let mesh = TestAuthority::root("mesh");
+    world.trust("cluster.local", &[&mesh]).await;
+    let agent = world
+        .admin(
+            Method::POST,
+            "/agents",
+            Some(json!({"name":"Assistant","owners":[world.owner]})),
+        )
+        .await;
+    for method in ["spiffe_x509", "tls_client_auth"] {
+        let web = world
+            .client(method, json!({"spiffe_id":WEB,"principal":agent["id"]}))
+            .await;
+        let good = envoy_element(&mesh.issue_pem(&Leaf::uri(WEB)), None, WEB);
+        let token = issued(
+            &world
+                .token(&web, &[("x-forwarded-client-cert", good)])
+                .await,
+        );
+        let claims = claims_of(&token);
+        assert_eq!(claims["sub"], agent["id"]);
+        assert_eq!(claims["principal_kind"], "agent");
+    }
 }

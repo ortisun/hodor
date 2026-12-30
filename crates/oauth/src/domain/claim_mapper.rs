@@ -455,7 +455,7 @@ impl ClaimSource {
     }
 
     /// The largest value it can write, as JSON writes it.
-    fn largest(&self) -> usize {
+    pub(crate) fn largest(&self) -> usize {
         match self {
             Self::Attribute(attribute) => attribute.largest(),
             // Brackets, each identifier with its quotes, and the commas.
@@ -473,11 +473,11 @@ impl ClaimSource {
         }
     }
 
-    const fn reads_attributes(&self) -> bool {
+    pub(crate) const fn reads_attributes(&self) -> bool {
         matches!(self, Self::Attribute(_) | Self::CustomAttribute(_))
     }
 
-    const fn reads_groups(&self) -> bool {
+    pub(crate) const fn reads_groups(&self) -> bool {
         matches!(self, Self::Groups | Self::GroupMember(_))
     }
 
@@ -861,7 +861,7 @@ fn standard_value(attribute: PersonAttribute, claims: &StandardClaims) -> Option
 }
 
 /// The value of `source` for `facts`, or none to leave the claim out.
-fn value_of(source: &ClaimSource, facts: &PersonFacts) -> Option<Value> {
+pub(crate) fn value_of(source: &ClaimSource, facts: &PersonFacts) -> Option<Value> {
     let attributes = &facts.attributes;
     match source {
         ClaimSource::Attribute(PersonAttribute::DisplayName) => {

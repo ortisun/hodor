@@ -14,7 +14,7 @@ use hodor_authorization::api::{
 };
 use hodor_identity::api::{UserKind, UserStatus};
 use hodor_kernel::{DomainError, ErrorKind, SystemClock, TenantContext, UserId};
-use hodor_oauth::api::{ApplicationId, ApplicationService, Status};
+use hodor_oauth::api::{ApplicationId, ApplicationService, SpiffeId, Status};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -33,6 +33,12 @@ pub(crate) enum MeshCommand {
         /// Identifier of the application.
         #[arg(long)]
         application: String,
+        /// The SPIFFE trust domain whose Kubernetes IDs map into this mesh.
+        #[arg(long)]
+        spiffe_trust_domain: String,
+        /// DNS suffix following identity.linkerd in this cluster.
+        #[arg(long, default_value = "cluster.local")]
+        linkerd_domain: String,
         /// The Kubernetes namespace of the application's workload.
         #[arg(long)]
         namespace: String,
@@ -308,9 +314,39 @@ fn replace(path: &Path, text: &str) -> Result<(), DomainError> {
     })
 }
 
-/// The Linkerd identities of the clients of the tenant bound to one, by
-/// the principal they act as: enabled clients of enabled applications.
+/// The operator explicitly selects one cluster's SPIFFE IDs. Other
+/// trust domains and non-Kubernetes paths cannot authorize a DNS peer.
+struct Cluster {
+    spiffe: String,
+    linkerd: String,
+}
+
+impl Cluster {
+    fn identity(&self, id: &SpiffeId) -> Option<String> {
+        if id.trust_domain() != self.spiffe {
+            return None;
+        }
+        let mut parts = id.as_str().strip_prefix("spiffe://")?.split('/');
+        let (_, Some("ns"), Some(namespace), Some("sa"), Some(account), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return None;
+        };
+        let dns = format!(
+            "{account}.{namespace}.serviceaccount.identity.linkerd.{}",
+            self.linkerd
+        );
+        (is_label(namespace) && is_label(account) && is_name(&dns)).then_some(dns)
+    }
+}
+
 async fn bound_identities(
+    cluster: &Cluster,
     tenant: &TenantContext,
     applications: &ApplicationService,
 ) -> Result<BTreeMap<UserId, BTreeSet<String>>, DomainError> {
@@ -325,13 +361,12 @@ async fn bound_identities(
             if client.status != Status::Enabled {
                 continue;
             }
-            if let (Some(principal), Some(identity)) =
-                (client.settings.principal, &client.settings.linkerd_identity)
+            if let (Some(principal), Some(id)) =
+                (client.settings.principal, &client.settings.spiffe_id)
+                && client.settings.check_workload_binding().is_ok()
+                && let Some(identity) = cluster.identity(id)
             {
-                bound
-                    .entry(principal)
-                    .or_default()
-                    .insert(identity.as_str().to_owned());
+                bound.entry(principal).or_default().insert(identity);
             }
         }
     }
@@ -341,6 +376,7 @@ async fn bound_identities(
 /// The Linkerd identities of the active service accounts of the tenant
 /// that hold a role on `namespace` for requests made for `application`.
 async fn identities_let_in(
+    cluster: &Cluster,
     database: &Database,
     tenant: &TenantContext,
     applications: &ApplicationService,
@@ -357,7 +393,7 @@ async fn identities_let_in(
     );
     let application = ApplicationReference::parse(&application.to_string())?;
     let mut let_in = BTreeSet::new();
-    for (principal, identities) in bound_identities(tenant, applications).await? {
+    for (principal, identities) in bound_identities(cluster, tenant, applications).await? {
         let user = match identity.get(tenant, principal).await {
             Ok(user) => user,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -390,12 +426,21 @@ async fn identities_let_in(
 pub(crate) async fn run(database: &Database, command: MeshCommand) -> Result<String, DomainError> {
     let MeshCommand::LinkerdPolicy {
         tenant: slug,
+        spiffe_trust_domain,
+        linkerd_domain,
         application,
         namespace,
         server,
         output,
         name,
     } = command;
+    if !is_name(&spiffe_trust_domain) || !is_name(&linkerd_domain) {
+        return Err(name_invalid("the SPIFFE or Linkerd domain"));
+    }
+    let cluster = Cluster {
+        spiffe: spiffe_trust_domain,
+        linkerd: linkerd_domain,
+    };
     let application = applications::application_id(&application)?;
     let name = name.unwrap_or_else(|| format!("hodor-{application}"));
     if !is_label(&namespace) {
@@ -431,6 +476,7 @@ pub(crate) async fn run(database: &Database, command: MeshCommand) -> Result<Str
         })?;
     let audience = resource_server.snapshot().audience.as_str().to_owned();
     let identities = identities_let_in(
+        &cluster,
         database,
         &tenant,
         &service,
@@ -460,6 +506,27 @@ pub(crate) async fn run(database: &Database, command: MeshCommand) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_selected_clusters_exact_kubernetes_ids_map_to_linkerd() {
+        let cluster = Cluster {
+            spiffe: "workloads.test".into(),
+            linkerd: "cluster.local".into(),
+        };
+        let mapped = |id| cluster.identity(&SpiffeId::parse(id).expect("SPIFFE ID"));
+        assert_eq!(
+            mapped("spiffe://workloads.test/ns/shop/sa/web").as_deref(),
+            Some(ONE)
+        );
+        for id in [
+            "spiffe://other.test/ns/shop/sa/web",
+            "spiffe://workloads.test/ns/shop/sa/web/extra",
+            "spiffe://workloads.test/ns/shop/sa/web.foo",
+            "spiffe://workloads.test/vm/web",
+        ] {
+            assert_eq!(mapped(id), None);
+        }
+    }
 
     const ONE: &str = "web.shop.serviceaccount.identity.linkerd.cluster.local";
     const TWO: &str = "api.shop.serviceaccount.identity.linkerd.cluster.local";

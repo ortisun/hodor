@@ -18,6 +18,7 @@
 
 # What the test environments start and keep on this machine.
 deploy/test-environment/.local/
+deploy/test-environment/saml/node_modules/
 
 # The OpenID conformance run: its dependencies and the results it writes.
 deploy/conformance/node_modules/

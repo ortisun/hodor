@@ -210,7 +210,7 @@ services:
   # The tenant's authentication device service for the FAPI-CIBA plan: the
   # address the suite calls as `automated_ciba_approval_url`, at
   # http://ciba-approver:8090/ciba. It answers the person's requests
-  # through Hodor's administration interface, with the key of a service
+  # through Hodor's administration interface, with a SPIFFE client token of a service
   # account `run.mjs` makes, for the clients it makes, so it starts only
   # when `run.mjs` starts it, with those values, for that plan.
   ciba-approver:
@@ -221,7 +221,7 @@ services:
       - ./ciba-approver.mjs:/approver/ciba-approver.mjs:ro
     environment:
       HODOR_ADMIN_URL: ${CIBA_ADMIN_URL:-http://hodor:8080/tenants/conformance-ciba/api/v1/administration}
-      HODOR_DEVICE_SERVICE_KEY: ${CIBA_DEVICE_SERVICE_KEY:-}
+      HODOR_DEVICE_SERVICE_TOKEN: ${CIBA_DEVICE_SERVICE_TOKEN:-}
       CIBA_USER_ID: ${CIBA_USER_ID:-}
       CIBA_CLIENT_ID: ${CIBA_CLIENT_ID:-}
       CIBA_APPROVER_PORT: "8090"

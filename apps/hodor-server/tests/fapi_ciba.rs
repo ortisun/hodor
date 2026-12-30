@@ -225,17 +225,15 @@ async fn world() -> World {
         )
         .await
         .expect("role");
-    let made = world
-        .admin(
-            Method::POST,
-            &format!("/service-accounts/{account}/api-keys"),
-            Some(json!({
-                "name": "Telephone application",
-                "scopes": ["backchannel-authentication:answer"],
-            })),
-        )
-        .await;
-    world.device = made["api_key"].as_str().expect("the key").to_owned();
+    support::spiffe::trust(&world._database, &context).await;
+    world.device = support::spiffe::admin_token(
+        &world.server.base,
+        "acme",
+        &world.administrator,
+        &account,
+        "backchannel-authentication:answer",
+    )
+    .await;
     let application = world
         .admin(
             Method::POST,

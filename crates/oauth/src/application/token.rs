@@ -719,7 +719,13 @@ impl TokenService {
                 "the client or its application is disabled",
             )));
         }
-        let registered = client.snapshot().settings.authentication_method;
+        let settings = &client.snapshot().settings;
+        if settings.check_workload_binding().is_err() {
+            return Ok(Err(TokenError::invalid_client(
+                "the workload requires SPIFFE",
+            )));
+        }
+        let registered = settings.authentication_method;
         if !presented.may_be(registered) {
             return Ok(Err(TokenError::invalid_client(
                 "the client used another method than its own",

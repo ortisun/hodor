@@ -57,7 +57,7 @@ impl IdentityHeader {
                 AuthenticationMethod::SelfSignedTlsClientAuth,
                 AuthenticationMethod::SpiffeX509,
             ],
-            Self::LinkerdClientId => &[AuthenticationMethod::LinkerdIdentity],
+            Self::LinkerdClientId => &[],
         }
     }
 

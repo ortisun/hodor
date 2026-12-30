@@ -340,8 +340,10 @@ extAuthz:
   # Optional generation of policies for applications with a protection block.
   # Istio needs a matching extensionProviders entry in istiod.
   istioProvider: hodor
-  # One pre-existing Secret with one key per application using apiKeySecretKey.
+  # Legacy client setting. Current Hodor servers reject workload API keys.
   apiKeySecretName: ""
+  # Rotated one-use JWT-SVID in key "svid". One application and one replica per SVID.
+  jwtSvidSecretName: ""
   image:
     # Its own image. Empty tag: the version this chart was made for.
     repository: ghcr.io/ortisun/hodor-ext-authz
@@ -369,7 +371,7 @@ extAuthz:
   # One entry per protected application:
   #   - destination: spiffe://cluster.local/ns/shop/sa/orders
   #     clientId: <the application's client, bound to the identity of this service account>
-  #     # Alternatively replace clientId with apiKeySecretKey: orders (HTTPS hodorUrl).
+  #     # For JWT-SVIDs set extAuthz.jwtSvidSecretName and replicas: 1.
   #     requireToken: true  # no fallback to source.principal, requires token: bearer
   #     protection: {namespace: shop, name: orders, selector: {app: orders}}
   #     audience: <the audience of the application's resource server, which a token's aud must hold>
@@ -439,10 +441,12 @@ certManagerIssuer:
   clientId: ""
   authentication:
     # forwarded: the client proves who it is with the identity of the issuer's pod in its mesh, which its sidecar
-    # presents; nothing secret is held. private_key_jwt: with the key in the Secret below.
+    # presents. Current Hodor servers require a SPIFFE ID even for existing clients.
     method: forwarded
+    # Set method to spiffe_jwt and supply a rotated one-use JWT-SVID in key "svid".
+    jwtSvidSecretName: ""
     privateKeyJwt:
-      # The Secret, in the release's namespace, that holds the key in PEM. Required with private_key_jwt.
+      # Legacy setting for older servers. Use forwarded SPIFFE or spiffe_jwt.
       secretName: ""
       # The key of the Secret that holds it.
       key: key.pem

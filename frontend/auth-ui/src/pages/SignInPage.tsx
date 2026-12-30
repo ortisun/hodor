@@ -1,3 +1,4 @@
+import { Fingerprint, KeyRound, Mail, MessageSquare } from "lucide-react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -1187,6 +1188,7 @@ export function SignInPage({
             {addressed.route.providers.map((provider) => (
               <li key={provider.alias}>
                 <Action
+                  icon={KeyRound}
                   label={text.continueWith(provider.displayName)}
                   busy={busy}
                   onClick={() => void leaveFor(provider)}
@@ -1246,15 +1248,15 @@ export function SignInPage({
           {needAddress ? <Notice kind="danger">{text.typeAddressFirst}</Notice> : null}
           <Submit label={text.continue} busy={busy} text={text} />
           {ownWays && webAuthnAvailable() ? (
-            <Action label={text.signInWithPasskey} busy={busy} onClick={() => void askPasskey()} />
+            <Action icon={Fingerprint} label={text.signInWithPasskey} busy={busy} onClick={() => void askPasskey()} />
           ) : null}
           {ownWays && byEmailOffered.code ? (
-            <Action label={text.emailMeACode} busy={busy} onClick={() => void askByEmail("code")} />
+            <Action icon={Mail} label={text.emailMeACode} busy={busy} onClick={() => void askByEmail("code")} />
           ) : null}
           {ownWays && byEmailOffered.link ? (
-            <Action label={text.emailMeALink} busy={busy} onClick={() => void askByEmail("link")} />
+            <Action icon={Mail} label={text.emailMeALink} busy={busy} onClick={() => void askByEmail("link")} />
           ) : null}
-          {ownWays && byTextOffered ? <Action label={text.textMeACode} busy={busy} onClick={textMeACode} /> : null}
+          {ownWays && byTextOffered ? <Action icon={MessageSquare} label={text.textMeACode} busy={busy} onClick={textMeACode} /> : null}
         </Form>
       ) : null}
 
@@ -1323,6 +1325,7 @@ export function SignInPage({
             {providers.map((provider) => (
               <li key={provider.alias}>
                 <Action
+                  icon={KeyRound}
                   label={text.continueWith(provider.displayName)}
                   busy={busy}
                   onClick={() => void leaveFor(provider)}

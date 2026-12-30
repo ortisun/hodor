@@ -35,7 +35,7 @@ use hodor_authentication::api::{
     AuthenticationService, FactorService, RECENT_SIGN_IN, StepUp, StepUpRequest, signed_in_recently,
 };
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
-use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
+use hodor_credential::api::{AccessTokenService, ApiKeyService, looks_like_api_key};
 use hodor_federation::api::{
     AppleSettings, ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings,
     DisablePolicy, FederationService, GroupMapping, IdentityProvider, MicrosoftSettings,
@@ -355,6 +355,26 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     (
         "POST",
         "/applications/{application_id}/clients",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/applications/{application_id}/saml-clients",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}/saml-clients",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "PATCH",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/applications/{application_id}/saml-clients/{client_id}",
         Permission::ApplicationsWrite,
     ),
     ("GET", "/clients/{client_id}", Permission::ApplicationsRead),
@@ -1752,6 +1772,21 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ("POST", "/applications", "a creation"),
     (
         "POST",
+        "/applications/{application_id}/saml-clients",
+        "a creation",
+    ),
+    (
+        "PATCH",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        "a conditional replacement requiring the previous signing pins",
+    ),
+    (
+        "DELETE",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        "a registration with no individual read",
+    ),
+    (
+        "POST",
         "/applications/{application_id}/clients",
         "a creation",
     ),
@@ -2032,11 +2067,6 @@ pub struct AdminState {
     /// turns the authority on: its operations are then not routed, not in
     /// the OpenAPI document, and its permissions not listed.
     pub authority: Option<hodor_keys::api::AuthorityService>,
-    /// Checks the access tokens a client presents to sign intermediates,
-    /// for the audience of the certificate authority. `None` unless the
-    /// installation turns the authority on and has keys to check tokens
-    /// with; the signing operation then takes no such token.
-    pub certificate_signing: Option<hodor_oauth::api::ResourceAccessService>,
     /// The applications, their clients and resource servers.
     pub applications: ApplicationService,
     /// The claim mappers of clients.
@@ -2085,7 +2115,9 @@ pub struct AdminState {
     /// The tenant's audit streams to a security event management system
     /// (Decision 0121).
     pub audit_streams: hodor_webhooks::api::AuditStreamService,
-    /// The API keys of service accounts and agents.
+    /// Verifies workload tokens against the audience of the requested API.
+    pub workload_access: Option<hodor_oauth::api::ResourceAccessService>,
+    /// Retired API keys remain available for inventory and revocation.
     pub api_keys: ApiKeyService,
     /// The answers to backchannel authentication requests, which the
     /// tenant's authentication device service reports.
@@ -3174,10 +3206,10 @@ async fn authorize_for(
     path: &str,
     permission: Option<Permission>,
 ) -> Result<Caller, Box<Response>> {
-    let (user_id, key, signed_in_at) = match &state.by_session {
+    let (user_id, workload, signed_in_at) = match &state.by_session {
         None => {
-            let (user_id, key) = by_token(state, tenant, headers).await?;
-            (user_id, key, None)
+            let (user_id, workload) = by_token(state, tenant, headers).await?;
+            (user_id, workload, None)
         }
         Some(by_session) => {
             let person = by_session
@@ -3205,8 +3237,8 @@ async fn authorize_for(
             .map(|(_, _, permission)| *permission)
             .ok_or_else(forbidden)?,
     };
-    // A key does no more than its scopes, and no more than its holder.
-    if key.is_some_and(|key| !key.has_scope(permission.as_str())) {
+    // A workload needs both the scope and its own role.
+    if workload.is_some_and(|caller| !caller.has_scope(permission.as_str())) {
         return Err(forbidden());
     }
     let decision = state
@@ -3277,28 +3309,53 @@ fn step_up_required() -> Box<Response> {
     )
 }
 
-/// Who an access token belongs to, if it is good and its user may sign in;
-/// or who holds an API key, with the key, if it is good and its holder is a
-/// workload that may act.
+/// A personal administration token or a SPIFFE workload's access token
+/// explicitly issued for the administration API. Never accept a token
+/// issued for an application, a human grant or a delegated person here.
 async fn by_token(
     state: &AdminState,
     tenant: &TenantContext,
     headers: &HeaderMap,
-) -> Result<(UserId, Option<ApiKey>), Box<Response>> {
+) -> Result<(UserId, Option<hodor_oauth::api::ResourceCaller>), Box<Response>> {
     let token = bearer(headers).ok_or_else(not_authenticated)?;
-    if looks_like_api_key(token) {
-        let key = state
-            .api_keys
-            .authenticate(tenant, token)
+    if token.contains('.') {
+        let access = state
+            .workload_access
+            .as_ref()
+            .ok_or_else(not_authenticated)?;
+        // Derive the expected issuer from the resolved tenant and host,
+        // never from claims supplied by the caller.
+        let issuer = if tenant.host().is_some() {
+            state
+                .hosts
+                .get(tenant)
+                .await
+                .map_err(failed)?
+                .issuer
+                .ok_or_else(not_authenticated)?
+        } else {
+            let current = state.tenants.get(tenant).await.map_err(failed)?;
+            RequestAddress::installation(current.snapshot().slug.as_str()).issuer(&state.public_url)
+        };
+        let caller = access
+            .caller(
+                tenant,
+                &issuer,
+                "urn:hodor:administration",
+                Some(token),
+                None,
+            )
             .await
             .map_err(failed)?
-            .ok_or_else(not_authenticated)?;
-        return match state.identity.get(tenant, key.holder_id()).await {
-            Ok(holder) if holder.is_workload_that_may_act() => Ok((holder.id(), Some(key))),
-            Ok(_) => Err(not_authenticated()),
-            Err(error) if error.code() == "identity.user_not_found" => Err(not_authenticated()),
-            Err(error) => Err(failed(error)),
-        };
+            .map_err(|_| not_authenticated())?;
+        if !matches!(
+            caller.principal_kind.as_deref(),
+            Some("service_account" | "agent")
+        ) {
+            return Err(not_authenticated());
+        }
+        let id = caller.subject.parse().map_err(|_| not_authenticated())?;
+        return Ok((id, Some(caller)));
     }
     let token = state
         .tokens
@@ -4586,6 +4643,8 @@ fn provider_body(provider: &IdentityProvider, addresses: &ProviderAddresses<'_>)
         saml: state.settings.saml.as_ref().map(|saml| SamlBody {
             single_sign_on_address: saml.single_sign_on_address.clone(),
             certificate: saml.certificate.clone(),
+            additional_certificates: saml.additional_certificates.clone(),
+            single_logout_address: saml.single_logout_address.clone(),
             email_attribute: saml.email_attribute.clone(),
             name_attribute: saml.name_attribute.clone(),
             claim_attributes: saml.claim_attributes.clone(),
@@ -4650,8 +4709,10 @@ impl DirectoryInput {
 /// What only a SAML identity provider has, as an administrator reads it.
 #[derive(Debug, Serialize)]
 struct SamlBody {
+    single_logout_address: Option<String>,
     single_sign_on_address: String,
     certificate: String,
+    additional_certificates: Vec<String>,
     email_attribute: String,
     name_attribute: String,
     claim_attributes: ClaimAttributes,
@@ -4662,8 +4723,10 @@ struct SamlBody {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SamlInput {
+    single_logout_address: Option<String>,
     single_sign_on_address: Option<String>,
     certificate: Option<String>,
+    additional_certificates: Option<Vec<String>>,
     email_attribute: Option<String>,
     name_attribute: Option<String>,
     claim_attributes: Option<ClaimAttributes>,
@@ -4677,6 +4740,13 @@ impl SamlInput {
                 .single_sign_on_address
                 .unwrap_or(on.single_sign_on_address),
             certificate: self.certificate.unwrap_or(on.certificate),
+            single_logout_address: self
+                .single_logout_address
+                .or(on.single_logout_address)
+                .filter(|s| !s.is_empty()),
+            additional_certificates: self
+                .additional_certificates
+                .unwrap_or(on.additional_certificates),
             email_attribute: self.email_attribute.unwrap_or(on.email_attribute),
             name_attribute: self.name_attribute.unwrap_or(on.name_attribute),
             claim_attributes: self.claim_attributes.unwrap_or(on.claim_attributes),

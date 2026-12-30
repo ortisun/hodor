@@ -25981,6 +25981,465 @@
           }
         }
       }
+    },
+    "/applications/{application_id}/saml-clients": {
+      "get": {
+        "operationId": "listSamlClients",
+        "summary": "List SAML clients of an application",
+        "x-hodor-permission": "applications:read",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The SAML registrations, ordered by entity ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SamlClient"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The application or SAML registration does not exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "registerSamlClient",
+        "summary": "Register a SAML service provider",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "entity_id",
+                      "assertion_consumer_service"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "entity_id": {
+                        "type": "string",
+                        "maxLength": 1024
+                      },
+                      "assertion_consumer_service": {
+                        "type": "string",
+                        "format": "uri",
+                        "pattern": "^https://"
+                      },
+                      "encryption_certificate": {
+                        "type": "string",
+                        "maxLength": 16384,
+                        "description": "Pinned RSA certificate in PEM or base64 DER. Requires encrypted assertions on every sign-on."
+                      },
+                      "single_logout_service": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "HTTPS logout endpoint for HTTP-Redirect. Requires signing certificates and no query or fragment."
+                      },
+                      "signing_certificates": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests."
+                      },
+                      "email_name_id": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Permit a requested email NameID only for a verified primary address."
+                      },
+                      "attributes": {
+                        "type": "object",
+                        "maxProperties": 20,
+                        "description": "SAML attribute names mapped to claim sources. Organization sources are unavailable in SAML sessions.",
+                        "additionalProperties": {
+                          "$ref": "#/components/schemas/ClaimMapperSource"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "metadata_xml"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "metadata_xml": {
+                        "type": "string"
+                      },
+                      "encryption_certificate": {
+                        "type": "string",
+                        "maxLength": 16384,
+                        "description": "Pinned RSA certificate in PEM or base64 DER. Requires encrypted assertions on every sign-on."
+                      },
+                      "single_logout_service": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "HTTPS logout endpoint for HTTP-Redirect. Requires signing certificates and no query or fragment."
+                      },
+                      "signing_certificates": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests."
+                      },
+                      "email_name_id": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Permit a requested email NameID only for a verified primary address."
+                      },
+                      "attributes": {
+                        "type": "object",
+                        "maxProperties": 20,
+                        "description": "SAML attribute names mapped to claim sources. Organization sources are unavailable in SAML sessions.",
+                        "additionalProperties": {
+                          "$ref": "#/components/schemas/ClaimMapperSource"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Recorded as `oauth.saml_client_registered`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SamlClient"
+                }
+              }
+            },
+            "headers": {
+              "IdempotentReplayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "404": {
+            "description": "The application or SAML registration does not exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The entity is registered or the application is full.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid service provider metadata, entity or destination.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/applications/{application_id}/saml-clients/{client_id}": {
+      "patch": {
+        "operationId": "rotateSamlSigningKeys",
+        "summary": "Replace the signing certificates of a SAML service provider",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "previous_signing_certificates",
+                  "signing_certificates"
+                ],
+                "properties": {
+                  "previous_signing_certificates": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Exact current list, in order."
+                  },
+                  "signing_certificates": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests.",
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Recorded as `oauth.saml_signing_keys_changed`."
+          },
+          "400": {
+            "description": "Invalid signing certificates.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The registration or its signing pins have changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeSamlClient",
+        "summary": "Remove a SAML service provider",
+        "x-hodor-permission": "applications:write",
+        "parameters": [
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "No access token, or one that is not good in this tenant. The same in every case.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is good and its user may not do this.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Recorded as `oauth.saml_client_removed`."
+          },
+          "404": {
+            "description": "The application or SAML registration does not exist.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -26997,6 +27456,8 @@
         "required": [
           "single_sign_on_address",
           "certificate",
+          "additional_certificates",
+          "single_logout_address",
           "email_attribute",
           "name_attribute",
           "claim_attributes"
@@ -27009,6 +27470,17 @@
           "certificate": {
             "type": "string",
             "description": "The identity provider's signing certificate, in PEM."
+          },
+          "single_logout_address": {
+            "type": ["string", "null"],
+            "description": "Optional HTTPS Redirect endpoint for signed SAML logout."
+          },
+          "additional_certificates": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Additional independently pinned signing certificates during rollover. Supply an empty array to retire them."
           },
           "email_attribute": {
             "type": "string"
@@ -27043,6 +27515,17 @@
           },
           "certificate": {
             "type": "string"
+          },
+          "single_logout_address": {
+            "type": "string",
+            "description": "HTTPS Redirect endpoint without a query or fragment. Send an empty string to disable logout."
+          },
+          "additional_certificates": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Additional independently pinned signing certificates during rollover. Supply an empty array to retire them."
           },
           "email_attribute": {
             "type": "string"
@@ -36662,12 +37145,24 @@
                       "type": "object",
                       "additionalProperties": false,
                       "properties": {
-                        "new_device": { "type": "boolean" },
-                        "trusted_device": { "type": "boolean" },
-                        "new_address": { "type": "boolean" },
-                        "new_country": { "type": "boolean" },
-                        "impossible_travel": { "type": "boolean" },
-                        "place_unknown": { "type": "boolean" }
+                        "new_device": {
+                          "type": "boolean"
+                        },
+                        "trusted_device": {
+                          "type": "boolean"
+                        },
+                        "new_address": {
+                          "type": "boolean"
+                        },
+                        "new_country": {
+                          "type": "boolean"
+                        },
+                        "impossible_travel": {
+                          "type": "boolean"
+                        },
+                        "place_unknown": {
+                          "type": "boolean"
+                        }
                       }
                     },
                     "step_up": {
@@ -37067,6 +37562,69 @@
           "country",
           "region"
         ]
+      },
+      "SamlClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "application_id",
+          "entity_id",
+          "assertion_consumer_service",
+          "signing_certificates",
+          "email_name_id",
+          "attributes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "application_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entity_id": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "assertion_consumer_service": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "encryption_certificate": {
+            "type": ["string", "null"],
+            "maxLength": 16384,
+            "description": "Pinned RSA certificate in PEM or base64 DER. Requires encrypted assertions on every sign-on."
+          },
+          "single_logout_service": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "description": "HTTPS logout endpoint for HTTP-Redirect. Requires signing certificates and no query or fragment."
+          },
+          "signing_certificates": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Pinned signing certificates in PEM or bare base64. A nonempty list requires signed authentication requests."
+          },
+          "email_name_id": {
+            "type": "boolean",
+            "default": false,
+            "description": "Permit a requested email NameID only for a verified primary address."
+          },
+          "attributes": {
+            "type": "object",
+            "maxProperties": 20,
+            "description": "SAML attribute names mapped to claim sources. Organization sources are unavailable in SAML sessions.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ClaimMapperSource"
+            }
+          }
+        }
       }
     },
     "parameters": {

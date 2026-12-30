@@ -143,7 +143,7 @@ fn with_locales(page: &str, locales: Option<&str>) -> String {
 /// Tells the browser to forget the session cookie, and its browser state
 /// when it has one, so that the applications that watch the session see it
 /// change.
-fn forget_session(response: &mut Response, headers: &HeaderMap, here: &RequestAddress) {
+pub(crate) fn forget_session(response: &mut Response, headers: &HeaderMap, here: &RequestAddress) {
     set_cookie(
         response,
         &format!(

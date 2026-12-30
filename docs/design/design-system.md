@@ -16,6 +16,12 @@ This page is the specification, and the implementation follows it. How the contr
 
 The three share foundations and components. They differ in default theme, density and how much of the brand a tenant may change ([section 5](#5-tenant-branding)).
 
+### Navigation and controls
+
+Hosted pages pair a local doorway illustration with the tenant name and the current task. On narrow screens the illustration becomes a short header. Language and appearance stay in the footer. The account overview groups destinations into a list with an icon and a text label for each link.
+
+The console keeps tenant and role information visible alongside navigation. The user directory filters the loaded pages and reports how many rows match. Audit filters offer a calendar with time selection and radio buttons for chronological order. Changing a filter does not request records until the administrator applies it.
+
 ## 2. Principles
 
 These come first because every later choice follows from them. They are drawn from what security practitioners ask of privileged tools (see the [competitive analysis](../product/competitive-analysis.md#4-what-security-practitioners-ask-of-a-privileged-console)).
@@ -248,7 +254,7 @@ Components come from Astryx. A frontend imports them from `@astryxdesign/core` a
 | Actions | Buttons (primary, secondary, ghost, destructive; with icon; loading), icon button, grouped buttons | `Button`, `IconButton`, `ButtonGroup`, `ToggleButton` |
 | Inputs | Text field, textarea, select, combobox, checkbox, radio, switch, segmented control, date and time range, tag input, file drop | `TextInput`, `TextArea`, `Selector`, `Typeahead`, `CheckboxInput`, `RadioList`, `Switch`, `SegmentedControl`, `DateRangeInput`, `DateTimeInput`, `Tokenizer`, `FileInput`, laid out with `FormLayout` |
 | Feedback | Badge, status dot, toast, inline alert, banner, progress, skeleton | `Badge`, `StatusDot`, `Toast`, `Banner`, `ProgressBar`, `Spinner`, `Skeleton` |
-| Navigation | Side navigation, breadcrumbs, tabs, command palette, pagination | `AppShell`, `SideNav`, `TopNav`, `Breadcrumbs`, `TabList`, `CommandPalette`, `Pagination` |
+| Navigation | Side navigation, breadcrumbs, tabs, command palette, pagination | Hodor’s responsive navigation, `Breadcrumbs`, `TabList`, `CommandPalette`, `Pagination` |
 | Data | Data table, key-value list, timeline, code block, timestamps | `Table` with its selection toolbar, `MetadataList`, `Stepper`, `CodeBlock`, `Timestamp` |
 | Overlays | Dialog, confirmation dialog, side panel, popover, tooltip, menu | `Dialog`, `AlertDialog`, `Drawer`, `Popover`, `Tooltip`, `DropdownMenu`, `ContextMenu` |
 | Layout and text | Stacks, grids, cards, headings, text, links | `VStack`, `HStack`, `Grid`, `Layout`, `Card`, `Heading`, `Text`, `Link` |

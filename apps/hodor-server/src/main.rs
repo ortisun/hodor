@@ -527,7 +527,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked now, so that a setting that cannot be used stops the server
     // at startup.
     let authority = authority(&config, &database)?;
-    let (mut interaction, invitations) = interaction(&config, &database)?;
+    let (mut interaction, invitations) = interaction(&config, &database, keys.as_ref())?;
     let accounts = interaction.accounts.clone();
     let flows = interaction.authentication.flows().cloned();
     let mut authorization = authorization(&config, &database, interaction.authentication.clone())?;
@@ -595,6 +595,14 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         // Clients are told through the browser only where ID tokens are
         // issued: no client knows a session otherwise.
         let told = FrontChannel {
+            saml: hodor_protocol_http::SamlLogout {
+                external: interaction.external.clone(),
+                applications: client_directory(&database),
+                keys: keys.clone(),
+                secrets: secret_box(setting, &database)?,
+                random: Arc::new(OsRandom),
+                clock: Arc::new(SystemClock),
+            },
             service: front_channel_logout(
                 &database,
                 pairwise_subjects(&database, secret_box(setting, &database)?),
@@ -696,6 +704,26 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         );
     match keys {
         Some(keys) => {
+            if let Some(setting) = &config.secret_keys {
+                tenant_routes = tenant_routes.merge(hodor_protocol_http::saml_idp_routes(
+                    hodor_protocol_http::SamlIdp {
+                        front_channel: front_channel.clone(),
+                        claims: claim_mapping(&database, Arc::new(SystemClock)),
+                        public_url: config.public_url.clone(),
+                        applications: client_directory(&database),
+                        keys: keys.clone(),
+                        sessions: authorization.sessions.clone(),
+                        identity: IdentityService::new(
+                            Arc::new(database.clone()),
+                            Arc::new(PgUserRepository),
+                            Arc::new(SystemClock),
+                        ),
+                        subjects: pairwise_subjects(&database, secret_box(setting, &database)?),
+                        random: Arc::new(OsRandom),
+                        clock: Arc::new(SystemClock),
+                    },
+                ));
+            }
             let api = authorization_api(&config, &database, keys.clone(), engines);
             if config.mcp_enabled {
                 tenant_routes = tenant_routes.merge(hodor_protocol_http::mcp_routes(api.clone()));
@@ -844,6 +872,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
 fn interaction(
     config: &Config,
     database: &Database,
+    tenant_keys: Option<&KeyService>,
 ) -> Result<(InteractionState, InvitationService), DomainError> {
     let units = || Arc::new(database.clone());
     let clock = Arc::new(SystemClock);
@@ -1104,7 +1133,7 @@ fn interaction(
         EnrollmentAuthenticator::KIND,
         Requirement::Conditional(Condition::AssuranceNotReached),
     );
-    let external = external_sign_in(config, database, &identity, &tenants, &guard)?;
+    let external = external_sign_in(config, database, &identity, &tenants, &guard, tenant_keys)?;
     if let Some(external) = &external {
         engine = engine.with(Arc::new(ExternalIdentityAuthenticator::new(
             external.clone(),
@@ -2368,12 +2397,48 @@ fn host_of(public_url: &str) -> String {
         .to_owned()
 }
 
+struct TenantSamlKeys(KeyService);
+
+#[async_trait::async_trait]
+impl hodor_federation::api::SamlDecryption for TenantSamlKeys {
+    async fn public_key(
+        &self,
+        tenant: &hodor_kernel::TenantContext,
+    ) -> Result<hodor_kernel::PublicKey, DomainError> {
+        self.0
+            .ensure_active(
+                tenant,
+                hodor_keys::api::KeyAlgorithm::RsaOaep256,
+                hodor_kernel::Caller::system(),
+            )
+            .await?
+            .public_key()
+            .cloned()
+            .ok_or_else(|| {
+                DomainError::internal("keys.unusable", "the public encryption key is unavailable")
+            })
+    }
+
+    async fn open(
+        &self,
+        tenant: &hodor_kernel::TenantContext,
+        element: hodor_federation::api::SamlEncryptedElement,
+    ) -> Option<Vec<u8>> {
+        self.0
+            .decrypt_xml_element(tenant, &AwsLcEncryption, element.wrapped_key, &element.data)
+            .await
+            .ok()
+            .map(|plain| plain.expose().clone())
+    }
+}
+
 fn external_sign_in(
     config: &Config,
     database: &Database,
     identity: &IdentityService,
     tenants: &TenantService,
     guard: &AttemptGuard,
+    tenant_keys: Option<&KeyService>,
 ) -> Result<Option<ExternalSignIn>, DomainError> {
     let Some(setting) = &config.secret_keys else {
         tracing::warn!("HODOR_SECRET_KEYS is not set: no identity provider can be used");
@@ -2411,12 +2476,16 @@ fn external_sign_in(
     .allowing_development_hosts(&development_hosts);
     let github = GitHubClient::new(http.clone(), Arc::new(OsRandom));
     let facebook = FacebookClient::new(http.clone(), Arc::new(OsRandom), Arc::new(AwsLcHmacSha256));
+    let mut saml = SamlClient::new(Arc::new(OsRandom));
+    if let Some(keys) = tenant_keys {
+        saml = saml.with_decryption(Arc::new(TenantSamlKeys(keys.clone())));
+    }
     let sign_in = ExternalSignIn::new(
         federation,
         openid,
         github,
         facebook,
-        SamlClient::new(Arc::new(OsRandom)),
+        saml,
         identity.clone(),
         Arc::new(PgPendingAuthorizationStore),
         units(),
@@ -2425,6 +2494,7 @@ fn external_sign_in(
         clock,
         &config.public_url,
     )
+    .with_saml_sessions(Arc::new(PgPendingAuthorizationStore))
     .with_directories(
         Arc::new(LdapDirectoryClient::new(&directory_hosts(config))),
         guard.clone(),
@@ -2722,6 +2792,7 @@ fn api_keys(database: &Database) -> ApiKeyService {
         Arc::new(OsRandom),
         Arc::new(SystemClock),
     )
+    .retired()
 }
 
 /// Who an assertion of the JWT bearer grant names, over the identity and
@@ -2798,20 +2869,11 @@ fn administration(
     let applications_for_subjects = applications.clone();
     let authority = authority(config, database)?;
     let keys = keys(config, database)?;
-    // The signing of intermediates takes an access token for the
-    // authority's audience, checked against the tenant's keys.
-    let certificate_signing = match (&authority, &keys) {
-        (Some(_), Some(keys)) => Some(resource_access(
-            config,
-            database,
-            keys.clone(),
-            applications.clone(),
-        )),
-        _ => None,
-    };
     Ok(AdminState {
+        workload_access: keys
+            .as_ref()
+            .map(|keys| resource_access(config, database, keys.clone(), applications.clone())),
         authority,
-        certificate_signing,
         claim_mappers: ClaimMapperService::new(ClaimMapperPorts {
             units_of_work: units(),
             clients: Arc::new(PgClientStore),

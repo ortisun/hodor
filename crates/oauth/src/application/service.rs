@@ -31,6 +31,7 @@ use time::Duration;
 mod details_types;
 mod managed;
 mod registered;
+mod saml;
 pub use details_types::{
     RegisterAuthorizationDetailsType, authorization_details_type_not_found,
     authorization_details_type_taken,
@@ -39,6 +40,7 @@ pub use managed::{ChangeRegistration, ChangedRegistration, ManageRegistration};
 pub use registered::{
     MOST_REGISTRATIONS_PER_ADDRESS, REGISTRATION_WINDOW, RegisterClient, RegisteredClient,
 };
+pub use saml::{RegisterSamlClient, SamlAdmission, SamlSignOn};
 
 /// What is needed to create a client.
 #[derive(Debug, Clone)]
@@ -664,15 +666,15 @@ impl ApplicationService {
 
     // Clients.
 
-    /// The service account a workload's identity names in the tenant: the
+    /// The workload a SPIFFE identity names in the tenant: the
     /// principal the tenant's enabled clients bound to it act as, if any.
-    /// An identity binds the clients of one service account only
+    /// An identity binds the clients of one workload only
     /// (Decision 0058), so there is at most one.
     ///
     /// # Errors
     ///
     /// Returns an error if storage fails.
-    pub async fn service_account_of(
+    pub async fn workload_of(
         &self,
         tenant: &TenantContext,
         identity: &WorkloadIdentity,
@@ -684,6 +686,7 @@ impl ApplicationService {
             .await?
             .into_iter()
             .filter(Client::is_enabled)
+            .filter(|client| client.snapshot().settings.check_workload_binding().is_ok())
             .find_map(|client| client.principal()))
     }
 
@@ -849,6 +852,7 @@ impl ApplicationService {
         let now = self.clock.now();
         let (random, digest) = (self.random.clone(), self.digest.clone());
         self.change_client_with(tenant, id, caller, move |client| {
+            client.snapshot().settings.check_workload_binding()?;
             client.rotate_secret(
                 command.lifetime,
                 command.keep_previous_for,
@@ -899,6 +903,7 @@ impl ApplicationService {
         let now = self.clock.now();
         let key = ClientKey::parse(jwk, now)?;
         self.change_client_with(tenant, id, caller, |client| {
+            client.snapshot().settings.check_workload_binding()?;
             Ok(((), vec![client.add_key(key, now)?]))
         })
         .await
