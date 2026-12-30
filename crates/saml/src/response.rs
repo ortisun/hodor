@@ -187,21 +187,67 @@ pub fn check_response_during_rollover(
     if additional.len() > 3 {
         return Err(Reason::Signature.into());
     }
-    verify(
-        posted,
-        expected,
-        additional,
-        |view, assertion, signatures| {
-            // Decision 0019. This applies to every inbound response, including
-            // when the testing feature is enabled.
-            let signature = match signatures {
-                [] => return Err(Reason::Unsigned.into()),
-                [one] => *one,
-                _ => return Err(Reason::Wrapping.into()),
-            };
-            Ok([inspect_signature(view, assertion, signature)?])
-        },
-    )
+    verify(posted, expected, additional, single)
+}
+
+fn single<'a>(
+    view: DocumentView<'a>,
+    assertion: Node<'a, 'a>,
+    signatures: &[Node<'a, 'a>],
+) -> Result<[Plan; 1], Refusal> {
+    let signature = match signatures {
+        [] => return Err(Reason::Unsigned.into()),
+        [one] => *one,
+        _ => return Err(Reason::Wrapping.into()),
+    };
+    Ok([inspect_signature(view, assertion, signature)?])
+}
+
+/// Open encrypted SAML elements using only the tenant's configured key service.
+/// Every encrypted response must pass the ordinary signed response checks.
+///
+/// # Errors
+/// All failures of the encrypted profile have one reason, including invalid
+/// signatures, wrong recipients and expired assertions.
+pub async fn check_response_with_decryption<F, Fut>(
+    posted: &str,
+    expected: &Expected<'_>,
+    additional: &[IdentityProviderKey],
+    mut open: F,
+) -> Result<Assertion, Refusal>
+where
+    F: FnMut(crate::EncryptedElement) -> Fut,
+    Fut: Future<Output = Option<Vec<u8>>>,
+{
+    if additional.len() > 3 {
+        return Err(Reason::Signature.into());
+    }
+    let doc = parse(decode(posted)?)?;
+    let encrypted = doc.with_view(crate::encryption::inspect)?;
+    if encrypted.is_empty() {
+        return verify_document(&doc, expected, additional, single);
+    }
+    let mut xml = doc.with_view(|view| view.xml().to_owned());
+    for part in encrypted.into_iter().rev() {
+        let bytes = open(part.encrypted).await.ok_or(Reason::Encrypted)?;
+        let fragment = String::from_utf8(bytes).map_err(|_| Reason::Encrypted)?;
+        let fragment = fragment.trim();
+        if fragment.len() > MAX_RESPONSE_BYTES
+            || xml.get(part.range.clone()).is_none()
+            || xml.len() - part.range.len() + fragment.len() > MAX_RESPONSE_BYTES
+            || !parse(fragment.to_owned()).is_ok_and(|d| {
+                d.with_view(|view| {
+                    let root = view.document().root_element();
+                    is(root, ASSERTION, part.name) && root.range() == (0..fragment.len())
+                })
+            })
+        {
+            return Err(Reason::Encrypted.into());
+        }
+        xml.replace_range(part.range, fragment);
+    }
+    let clear = parse(xml).map_err(|_| Reason::Encrypted)?;
+    verify_document(&clear, expected, additional, single).map_err(|_| Reason::Encrypted.into())
 }
 
 /// Test the solicited IdP output with both signatures on the original document.
@@ -243,22 +289,31 @@ fn verify<const N: usize>(
         &[Node<'a, 'a>],
     ) -> Result<[Plan; N], Refusal>,
 ) -> Result<Assertion, Refusal> {
-    // Step 1: base64 of UTF-8 text, within the size.
-    let xml = decode(posted)?;
+    verify_document(&parse(decode(posted)?)?, expected, additional, inspect)
+}
 
+fn parse(xml: String) -> Result<xml_sec::XmlDocument, Refusal> {
     let provider = RustCryptoProvider;
-    #[expect(
-        clippy::expect_used,
-        reason = "the profile, its limits and its context are fixed, and a test compiles them"
-    )]
-    let policies = compile_profile(&provider).expect("the SAML profile of xml-sec compiles");
+    let policies = compile_profile(&provider).map_err(|_| Reason::Malformed)?;
     let security = XmlSecurity::new(&policies, &provider).map_err(|_| Reason::Malformed)?;
-
-    // Step 2: one parse, by both parsers, that everything after reads.
-    let document = security
+    security
         .parse_document(xml, Operation::Verify)
-        .map_err(parse_refusal)?;
+        .map_err(parse_refusal)
+}
 
+fn verify_document<const N: usize>(
+    document: &xml_sec::XmlDocument,
+    expected: &Expected<'_>,
+    additional: &[IdentityProviderKey],
+    inspect: impl for<'a> FnOnce(
+        DocumentView<'a>,
+        Node<'a, 'a>,
+        &[Node<'a, 'a>],
+    ) -> Result<[Plan; N], Refusal>,
+) -> Result<Assertion, Refusal> {
+    let provider = RustCryptoProvider;
+    let policies = compile_profile(&provider).map_err(|_| Reason::Malformed)?;
+    let security = XmlSecurity::new(&policies, &provider).map_err(|_| Reason::Malformed)?;
     // Steps 3 to 10: the shape, before any cryptography.
     let plans = document.with_view(|view| {
         let assertion = inspect_envelope(view)?;
@@ -282,7 +337,7 @@ fn verify<const N: usize>(
             .map_err(|_| Reason::Signature)?
             .key(&key)
             .verify(
-                &document,
+                document,
                 &VerificationRequest {
                     expected_targets: &plans.each_ref().map(|p| p.signed),
                     signatures: SignatureRequirement::Exactly(N),
@@ -290,7 +345,7 @@ fn verify<const N: usize>(
                 },
             )
             .map_err(|_| Reason::Signature)?;
-        if !evidence.accepted(&document).unwrap_or(false) {
+        if !evidence.accepted(document).unwrap_or(false) {
             reason = failure(&evidence);
             if reason == Reason::Digest {
                 break;
@@ -299,7 +354,7 @@ fn verify<const N: usize>(
         }
         if plan.response_is_signed
             && !evidence
-                .covers_element(&document, plan.assertion)
+                .covers_element(document, plan.assertion)
                 .unwrap_or(false)
         {
             return Err(Reason::Wrapping.into());

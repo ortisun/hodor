@@ -26,6 +26,7 @@ x509-parser.workspace = true
 xml-sec = { workspace = true, features = ["xmldsig-sign"] }
 
 [dev-dependencies]
+tokio.workspace = true
 hodor-saml = { path = ".", features = ["testing"] }
 
 [lints]

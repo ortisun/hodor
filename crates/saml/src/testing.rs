@@ -468,3 +468,68 @@ impl ResponseDraft {
 pub fn signature_template(id: &str, signature_algorithm: &str, key_info: bool) -> String {
     crate::idp::signature_template(id, signature_algorithm, key_info)
 }
+
+impl crate::EncryptionKey {
+    /// A peer encrypting to the tenant RSA parameters in its metadata.
+    #[must_use]
+    pub fn for_rsa(modulus: &[u8], exponent: &[u8]) -> Self {
+        use aws_lc_rs::rsa::{OaepPublicEncryptingKey, PublicEncryptingKey, PublicKeyComponents};
+        let public: PublicEncryptingKey = PublicKeyComponents {
+            n: modulus,
+            e: exponent,
+        }
+        .try_into()
+        .expect("public key");
+        Self(OaepPublicEncryptingKey::new(public).expect("OAEP"))
+    }
+
+    /// Replace one element in fixture XML with an inline encrypted wrapper.
+    #[must_use]
+    pub fn protect(&self, xml: &str, name: &str) -> String {
+        let wrapper = if name == "NameID" {
+            "EncryptedID".to_owned()
+        } else {
+            format!("Encrypted{name}")
+        };
+        let start = xml.find(&format!("<saml:{name} ")).expect("element");
+        let end_tag = format!("</saml:{name}>");
+        let end = start + xml[start..].find(&end_tag).expect("end") + end_tag.len();
+        let standalone =
+            xml[start..end].replacen(' ', &format!(r#" xmlns:saml="{ASSERTION}" "#), 1);
+        let data = self.encrypt(standalone.as_bytes()).expect("encrypt");
+        format!(
+            "{}<saml:{wrapper}>{data}</saml:{wrapper}>{}",
+            &xml[..start],
+            &xml[end..]
+        )
+    }
+}
+
+impl TestIdentityProvider {
+    /// Decrypt an encrypted element with the RSA fixture key.
+    #[must_use]
+    pub fn open_element(&self, part: crate::EncryptedElement) -> Option<Vec<u8>> {
+        use aws_lc_rs::{
+            aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
+            rsa::{OAEP_SHA256_MGF1SHA256, OaepPrivateDecryptingKey, PrivateDecryptingKey},
+        };
+        let PrivateKey::Rsa(pkcs8) = &self.private_key else {
+            return None;
+        };
+        let key =
+            OaepPrivateDecryptingKey::new(PrivateDecryptingKey::from_pkcs8(pkcs8).ok()?).ok()?;
+        let mut buf = vec![0; key.min_output_size()];
+        let recovered = key
+            .decrypt(&OAEP_SHA256_MGF1SHA256, &part.wrapped_key, &mut buf, None)
+            .ok()?;
+        let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, recovered).ok()?);
+        let (iv, body) = part.data.split_at_checked(12)?;
+        key.open_in_place(
+            Nonce::try_assume_unique_for_key(iv).ok()?,
+            Aad::empty(),
+            &mut body.to_vec(),
+        )
+        .ok()
+        .map(|plain| plain.to_vec())
+    }
+}

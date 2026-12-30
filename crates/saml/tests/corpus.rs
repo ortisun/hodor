@@ -295,3 +295,84 @@ fn only_configured_keys_work_during_and_after_a_rollover() {
         assert_eq!(after.is_ok(), provider.key() == new.key());
     }
 }
+
+mod encryption {
+    use super::*;
+    use hodor_saml::{EncryptionKey, check_response_with_decryption};
+
+    fn recipient() -> &'static TestIdentityProvider {
+        static SP: OnceLock<TestIdentityProvider> = OnceLock::new();
+        SP.get_or_init(|| TestIdentityProvider::rsa("urn:sp"))
+    }
+
+    fn key() -> EncryptionKey {
+        EncryptionKey::from_certificate(recipient().certificate_pem()).expect("RSA")
+    }
+
+    async fn open(xml: &str, decryptor: &TestIdentityProvider) -> Result<Assertion, Reason> {
+        check_response_with_decryption(
+            &encode(xml),
+            &Expected {
+                service_provider: &service_provider(),
+                issuer: ISSUER,
+                key: &identity_provider().key(),
+                request_id: REQUEST,
+                now: now(),
+            },
+            &[],
+            |part| std::future::ready(decryptor.open_element(part)),
+        )
+        .await
+        .map_err(|e| e.reason())
+    }
+
+    #[tokio::test]
+    async fn signed_then_encrypted() {
+        let signed = signed(&good());
+        let target = key();
+        for xml in [
+            target.protect(&signed, "Assertion"),
+            target.protect(&signed, "NameID"),
+            target.protect(&signed, "Attribute"),
+            target.protect(&target.protect(&signed, "Attribute"), "NameID"),
+        ] {
+            let assertion = open(&xml, recipient()).await.expect("verified plaintext");
+            assert_eq!(assertion.name_id(), good().name_id);
+            assert_eq!(assertion.first_value("email"), Some("ana@example.com"));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_encrypted_profile_is_accepted() {
+        let signed = signed(&good());
+        let target = key();
+        let xml = target.protect(&signed, "Assertion");
+        assert_eq!(
+            open(&xml, impostor()).await.expect_err("wrong key"),
+            Reason::Encrypted
+        );
+        for bad in [
+            xml.replace("xmlenc11#rsa-oaep", "xmlenc#rsa-1_5"),
+            xml.replace("xmlenc11#aes256-gcm", "xmlenc#aes256-cbc"),
+            xml.replace("mgf1sha256", "mgf1sha1"),
+            xml.replace("EncryptedAssertion", "EncryptedID"),
+            xml.replace("x:CipherValue", "x:CipherReference"),
+            flip_a_bit(&xml, "<x:CipherValue>", "</x:CipherValue>"),
+            xml.replace(
+                "</samlp:Response>",
+                &format!("{}</samlp:Response>", assertion_of(&signed)),
+            ),
+            target.protect(
+                &signed.replace("ana@example.com", "bob@example.com"),
+                "Assertion",
+            ),
+            target.protect(&impostor().respond(&good()), "Assertion"),
+            target.protect(&signed.replace(REQUEST, "_other"), "Assertion"),
+        ] {
+            assert_eq!(
+                open(&bad, recipient()).await.expect_err("refused"),
+                Reason::Encrypted
+            );
+        }
+    }
+}

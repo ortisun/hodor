@@ -30,7 +30,7 @@ mod text;
 pub mod testing;
 
 pub use binding::BrowserRequest;
-pub use encryption::EncryptionKey;
+pub use encryption::{EncryptedElement, EncryptionKey};
 pub use idp::{
     LoginRequest, LoginResponse, NameIdFormat, RsaKey, identity_provider_metadata, login_request,
 };
@@ -44,5 +44,5 @@ pub use refusal::{Reason, Refusal};
 pub use request::{AuthenticationRequest, request_id};
 pub use response::{
     Assertion, Attribute, Expected, MAX_POSTED_BYTES, MAX_RESPONSE_BYTES, ServiceProvider,
-    check_response, check_response_during_rollover,
+    check_response, check_response_during_rollover, check_response_with_decryption,
 };
