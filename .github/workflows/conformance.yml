@@ -58,10 +58,10 @@ jobs:
           node-version: 24
       - name: Test dependency retries
         run: node --test deploy/conformance/test/prepare.test.mjs
-      - name: Test screenshot uploads
-        run: node --test deploy/conformance/test/screenshot.test.mjs
       - name: Test issuer selection
         run: node --test deploy/conformance/test/tenant-hosts.test.mjs
+      - name: Test screenshot uploads
+        run: node --test deploy/conformance/test/screenshot.test.mjs
       - name: Test the choice of plans
         run: node --test deploy/conformance/test/runs.test.mjs
       - name: Test the helper for backchannel authentication
