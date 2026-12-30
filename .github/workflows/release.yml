@@ -17,6 +17,8 @@ on:
     branches: [develop, main]
     paths:
       - .github/workflows/release.yml
+      - deploy/install/helm/verify-upgrade.sh
+      - deploy/install/helm/test-upgrade.sh
       - deploy/docker/Dockerfile
       - deploy/docker/ext-authz.Dockerfile
       - deploy/docker/cert-manager-issuer.Dockerfile
@@ -38,6 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tagged: ${{ steps.version.outputs.tagged }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: version
@@ -52,6 +55,10 @@ jobs:
             test "$GITHUB_REF_NAME" = "v$binaries"
           fi
           echo "version=$binaries" >> "$GITHUB_OUTPUT"
+          if [ "$PUBLISH" = false ]; then
+            tag="$(git ls-remote --refs origin "refs/tags/v$binaries")"
+            if [ -n "$tag" ]; then echo "tagged=true" >> "$GITHUB_OUTPUT"; fi
+          fi
 
   image:
     name: Image ${{ matrix.image }} for ${{ matrix.architecture }}
@@ -182,14 +189,39 @@ jobs:
           kubectl_version: v1.37.1
           install_only: true
       - name: Install and upgrade the signed registry artifacts on kind
-        run: |
-          mkdir pulled
-          helm pull "$CHARTS/hodor" --version "$VERSION" --destination pulled
-          cmp "chart/hodor-$VERSION.tgz" "pulled/hodor-$VERSION.tgz"
-          digest="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -er .digest)"
-          cosign verify "$IMAGE@$digest" \
-            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/v$VERSION" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
-          docker pull "$IMAGE@$digest"
-          docker tag "$IMAGE@$digest" "$IMAGE:$VERSION"
-          bash deploy/install/helm/test-upgrade.sh "pulled/hodor-$VERSION.tgz" "$IMAGE:$VERSION"
+        run: bash deploy/install/helm/verify-upgrade.sh "chart/hodor-$VERSION.tgz"
+
+  verify-published:
+    name: Recheck the tagged release on kind
+    needs: version
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.version.outputs.tagged == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          kubectl_version: v1.37.1
+          install_only: true
+      - name: Authenticate Helm for read-only access
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Install and upgrade the signed registry artifacts on kind
+        run: bash deploy/install/helm/verify-upgrade.sh

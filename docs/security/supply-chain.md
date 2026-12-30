@@ -75,7 +75,9 @@ cosign verify ghcr.io/ortisun/hodor:0.8.0 \
 
 The chart is checked the same way, at `ghcr.io/ortisun/charts/hodor:0.8.0`, and from 0.4.0 the images of `hodor-ext-authz` and `hodor-cert-manager-issuer`, at `ghcr.io/ortisun/hodor-ext-authz:<version>` and `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>`. The three images are built, joined and signed by the same jobs, each from its own Dockerfile.
 
-A pull request that changes the workflow or a Dockerfile runs the same builds for both architectures, and publishes and signs nothing. A broken release is then found before the tag, not after.
+A pull request that changes the workflow or a Dockerfile runs the same builds for both architectures, and publishes and signs nothing. For a pull request from this repository, if the workspace version already has a release tag, the workflow also verifies and tests the artifacts in the registry with read-only access. This allows an installation check to run again without moving a tag or publishing another build.
+
+The installation check verifies the chart digest and the server image index against the release tag's signing identity. It selects the runner's Linux manifest from that verified index, pulls it by digest, and loads only that manifest into a disposable kind cluster. Loading the index itself can make kind request platforms absent from the runner. The test installs the chart, upgrades it and checks the server and worker rollouts.
 
 ## Not checked yet
 
