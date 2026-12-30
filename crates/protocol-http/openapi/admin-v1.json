@@ -26100,6 +26100,11 @@
                         "format": "uri",
                         "pattern": "^https://"
                       },
+                      "encryption_certificate": {
+                        "type": "string",
+                        "maxLength": 16384,
+                        "description": "Pinned RSA certificate in PEM or base64 DER. Requires encrypted assertions on every sign-on."
+                      },
                       "single_logout_service": {
                         "type": "string",
                         "format": "uri",
@@ -26138,6 +26143,11 @@
                     "properties": {
                       "metadata_xml": {
                         "type": "string"
+                      },
+                      "encryption_certificate": {
+                        "type": "string",
+                        "maxLength": 16384,
+                        "description": "Pinned RSA certificate in PEM or base64 DER. Requires encrypted assertions on every sign-on."
                       },
                       "single_logout_service": {
                         "type": "string",
@@ -37581,6 +37591,11 @@
             "type": "string",
             "format": "uri",
             "pattern": "^https://"
+          },
+          "encryption_certificate": {
+            "type": ["string", "null"],
+            "maxLength": 16384,
+            "description": "Pinned RSA certificate in PEM or base64 DER. Requires encrypted assertions on every sign-on."
           },
           "single_logout_service": {
             "type": ["string", "null"],

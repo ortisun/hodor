@@ -12,6 +12,8 @@ pub struct RegisterSamlClient<'a> {
     pub release: SamlRelease,
     pub signing_certificates: Vec<String>,
     pub single_logout_service: Option<String>,
+    /// When set, every assertion must be encrypted to this RSA certificate.
+    pub encryption_certificate: Option<String>,
 }
 
 /// One request, freshly parsed on both visits. A launch has no external consumer.
@@ -157,6 +159,7 @@ impl ApplicationService {
             registration.release,
             registration.signing_certificates,
             registration.single_logout_service,
+            registration.encryption_certificate,
         )?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.applications

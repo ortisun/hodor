@@ -81,10 +81,11 @@ pub mod api {
         tried_for, unknown_provider,
     };
     pub use hodor_saml::{
-        BrowserRequest as SamlBrowserRequest, LoginRequest as SamlLoginRequest,
-        LoginResponse as SamlLoginResponse, LogoutRedirect as SamlLogoutRedirect,
-        LogoutRequest as SamlLogoutRequest, NameIdFormat as SamlNameIdFormat, RsaKey as SamlRsaKey,
-        identity_provider_metadata, login_request, read_service_provider,
-        read_service_provider_with_pins, request_id as saml_request_id,
+        BrowserRequest as SamlBrowserRequest, EncryptionKey as SamlEncryptionKey,
+        LoginRequest as SamlLoginRequest, LoginResponse as SamlLoginResponse,
+        LogoutRedirect as SamlLogoutRedirect, LogoutRequest as SamlLogoutRequest,
+        NameIdFormat as SamlNameIdFormat, RsaKey as SamlRsaKey, identity_provider_metadata,
+        login_request, read_service_provider, read_service_provider_with_pins,
+        request_id as saml_request_id,
     };
 }

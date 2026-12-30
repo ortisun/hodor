@@ -259,6 +259,8 @@ pub struct SamlClient {
     pub signing_certificates: Vec<String>,
     /// Pinned HTTP-Redirect destination for single logout.
     pub single_logout_service: Option<String>,
+    /// When set, every assertion must be encrypted to this RSA certificate.
+    pub encryption_certificate: Option<String>,
 }
 
 impl SamlClient {
@@ -269,6 +271,7 @@ impl SamlClient {
         release: SamlRelease,
         signing_certificates: Vec<String>,
         single_logout_service: Option<String>,
+        encryption_certificate: Option<String>,
     ) -> Result<Self, DomainError> {
         use crate::domain::client::{ClientType, check_redirect_uri};
         if entity_id.is_empty()
@@ -314,6 +317,7 @@ impl SamlClient {
             release,
             signing_certificates,
             single_logout_service,
+            encryption_certificate,
         })
     }
 

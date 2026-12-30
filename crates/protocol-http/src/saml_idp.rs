@@ -460,6 +460,13 @@ impl SamlIdp {
         } else {
             None
         };
+        let encryption = client
+            .encryption_certificate
+            .as_deref()
+            .map(|cert| {
+                hodor_federation::api::SamlEncryptionKey::from_certificate(cert).ok_or(unavailable)
+            })
+            .transpose()?;
         let recipient = client.assertion_consumer_service;
         let target = recipient.clone();
         // xml-sec's signer is synchronous. Keep its work off the async
@@ -480,12 +487,16 @@ impl SamlIdp {
                 now: clock.now(),
                 expires: session.expires_at(),
             }
-            .signed(rsa(&version)?, |data| {
-                let signature = runtime
-                    .block_on(keys.sign(&tenant, KeyAlgorithm::Rs256, data))
-                    .ok()?;
-                (signature.key_version_id == version.id()).then_some(signature.bytes)
-            })
+            .signed_for(
+                rsa(&version)?,
+                |data| {
+                    let signature = runtime
+                        .block_on(keys.sign(&tenant, KeyAlgorithm::Rs256, data))
+                        .ok()?;
+                    (signature.key_version_id == version.id()).then_some(signature.bytes)
+                },
+                encryption.as_ref(),
+            )
         })
         .await
         .map_err(|_| unavailable)?

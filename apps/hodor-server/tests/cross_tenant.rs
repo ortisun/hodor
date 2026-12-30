@@ -16673,3 +16673,64 @@ async fn saml_upstream_round_trip(from_provider: bool) {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn saml_encryption_is_pinned_at_registration_and_required_at_issuance() {
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let tenant = &world.acme;
+    let app = created(
+        &world,
+        tenant,
+        "/applications",
+        serde_json::json!({"name":"Books","first_party":true}),
+    )
+    .await;
+    let path = format!("/applications/{app}/saml-clients");
+    let entity = "urn:test:books";
+    let acs = "https://books.example.org/acs";
+    let registration = |cert: &str| {
+        serde_json::json!({
+            "entity_id":entity, "assertion_consumer_service":acs, "encryption_certificate":cert,
+            "attributes":{"team":{"kind":"constant","value":"private team"}}
+        })
+    };
+    let invalid = hodor_saml::testing::TestIdentityProvider::ecdsa(entity);
+    let (status, _) = call(
+        &world,
+        tenant,
+        Method::POST,
+        path.clone(),
+        Some(registration(invalid.certificate_pem())),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 422);
+    let recipient = hodor_saml::testing::TestIdentityProvider::rsa(entity);
+    created(
+        &world,
+        tenant,
+        &path,
+        registration(recipient.certificate_pem()),
+    )
+    .await;
+    let (_, clients) = call(&world, tenant, Method::GET, path, None).await;
+    assert_eq!(
+        clients["items"][0]["encryption_certificate"],
+        recipient.certificate_pem()
+    );
+    let mut browser = Browser::not_following(&world.server);
+    browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
+    let now = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("time");
+    let (status, _, page) = browser
+        .navigate(
+            Method::POST,
+            "/tenants/acme/saml/idp/sso",
+            Some(&saml_login_form(entity, acs, &now)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let xml = saml_response_xml(&page);
+    assert!(xml.contains("<saml:EncryptedAssertion>"));
+    assert!(!xml.contains("private team") && !xml.contains("<saml:Assertion "));
+}

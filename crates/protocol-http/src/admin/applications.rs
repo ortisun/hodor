@@ -1089,6 +1089,7 @@ const SAML_CLIENT: &str = "/applications/{application_id}/saml-clients/{client_i
 #[serde(deny_unknown_fields)]
 struct RegisterSaml {
     single_logout_service: Option<String>,
+    encryption_certificate: Option<String>,
     #[serde(default)]
     signing_certificates: Vec<String>,
     #[serde(default)]
@@ -1103,6 +1104,7 @@ struct RegisterSaml {
 #[derive(Serialize)]
 struct SamlRegistration {
     single_logout_service: Option<String>,
+    encryption_certificate: Option<String>,
     signing_certificates: Vec<String>,
     email_name_id: bool,
     attributes: serde_json::Value,
@@ -1120,6 +1122,7 @@ impl From<hodor_oauth::api::SamlClient> for SamlRegistration {
             entity_id: client.entity_id,
             signing_certificates: client.signing_certificates,
             single_logout_service: client.single_logout_service,
+            encryption_certificate: client.encryption_certificate,
             email_name_id: client.release.email_name_id,
             attributes: client.release.mappings(),
             assertion_consumer_service: client.assertion_consumer_service,
@@ -1190,6 +1193,14 @@ async fn register_saml_client(
             {
                 return Err(invalid());
             }
+            if let Some(cert) = &input.encryption_certificate
+                && hodor_federation::api::SamlEncryptionKey::from_certificate(cert).is_none()
+            {
+                return Err(failed(DomainError::invalid(
+                    "oauth.saml_encryption_invalid",
+                    "an RSA encryption certificate is required",
+                )));
+            }
             hodor_federation::api::signing_keys(&input.signing_certificates).map_err(failed)?;
             let release = hodor_oauth::api::SamlRelease::parse(
                 input.email_name_id,
@@ -1201,6 +1212,7 @@ async fn register_saml_client(
                 release,
                 signing_certificates: input.signing_certificates,
                 single_logout_service: input.single_logout_service,
+                encryption_certificate: input.encryption_certificate,
             };
             let client = state.applications
                 .register_saml_client(&tenant, app, registration, caller)
