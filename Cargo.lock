@@ -2613,6 +2613,7 @@ dependencies = [
  "form_urlencoded",
  "hodor-saml",
  "miniz_oxide 0.9.1",
+ "proptest",
  "rcgen",
  "thiserror",
  "time",
