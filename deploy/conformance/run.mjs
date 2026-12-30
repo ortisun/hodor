@@ -48,6 +48,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { endpoints, serveTenant, verifiedSingleEndpoint } from "./tenant-hosts.mjs";
 import { deviceCredentials } from "./ciba-device.mjs";
+import { screenshot } from "./screenshot.mjs";
 import { chromium } from "playwright";
 import { allowedResults, readExpected, readPlans, whatFailed } from "./runs.mjs";
 
@@ -768,7 +769,7 @@ async function throughHodor(page, shown, refuse = false) {
   let acted = "";
   const keep = async () => {
     if (acted === "") {
-      shown.shot = await page.screenshot({ fullPage: true });
+      shown.shot = await screenshot(page);
     }
   };
   for (let tick = 0; tick < 60; tick += 1) {
@@ -793,7 +794,7 @@ async function throughHodor(page, shown, refuse = false) {
         }
       } else if (await allow.isVisible().catch(() => false)) {
         if (acted !== `consent ${url}`) {
-          shown.shot = await page.screenshot({ fullPage: true });
+          shown.shot = await screenshot(page);
           await allow.click();
           acted = `consent ${url}`;
         }
@@ -865,10 +866,10 @@ async function answerPlaceholders(module, page, shown) {
   for (const entry of images) {
     if (entry.upload !== undefined && entry.img === undefined) {
       const shot = isHodor(page.url()) || shown.shot === null
-        ? await page.screenshot({ fullPage: true })
+        ? await screenshot(page)
         : shown.shot;
       await suite("POST", `api/log/${module}/images/${entry.upload}`, {
-        body: `data:image/png;base64,${shot.toString("base64")}`,
+        body: shot,
       });
     }
   }
