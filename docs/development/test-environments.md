@@ -102,16 +102,25 @@ The cross-tenant test starts a disposable PostgreSQL database and the real serve
 
 Two more tests start independent service providers on random loopback ports. Keycloak acts as a SAML broker with signature validation enabled. After first login and profile completion, the local OpenID Connect client must receive an authorization code. The [SimpleSAMLphp](https://simplesamlphp.org/download/) application must establish a session and read the mapped team. Both tests start at the service provider. Each removes its own container on exit and leaves the separate Compose lab below alone.
 
+A fourth browser test uses SimpleSAMLphp as the identity provider. The test mounts the public development key pair read-only and enables a synthetic reader in a dedicated container. Chromium signs in to that provider and carries Hodor's Redirect request. The test passes the provider's POST over a private pipe to the harness that owns the sign-in cookie. It checks the signed subject, finishes the single-use receipt and reads the resulting Acme session. Never trust this key in a real deployment.
+
 These tests need Docker, Node.js, OpenSSL 3 or newer and the [hosted pages' Playwright installation](local-setup.md#running-the-browser-tests). Run from the repository root.
 
 ```bash
 docker build -t hodor:simplesamlphp-test deploy/test-environment/saml/simple
-sp_dir=$(mktemp -d)
-npm install --prefix "$sp_dir" --ignore-scripts --no-audit --no-fund @node-saml/node-saml@5.3.0
-NODE_PATH="$sp_dir/node_modules" cargo test --locked -p hodor-server --test cross_tenant saml_ -- --include-ignored
+npm ci --prefix deploy/test-environment/saml --ignore-scripts --no-audit --no-fund
+cargo test --locked -p hodor-server --test cross_tenant saml_ -- --include-ignored --test-threads=2
 ```
 
 The script gives each service provider an X.509 certificate issued by a disposable test CA for the RSA public key from the isolated server's metadata. This tests assertion verification without exporting the tenant's private key. Hodor itself publishes only RSA key values. Playwright intercepts the test addresses, routes requests to local ports and follows the service providers’ redirects as new browser navigations. The suite checks SAML messages and application login. It does not test public DNS, TLS termination or automatic metadata import.
+
+### Demonstrating the SAML flows
+
+After installing the peers above, run `bash deploy/demo/saml.sh` from the repository root. It runs the [fixed corpus](../security/saml-attack-corpus.md) for both roles and the issuer fixtures, followed by the cross-tenant tests. The browser tests register Books from metadata, check both sign-on directions and read the mapped team. Separate server tests check refusal of replay, the session shared with OpenID Connect, signed logout and notification of other applications. The tests use disposable tenants and report results by test name.
+
+The [Keycloak lab](#saml-with-keycloak) covers the other direction with Keycloak. The workflow `.github/workflows/saml-review.yml` builds the image and runs that lab first. It copies the release executable from the running container into a one-day artifact. The demonstration job sets `HODOR_TEST_SERVER_BINARY` to the extracted executable and starts an isolated process per server test. Local runs use the Cargo binary by default.
+
+**Encryption limitation.** The pinned SimpleSAMLphp 2.5.6 image signs and verifies plain assertions. During an encrypted sign-in its legacy SAML adapter reported a key transport algorithm mismatch for Hodor's XML Encryption 1.1 RSA-OAEP profile. Keep the [required algorithms](../architecture/contexts/federation.md#saml-encryption). The demonstration checks decryption separately with `xmlsec1` when installed and reports a skip when it is absent. SimpleSAMLphp decryption remains unverified.
 
 For a second independent signature check, install `xmlsec1` 1.3.14 and run `cargo test -p hodor-saml --test issuer -- --include-ignored`. This checks the response and assertion separately for each flow using the development fixture certificate.
 

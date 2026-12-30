@@ -1,6 +1,18 @@
 name: Nightly SAML checks
 
 on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - .github/workflows/saml-review.yml
+      - crates/saml/**
+      - crates/protocol-http/src/saml*.rs
+      - crates/oauth/src/application/service/saml.rs
+      - crates/federation/src/application/saml.rs
+      - apps/hodor-server/tests/cross_tenant.rs
+      - apps/hodor-server/tests/support/mod.rs
+      - deploy/test-environment/saml/**
+      - deploy/demo/saml.sh
   schedule:
     - cron: "37 5 * * *"
   workflow_dispatch:
@@ -28,7 +40,7 @@ jobs:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
       - name: Record the locked XML implementation
-        run: cargo tree --locked -p xml-sec -e features -i xml-sec
+        run: cargo tree --locked -p hodor-saml -e features -i xml-sec
       - name: Check both profiles, the fixed corpus and valid message round trips
         run: cargo test --locked -p hodor-saml
       - name: Record the result and local replay command
@@ -43,3 +55,69 @@ jobs:
             echo "PROPTEST_CASES=$PROPTEST_CASES PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo test --locked -p hodor-saml"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  image:
+    name: Keycloak sign-in to the packaged server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the hosted pages' browser
+        working-directory: frontend/auth-ui
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build and run the isolated lab
+        run: python3 deploy/test-environment/saml/lab.py up --build
+      - name: Check two sign-ins and sign-out
+        run: node deploy/test-environment/saml/check.mjs
+      - name: Extract the running server for the isolated tenant tests
+        run: |
+          server=$(docker compose -p hodor-saml --env-file deploy/test-environment/.local/saml.env \
+            -f deploy/test-environment/saml/compose.yaml ps -q server)
+          docker cp "$server:/usr/local/bin/hodor-server" "$RUNNER_TEMP/hodor-server"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: saml-server
+          path: ${{ runner.temp }}/hodor-server
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  peers:
+    name: SAML peers, tenant boundaries and logout
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: saml-server
+          path: ${{ runner.temp }}/image
+      - run: chmod +x "$RUNNER_TEMP/image/hodor-server"
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the independent peers and Chromium
+        run: |
+          docker build -t hodor:simplesamlphp-test deploy/test-environment/saml/simple
+          npm ci --prefix deploy/test-environment/saml --ignore-scripts --no-audit --no-fund
+          cd frontend/auth-ui
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Run the SAML cross-tenant tests with the packaged executable
+        env:
+          HODOR_TEST_SERVER_BINARY: ${{ runner.temp }}/image/hodor-server
+        run: bash deploy/demo/saml.sh
