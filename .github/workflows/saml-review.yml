@@ -1,0 +1,45 @@
+name: Nightly SAML checks
+
+on:
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: saml-review-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      PROPTEST_CASES: "1024"
+      PROPTEST_RNG_SEED: ${{ github.run_id }}
+      PROPTEST_DISABLE_FAILURE_PERSISTENCE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Record the locked XML implementation
+        run: cargo tree --locked -p xml-sec -e features -i xml-sec
+      - name: Check both profiles, the fixed corpus and valid message round trips
+        run: cargo test --locked -p hodor-saml
+      - name: Record the result and local replay command
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "### SAML checks — $RESULT"
+            echo "Revision \`$GITHUB_SHA\`"
+            echo '~~~sh'
+            echo "PROPTEST_CASES=$PROPTEST_CASES PROPTEST_RNG_SEED=$PROPTEST_RNG_SEED PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo test --locked -p hodor-saml"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
