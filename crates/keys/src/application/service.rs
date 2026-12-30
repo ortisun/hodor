@@ -411,6 +411,52 @@ impl KeyService {
         let object = encryption
             .read(compact)
             .map_err(|error| undecryptable().with_detail(error.code().to_owned()))?;
+        self.open_envelope(tenant, encryption, &object).await
+    }
+
+    /// Open XML Encryption 1.1 AES-256-GCM with RSA-OAEP SHA-256/MGF1-SHA256.
+    /// The XML adapter has already checked the algorithm identifiers.
+    /// The nonce precedes the ciphertext, the tag follows it, and AAD is empty.
+    ///
+    /// # Errors
+    /// Returns a single decryption failure for all invalid envelopes.
+    pub async fn decrypt_xml_element(
+        &self,
+        tenant: &TenantContext,
+        encryption: &dyn JsonWebEncryption,
+        wrapped_key: Vec<u8>,
+        data: &[u8],
+    ) -> Result<Secret<Vec<u8>>, DomainError> {
+        if !(256..=1024).contains(&wrapped_key.len()) || !(29..=256 * 1024).contains(&data.len()) {
+            return Err(undecryptable());
+        }
+        let (iv, sealed) = data.split_at(12);
+        let (ciphertext, tag) = sealed.split_at(sealed.len() - 16);
+        let object = hodor_kernel::EncryptedObject {
+            key_management: hodor_kernel::KeyManagement::RsaOaep256,
+            content_encryption: hodor_kernel::ContentEncryption::A256Gcm,
+            protected: String::new(),
+            key_id: None,
+            content_type: None,
+            ephemeral_key: None,
+            party_u: Vec::new(),
+            party_v: Vec::new(),
+            encrypted_key: wrapped_key,
+            iv: iv.to_vec(),
+            ciphertext: ciphertext.to_vec(),
+            tag: tag.to_vec(),
+        };
+        self.open_envelope(tenant, encryption, &object)
+            .await
+            .map_err(|_| undecryptable())
+    }
+
+    async fn open_envelope(
+        &self,
+        tenant: &TenantContext,
+        encryption: &dyn JsonWebEncryption,
+        object: &hodor_kernel::EncryptedObject,
+    ) -> Result<Secret<Vec<u8>>, DomainError> {
         let algorithm = KeyAlgorithm::decrypting(object.key_management).ok_or_else(|| {
             undecryptable().with_detail("the tenant has no key of the object's algorithm")
         })?;
@@ -435,10 +481,10 @@ impl KeyService {
         for version in candidates {
             let recovered = self
                 .provider
-                .recover(tenant, version, &object)
+                .recover(tenant, version, object)
                 .await
                 .map_err(|error| undecryptable().with_detail(error.code().to_owned()))?;
-            if let Ok(plaintext) = encryption.open(&object, recovered.as_ref()) {
+            if let Ok(plaintext) = encryption.open(object, recovered.as_ref()) {
                 return Ok(plaintext);
             }
         }

@@ -34,6 +34,25 @@ pub fn metadata_naming_with_logout(
     assertion_consumers: &[&str],
     logout_addresses: &[&str],
 ) -> String {
+    metadata_with_encryption(entity_id, assertion_consumers, logout_addresses, None)
+}
+
+/// Publish only the active tenant encryption key in service provider metadata.
+#[must_use]
+pub fn metadata_with_encryption(
+    entity_id: &str,
+    assertion_consumers: &[&str],
+    logout_addresses: &[&str],
+    encryption: Option<crate::RsaKey<'_>>,
+) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let descriptor = encryption.map_or_else(String::new, |key| format!(concat!(
+        r#"<md:KeyDescriptor use="encryption"><ds:KeyInfo xmlns:ds="{}"><ds:KeyValue><ds:RSAKeyValue>"#,
+        "<ds:Modulus>{}</ds:Modulus><ds:Exponent>{}</ds:Exponent>",
+        r#"</ds:RSAKeyValue></ds:KeyValue></ds:KeyInfo><md:EncryptionMethod Algorithm="{}"/>"#,
+        r#"<md:EncryptionMethod Algorithm="{}"/></md:KeyDescriptor>"#
+    ),crate::names::SIGNATURE, STANDARD.encode(key.modulus), STANDARD.encode(key.exponent),
+    crate::encryption::GCM,crate::encryption::OAEP));
     let logout: String = logout_addresses.iter().map(|location| format!(
         r#"<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="{}"/>"#,
         escape(location)
@@ -55,13 +74,14 @@ pub fn metadata_naming_with_logout(
             r#"<?xml version="1.0" encoding="UTF-8"?>"#,
             r#"<md:EntityDescriptor xmlns:md="{metadata}" entityID="{entity}">"#,
             r#"<md:SPSSODescriptor AuthnRequestsSigned="false" protocolSupportEnumeration="{protocol}">"#,
-            "{logout}{consumers}",
+            "{descriptor}{logout}{consumers}",
             r#"</md:SPSSODescriptor>"#,
             r#"</md:EntityDescriptor>"#
         ),
         metadata = METADATA,
         entity = escape(entity_id),
         protocol = PROTOCOL,
+        descriptor = descriptor,
         logout = logout,
         consumers = consumers,
     )

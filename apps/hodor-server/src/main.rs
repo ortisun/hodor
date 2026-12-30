@@ -527,7 +527,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
     // Checked now, so that a setting that cannot be used stops the server
     // at startup.
     let authority = authority(&config, &database)?;
-    let (mut interaction, invitations) = interaction(&config, &database)?;
+    let (mut interaction, invitations) = interaction(&config, &database, keys.as_ref())?;
     let accounts = interaction.accounts.clone();
     let flows = interaction.authentication.flows().cloned();
     let mut authorization = authorization(&config, &database, interaction.authentication.clone())?;
@@ -872,6 +872,7 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
 fn interaction(
     config: &Config,
     database: &Database,
+    tenant_keys: Option<&KeyService>,
 ) -> Result<(InteractionState, InvitationService), DomainError> {
     let units = || Arc::new(database.clone());
     let clock = Arc::new(SystemClock);
@@ -1132,7 +1133,7 @@ fn interaction(
         EnrollmentAuthenticator::KIND,
         Requirement::Conditional(Condition::AssuranceNotReached),
     );
-    let external = external_sign_in(config, database, &identity, &tenants, &guard)?;
+    let external = external_sign_in(config, database, &identity, &tenants, &guard, tenant_keys)?;
     if let Some(external) = &external {
         engine = engine.with(Arc::new(ExternalIdentityAuthenticator::new(
             external.clone(),
@@ -2396,12 +2397,48 @@ fn host_of(public_url: &str) -> String {
         .to_owned()
 }
 
+struct TenantSamlKeys(KeyService);
+
+#[async_trait::async_trait]
+impl hodor_federation::api::SamlDecryption for TenantSamlKeys {
+    async fn public_key(
+        &self,
+        tenant: &hodor_kernel::TenantContext,
+    ) -> Result<hodor_kernel::PublicKey, DomainError> {
+        self.0
+            .ensure_active(
+                tenant,
+                hodor_keys::api::KeyAlgorithm::RsaOaep256,
+                hodor_kernel::Caller::system(),
+            )
+            .await?
+            .public_key()
+            .cloned()
+            .ok_or_else(|| {
+                DomainError::internal("keys.unusable", "the public encryption key is unavailable")
+            })
+    }
+
+    async fn open(
+        &self,
+        tenant: &hodor_kernel::TenantContext,
+        element: hodor_federation::api::SamlEncryptedElement,
+    ) -> Option<Vec<u8>> {
+        self.0
+            .decrypt_xml_element(tenant, &AwsLcEncryption, element.wrapped_key, &element.data)
+            .await
+            .ok()
+            .map(|plain| plain.expose().clone())
+    }
+}
+
 fn external_sign_in(
     config: &Config,
     database: &Database,
     identity: &IdentityService,
     tenants: &TenantService,
     guard: &AttemptGuard,
+    tenant_keys: Option<&KeyService>,
 ) -> Result<Option<ExternalSignIn>, DomainError> {
     let Some(setting) = &config.secret_keys else {
         tracing::warn!("HODOR_SECRET_KEYS is not set: no identity provider can be used");
@@ -2439,12 +2476,16 @@ fn external_sign_in(
     .allowing_development_hosts(&development_hosts);
     let github = GitHubClient::new(http.clone(), Arc::new(OsRandom));
     let facebook = FacebookClient::new(http.clone(), Arc::new(OsRandom), Arc::new(AwsLcHmacSha256));
+    let mut saml = SamlClient::new(Arc::new(OsRandom));
+    if let Some(keys) = tenant_keys {
+        saml = saml.with_decryption(Arc::new(TenantSamlKeys(keys.clone())));
+    }
     let sign_in = ExternalSignIn::new(
         federation,
         openid,
         github,
         facebook,
-        SamlClient::new(Arc::new(OsRandom)),
+        saml,
         identity.clone(),
         Arc::new(PgPendingAuthorizationStore),
         units(),

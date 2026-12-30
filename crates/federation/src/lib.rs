@@ -32,8 +32,8 @@ pub mod api {
         Given, NamedRoutingRule, Route, RouteQuestion, RoutingPorts, RoutingService,
     };
     pub use crate::application::saml::{
-        MAX_SAML_POSTED_BYTES, SamlClient, saml_assertion_consumer_address, saml_metadata_address,
-        saml_service_provider,
+        MAX_SAML_POSTED_BYTES, SamlClient, SamlDecryption, saml_assertion_consumer_address,
+        saml_metadata_address, saml_service_provider,
     };
     pub use crate::application::service::{
         CLIENT_SECRET as CLIENT_SECRET_PURPOSE, ChangeProvider, CreateProvider, FederationService,
@@ -81,11 +81,11 @@ pub mod api {
         tried_for, unknown_provider,
     };
     pub use hodor_saml::{
-        BrowserRequest as SamlBrowserRequest, EncryptionKey as SamlEncryptionKey,
-        LoginRequest as SamlLoginRequest, LoginResponse as SamlLoginResponse,
-        LogoutRedirect as SamlLogoutRedirect, LogoutRequest as SamlLogoutRequest,
-        NameIdFormat as SamlNameIdFormat, RsaKey as SamlRsaKey, identity_provider_metadata,
-        login_request, read_service_provider, read_service_provider_with_pins,
-        request_id as saml_request_id,
+        BrowserRequest as SamlBrowserRequest, EncryptedElement as SamlEncryptedElement,
+        EncryptionKey as SamlEncryptionKey, LoginRequest as SamlLoginRequest,
+        LoginResponse as SamlLoginResponse, LogoutRedirect as SamlLogoutRedirect,
+        LogoutRequest as SamlLogoutRequest, NameIdFormat as SamlNameIdFormat, RsaKey as SamlRsaKey,
+        identity_provider_metadata, login_request, read_service_provider,
+        read_service_provider_with_pins, request_id as saml_request_id,
     };
 }

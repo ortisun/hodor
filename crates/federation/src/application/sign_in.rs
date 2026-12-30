@@ -466,10 +466,21 @@ impl ExternalSignIn {
         } else {
             Vec::new()
         };
-        Ok(hodor_saml::metadata_naming_with_logout(
+        let public = match &self.saml.decryption {
+            Some(keys) => Some(keys.public_key(tenant).await?),
+            None => None,
+        };
+        let encryption = match &public {
+            Some(hodor_kernel::PublicKey::Rsa { modulus, exponent }) => {
+                Some(hodor_saml::RsaKey { modulus, exponent })
+            }
+            _ => None,
+        };
+        Ok(hodor_saml::metadata_with_encryption(
             &saml::saml_metadata_address(&self.public_url, tenant_slug, alias),
             &consumers.iter().map(String::as_str).collect::<Vec<_>>(),
             &logout.iter().map(String::as_str).collect::<Vec<_>>(),
+            encryption,
         ))
     }
 
@@ -541,47 +552,46 @@ impl ExternalSignIn {
             provider.alias().as_str(),
             &pending.redirect_uri,
         );
-        let answer = match saml::settings_of(&provider) {
-            None => KeptAnswer::Refused {
-                reason: "another_kind",
-            },
-            Some(settings) => match SamlClient::finish(
+        let answer = match self
+            .saml
+            .finish(
+                tenant,
                 &provider,
-                settings,
                 &service_provider,
                 response,
                 &pending.nonce,
                 self.clock.now(),
-            ) {
-                Ok((identity, logout)) => {
-                    let claim = self.pending_logout(tenant, &pending, logout).await?;
-                    KeptAnswer::Verified {
-                        subject: identity.subject,
-                        email: identity.email,
-                        // SAML has no way of saying whether an address is
-                        // vouched for; that is the provider's setting.
-                        email_verified: false,
-                        name: identity.name,
-                        claims: ClaimField::ALL
-                            .into_iter()
-                            .filter_map(|field| {
-                                identity
-                                    .claims
-                                    .get(field)
-                                    .map(|value| (field.as_str().to_owned(), value.to_owned()))
+            )
+            .await
+        {
+            Ok((identity, logout)) => {
+                let claim = self.pending_logout(tenant, &pending, logout).await?;
+                KeptAnswer::Verified {
+                    subject: identity.subject,
+                    email: identity.email,
+                    // SAML has no way of saying whether an address is
+                    // vouched for; that is the provider's setting.
+                    email_verified: false,
+                    name: identity.name,
+                    claims: ClaimField::ALL
+                        .into_iter()
+                        .filter_map(|field| {
+                            identity
+                                .claims
+                                .get(field)
+                                .map(|value| (field.as_str().to_owned(), value.to_owned()))
+                        })
+                        .chain(identity.custom.iter().filter_map(|(name, value)| {
+                            value.as_str().map(|text| {
+                                (format!("{CUSTOM_ATTRIBUTE_CLAIM}{name}"), text.to_owned())
                             })
-                            .chain(identity.custom.iter().filter_map(|(name, value)| {
-                                value.as_str().map(|text| {
-                                    (format!("{CUSTOM_ATTRIBUTE_CLAIM}{name}"), text.to_owned())
-                                })
-                            }))
-                            .chain(claim)
-                            .collect(),
-                        groups: identity.groups,
-                    }
+                        }))
+                        .chain(claim)
+                        .collect(),
+                    groups: identity.groups,
                 }
-                Err(reason) => KeptAnswer::Refused { reason },
-            },
+            }
+            Err(reason) => KeptAnswer::Refused { reason },
         };
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.pending

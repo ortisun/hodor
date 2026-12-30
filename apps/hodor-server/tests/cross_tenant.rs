@@ -16536,15 +16536,25 @@ async fn saml_logout_round_trip(from_saml: bool) {
 
 #[tokio::test]
 async fn saml_upstream_logout_is_bound_to_the_verified_session() {
-    saml_upstream_round_trip(true).await;
+    saml_upstream_round_trip(true, &[]).await;
 }
 
 #[tokio::test]
 async fn saml_upstream_receives_a_signed_request_on_browser_logout() {
-    saml_upstream_round_trip(false).await;
+    saml_upstream_round_trip(false, &[]).await;
 }
 
-async fn saml_upstream_round_trip(from_provider: bool) {
+#[tokio::test]
+async fn saml_encrypted_assertion_survives_tenant_key_rotation() {
+    saml_upstream_round_trip(true, &["Assertion"]).await;
+}
+
+#[tokio::test]
+async fn saml_encrypted_attributes_and_identifier_complete_one_sign_in() {
+    saml_upstream_round_trip(false, &["NameID", "Attribute"]).await;
+}
+
+async fn saml_upstream_round_trip(from_provider: bool, protect: &[&str]) {
     use base64::Engine as _;
     use hodor_saml::{
         LogoutRedirect, LogoutRequest,
@@ -16604,8 +16614,44 @@ async fn saml_upstream_round_trip(from_provider: bool) {
         attributes: vec![("email".into(), vec!["corp-person@example.org".into()])],
         ..ResponseDraft::good(&sp, &provider, id, time::OffsetDateTime::now_utc())
     };
+    let mut response = provider.respond(&draft);
+    if !protect.is_empty() {
+        let parameter = |name: &str| {
+            let value = metadata
+                .split_once(&format!("<ds:{name}>"))
+                .expect("RSA parameter")
+                .1
+                .split_once('<')
+                .expect("end")
+                .0;
+            base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .expect("base64")
+        };
+        let key = hodor_saml::EncryptionKey::for_rsa(&parameter("Modulus"), &parameter("Exponent"));
+        for field in protect {
+            response = key.protect(&response, field);
+        }
+        if from_provider {
+            let acme = &world.acme;
+            let (status, rotated) = world
+                .admin(
+                    acme,
+                    &acme.administrator_token,
+                    Method::POST,
+                    "/keys/enc:rotate",
+                    Some(serde_json::json!({"algorithm":"RSA-OAEP-256"})),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{rotated}");
+            let (_, _, next) = browser
+                .navigate(Method::GET, &format!("{path}/saml/metadata"), None)
+                .await;
+            assert_ne!(metadata, next);
+        }
+    }
     let form = form_urlencoded::Serializer::new(String::new())
-        .append_pair("SAMLResponse", &encode(&provider.respond(&draft)))
+        .append_pair("SAMLResponse", &encode(&response))
         .append_pair("RelayState", &sent["RelayState"])
         .finish();
     let (status, location, text) = browser

@@ -14,8 +14,8 @@ use zeroize::Zeroizing;
 
 const ENC: &str = "http://www.w3.org/2001/04/xmlenc#";
 const ENC11: &str = "http://www.w3.org/2009/xmlenc11#";
-const GCM: &str = "http://www.w3.org/2009/xmlenc11#aes256-gcm";
-const OAEP: &str = "http://www.w3.org/2009/xmlenc11#rsa-oaep";
+pub(crate) const GCM: &str = "http://www.w3.org/2009/xmlenc11#aes256-gcm";
+pub(crate) const OAEP: &str = "http://www.w3.org/2009/xmlenc11#rsa-oaep";
 const MGF: &str = "http://www.w3.org/2009/xmlenc11#mgf1sha256";
 const ELEMENT: &str = "http://www.w3.org/2001/04/xmlenc#Element";
 
