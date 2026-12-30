@@ -56,6 +56,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - name: Test dependency retries
+        run: node --test deploy/conformance/test/prepare.test.mjs
       - name: Test issuer selection
         run: node --test deploy/conformance/test/tenant-hosts.test.mjs
       - name: Test the choice of plans
@@ -101,7 +103,7 @@ jobs:
   plan:
     name: OpenID conformance (${{ matrix.plan }}${{ matrix.address == 'host' && ' on tenant host' || '' }})
     needs: [select, image]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -131,8 +133,10 @@ jobs:
         if: matrix.address == 'host'
         run: |
           echo '127.0.0.1 conformance.example.test conformance-dynamic.example.test conformance-fapi.example.test conformance-ciba.example.test' | sudo tee -a /etc/hosts
+      - name: Download missing suite images
+        run: bash prepare.sh images
       - name: Start Hodor and the suite
-        run: docker compose -f compose.yaml up --wait
+        run: docker compose -f compose.yaml up --pull never --wait
       - name: Check certificate requests on the tenant listeners
         if: matrix.address == 'host'
         run: |
@@ -144,7 +148,8 @@ jobs:
           cache: npm
           cache-dependency-path: deploy/conformance/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium and its dependencies
+        run: bash prepare.sh browser
       - name: Run the plan
         run: node run.mjs
         env:
