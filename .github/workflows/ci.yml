@@ -266,7 +266,7 @@ jobs:
           docker compose -f deploy/docker/compose.yaml up --wait --no-build server worker
           python3 deploy/demo/applications.py
           docker compose -f deploy/docker/compose.yaml exec -T -e BAO_TOKEN=development-root-token openbao \
-            bao list -address=http://127.0.0.1:8200 hodor-transit/keys | grep -q '^tenant-'
+            bao list -address=http://127.0.0.1:8200 hodor-transit/keys | grep '^tenant-' > /dev/null
       - name: Show what the stack logged
         if: failure()
         working-directory: .
@@ -567,7 +567,7 @@ jobs:
           grep -q 'host: "sso.example.org"' rendered.yaml
           grep -q 'secretName: hodor-host-sso-example-org' rendered.yaml
           grep -q 'secretName: hodor-host-id-acme-example' rendered.yaml
-          grep -A1 'name: HODOR_TENANT_HOST_TARGET' rendered.yaml | grep -q '"tenants.hodor.example.net"'
+          grep -A1 'name: HODOR_TENANT_HOST_TARGET' rendered.yaml | grep '"tenants.hodor.example.net"' > /dev/null
           test "$(grep -A1 'name: HODOR_TENANT_HOST_PORT' rendered.yaml | grep -c '"8443"')" = 2
           if helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set ingress.enabled=true \
             --set "tenantHosts.names={Login.Example.com}" > /dev/null 2>&1; then
@@ -596,10 +596,10 @@ jobs:
           helm template hodor "$CHART" --namespace hodor "$REQUIRED" \
             --set certificateAuthority.enabled=true --set keyProvider.openbao.enabled=true \
             --set keyProvider.openbao.address=https://openbao.openbao.svc:8200 > rendered.yaml
-          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep -q 'value: "on"'
+          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep 'value: "on"' > /dev/null
           helm template hodor "$CHART" --namespace hodor "$REQUIRED" \
             --set certificateAuthority.enabled=true --set certificateAuthority.development=true > rendered.yaml
-          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep -q 'value: "development"'
+          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep 'value: "development"' > /dev/null
           if helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set certificateAuthority.development=true > /dev/null 2>&1; then
             echo "development without enabled was rendered"; exit 1
           fi
@@ -634,7 +634,7 @@ jobs:
           # own callers only (Decision 0078).
           EXT_AUTHZ="--set=extAuthz.enabled=true,extAuthz.tenant=acme,networkPolicy.enabled=true"
           helm template hodor "$CHART" --namespace hodor "$REQUIRED" "$EXT_AUTHZ" --set mesh.provider=istio > rendered.yaml
-          grep -B1 -A12 'app.kubernetes.io/component: ext-authz' rendered.yaml | grep -q 'sidecar.istio.io/inject: "true"'
+          grep -B1 -A12 'app.kubernetes.io/component: ext-authz' rendered.yaml | grep 'sidecar.istio.io/inject: "true"' > /dev/null
           helm template hodor "$CHART" --namespace hodor "$REQUIRED" "$EXT_AUTHZ" "${linkerd_args[@]}" > rendered.yaml
           # The server, the worker and hodor-ext-authz; the migration job is left out by mesh.injectMigration.
           test "$(grep -c 'linkerd.io/inject: enabled' rendered.yaml)" = 3
@@ -642,7 +642,7 @@ jobs:
           grep -q 'name: hodor-ext-authz-mesh' rendered.yaml
           # Inside a mesh with no gateway named, no forwarded address is read.
           helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set mesh.provider=istio > rendered.yaml
-          grep -A1 'name: HODOR_FORWARDED_HEADER' rendered.yaml | grep -q '"none"'
+          grep -A1 'name: HODOR_FORWARDED_HEADER' rendered.yaml | grep '"none"' > /dev/null
           rm rendered.yaml
       - name: The chart refuses to render without its required values
         run: |
