@@ -343,6 +343,32 @@ mod encryption {
     }
 
     #[tokio::test]
+    async fn signature_covers_the_encrypted_elements() {
+        let target = key();
+        for xml in [
+            signed_after(&good_signed_on_the_response(), |xml| {
+                target.protect(&xml, "Assertion")
+            }),
+            signed_after(&good(), |xml| {
+                target.protect(&target.protect(&xml, "NameID"), "Attribute")
+            }),
+        ] {
+            let assertion = open(&xml, recipient())
+                .await
+                .expect("signature on ciphertext");
+            assert_eq!(assertion.name_id(), good().name_id);
+            assert_eq!(assertion.first_value("email"), Some("ana@example.com"));
+            let changed = flip_a_bit(&xml, "<ds:SignatureValue>", "</ds:SignatureValue>");
+            assert_eq!(
+                open(&changed, recipient())
+                    .await
+                    .expect_err("signature required"),
+                Reason::Encrypted
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn only_the_encrypted_profile_is_accepted() {
         let signed = signed(&good());
         let target = key();

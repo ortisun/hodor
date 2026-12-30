@@ -247,7 +247,7 @@ where
         xml.replace_range(part.range, fragment);
     }
     let clear = parse(xml).map_err(|_| Reason::Encrypted)?;
-    verify_document(&clear, expected, additional, single).map_err(|_| Reason::Encrypted.into())
+    checked_plaintext(&doc, &clear, expected, additional).map_err(|_| Reason::Encrypted.into())
 }
 
 /// Test the solicited IdP output with both signatures on the original document.
@@ -311,9 +311,6 @@ fn verify_document<const N: usize>(
         &[Node<'a, 'a>],
     ) -> Result<[Plan; N], Refusal>,
 ) -> Result<Assertion, Refusal> {
-    let provider = RustCryptoProvider;
-    let policies = compile_profile(&provider).map_err(|_| Reason::Malformed)?;
-    let security = XmlSecurity::new(&policies, &provider).map_err(|_| Reason::Malformed)?;
     // Steps 3 to 10: the shape, before any cryptography.
     let plans = document.with_view(|view| {
         let assertion = inspect_envelope(view)?;
@@ -324,6 +321,71 @@ fn verify_document<const N: usize>(
             .collect();
         inspect(view, assertion, &signatures)
     })?;
+    verify_signatures(document, expected, additional, &plans)?;
+    document.with_view(|view| read(view, &plans[0], expected))
+}
+
+// The peer may have signed the assertion before encrypting, or signed the
+// enclosing assertion/response with encrypted children. Verify exactly one
+// reference on the representation that was signed. Never substitute a
+// plaintext value from outside the covered SAML element.
+fn checked_plaintext(
+    wire: &xml_sec::XmlDocument,
+    clear: &xml_sec::XmlDocument,
+    expected: &Expected<'_>,
+    additional: &[IdentityProviderKey],
+) -> Result<Assertion, Refusal> {
+    let plan = clear.with_view(|view| {
+        let assertion = inspect_envelope(view)?;
+        one_plan(view, assertion)
+    })?;
+    if verify_signatures(clear, expected, additional, std::array::from_ref(&plan)).is_err() {
+        // inspect() required exactly one direct assertion slot. The only
+        // edits were complete replacements at parser-provided element ranges.
+        // A signature on the wire must cover that slot in the same location.
+        let envelope = wire.with_view(|view| {
+            let response = view.document().root_element();
+            let slot = response
+                .children()
+                .find(|n| is(*n, ASSERTION, "Assertion") || is(*n, ASSERTION, "EncryptedAssertion"))
+                .ok_or(Reason::Structure)?;
+            if is(slot, ASSERTION, "EncryptedAssertion") {
+                let mut outer = one_plan(view, response)?;
+                outer.assertion = view.identity_of(slot).map_err(|_| Reason::Structure)?;
+                Ok::<_, Refusal>(outer)
+            } else {
+                one_plan(view, slot)
+            }
+        })?;
+        if envelope.response_is_signed != plan.response_is_signed
+            || envelope.algorithm != plan.algorithm
+        {
+            return Err(Reason::Wrapping.into());
+        }
+        verify_signatures(wire, expected, additional, &[envelope])?;
+    }
+    clear.with_view(|view| read(view, &plan, expected))
+}
+
+fn one_plan<'a>(view: DocumentView<'a>, assertion: Node<'a, 'a>) -> Result<Plan, Refusal> {
+    let signatures: Vec<_> = view
+        .document()
+        .descendants()
+        .filter(|n| is(*n, SIGNATURE, "Signature"))
+        .collect();
+    let [plan] = single(view, assertion, &signatures)?;
+    Ok(plan)
+}
+
+fn verify_signatures<const N: usize>(
+    document: &xml_sec::XmlDocument,
+    expected: &Expected<'_>,
+    additional: &[IdentityProviderKey],
+    plans: &[Plan; N],
+) -> Result<(), Refusal> {
+    let provider = RustCryptoProvider;
+    let policies = compile_profile(&provider).map_err(|_| Reason::Malformed)?;
+    let security = XmlSecurity::new(&policies, &provider).map_err(|_| Reason::Malformed)?;
     let plan = &plans[0];
 
     // Step 11: only keys pinned to this issuer, on the same document.
@@ -359,8 +421,7 @@ fn verify_document<const N: usize>(
         {
             return Err(Reason::Wrapping.into());
         }
-        // Steps 12 to 17: what the signed assertion says.
-        return document.with_view(|view| read(view, plan, expected));
+        return Ok(());
     }
     Err(reason.into())
 }
