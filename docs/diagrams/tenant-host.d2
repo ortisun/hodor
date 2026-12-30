@@ -1,0 +1,46 @@
+# How a tenant is answered on its own host: the administrator makes a
+# verified domain the tenant's host and points it at the installation; the
+# operator's web server asks Hodor whether the name is a host before it
+# obtains a certificate for it, ends TLS and passes the request on with its
+# host; hodor-server finds the tenant of the host and answers as that tenant,
+# with the host as its issuer. The numbers are the steps of the numbered list
+# under the diagram. Shown in docs/architecture/contexts/tenant.md, section
+# "A tenant's host", and docs/guide/tenants/serve-a-tenant-on-its-own-host.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+administrator: Acme's administrator {class: actor; icon: ../../site/diagrams/icons/administrator.svg}
+browser: Person's browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+
+outside: Acme's DNS provider {
+  class: outside-area
+  direction: down
+  dns: DNS of example.com {class: actor; icon: ../../site/diagrams/icons/cloud.svg}
+}
+
+acme: An authority on the internet {
+  class: outside-area
+  authority: Certificate authority {class: actor; icon: ../../site/diagrams/icons/certificate-authority.svg}
+}
+
+operator: Operator's network {
+  class: outside-area
+  web: Web server {class: actor; icon: ../../site/diagrams/icons/load-balancer.svg}
+}
+
+hodor: Hodor {
+  class: hodor-area
+  direction: down
+  operations: Operations listener {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  database: Hosts and domains {class: actor; icon: ../../site/diagrams/icons/postgresql.svg}
+}
+
+administrator -> hodor.server: ① {class: step}
+administrator -> outside.dns: ② {class: step}
+browser -> operator.web: ③ {class: step}
+operator.web -> hodor.operations: ④ {class: step}
+operator.web -> acme.authority: ⑤ {class: step}
+operator.web -> hodor.server: ⑥ {class: step}
+hodor.server -> hodor.database: ⑦ {class: step}

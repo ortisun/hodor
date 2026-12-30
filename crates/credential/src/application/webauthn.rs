@@ -143,12 +143,26 @@ fn registration_not_found() -> DomainError {
     )
 }
 
+/// How a registration names the person and the tenant to the
+/// authenticator.
+#[derive(Debug, Clone, Copy)]
+pub struct PersonNames<'a> {
+    /// What the person signs in with.
+    pub name: &'a str,
+    /// The name the person goes by, as the authenticator shows it.
+    pub display_name: &'a str,
+    /// The tenant's display name: the relying party's name on its host.
+    pub tenant_name: &'a str,
+}
+
 /// The use cases of WebAuthn credentials.
 #[derive(Clone)]
 pub struct WebAuthnService {
     units_of_work: Arc<dyn UnitOfWorkFactory>,
     store: Arc<dyn WebAuthnStore>,
     relying_party: RelyingParty,
+    /// The port tenants' hosts are answered at, `HODOR_TENANT_HOST_PORT`.
+    tenant_host_port: u16,
     digest: Arc<dyn Digest>,
     verifier: Arc<dyn SignatureVerifier>,
     random: Arc<dyn RandomSource>,
@@ -188,6 +202,7 @@ impl WebAuthnService {
             units_of_work,
             store,
             relying_party,
+            tenant_host_port: 443,
             digest,
             verifier,
             random,
@@ -195,8 +210,48 @@ impl WebAuthnService {
         }
     }
 
+    /// The same use cases, with tenants' hosts answered at `port` rather
+    /// than 443: the origin of a host's relying party names it.
+    #[must_use]
+    pub const fn with_tenant_host_port(mut self, port: u16) -> Self {
+        self.tenant_host_port = port;
+        self
+    }
+
+    /// The relying party of the address `tenant` was reached at: the
+    /// installation's, or the tenant's own host, shown to people as
+    /// `tenant_name`.
+    fn relying_party_of(&self, tenant: &TenantContext, tenant_name: &str) -> RelyingParty {
+        match tenant.host() {
+            Some(host) => RelyingParty::tenant_host(host, self.tenant_host_port, tenant_name),
+            None => self.relying_party.clone(),
+        }
+    }
+
+    /// The relying party of the address `tenant` was reached at, to check
+    /// an answer with: its name is not part of any check.
+    fn checking_party(&self, tenant: &TenantContext) -> RelyingParty {
+        self.relying_party_of(tenant, RelyingParty::NAME)
+    }
+
+    /// A user's credentials made for the relying party of the address
+    /// `tenant` was reached at, the only ones that can answer there.
+    async fn usable_here(
+        &self,
+        tenant: &TenantContext,
+        user_id: UserId,
+    ) -> Result<Vec<WebAuthnCredential>, DomainError> {
+        Ok(self
+            .list(tenant, user_id)
+            .await?
+            .into_iter()
+            .filter(|credential| credential.is_made_for(tenant.host()))
+            .collect())
+    }
+
     /// Begins a registration of a security key for a user, who is named to
-    /// the authenticator by `name` and `display_name`.
+    /// the authenticator by `name` and `display_name`. On a tenant's host
+    /// the relying party is shown as `tenant_name`.
     ///
     /// # Errors
     ///
@@ -205,10 +260,9 @@ impl WebAuthnService {
         &self,
         tenant: &TenantContext,
         user_id: UserId,
-        name: &str,
-        display_name: &str,
+        names: &PersonNames<'_>,
     ) -> Result<BegunRegistration, DomainError> {
-        self.begin(tenant, user_id, false, name, display_name).await
+        self.begin(tenant, user_id, false, names).await
     }
 
     /// Begins a registration of a passkey for a user: a discoverable
@@ -221,10 +275,9 @@ impl WebAuthnService {
         &self,
         tenant: &TenantContext,
         user_id: UserId,
-        name: &str,
-        display_name: &str,
+        names: &PersonNames<'_>,
     ) -> Result<BegunRegistration, DomainError> {
-        self.begin(tenant, user_id, true, name, display_name).await
+        self.begin(tenant, user_id, true, names).await
     }
 
     async fn begin(
@@ -232,20 +285,38 @@ impl WebAuthnService {
         tenant: &TenantContext,
         user_id: UserId,
         passkey: bool,
-        name: &str,
-        display_name: &str,
+        names: &PersonNames<'_>,
     ) -> Result<BegunRegistration, DomainError> {
-        let pending =
-            PendingRegistration::begin(user_id, passkey, self.random.as_ref(), self.clock.now());
+        let pending = PendingRegistration::begin(
+            user_id,
+            passkey,
+            tenant.host(),
+            self.random.as_ref(),
+            self.clock.now(),
+        );
         let mut uow = self.units_of_work.begin(tenant).await?;
-        let existing = self.store.list_for_user(uow.as_mut(), user_id).await?;
+        // Only the credentials of this relying party could be made again
+        // here; the others' identifiers are no business of its browser.
+        let existing: Vec<WebAuthnCredential> = self
+            .store
+            .list_for_user(uow.as_mut(), user_id)
+            .await?
+            .into_iter()
+            .filter(|credential| credential.is_made_for(tenant.host()))
+            .collect();
         self.store
             .insert_registration(uow.as_mut(), &pending)
             .await?;
         uow.commit().await?;
         Ok(BegunRegistration {
             id: pending.snapshot().id,
-            options: creation_options(&self.relying_party, &pending, name, display_name, &existing),
+            options: creation_options(
+                &self.relying_party_of(tenant, names.tenant_name),
+                &pending,
+                names.name,
+                names.display_name,
+                &existing,
+            ),
         })
     }
 
@@ -271,10 +342,10 @@ impl WebAuthnService {
         let pending = self.store.take_registration(uow.as_mut(), id).await?;
         uow.commit().await?;
         let pending = pending
-            .filter(|pending| pending.is_good_for(user_id, now))
+            .filter(|pending| pending.is_good_for(user_id, tenant.host(), now))
             .ok_or_else(registration_not_found)?;
         let credential = check_registration(
-            &self.relying_party,
+            &self.checking_party(tenant),
             &pending,
             response,
             self.digest.as_ref(),
@@ -391,7 +462,8 @@ impl WebAuthnService {
         uow.commit().await
     }
 
-    /// Makes a challenge that a user's credentials may answer.
+    /// Makes a challenge that a user's credentials of the relying party
+    /// of the address `tenant` was reached at may answer.
     ///
     /// # Errors
     ///
@@ -401,21 +473,22 @@ impl WebAuthnService {
         tenant: &TenantContext,
         user_id: UserId,
     ) -> Result<AssertionChallenge, DomainError> {
-        let credentials = self.list(tenant, user_id).await?;
+        let credentials = self.usable_here(tenant, user_id).await?;
         let challenge = Challenge::generate(self.random.as_ref());
         Ok(AssertionChallenge {
-            options: request_options(&self.relying_party, &challenge, &credentials),
+            options: request_options(&self.checking_party(tenant), &challenge, &credentials),
             challenge,
         })
     }
 
-    /// Makes a challenge that any passkey may answer. Nothing is read: no
-    /// one is identified yet.
+    /// Makes a challenge that any passkey of the relying party of the
+    /// address `tenant` was reached at may answer. Nothing is read: no one
+    /// is identified yet.
     #[must_use]
-    pub fn passkey_challenge(&self) -> AssertionChallenge {
+    pub fn passkey_challenge(&self, tenant: &TenantContext) -> AssertionChallenge {
         let challenge = Challenge::generate(self.random.as_ref());
         AssertionChallenge {
-            options: passkey_request_options(&self.relying_party, &challenge),
+            options: passkey_request_options(&self.checking_party(tenant), &challenge),
             challenge,
         }
     }
@@ -433,7 +506,7 @@ impl WebAuthnService {
         challenge: &Challenge,
         response: &AssertionResponse,
     ) -> Result<bool, DomainError> {
-        let credentials = self.list(tenant, user_id).await?;
+        let credentials = self.usable_here(tenant, user_id).await?;
         let Some(credential) = credentials
             .into_iter()
             .find(|credential| credential.snapshot().credential_id == response.credential_id)
@@ -469,7 +542,9 @@ impl WebAuthnService {
             .find_by_credential_id(uow.as_mut(), &response.credential_id)
             .await?;
         drop(uow);
-        let Some(credential) = found else {
+        // A credential of the other relying party is unknown here.
+        let Some(credential) = found.filter(|credential| credential.is_made_for(tenant.host()))
+        else {
             return Ok(None);
         };
         let user_id = credential.user_id();
@@ -496,7 +571,7 @@ impl WebAuthnService {
         let user_id = credential.user_id();
         let previous = credential.snapshot().sign_count;
         let check = check_assertion(
-            &self.relying_party,
+            &self.checking_party(tenant),
             challenge,
             &credential,
             response,

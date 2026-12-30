@@ -1,0 +1,32 @@
+# The device authorization grant (RFC 8628): a device without a keyboard
+# asks for a device code and a user code, shows the person the code and an
+# address, and polls the token endpoint while the person, signed in on
+# their phone, types the code on the hosted pages, reads which application
+# asks, and allows it. The numbers are the steps of the numbered list
+# under the diagram. Shown in docs/architecture/contexts/oauth.md, section
+# "The device authorization grant", and
+# docs/guide/applications/sign-in-on-a-device.md.
+...@../../site/diagrams/style.d2
+
+shape: sequence_diagram
+
+device: Television's client {class: [actor; participant]; icon: ../../site/diagrams/icons/device.svg}
+person: Person {class: [actor; participant]; icon: ../../site/diagrams/icons/person.svg}
+phone: Phone's browser {class: [actor; participant]; icon: ../../site/diagrams/icons/mobile-application.svg}
+pages: Hosted pages {class: [hodor; participant]; icon: ../../site/diagrams/icons/hosted-pages.svg}
+server: Hodor {class: [hodor; participant]; icon: ../../site/diagrams/icons/hodor-server.svg}
+
+device -> server: "① POST /oauth2/device-authorization" {class: flow}
+server -> device: "② device_code, user_code,\nverification_uri, interval" {class: reply}
+device -> person: "③ shows WDJB-MJHT and the address" {class: flow}
+device -> server: "④ POST /oauth2/token, device_code" {class: flow}
+server -> device: "authorization_pending, or slow_down" {class: reply}
+person -> phone: "⑤ opens /account/device" {class: flow}
+phone -> pages: "⑥ signs in, types the code" {class: flow}
+pages -> server: "⑦ POST /interaction/device" {class: flow}
+server -> pages: "the application and its scopes" {class: reply}
+pages."Go on only if this code is\nthe one your device shows" {class: note}
+phone -> pages: "⑧ Allow" {class: flow}
+pages -> server: "⑨ POST /interaction/device/answer" {class: flow}
+device -> server: "⑩ the next poll, after the interval" {class: flow}
+server -> device: "⑪ the tokens, once" {class: reply}

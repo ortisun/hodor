@@ -42,7 +42,7 @@ How Hodor is meant to run, and where that is heading. To install it as it is tod
 
 ## The worker
 
-`hodor-worker` runs background work: delivering outbox events to their handlers ([Decision 0003](../decisions/0003-context-communication.md)), delivering queued messages to the mail server ([the notification context](../architecture/contexts/notification.md)), the cleanup jobs, rotating the tenants' signing keys ([the keys context](../architecture/contexts/keys.md#rotation)), sending webhooks, and the tenants' audit logs to their security event management systems ([the webhooks context](../architecture/contexts/webhooks.md), [audit streams](../architecture/contexts/webhooks.md#audit-streams)), sending logout tokens to the clients of a session that ended ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)), notifying a client of the ping or push mode that a backchannel authentication request was answered, and sending it its tokens in push mode ([ping and push](../architecture/contexts/oauth.md#ping-and-push)), fetching the bundles of the tenants' trust domains from their endpoints again ([trust domains](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current)), looking the records of verified domains up again ([checking again](../architecture/contexts/tenant.md#checking-again)), purging the tenants past their deletion date ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge)), and checking, testing and simulating policy versions for Open Policy Agent ([the policy lifecycle](../architecture/contexts/authorization.md#the-policy-lifecycle)).
+`hodor-worker` runs background work: delivering outbox events to their handlers ([Decision 0003](../decisions/0003-context-communication.md)), delivering queued messages to the mail server ([the notification context](../architecture/contexts/notification.md)), the cleanup jobs, rotating the tenants' signing keys ([the keys context](../architecture/contexts/keys.md#rotation)), sending webhooks, and the tenants' audit logs to their security event management systems ([the webhooks context](../architecture/contexts/webhooks.md), [audit streams](../architecture/contexts/webhooks.md#audit-streams)), sending logout tokens to the clients of a session that ended ([back-channel logout](../architecture/contexts/oauth.md#back-channel-logout)), notifying a client of the ping or push mode that a backchannel authentication request was answered, and sending it its tokens in push mode ([ping and push](../architecture/contexts/oauth.md#ping-and-push)), fetching the bundles of the tenants' trust domains from their endpoints again ([trust domains](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current)), looking the records of verified domains up again ([checking again](../architecture/contexts/tenant.md#checking-again)), purging the tenants past their deletion date ([deletion and the purge](../architecture/contexts/tenant.md#deletion-and-the-purge)), carrying out the disable policies of identity providers and taking away the groups no mapping backs any more ([disabling a provider](../architecture/contexts/federation.md#disabling-a-provider), [groups from a provider](../architecture/contexts/federation.md#groups-from-a-provider)), and checking, testing and simulating policy versions for Open Policy Agent ([the policy lifecycle](../architecture/contexts/authorization.md#the-policy-lifecycle)).
 
 Two handlers hear every event. The [audit log](../architecture/contexts/audit.md) makes every event an audit record; the [webhooks context](../architecture/contexts/webhooks.md#how-an-event-reaches-an-endpoint) makes one delivery for each endpoint subscribed to the event's type. A third hears `session.revoked` only: the [OAuth context](../architecture/contexts/oauth.md#which-sessions-which-clients) makes one logout delivery for each client signed in to with the session. A fourth hears `oauth.backchannel_authentication_approved` and `oauth.backchannel_authentication_denied` only: the OAuth context makes [one notification](../architecture/contexts/oauth.md#when-a-client-is-notified) for a request of the ping or push mode. A fifth hears the five event types that raise an [alert](../architecture/contexts/webhooks.md#alerts): the webhooks context records `webhooks.alert_raised` and enqueues an email for each of the tenant's security contacts. All five write in the transaction that marks the event dispatched. An installation without a running worker loses nothing, but its audit log, its webhooks, its logout tokens and its notifications fall behind until a worker runs.
 
@@ -55,11 +55,14 @@ Delivering events and messages works the same way:
 
 Mail delivery runs only when `HODOR_SMTP_URL` is set. Without it the worker says so once when it starts, and messages wait in the queue until a worker with a mail server is started or they expire.
 
+Text messages are delivered only when `HODOR_SMS_PROVIDER` names a [gateway](../architecture/contexts/notification.md#the-gateway), `twilio` or `http`. Without it the worker says so once when it starts, and texts wait in the queue and expire with their codes. A gateway named with a setting missing or malformed stops the worker at its start, with the name of the setting. A worker with a gateway and no mail server sends texts and leaves each email, untried, for a worker that has one, looking at it again a minute later. Issue-190
+
 | Metric | Kind | Labels |
 |---|---|---|
 | `hodor.outbox.events` | Counter | `outcome`: `delivered`, `failed` |
 | `hodor.outbox.passes` | Counter | `outcome`: `ok`, `error` |
 | `hodor.notification.messages` | Counter | `outcome`: `sent`, `retrying`, `failed`, `expired` |
+| `hodor.notification.text_messages` | Counter | `outcome`: `sent`, `failed`, `expired`; `provider`: `twilio`, `http`. Issue-190 |
 | `hodor.notification.passes` | Counter | `outcome`: `ok`, `error` |
 
 Key rotation runs only when `HODOR_SECRET_KEYS` is set, with the same keys as the server: the worker makes the keys, and the server signs with them. Without it the worker says so once when it starts, and no tenant gets a signing key. When the signing keys are made in OpenBao, the worker needs the same [OpenBao settings](keys-in-openbao.md#settings) as the server, and a route to OpenBao. Unlike the other jobs, rotation needs a leader: a pass holds a PostgreSQL advisory lock, and a worker that does not get it skips the pass.
@@ -78,6 +81,13 @@ The purge of deleted tenants runs only when `HODOR_SECRET_KEYS` is set, since it
 | `hodor.tenant.purge.rows` | Counter | — |
 
 A purge that keeps failing logs `tenant purge failed` with the tenant and the code of the error, and is tried again at each pass.
+
+The lifecycle of identity providers runs two jobs. `provider_policies`, every ten seconds, finds the providers disabled with the policy `end_sessions` or `unlink` whose run is not finished, and handles 100 of each provider's people per pass: it ends their sessions and grants and, under `unlink`, removes their links and the groups the provider gave them. `mapped_groups`, every minute, takes away the groups a provider gave through a mapping that was removed since. Each provider's run is locked with `FOR UPDATE SKIP LOCKED` while it is handled, so any number of workers can run; a failure in one tenant is logged as `provider lifecycle failed in a tenant` with the code of the error, and the run goes on from where it stopped at the next pass.
+
+| Metric | Kind | Labels |
+|---|---|---|
+| `hodor.providers.lifecycle.passes` | Counter | `job`: `provider_policies`, `mapped_groups`; `outcome`: `ok`, `error` |
+| `hodor.providers.lifecycle.people` | Counter | `job` |
 
 Policy checks run only when `HODOR_OPEN_POLICY_AGENT_BINARY` is set; the image sets it to the `opa` 1.10.1 binary it carries ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). The worker refuses to start with a binary of another version, or of another SHA-256 than `HODOR_OPEN_POLICY_AGENT_BINARY_SHA256` when that is set. Without the binary the worker says so once, versions wait, and none can be published. Like rotation, a pass holds an advisory lock, so only one worker checks at a time. Each run is a child process with an empty environment, a directory of its own and a time limit (`HODOR_POLICY_CHECK_TIME_LIMIT_SECONDS`); its memory is bounded only softly (`HODOR_POLICY_CHECK_MEMORY_MEBIBYTES`), so give the worker container a memory limit, as the chart does, and no route out of its network beyond the database, the mail server and the telemetry collector.
 
@@ -177,16 +187,23 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | Kind | Stops being useful when | Retention | What removing it also removes |
 |---|---|---|---|
 | `sessions` | It was ended, or it expired, idle or absolute | 7 days, or the tenant's own [retention of ended sessions](../architecture/contexts/tenant.md#retention-policy) | — |
+| `known_devices` | Last successful sign-in from a [recognized browser](../api/interaction-api.md#recognized-browsers) | 90 days | — |
+| `sign_in_history` | A sign-in, step-up or limit refusal was recorded | 90 days unless the tenant sets its own retention | — |
 | `sign_ins` | The sign-in in progress expired | 1 day | — |
+| `flow_reports` | The run of [report-only](../architecture/contexts/authentication.md#report-only) its record belongs to ended; a run that is no longer the tenant's latest ended at the latest when the next one started (Issue-191) | 30 days | — |
+| `pending_links` | The [pending link](../architecture/contexts/federation.md#linking-at-a-sign-in) of a sign-in, waiting for the person to prove their account, expired, ten minutes after it was kept | 0 | — |
 | `verification_tokens` | The registration or recovery link was used, replaced or expired | 7 days | — |
 | `email_sign_ins` | The code or the link to sign in by email expired. A used one expires ten minutes after it was made, at the latest | 1 day | — |
+| `text_message_codes` | The [code by text message](../architecture/contexts/authentication.md#codes-by-text-message), to sign in or to verify a phone number, expired, five minutes after it was made. Issue-190 | 1 day | — |
 | `messages` | It was sent, failed or expired. Its contents were already erased | 30 days | — |
+| `message_previews` | The [preview of a message](../architecture/contexts/notification.md#the-preview) the console showed expired, five minutes after it was made | 0 | — |
 | `webauthn_registrations` | A security key or passkey registration was never finished and expired | 0 | — |
 | `authorization_requests` | The request kept while the person signs in expired, or a pushed request was never used within its life | 0 | — |
 | `authorization_codes` | The code expired | 1 day | — |
 | `revoked_grants` | The grant was revoked | 30 days | Its codes, refresh token families and records of access tokens |
 | `refresh_token_families` | The family expired or was revoked | 30 days | Its refresh tokens and records of access tokens |
 | `client_assertions` | The remembered `jti` of a client assertion expired | 0 | — |
+| `jwt_bearer_assertions` | The remembered `jti` of an assertion of [the JWT bearer grant](../architecture/contexts/oauth.md#the-jwt-bearer-grant) expired, 60 seconds after the assertion's `exp` | 0 | — |
 | `consents` | It was withdrawn or expired. The history of consents is kept | 30 days | — |
 | `administration_access_tokens` | The access token of the administration interface expired or was revoked | 30 days | — |
 | `webhook_deliveries` | The webhook delivery was delivered or set aside | 30 days | — |
@@ -195,6 +212,7 @@ Many rows are only useful for a while: a session that ended, a link that was use
 | `frontchannel_logouts` | The [frames kept for a signed-out page](../architecture/contexts/oauth.md#kept-on-the-server) expired, 120 seconds after the session ended | 0 | — |
 | `dpop_proofs` | The remembered `jti` of a [DPoP proof](../architecture/contexts/oauth.md#dpop) expired, 60 seconds after the proof's `iat` | 0 | — |
 | `backchannel_authentication_requests` | The [backchannel authentication request](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication) expired, whatever its state | 1 day | — |
+| `device_authorizations` | The [device request](../architecture/contexts/oauth.md#the-device-authorization-grant) expired, whatever its state | 1 day | — |
 | `request_counters` | The window of a [counter of requests](../architecture/contexts/tenant.md#limits-on-requests) ended, one minute after it started | 0 | — |
 | `idempotency_keys` | The [`Idempotency-Key`](../api/admin-conventions.md#repeating-a-request-safely) of a request to the administration interface passed its 24 hours | 0 | Its kept answer, sealed |
 | `resource_locks` | The [lock of a resource](../api/admin-conventions.md#one-change-at-a-time) passed its 30 seconds without being given back, because its server stopped | 0 | — |
@@ -221,6 +239,19 @@ Each kind is a job of its own, run like the others: it finds the tenants that ha
 
 Rows that are never removed today: the counters of failed attempts, which keep the escalation of lockouts, and an authenticator application enrollment that was never confirmed, of which a person has at most one.
 
+## Approximate sign-in location
+
+Location lookup is optional. Use a local city or country database in MaxMind DB format, supplied and updated by the operator. Validate the file before starting Hodor.
+
+```bash
+hodor-cli geolocation check --file /srv/hodor/geolocation.mmdb
+hodor-cli geolocation check --file /srv/hodor/geolocation.mmdb --address 127.0.0.1
+```
+
+The second command returns `unknown` for loopback. Set `HODOR_GEOLOCATION_DATABASE=/srv/hodor/geolocation.mmdb` on each server. On Kubernetes, configure `server.geolocationClaim` in the Helm chart. No IP address is sent to an external service. Migration 0205 adds the optional country and first subdivision to sessions and their history. Coordinates are excluded from both the stored location and API responses.
+
+An unreadable, incompatible or oversized file prevents startup. The maximum is 512 MiB. Allow memory for both snapshots during reload. Replace the file atomically. Every ten minutes, Hodor checks its size and modification time. A failed reload logs a warning and leaves the previous snapshot in service.
+
 ## Configuration and secrets
 
 | Kind | Source |
@@ -243,6 +274,8 @@ Nothing tenant-specific is configured through deployment files, so adding a tena
 
 ## Upgrades
 
+**From 0.7.0 to 0.8.0**, follow the [tenant endpoint migration](tenant-endpoints.md). The issuer changes and migrations 0200 and 0208 rename the built-in sign-in flow in pending transactions. Stop the old servers and workers before the migration. The usual rolling upgrade and image-only rollback below do not apply to this transition.
+
 1. The chart runs `hodor-cli migrate` as a pre-upgrade job. Migrations are *expand* only in the release that introduces them.
 2. Server and worker roll out; old and new versions run side by side against the expanded schema.
 3. The *contract* migration (dropping what the old version needed) ships in the next release.
@@ -264,7 +297,29 @@ The server checks the schema version at startup and refuses to run against a sch
 | Redis | Not backed up; it is rebuildable |
 | Policy bundles | Rebuildable from `policy_version`; kept in the database |
 | Regional failure | Warm standby region with a replicated database; DNS failover; the same root key reachable from both regions. Active-active across regions is out of scope for v1 |
-| Verification | After restore, `hodor-cli doctor` checks schema version, key availability, audit chain integrity and outbox lag |
+| Verification | Check readiness, tenant discovery and signing keys, run `hodor-cli audit verify --tenant <slug>` for each tenant, and confirm that the worker can process its backlog |
+
+### Rehearse point-in-time recovery
+
+Run these commands from the repository root with Docker, Python 3 and the pinned Rust toolchain. If Cargo uses a different target directory, set `HODOR_BIN_DIR` to its `debug` subdirectory.
+
+```bash
+cargo build --locked -p hodor-cli -p hodor-server
+python3 deploy/demo/rehearse_restore.py
+```
+
+The script starts a disposable PostgreSQL 17 container on loopback ports. It creates two test tenants, verifies a physical base backup, rotates both signing keys, records a named restore point and writes a marker after that point. It waits for the write-ahead log to reach the archive and stops the source. A fresh data directory recovers from the backup and archived log. The check requires the later marker to be absent, both audit chains to match the originals, the restored server to report readiness and both key sets to be available. The container and its temporary storage are removed on exit.
+
+The job fails if the measured gap between the restore point and simulated loss exceeds five minutes or service verification takes longer than thirty minutes. These measurements describe only the generated test data. Rehearse against a representative backup in an isolated environment before relying on the objectives in production. The build job runs this check. The separate weekly workflow runs at 05:23 UTC on Sundays once installed on the default branch.
+
+### Restore a production tenant database
+
+1. Stop writes, workers and outbound deliveries. Preserve the damaged deployment for investigation. Record the last known good timestamp, timeline, backup ID and audit checkpoints for each tenant.
+2. In an isolated network, provision a new database with the same PostgreSQL major version and required extensions. Verify the backup manifest and the availability of archived logs through the selected recovery point. Use the database provider's point-in-time recovery process to restore to a new instance.
+3. Restore the original key provider independently. For local keys, supply every key identifier and byte value still required to unwrap data. For OpenBao, restore the original key versions, trust anchors and access policy. A newly generated key cannot read an older backup.
+4. Check the database timeline, recovery target, expected migration level and tenant inventory. Reapply purges, revocations and access changes that the restore would undo. Keep external delivery blocked until the restored outbox has been reconciled.
+5. Start the matching Hodor release on an isolated endpoint. Check readiness and compare each audit chain to the saved checkpoint. Test sign-in, token issuance, signature validation and one allowed and denied request for a test account. If a check fails, keep traffic off the restored instance and investigate the selected restore point and key versions.
+6. Switch traffic to a single writable deployment, resume workers and monitor errors and backlog. Record the actual data loss window and elapsed recovery time. Keep the former primary fenced to prevent conflicting writes.
 
 ## Observability
 
@@ -281,4 +336,5 @@ The server checks the schema version at startup and refuses to run against a sch
 - Workers coordinate through `FOR UPDATE SKIP LOCKED`; there is no leader election. Cleanup jobs lock the rows they remove the same way. Key rotation and policy checks need one worker at a time and take a database advisory lock.
 - The first bottleneck is password hashing CPU, then database connections. Scale servers for the former, the pooler for the latter.
 - Every request of a [limited endpoint](../architecture/contexts/tenant.md#limits-on-requests) costs one more short transaction, which updates the tenant's counter of that endpoint: the requests of one tenant to one endpoint wait on that row in turn. Watch `hodor.http.request_limit.refused` for bounds reached, and raise a ceiling with `HODOR_REQUEST_LIMITS` when people behind one address, such as a company's network, share a bound per address ([Decision 0105](../decisions/0105-limits-on-requests.md)).
+- While a tenant runs a version of its sign-in flow in [report-only](../architecture/contexts/authentication.md#report-only), each of its sign-ins writes one more row after it answers, in a short transaction of its own given 100 milliseconds. Watch `hodor.authentication.flow_report.skipped`, by `reason`, for records dropped because the database was slow or failing; no sign-in waits on them.
 - Open Policy Agent sidecars scale with the server. Bundle downloads are conditional requests, so thousands of instances are cheap.

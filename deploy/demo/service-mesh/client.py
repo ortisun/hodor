@@ -96,7 +96,7 @@ class Browser:
         return status, body
 
     def sign_in(self, tenant, identifier, password):
-        base = f"/t/{tenant}/interaction/sign-in"
+        base = f"/tenants/{tenant}/interaction/sign-in"
         status, body = self.call("POST", base)
         if status != 201:
             return status, body

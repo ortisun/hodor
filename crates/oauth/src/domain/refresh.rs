@@ -6,6 +6,7 @@
 use crate::domain::authorization::{
     AuthorizationCode, GrantId, TOKEN_LENGTH, is_base64url, random_token, same_bytes,
 };
+use crate::domain::authorization_details::AuthorizationDetails;
 use crate::domain::binding::{Binding, CertificateThumbprint};
 use crate::domain::client::{ClientId, TokenPolicy};
 use crate::domain::dpop::KeyThumbprint;
@@ -174,8 +175,9 @@ impl FamilyStatus {
     }
 }
 
-/// What a move asked for: the scopes and the resource of the refresh that
-/// moved the family. A retry must ask for the same.
+/// What a move asked for: the scopes, the resource and the authorization
+/// details of the refresh that moved the family. A retry must ask for the
+/// same.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RefreshAsk {
     /// The scopes asked for, in the order of the family; empty when the
@@ -183,6 +185,9 @@ pub struct RefreshAsk {
     pub scopes: Vec<String>,
     /// The resource asked for.
     pub resource: Option<String>,
+    /// The authorization details asked for, as Hodor read them; `None`
+    /// when the refresh gave none.
+    pub authorization_details: Option<AuthorizationDetails>,
 }
 
 /// A family of refresh tokens.
@@ -433,6 +438,7 @@ impl RefreshFamily {
         Ok(RefreshAsk {
             scopes,
             resource: resource.map(str::to_owned),
+            authorization_details: None,
         })
     }
 
@@ -466,7 +472,10 @@ impl RefreshFamily {
             let asked = self.ask(scope, resource);
             let retry = generation == self.generation - 1
                 && self.moved_at.is_some_and(|moved| now < moved + window)
-                && asked.as_ref().is_ok_and(|asked| *asked == self.moved_for);
+                && asked.as_ref().is_ok_and(|asked| {
+                    asked.scopes == self.moved_for.scopes
+                        && asked.resource == self.moved_for.resource
+                });
             return match asked {
                 Ok(asked) if retry => Ok(RefreshDecision::Retry(asked)),
                 _ => Err(RefreshRefusal::Reused),
@@ -476,6 +485,34 @@ impl RefreshFamily {
             return Err(RefreshRefusal::Idle);
         }
         self.ask(scope, resource).map(RefreshDecision::Move)
+    }
+
+    /// `decision` with the authorization details the refresh asked for,
+    /// `None` when it gave none. A retry must ask for the same details as
+    /// the move it repeats; whether the details are covered by what was
+    /// agreed is the service's, which reads the grant.
+    ///
+    /// # Errors
+    ///
+    /// [`RefreshRefusal::Reused`] for a retry that asks for other details.
+    pub fn with_details(
+        &self,
+        decision: RefreshDecision,
+        details: Option<&AuthorizationDetails>,
+    ) -> Result<RefreshDecision, RefreshRefusal> {
+        match decision {
+            RefreshDecision::Move(mut asked) => {
+                asked.authorization_details = details.cloned();
+                Ok(RefreshDecision::Move(asked))
+            }
+            RefreshDecision::Retry(mut asked) => {
+                if details != self.moved_for.authorization_details.as_ref() {
+                    return Err(RefreshRefusal::Reused);
+                }
+                asked.authorization_details = details.cloned();
+                Ok(RefreshDecision::Retry(asked))
+            }
+        }
     }
 
     /// Whether `token`, derived again for a retry, is the newest of the

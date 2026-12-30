@@ -2,7 +2,31 @@
 
 The interaction interface is how a browser signs in. It is what [the hosted pages](../architecture/hosted-pages.md) call; nothing else should. It exposes the [authentication context](../architecture/contexts/authentication.md) as a small state machine over HTTP: the pages ask which step comes next and submit what the person typed, and never decide anything themselves.
 
-All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and responses are JSON. Errors are problem documents, as everywhere ([conventions](api-spec.md#conventions-for-the-json-apis)).
+All paths are relative to the tenant: `https://{host}/tenants/{slug}`. Requests and responses are JSON. Errors are problem documents, as everywhere ([conventions](api-spec.md#conventions-for-the-json-apis)).
+
+## The tenant's description
+
+`GET /interaction/tenant` says what the pages need to show the tenant before anything else: its [brand](../architecture/contexts/tenant.md#the-brand) and whether it accepts registrations ([Decision 0129](../decisions/0129-a-tenants-brand.md)). It needs no cookie and answers anyone, as the pages themselves do:
+
+```json
+{
+  "name": "Acme",
+  "registration": "closed",
+  "default_language": "pt-BR",
+  "sign_in_message": {
+    "en": "Use your Acme account.",
+    "pt-BR": "Use a sua conta da Acme."
+  },
+  "logo": "/tenants/acme/branding/logos/4b1c…e09a.png",
+  "theme": "/tenants/acme/branding/theme/9f2a61c0d4b7e318.css"
+}
+```
+
+- `registration` is `open` or `closed`, the tenant's [registration policy](../architecture/contexts/tenant.md#registration-policy). The pages offer no registration when it is `closed`.
+- `sign_in_message` holds a message only for the languages the tenant wrote one in, and is `{}` when there is none.
+- `logo` and `theme` are paths of this host, or `null` when the tenant has no logo or uses Hodor's colors. Both are served by Hodor: [a logo](../architecture/contexts/tenant.md#logos) as `image/png`, [the theme](../architecture/contexts/tenant.md#the-theme) as `text/css`.
+
+It is sent with `Cache-Control: no-cache`, so a changed brand is seen at the next page. It holds nothing else of the tenant: no policy, no limit, no domain and nothing about a person.
 
 ## Signing in
 
@@ -13,9 +37,12 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and re
 | `POST /interaction/sign-in/steps/identifier` | Submit the login identifier |
 | `POST /interaction/sign-in/steps/password` | Submit the password |
 | `POST /interaction/sign-in/steps/totp` | Submit a code of the person's authenticator application |
+| `POST /interaction/sign-in/steps/hotp` | Submit a code of the person's HOTP token, or two codes in a row to resynchronize it. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message/send` | Ask for a code by text message to the person's number, at the `text_message` step. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message` | Submit the code texted at the `text_message` step. Issue-190 |
 | `POST /interaction/sign-in/steps/webauthn/options` | Ask for the challenge of the WebAuthn step |
 | `POST /interaction/sign-in/steps/webauthn` | Submit what the authenticator answered |
-| `POST /interaction/sign-in/steps/recovery_code` | Submit one of the person's recovery codes, while the sign-in waits for the `webauthn` or the `totp` step |
+| `POST /interaction/sign-in/steps/recovery_code` | Submit one of the person's recovery codes, while the sign-in waits for the `webauthn`, the `totp`, the `hotp` or the `text_message` step |
 | `POST /interaction/sign-in/steps/passkey/options` | Ask for the challenge of signing in with a passkey |
 | `POST /interaction/sign-in/steps/passkey` | Submit what the passkey answered, in place of the identifier and the password |
 | `GET /interaction/sign-in/alternatives` | The ways to sign in, other than the identifier and the password, that the tenant offers |
@@ -25,6 +52,8 @@ All paths are relative to the tenant: `https://{host}/t/{slug}`. Requests and re
 | `POST /interaction/sign-in/steps/email_code` | Submit the code |
 | `POST /interaction/sign-in/steps/email_link/send` | Ask for a link by email, in place of the identifier and the password |
 | `POST /interaction/sign-in/steps/email_link` | Submit the token of the link |
+| `POST /interaction/sign-in/steps/text_message_code/send` | Ask for a code by text message, in place of the identifier and the password. Issue-190 |
+| `POST /interaction/sign-in/steps/text_message_code` | Submit the code. Issue-190 |
 | `GET /interaction/sign-in/steps/enrollment/kinds` | What a person may set up at the enrollment step in this installation |
 | `POST /interaction/sign-in/steps/enrollment/options` | Begin setting up a second factor, at the enrollment step |
 | `POST /interaction/sign-in/steps/enrollment` | Finish setting it up: the code of the application, or what the authenticator answered |
@@ -51,9 +80,11 @@ Every response about a sign-in has the same shape:
 | `status` | Always | `pending`, `rejected`, `failed` or `completed` |
 | `step` | When `pending` or `rejected` | The step the pages should ask for next |
 | `attempts_left` | When `rejected` | How many more rejections this sign-in tolerates |
+| `options` | When `step` is a [choice](../architecture/contexts/authentication.md#choosing-among-second-factors) of the tenant's flow (Issue-191) | The kinds the person may answer, in the flow's order, such as `["webauthn", "totp"]`. Each is submitted, and its challenge asked for, at its own route, `/steps/webauthn` or `/steps/totp`, while the sign-in waits for the choice |
 | `csrf_token` | When `pending` or `rejected` | The value to send back in the `X-CSRF-Token` header |
-| `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/t/{slug}/oauth2/authorize/resume`, instead of the account page |
+| `continue` | When `completed`, and the browser holds a pending [authorization request](../architecture/contexts/oauth.md#signing-in-and-coming-back) of this tenant | The address of Hodor's own to go to next, `/tenants/{slug}/oauth2/authorize/resume`, instead of the account page |
 | `recovery_codes` | When the answer satisfied the [enrollment step](#enrolling-a-second-factor-during-a-sign-in) and a new set of recovery codes was made with the factor | The codes, once: `["7K2M-QX9D-4HVN-R8TA", …]`. The pages show them before going on |
+| `link` | When `rejected` by a provider whose identity is not linked and whose address an account of the tenant has, and in `GET /interaction/sign-in` while that link waits: [a link waits](#when-a-link-waits) | The provider, `{ "provider": "google", "display_name": "Google" }` |
 
 | Status | HTTP status | What the pages do |
 |---|---|---|
@@ -66,7 +97,9 @@ A rejection is a normal answer, not an error: the request was understood and the
 
 The `totp` step comes after the password only for a person who has an authenticator application in use ([the built-in flow](../architecture/contexts/authentication.md#the-built-in-flow)). The answer to the password then names `totp` as the next step instead of completing.
 
-While the sign-in waits for `webauthn` or for `totp`, a recovery code can be submitted in its place: `recovery_code` is a [substitute](../architecture/contexts/authentication.md#substitutes) of both steps. The answer has the same shape. When the recovery code is rejected, `step` is still the step it stood in for; the rejection is the same whether the code was wrong, already used, from an earlier set or not a code at all.
+The `hotp` and `text_message` steps come after the password in the same way, for a person who has an HOTP token in use or a verified phone number in a tenant that uses text messages as a second factor, and in that order after the authenticator application ([the HOTP step](../architecture/contexts/authentication.md#the-hotp-step), [codes by text message](../architecture/contexts/authentication.md#codes-by-text-message)). The rejection of an HOTP code is the same whether the code was wrong, of a counter already passed, or not of the right length.
+
+While the sign-in waits for `webauthn`, `totp`, `hotp` or `text_message`, a recovery code can be submitted in its place: `recovery_code` is a [substitute](../architecture/contexts/authentication.md#substitutes) of each of these steps. The answer has the same shape. When the recovery code is rejected, `step` is still the step it stood in for; the rejection is the same whether the code was wrong, already used, from an earlier set or not a code at all.
 
 ### Request bodies
 
@@ -75,6 +108,9 @@ While the sign-in waits for `webauthn` or for `totp`, a recovery code can be sub
 | `identifier` | `{ "identifier": "ana@example.com" }` |
 | `password` | `{ "password": "…" }` |
 | `totp` | `{ "code": "123456" }` |
+| `hotp` | `{ "code": "123456" }`; or, to [resynchronize](../architecture/contexts/credential.md#resynchronizing) a token whose codes are no longer accepted, two codes the token showed one after the other: `{ "code": "123456", "next_code": "654321" }`. Issue-190 |
+| `text_message` | `{ "code": "123456" }`, after asking for it. Issue-190 |
+| `text_message_code` | `{ "code": "123456" }`. Issue-190 |
 | `webauthn` | `{ "credential_id": "…", "client_data": "…", "authenticator_data": "…", "signature": "…", "user_handle": "…" }`, each the bytes the authenticator gave, in base64url without padding. `user_handle` may be left out or `null` |
 | `recovery_code` | `{ "code": "7K2M-QX9D-4HVN-R8TA" }` |
 | `passkey` | The same as `webauthn`, and `user_handle` is needed: an answer without it is a rejection |
@@ -83,7 +119,9 @@ While the sign-in waits for `webauthn` or for `totp`, a recovery code can be sub
 | `new_password` | `{ "password": "…" }` |
 | `enrollment` | `{ "code": "123456" }` for an authenticator application; for a security key or a passkey, what `navigator.credentials.create` answered, as when [registering a WebAuthn credential](#registering-a-webauthn-credential): `{ "client_data": "…", "attestation_object": "…", "transports": ["usb"], "discoverable": true, "name": "Blue key" }` |
 
-Submitting a step other than the one the sign-in is waiting for, or than one of its substitutes, is an error (`422`, `authentication.unexpected_step`), and changes nothing.
+Submitting a step other than the one the sign-in is waiting for, one of its substitutes, or one of the `options` of a choice it waits for, is an error (`422`, `authentication.unexpected_step`), and changes nothing.
+
+A tenant that [edits its flow](../architecture/contexts/authentication.md#editing-a-tenants-flow) keys every step by its authenticator's kind, so these routes and bodies are the same for any flow; only a choice adds a `step` of the tenant's own name, with its `options`.
 
 ### The WebAuthn step
 
@@ -158,7 +196,7 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 
 **A code.** The page asks for the code and sends it to `POST /interaction/sign-in/steps/email_code`. The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like): `completed`, or `pending` with the next step when the person has a second factor, or `rejected`, which leaves the code good for another try.
 
-**A link.** The link opens the page `/t/{slug}/account/sign-in-link#token={token}`. The page sends the token to `POST /interaction/sign-in/steps/email_link`, with the sign-in cookie and the CSRF token of the browser it opened in, which it reads first with `GET /interaction/sign-in`. Only the browser that asked has the sign-in the link belongs to: in any other, `GET /interaction/sign-in` answers `404` and nothing is sent, or the token is rejected by the other sign-in.
+**A link.** The link opens the page `/tenants/{slug}/account/sign-in-link#token={token}`. The page sends the token to `POST /interaction/sign-in/steps/email_link`, with the sign-in cookie and the CSRF token of the browser it opened in, which it reads first with `GET /interaction/sign-in`. Only the browser that asked has the sign-in the link belongs to: in any other, `GET /interaction/sign-in` answers `404` and nothing is sent, or the token is rejected by the other sign-in.
 
 | Situation | Status | Code |
 |---|---|---|
@@ -169,6 +207,44 @@ A tenant may let people sign in with [a code or a link sent to their address](..
 | The body is not of the expected shape | `400`, `415` or `422` | — |
 
 A wrong code, a code that was used, expired or replaced, a code for an address that belongs to nobody, a token for a code or a code for a link, and a code or a link presented before anything was asked for are all a rejection: `200` with `"status": "rejected"`, and the sign-in goes on waiting for the identifier. Five rejections end the sign-in.
+
+### Signing in with a code by text message
+
+A tenant may let people sign in with [a code texted to their verified phone number](../architecture/contexts/authentication.md#codes-by-text-message), turned on by its [text message policy](../architecture/contexts/tenant.md#text-message-policy). It takes the place of the identifier and the password, as a code by email does, only while the sign-in is waiting for the `identifier` step; `text_message_code` is then in the list of alternatives:
+
+```json
+{ "alternatives": ["passkey", "email_code", "email_link", "text_message_code"] }
+```
+
+**Asking.** `POST /interaction/sign-in/steps/text_message_code/send`, with the sign-in cookie, the CSRF token and the number:
+
+```json
+{ "phone_number": "+55 11 91234-5678", "locale": "pt-BR" }
+```
+
+The number is taken out of spaces, hyphens, dots and parentheses and must then be in E.164, of a country the tenant lists. `locale` is optional, as for a code by email. The answer is `202` with `{ "status": "accepted" }`, the same whether the number belongs to a person, to one who may not sign in, or to nobody: the text goes only to a verified number of a person who may sign in. Asking again replaces the code sent before.
+
+**Using it.** The page sends the code to `POST /interaction/sign-in/steps/text_message_code`. The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like): `completed`, or `pending` with the next step when the person has a security key, an authenticator application or an HOTP token, or `rejected`, which leaves the code good for another try. The `text_message` step is never asked after it: one phone counts once.
+
+**At the `text_message` step.** When the sign-in waits for `text_message`, after a password, `POST /interaction/sign-in/steps/text_message/send`, with no body, texts a code to the person's number and answers `202` with the end of the number for the page to show:
+
+```json
+{ "status": "accepted", "number_hint": "••78" }
+```
+
+The code is then sent to `POST /interaction/sign-in/steps/text_message`, with the answer of every step.
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has not turned this use on, or its [routing rules](#the-route-of-a-sign-in) do not allow Hodor's own ways. Nothing is sent | `403` | `authentication.method_not_offered` |
+| The number is not a phone number once spaces and signs are taken out | `422` | `identity.phone_number_invalid` |
+| The number is of a country the tenant does not list | `422` | `identity.phone_number_country_not_allowed` |
+| The sign-in is not at the step the route belongs to | `422` | `authentication.unexpected_step` |
+| Too much was asked about this number or from this address, or the tenant's limit of texts a minute is reached | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+| The same code was accepted for this sign-in by another request at the same moment | `409` | `authentication.transaction_modified_concurrently` |
+| The body is not of the expected shape | `400`, `415` or `422` | — |
+
+A malformed number and a number of a country not listed are said because they tell nothing about anyone. A wrong code, a code that was used, expired or replaced, a code for a number that belongs to nobody, and a code presented before one was asked for are all a rejection. Five rejections end the sign-in.
 
 ### Enrolling a second factor during a sign-in
 
@@ -212,7 +288,7 @@ Beginning again replaces what was begun: a new secret, or a new registration. A 
 {
   "status": "completed",
   "recovery_codes": ["7K2M-QX9D-4HVN-R8TA", "…"],
-  "continue": "/t/acme/oauth2/authorize/resume"
+  "continue": "/tenants/acme/oauth2/authorize/resume"
 }
 ```
 
@@ -286,13 +362,29 @@ A tenant may offer [identity providers](../architecture/contexts/federation.md#s
 { "redirect": "https://accounts.example.com/authorize?response_type=code&…" }
 ```
 
-The provider sends the person back to `/t/{slug}/account/providers/{alias}/callback`, a page. The page sends what arrived in its address to `POST /interaction/sign-in/providers/{alias}/callback`, with the sign-in cookie and the CSRF token:
+The provider sends the person back to `/tenants/{slug}/account/providers/{alias}/callback`, a page. The page sends what arrived in its address to `POST /interaction/sign-in/providers/{alias}/callback`, with the sign-in cookie and the CSRF token:
 
 ```json
 { "code": "…", "state": "…" }
 ```
 
-The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like): `completed` with the session cookie set, or `rejected`, in the same words whatever the reason.
+The answer has [the shape of every sign-in response](#what-a-sign-in-response-looks-like): `completed` with the session cookie set, or `rejected`, in the same words whatever the reason, but one: when a link waits.
+
+#### When a link waits
+
+When the provider vouched for an address that an account of the tenant has, and does not [link it by itself](../architecture/contexts/federation.md#automatic-linking), the answer is `rejected` and holds `link`, the provider whose identity waits ([linking at a sign-in](../architecture/contexts/federation.md#linking-at-a-sign-in), [Decision 0127](../decisions/0127-linking-with-proof-of-control.md)):
+
+```json
+{
+  "status": "rejected",
+  "step": "identifier",
+  "attempts_left": 4,
+  "csrf_token": "9f2c…",
+  "link": { "provider": "google", "display_name": "Google" }
+}
+```
+
+It names neither the address nor the account. `GET /interaction/sign-in` holds the same `link` for as long as it waits, so that the sign-in page, opened afresh after the provider's callback page, can say so. The page asks the person to sign in to their account in the same sign-in: the identifier and the password, a passkey, or a provider already linked to it, then every step the account asks. When that sign-in completes as the account, the identity is linked before the answer `completed`; nothing in the answer says so, and the next sign-in through the provider signs the person in to the account. A sign-in that completes with a code or a link by email alone, or as another account, completes and links nothing. The directory's answer below holds `link` the same way.
 
 A provider in the list carries its `kind`. For one of the kind `ldap`, a [directory](../architecture/contexts/federation.md#signing-in-through-a-directory), nobody leaves: the page asks for an identifier and a password and sends them to `POST /interaction/sign-in/providers/{alias}/password`, with the sign-in cookie and the CSRF token:
 
@@ -308,7 +400,7 @@ For a provider of the kind `saml`, choosing it answers with the identity provide
 
 - It is the one changing request that comes from another site: it needs no cookie, no CSRF token, and its `Origin` is not checked. It changes nothing but the pending authorization whose state hashes to `RelayState`, and only once: it claims that pending authorization with the hash of a new random **receipt**, if nobody claimed it before, [checks the response](../architecture/contexts/federation.md#checking-the-response) against its request, and keeps only the answer there (who the person is, or why the response was refused). Of several responses posted at once, only the one that claimed it is checked. The response itself is not stored. A body that is not base64, or a relay state no pending authorization has, is not checked at all.
 - Its body is at most 768 kibibytes, form-encoded; the response in it at most 384.
-- It answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=saml&state={RelayState}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the relay state is not a plain token of at most 80 characters. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
+- It answers `303 See Other` to `/tenants/{slug}/account/providers/{alias}/callback?binding=saml&state={RelayState}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the relay state is not a plain token of at most 80 characters. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
 
 The page then finishes as for any provider, with `POST /interaction/sign-in/providers/{alias}/callback`, the sign-in cookie and the CSRF token, and the state and the receipt from its address:
 
@@ -326,7 +418,7 @@ For a provider of the kind `apple`, choosing it answers with the address at Appl
 
 - It needs no cookie and no CSRF token, and its `Origin` is not checked. It changes nothing but the pending authorization of an Apple provider whose state hashes to `state`, and only once: it claims it with the hash of a new random receipt, exchanges the code at Apple, checks the ID token against that pending authorization's nonce, and keeps only the answer there. A `state` no pending authorization has is not checked at all, and nothing is asked of Apple for it.
 - Its body is at most the interaction interface's usual size; `user` is read only when it is JSON of at most 1024 bytes.
-- It answers `303 See Other` to `/t/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the state is not a plain token of at most 80 characters. When Apple posted `error`, the answer is `303` to the same page with `error`, a plain word of at most 64 characters, and `state`, and nothing is claimed. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
+- It answers `303 See Other` to `/tenants/{slug}/account/providers/{alias}/callback?binding=form_post&state={state}&receipt={receipt}`, whether or not a pending authorization was found, and without `state` and `receipt` when the state is not a plain token of at most 80 characters. When Apple posted `error`, the answer is `303` to the same page with `error`, a plain word of at most 64 characters, and `state`, and nothing is claimed. An alias that is not an alias is `404`, as is any alias when the server has no keys to keep secrets with; a failure of storage is `500`.
 
 The page then finishes with `POST /interaction/sign-in/providers/{alias}/callback`, the state and the receipt, as for SAML.
 
@@ -400,7 +492,7 @@ A sign-in belongs to the browser that started it. Nobody else can continue it, e
 | `HttpOnly` | Yes | Scripts cannot read it |
 | `Secure` | Yes | Never sent in clear text |
 | `SameSite` | `Strict` | Not sent on requests that another site starts |
-| `Path` | `/t/{slug}/interaction` | Sent to this tenant's interaction interface only |
+| `Path` | `/tenants/{slug}/interaction` | Sent to this tenant's interaction interface only |
 | `Max-Age` | 600 seconds | A sign-in lasts ten minutes |
 
 It is removed when the sign-in completes, fails or is abandoned.
@@ -432,14 +524,14 @@ When a sign-in completes, the response sets the session cookie and the browser i
 | `HttpOnly` | Yes | Scripts cannot read it |
 | `Secure` | Yes | Never sent in clear text |
 | `SameSite` | `Lax` | Sent when the person follows a link to the tenant, not on requests another site makes in the background |
-| `Path` | `/t/{slug}` | Sent to this tenant only |
+| `Path` | `/tenants/{slug}` | Sent to this tenant only |
 | `Max-Age` | The session's absolute timeout | The browser forgets it when the session can no longer be valid |
 
 The cookie holds nothing but the token. Whether the session is still valid is decided on the server every time, never by the cookie's age.
 
 **The browser state.** In a tenant that turns [session management](../architecture/contexts/oauth.md#session-management) on, the browser also keeps the cookie `__Secure-hodor_browser_state`, which the authorization endpoint writes and a script may read ([the browser state](../architecture/contexts/oauth.md#the-browser-state)). It is not the session and holds nothing of its token. A completed sign-in, `DELETE /interaction/session` and ending the current session from the list of sessions tell the browser to forget it, when the request carried it, so that the applications that watch the session see it change.
 
-On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's own host the cookies use the stricter `__Host-` prefix. That variant comes with custom domains in Phase 3.
+On a host that serves several tenants by path, cookies are separated by `Path`, which is a convenience and not a security boundary between tenants; see [multi-tenancy](../architecture/multi-tenancy.md#shared-host-caveat). On a tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) every cookie of this page is written with the stricter `__Host-` prefix in place of `__Secure-`, with `Path=/` and without `Domain`, such as `__Host-hodor_session`; a cookie with the `__Secure-` prefix is not read there.
 
 ### Routes for a signed-in person
 
@@ -447,6 +539,10 @@ On a host that serves several tenants by path, cookies are separated by `Path`, 
 |---|---|
 | `GET /interaction/session` | Say who is signed in |
 | `DELETE /interaction/session` | Sign out of this browser |
+| `GET /interaction/devices` | List recognized browsers |
+| `PUT /interaction/devices/current/trust` | Trust this browser after recent multifactor authentication |
+| `DELETE /interaction/devices/{device_id}` | Forget one browser |
+| `GET /interaction/sign-ins` | Read your latest sign-ins |
 | `GET /interaction/sessions` | List the person's sessions |
 | `DELETE /interaction/sessions/{session_id}` | End one of the person's sessions |
 | `DELETE /interaction/sessions` | End all of the person's sessions except this one |
@@ -511,7 +607,7 @@ Signing out ends one session. The person's sessions in other browsers continue.
 ```json
 {
   "frames": [
-    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme&sid=0193f1c9-…"
+    "https://payroll.example.com/frontchannel-logout?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme&sid=0193f1c9-…"
   ]
 }
 ```
@@ -519,6 +615,56 @@ Signing out ends one session. The person's sessions in other browsers continue.
 They are the ones the server kept when the session ended, read by the handle in the cookie `__Secure-hodor_signed_out` ([kept on the server](../architecture/contexts/oauth.md#kept-on-the-server)). The answer is `200` with an empty list when there is no cookie, or when its handle is unknown, expired, of another tenant or not a handle: the person has signed out by then, so this route needs no session and changes nothing. It carries `Cache-Control: no-store`. The browser never sends an address to it.
 
 ### Listing sessions
+
+### Recognized browsers
+
+Open **Sessions → Recognized browsers**. Hodor recognizes a browser by a separate random cookie after a successful sign-in. The server stores a digest scoped to this tenant, account and host. A session cookie alone does not identify a recognized browser. The device cookie cannot sign anyone in.
+
+`GET /interaction/devices` requires the active session. The response lists up to 50 browsers by latest activity. `current` requires both the active session's device identifier and the matching browser cookie.
+
+```json
+{
+  "items": [{
+    "id": "f37532df-e720-4ac0-a9e2-d01dd07d0160",
+    "current": true,
+    "host": null,
+    "description": "Firefox",
+    "first_seen": "2026-12-04T10:00:00Z",
+    "last_seen": "2026-12-06T08:00:00Z",
+    "trusted_until": null
+  }]
+}
+```
+
+Send the session's `X-CSRF-Token` on both changes. Neither takes a request body.
+
+- **Trust this browser** sends `PUT /interaction/devices/current/trust`. Use a private browser and prove multiple factors in the preceding five minutes. Otherwise Hodor returns `session.device_proof_required`. Success returns `trusted_until` in UTC, 30 days from now. Trust is explicit and expires without automatic renewal. At most ten browsers can be trusted at once. The least recently used loses trust first.
+- **Forget browser** sends `DELETE /interaction/devices/{device_id}`. Success returns `204`. A missing browser or another person's identifier returns `404`. Forgetting immediately removes trust. End active sessions separately if you lost a device.
+
+On a shared installation the cookie is `__Secure-hodor_device` scoped to `/tenants/{slug}`. On a tenant host it is `__Host-hodor_device` scoped to `/`. It has `HttpOnly`, `Secure`, `SameSite=Lax` and a maximum age of 90 days. Clearing cookies makes the browser new on its next sign-in. The [flow](../architecture/contexts/authentication.md#sign-in-signals) determines whether recognition changes the required proofs.
+
+### Sign-in history
+
+`GET /interaction/sign-ins` uses the active session to identify the person and tenant. It takes no user identifier. It returns up to 100 records, newest first, with no session cookies or credentials.
+
+```json
+{
+  "items": [{
+    "recorded_at": "2026-12-04T11:00:00Z",
+    "outcome": "refused_by_limit",
+    "session_id": null,
+    "assurance": "single_factor",
+    "methods": ["password"],
+    "description": "Example browser",
+    "address": "203.0.113.9",
+    "host": null
+  }]
+}
+```
+
+The outcomes are `signed_in`, `stepped_up` and `refused_by_limit`. The last one has no session identifier. Only people who have proved their identity can receive a `409 session.limit_reached` refusal. The address and description come from the start of the session. A null host denotes the installation address.
+
+### Active sessions
 
 `GET /interaction/sessions` answers with the person's active sessions, newest first:
 
@@ -533,6 +679,7 @@ They are the ones the server kept when the session ended, read by the handle in 
       "expires_at": "2026-11-20T14:50:00Z",
       "address": "203.0.113.9",
       "description": "Mozilla/5.0 …",
+      "host": null,
       "applications": [
         { "client_id": "0193f1d0-…", "application": "Billing" }
       ]
@@ -541,7 +688,7 @@ They are the ones the server kept when the session ended, read by the handle in 
 }
 ```
 
-`current` marks the session of the browser that asks. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
+`current` marks the session of the browser that asks. `host` is the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host) the session was made at, such as `"login.example.com"`, or `null` for the installation's address: a session is good only at the address it was made at, and the list shows the sessions of both. `address` and `description` are what was seen when the session started, so that the person can recognize their own devices and notice one that is not theirs; the page reads the device from the description. `applications` are the applications signed in with the session, by name, ordered by it: the clients with an active grant of the person made in the session whose scopes hold `openid` ([the applications of a session](../architecture/contexts/oauth.md#the-applications-of-a-session)); an empty list when there are none. A session's token never appears, in this list or anywhere else.
 
 ### Ending other sessions
 
@@ -624,7 +771,7 @@ These routes are what [the person's own pages](../architecture/hosted-pages.md#a
 
 #### A recent sign-in
 
-Every request below that changes something, and beginning a WebAuthn registration, needs a session signed in to at most five minutes before. Confirming an authenticator application and finishing a WebAuthn registration do not: they finish what was begun with one. Without a recent sign-in the answer is:
+Every request below that changes something, and beginning a WebAuthn registration, needs a session signed in to at most five minutes before. Confirming an authenticator application, an HOTP token or a phone number, and finishing a WebAuthn registration, do not: they finish what was begun with one. Without a recent sign-in the answer is:
 
 | Situation | Status | Code |
 |---|---|---|
@@ -639,6 +786,9 @@ The pages then send the person to sign in again and bring them back.
 ```json
 {
   "authenticator_application": { "in_use": true },
+  "hotp": { "in_use": false },
+  "phone_number": { "hint": "••78", "second_factor": true },
+  "phone_numbers": true,
   "keys": [
     {
       "id": "0193f1d1-…",
@@ -657,6 +807,9 @@ The pages then send the person to sign in again and bring them back.
 | Field | Meaning |
 |---|---|
 | `authenticator_application` | Whether an application is in use; `null` when the installation offers none, because it cannot keep secrets |
+| `hotp` | Whether an HOTP token is in use; `null` when the installation offers none. Issue-190 |
+| `phone_number` | The end of the person's verified number, and whether it counts as a second factor in this tenant; `null` when they have none or the tenant has not turned phone numbers on. Issue-190 |
+| `phone_numbers` | Whether the tenant turned phone numbers on, so that the page offers to add one. Issue-190 |
 | `keys` | Security keys and passkeys, oldest first. `passkey` is whether the credential is discoverable; `last_used_at` is `null` until it is used |
 | `recovery_codes.remaining` | How many unused recovery codes the person has |
 | `second_factor_required` | Whether the tenant requires a second factor, so that removing the last one is refused |
@@ -674,6 +827,19 @@ The pages then send the person to sign in again and bring them back.
 ```
 
 The pages show `uri` as a QR code and `secret` as text, for an application that cannot scan. `POST /interaction/factors/authenticator-application/confirmation` with `{ "code": "123456" }` puts the application in use: `200` with `{}`, or with `recovery_codes` as for a first WebAuthn credential. `DELETE /interaction/factors/authenticator-application` removes it: `204`.
+
+#### An HOTP token
+
+`POST /interaction/factors/hotp`, with no body, begins enrolling a token in an application that counts presses, and answers `201`, once:
+
+```json
+{
+  "secret": "JBSWY3DPEHPK3PXP…",
+  "uri": "otpauth://hotp/Acme:ana%40example.com?secret=JBSW…&issuer=Acme&algorithm=SHA1&digits=6&counter=0"
+}
+```
+
+`POST /interaction/factors/hotp/confirmation` with `{ "code": "123456" }`, the first code, puts it in use: `200` with `{}`, or with `recovery_codes` as for a first factor. `POST /interaction/factors/hotp/resynchronization` with `{ "code": "123456", "next_code": "654321" }` brings back a token pressed too often away from Hodor: `200` with `{}`. `DELETE /interaction/factors/hotp` removes it: `204`. A hardware token is imported by an operator with [`hodor-cli hotp import`](../architecture/contexts/credential.md#command-line-tool), not here.
 
 #### Keys
 
@@ -695,6 +861,38 @@ The pages show `uri` as a QR code and `secret` as text, for an application that 
 | Removing the last second factor while the tenant requires one | `422` | `authentication.last_second_factor` |
 | Generating recovery codes without a second factor | `422` | `authentication.second_factor_missing` |
 | Another set of recovery codes was generated at the same moment | `409` | `credential.recovery_codes_conflict` |
+| The installation offers no HOTP token. Issue-190 | `404` | `credential.hotp_unavailable` |
+| No HOTP enrollment waits, or it waited more than ten minutes; or no token is in use to resynchronize or remove. Issue-190 | `404` | `credential.hotp_enrollment_not_found`, `credential.hotp_not_found` |
+| The code, or the two codes, are not codes the token shows. Issue-190 | `422` | `credential.hotp_code_wrong` |
+| Resynchronizing too often. Issue-190 | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+
+### One's phone number
+
+These routes are what the security page uses to [add a phone number](../architecture/contexts/authentication.md#adding-a-phone-number), in a tenant that turned phone numbers on. Asking for a code and removing the number need a [recent sign-in](#a-recent-sign-in), as the factors do; typing the code back finishes what asking began, and needs the session and its CSRF token only, so a code that arrives late still makes the number the person's.
+
+`POST /interaction/phone-number` with `{ "phone_number": "+55 11 91234-5678", "locale": "pt-BR" }` texts a code to the number and answers `202` with `{ "status": "accepted" }`, whoever holds the number. Asking again replaces the code.
+
+`POST /interaction/phone-number/confirmation` with `{ "code": "123456" }` makes the number the person's login identifier, verified, in place of the one they had, and answers `200`:
+
+```json
+{ "phone_number": "+5511912345678", "second_factor": true, "recovery_codes": ["7K2M-QX9D-4HVN-R8TA", …] }
+```
+
+`recovery_codes` is there only when the number is the person's first second factor and a new set was made with it. A number another person of the tenant held is taken from them.
+
+`DELETE /interaction/phone-number` removes the person's number: `204`. It is refused when it is their last second factor and the tenant requires one.
+
+| Situation | Status | Code |
+|---|---|---|
+| The tenant has not turned phone numbers on | `403` | `authentication.method_not_offered` |
+| The number is not a phone number once spaces and signs are taken out | `422` | `identity.phone_number_invalid` |
+| The number is of a country the tenant does not list | `422` | `identity.phone_number_country_not_allowed` |
+| The number is already the person's | `409` | `identity.identifier_duplicate` |
+| Nothing was asked, or the code expired, was replaced or the number was given to another person meanwhile | `404` | `authentication.phone_verification_not_found` |
+| The code is wrong. The fifth wrong code ends the verification | `422` | `authentication.phone_verification_code_wrong` |
+| Too much was asked about this number or from this address | `429`, with `Retry-After` | `authentication.too_many_attempts` |
+| The person has no number to remove | `404` | `identity.phone_number_not_found` |
+| Removing the last second factor while the tenant requires one | `422` | `authentication.last_second_factor` |
 
 ### The person's profile
 
@@ -912,6 +1110,10 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
   ],
   "offline_access": false,
   "registered": false,
+  "organization": {
+    "name": "Acme Corporation",
+    "logo": "/tenants/acme/branding/logos/7d0e…41fb.png"
+  },
   "csrf_token": "5b1e…"
 }
 ```
@@ -919,7 +1121,44 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 - `kind` `openid` is a scope of OpenID Connect, which the page words in the person's language by its name;
 - `kind` `resource` is a scope of a resource server, with the description and the resource server's name as the tenant's administrator wrote them;
 - `offline_access` says the application asks to keep access when the person is not there. It is not repeated in `scopes`;
-- `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name.
+- `registered` says the client [registered itself](../architecture/contexts/oauth.md#a-registered-client). `application` is then the client's own `client_name`, which no administrator checked, and the answer carries what the client named of [the addresses a person is shown](../architecture/contexts/oauth.md#addresses-a-person-is-shown), `client_uri`, `logo_uri`, `policy_uri` and `tos_uri`, each left out when it has none. A client an administrator made carries none of them, and `application` is its application's name;
+- `organization` is there when the request named [an organization](../architecture/contexts/oauth.md#the-organization-of-a-sign-in): its name, and the path of [its logo](../architecture/contexts/tenant.md#logos), or `null` when it has none. A request that names none carries no `organization`.
+
+**Authorization details.** From Issue-197, a request with [rich authorization requests](../architecture/contexts/oauth.md#what-the-person-is-asked) also carries `authorization_details`, one entry per detail, in the order the client sent them:
+
+```json
+"authorization_details": [
+  {
+    "type": "payment_initiation",
+    "resource_server": "Payments",
+    "display": {
+      "en": {
+        "name": "Payment",
+        "summary": [
+          { "text": "Pay " }, { "value": "45.00" }, { "text": " " }, { "value": "EUR" },
+          { "text": " to " }, { "value": "Merchant A" }
+        ]
+      },
+      "pt-BR": {
+        "name": "Pagamento",
+        "summary": [
+          { "text": "Pagar " }, { "value": "45.00" }, { "text": " " }, { "value": "EUR" },
+          { "text": " a " }, { "value": "Merchant A" }
+        ]
+      }
+    },
+    "members": [
+      { "pointer": "/instructedAmount/currency", "value": "EUR" },
+      { "pointer": "/instructedAmount/amount", "value": "45.00" },
+      { "pointer": "/creditorName", "value": "Merchant A" }
+    ]
+  }
+]
+```
+
+- `display` holds each language of the type, English always; the page shows the one it speaks, otherwise English. `name` and every `text` part are the tenant administrator's words; every `value` part is the client's, a string, a number, a boolean or `null`, or a list of those, which the page shows as a value and never as markup. A placeholder whose member the detail does not hold is `{ "value": null, "missing": true }`, which the page words as "not given".
+- `members` lists every scalar the client sent, by its JSON pointer, `type` apart, for the page to show folded.
+- A request without details carries no `authorization_details`.
 
 Without the cookie, with a request that does not wait for consent, that is another browser's, another session's or already answered, the answer is `404` with `oauth.consent_request_not_found`, in the same way for every reason.
 
@@ -928,7 +1167,7 @@ Without the cookie, with a request that does not wait for consent, that is anoth
 `POST /interaction/consent` with `{ "decision": "allow" }` or `{ "decision": "deny" }`. The request must be the one `GET` describes. The answer is recorded once; it is `200` with:
 
 ```json
-{ "continue": "/t/acme/oauth2/authorize/resume" }
+{ "continue": "/tenants/acme/oauth2/authorize/resume" }
 ```
 
 The page goes there, and the authorization endpoint answers the application: with a code after `allow`, with `access_denied` after `deny`. A request that was answered already, or none, is `404` with `oauth.consent_request_not_found`; a body that is not one of the two is `422` with `request.body_invalid`.
@@ -953,7 +1192,7 @@ The page goes there, and the authorization endpoint answers the application: wit
       "scopes": ["openid", "profile"],
       "given_at": "2026-11-18T09:40:02Z",
       "expires_at": "2027-11-18T09:40:02Z",
-      "sign_in_uri": "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+      "sign_in_uri": "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
     }
   ]
 }
@@ -1025,7 +1264,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 }
 ```
 
-`links` are the person's own, oldest first, each by its identifier and its provider; the subject is never answered. A link of a provider disabled since is still listed. `providers` are the tenant's enabled providers a person leaves for, OpenID Connect, GitHub and SAML; a directory is not among them.
+`links` are the person's own, oldest first, each by its identifier and its provider; the subject is never answered. A link of a provider disabled since is still listed, and so is one made [at a sign-in](#when-a-link-waits). `providers` are the tenant's enabled providers a person leaves for, OpenID Connect, GitHub and SAML; a directory is not among them.
 
 ### Linking an identity
 
@@ -1035,7 +1274,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 { "redirect": "https://accounts.example.com/authorize?response_type=code&…&state=link-…" }
 ```
 
-The state of a link starts with `link-`, so that the page the provider sends the person back to, `/t/{slug}/account/providers/{alias}/callback`, tells it from a sign-in's. The page then sends what arrived in its address to `POST /interaction/links/{alias}/callback`, the code and the state, or for SAML the state and the receipt:
+The state of a link starts with `link-`, so that the page the provider sends the person back to, `/tenants/{slug}/account/providers/{alias}/callback`, tells it from a sign-in's. The page then sends what arrived in its address to `POST /interaction/links/{alias}/callback`, the code and the state, or for SAML the state and the receipt:
 
 ```json
 { "code": "…", "state": "link-…" }
@@ -1094,7 +1333,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 }
 ```
 
-`application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart; `binding_message` is left out when the request has none. Only the person's own requests are listed, and only those of the tenant of the address.
+`application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart, and so is `authorization_details` from Issue-197, left out when the request has none; `binding_message` is left out when the request has none. Only the person's own requests are listed, and only those of the tenant of the address.
 
 ### The answer
 
@@ -1104,7 +1343,7 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 |---|---|
 | `{ "status": "denied" }` | The person denied: the client's next poll gets `access_denied` |
 | `{ "status": "approved" }` | The person allowed, and the session reaches [the level of the approval](../architecture/contexts/oauth.md#the-level-of-an-approval): the client's next poll gets the tokens |
-| `{ "status": "step_up", "continue": "/t/acme/account/sign-in?continue=account" }` | The person allowed, and the session does not reach the level: a [step-up](#a-step-up) was started, and the answer sets its sign-in cookie. The page goes to `continue`, where the person gives what the session lacks, and comes back to the account page, where the request still waits to be allowed again |
+| `{ "status": "step_up", "continue": "/tenants/acme/account/sign-in?continue=account" }` | The person allowed, and the session does not reach the level: a [step-up](#a-step-up) was started, and the answer sets its sign-in cookie. The page goes to `continue`, where the person gives what the session lacks, and comes back to the account page, where the request still waits to be allowed again |
 
 | Situation | Status | Code |
 |---|---|---|
@@ -1113,6 +1352,48 @@ Each needs a valid session cookie, and is answered `401` with `session.not_authe
 | A body that is not one of the two | `422` | `request.body_invalid` |
 
 Nothing is answered for the person before a button is pressed, and an answer is recorded once: `oauth.backchannel_authentication_approved` or `…_denied`, with `through` `account_page` and the person as the actor.
+
+## A device's code
+
+When a device without a keyboard asks for a sign-in through [the device authorization grant](../architecture/contexts/oauth.md#the-device-authorization-grant), it shows the person a user code. These routes are what [the device page](../architecture/hosted-pages.md#the-device-page) uses to look the code up and answer it. Issue-195.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /interaction/device` | What the code is for |
+| `POST /interaction/device/answer` | The person's answer to it |
+
+Each needs a valid session cookie, and is answered `401` with `session.not_authenticated` without one; each passes the origin check, and the answer needs the session's CSRF token in `X-CSRF-Token`, as [for a signed-in person](#protection-for-these-requests). Both are counted as the limited endpoint `device_verification`, 20 requests a minute per address, and not as `interaction` ([limits on requests](#limits-on-requests)).
+
+### What a code is for
+
+`POST /interaction/device` with `{ "user_code": "wdjb mjht" }`, the code as the person typed it: any case, with or without the hyphen and spaces. The answer is `200`:
+
+```json
+{
+  "user_code": "WDJB-MJHT",
+  "application": "Living-room television",
+  "scopes": [
+    { "scope": "openid", "kind": "openid" },
+    { "scope": "films:watch", "kind": "resource", "description": "Watch films", "resource_server": "Films" }
+  ],
+  "offline_access": true,
+  "expires_at": "2026-12-05T14:10:00Z"
+}
+```
+
+`user_code` is the code as the device shows it, for the page to show back; `application` and `scopes` are written as [the consent page's](#what-the-request-asks-for) are, `offline_access` apart, and so is `authorization_details` from Issue-197, left out when the request has none. Nothing is changed.
+
+### The answer to a code
+
+`POST /interaction/device/answer` with `{ "user_code": "WDJB-MJHT", "decision": "allow" }` or `"deny"`. The answer is `200`, `{ "status": "approved" }` or `{ "status": "denied" }`: the device's next poll gets the tokens, or `access_denied`. The approval carries the session's sign-in; the code is then used.
+
+| Situation | Status | Code |
+|---|---|---|
+| A code that is not eight letters of the alphabet once read, unknown, expired, already answered or redeemed, or of another tenant, alike | `404` | `oauth.user_code_unknown` |
+| A body that is not one of the two shapes above | `422` | `request.body_invalid` |
+| Too many codes from this address in the current minute | `429`, with `Retry-After` | `request.too_many_requests` |
+
+An answer is recorded once: `oauth.device_authorization_approved` or `…_denied`, with the person as the actor.
 
 ## Registering and recovering a password
 
@@ -1184,16 +1465,10 @@ The address recorded for a sign-in, and used to limit attempts, is the [client a
 
 ## Limits on requests
 
-Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`, and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
+Every request under `/interaction` is counted per address and per tenant, as the limited endpoint `interaction`; every asking for a text message, `POST /interaction/sign-in/steps/text_message_code/send`, `POST /interaction/sign-in/steps/text_message/send` and `POST /interaction/phone-number`, also as the limited endpoint `text_message` (Issue-190); and choosing an identity provider, `POST /interaction/sign-in/providers/{alias}`, as the limited endpoint `identity_provider`, and a device's code, `POST /interaction/device` and `POST /interaction/device/answer`, as the limited endpoint `device_verification`, 20 a minute per address, before anything else is done ([limits on requests](../architecture/contexts/tenant.md#limits-on-requests)). These bounds come before the attempt limits of the steps above, which stay.
 
 | Situation | Status | Code |
 |---|---|---|
 | Too many requests from this address, or to this tenant, in the current minute | `429`, with `Retry-After`, `RateLimit-Policy` and `RateLimit` | `request.too_many_requests` |
 
 Every answer of these paths carries `RateLimit-Policy` and `RateLimit`. People behind one address, such as a company's network, share its bound: 1,200 requests a minute by default, which the operator may raise.
-
-## Not built yet
-
-| Item | Planned in |
-|---|---|
-| The `__Host-` cookie variant for a tenant's own host | Phase 3 |

@@ -87,6 +87,7 @@ pub trait ApiKeyStore: Send + Sync {
 /// The use cases of API keys.
 #[derive(Clone)]
 pub struct ApiKeyService {
+    retired: bool,
     units_of_work: Arc<dyn UnitOfWorkFactory>,
     keys: Arc<dyn ApiKeyStore>,
     digest: Arc<dyn Digest>,
@@ -122,12 +123,31 @@ impl ApiKeyService {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            retired: false,
             units_of_work,
             keys,
             digest,
             random,
             clock,
         }
+    }
+
+    /// Keep the inventory and revocation paths for older deployments.
+    /// Workload credentials can no longer be issued, rotated or presented.
+    #[must_use]
+    pub const fn retired(mut self) -> Self {
+        self.retired = true;
+        self
+    }
+
+    fn check_issuance(&self) -> Result<(), DomainError> {
+        if self.retired {
+            return Err(DomainError::invalid(
+                "credential.workload_spiffe_required",
+                "use a SPIFFE client for this service account or agent",
+            ));
+        }
+        Ok(())
     }
 
     /// Makes a key for `holder`. The key itself is returned once.
@@ -145,6 +165,7 @@ impl ApiKeyService {
         lifetime: Duration,
         caller: Caller,
     ) -> Result<(ApiKey, ApiKeySecret), DomainError> {
+        self.check_issuance()?;
         let now = self.clock.now();
         let (key, secret, event) = ApiKey::create(
             holder,
@@ -194,6 +215,7 @@ impl ApiKeyService {
         overlap: Duration,
         caller: Caller,
     ) -> Result<(ApiKey, ApiKeySecret), DomainError> {
+        self.check_issuance()?;
         let now = self.clock.now();
         let mut uow = self.units_of_work.begin(tenant).await?;
         let mut old = self.load(uow.as_mut(), holder, id).await?;
@@ -278,6 +300,9 @@ impl ApiKeyService {
         tenant: &TenantContext,
         presented: &str,
     ) -> Result<Option<ApiKey>, DomainError> {
+        if self.retired {
+            return Ok(None);
+        }
         let Some(hash) = ApiKeyHash::of_presented(presented, self.digest.as_ref()) else {
             return Ok(None);
         };

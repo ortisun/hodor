@@ -27,6 +27,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 hodor-federation = { path = ".", features = ["testing"] }
+hodor-identity = { workspace = true, features = ["testing"] }
 hodor-kernel = { workspace = true, features = ["testing"] }
 hodor-saml = { workspace = true, features = ["testing"] }
 tokio.workspace = true

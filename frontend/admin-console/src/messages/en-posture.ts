@@ -2,20 +2,20 @@
 // The posture's words for "Read again" are the policies' (`en-policies.ts`).
 
 export const enPosture = {
-  postureLead: "Whether the tenant is configured safely and whether anything is wrong right now, as the server computes it.",
+  postureLead: "Review configuration risks, active alerts and recent changes.",
   postureScoreTitle: "Score",
   postureScoreOf: (score: number) => `Score ${score} of 100`,
   postureOutOf: "of 100",
   postureComputed: (when: string) => `Computed ${when}`,
-  postureTrend: "Over 30 days",
+  postureTrend: "Last 30 days",
   postureTrendSummary: (first: number, day: string, last: number) => `${first} on ${day}, ${last} today`,
-  postureTrendOnlyToday: (score: number) => `${score} today, the only day with a score so far`,
+  postureTrendOnlyToday: (score: number) => `${score} today · First measurement`,
   postureCounts: "Findings that count in the score, by severity, and findings accepted",
   severities: { high: "High", medium: "Medium", low: "Low" } as Record<string, string>,
   findingsAccepted: "Accepted",
   findingsTitle: "Findings",
   noFindings: "No findings",
-  noFindingsHint: "Every check passes. A finding appears here as soon as a check finds something.",
+  noFindingsHint: "All checks passed.",
   postureChecks: {
     administrator_without_phishing_resistant_factor: "Administrator without a security key or a passkey",
     break_glass_account_used: "Break-glass account used",
@@ -29,6 +29,7 @@ export const enPosture = {
     registration_without_pkce: "Client registration lets confidential clients go without PKCE",
     identity_provider_trusts_email: "Identity provider taken at its word for every address",
     domain_verification_failing: "Verified domain whose record is no longer found or cannot be looked up",
+    flow_method_turned_off: "Sign-in flow in force names a method the tenant turned off",
     password_policy_below_baseline: "Password policy below the baseline",
     client_secret_expiring: "Client secret expiring within 14 days",
     session_lifetime_above_baseline: "Session lifetimes above the baseline",
@@ -56,6 +57,8 @@ export const enPosture = {
       "Stop taking every address the provider gives as vouched for, unless it vouches for every one.",
     domain_verification_failing:
       "Publish the domain's TXT record again and verify the domain, or release it if the tenant no longer uses it. If the lookup failed, ask the operator to check the resolver: the domain keeps its verification meanwhile.",
+    flow_method_turned_off:
+      "Turn the method on again, or publish a version of the sign-in flow without it.",
     password_policy_below_baseline:
       "Raise the minimum length to 12 and reject passwords found in breach lists.",
     client_secret_expiring: "Give the client a new secret and put it in the application before the old one expires.",
@@ -68,6 +71,7 @@ export const enPosture = {
     key: "Signing key",
     identity_provider: "Identity provider",
     resource_server: "Resource server",
+    flow_version: "Version of the sign-in flow",
     tenant: "Tenant",
   } as Record<string, string>,
   findingSince: (when: string) => `Since ${when}`,

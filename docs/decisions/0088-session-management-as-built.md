@@ -4,7 +4,7 @@ Status: Proposed (requested by the project owner, who asked for every OpenID cer
 
 ## Context
 
-[Decision 0050](0050-logout-and-session-state-in-the-browser.md) chose how Hodor builds [OpenID Connect Session Management 1.0](https://openid.net/specs/openid-connect-session-1_0.html): a browser state of 32 random bytes in a cookie a script can read, `session_state` in the authorization response, and a `check_session_iframe` at `/t/{slug}/oauth2/check-session`, off unless the tenant turns it on. Building it, Issue-140, left five questions open.
+[Decision 0050](0050-logout-and-session-state-in-the-browser.md) chose how Hodor builds [OpenID Connect Session Management 1.0](https://openid.net/specs/openid-connect-session-1_0.html): a browser state of 32 random bytes in a cookie a script can read, `session_state` in the authorization response, and a `check_session_iframe` at `/tenants/{slug}/oauth2/check-session`, off unless the tenant turns it on. Building it, Issue-140, left five questions open.
 
 - **When the cookie is written.** "Made when a session starts and replaced when it ends or its person changes." A session starts in the interaction interface, which knows nothing of the tenant's OAuth settings. Some sessions end with no browser to write a cookie to: an administrator ends them, a password reset, a directory deprovisioning, or they run out.
 - **Which answers carry `session_state`.** "Every authorization response, success or error, to a client that asks for it." A request refused while it is being checked is not yet known to be a request of OpenID Connect, or to come from a page that could load the iframe.
@@ -18,7 +18,7 @@ The suite's plan, `oidcc-session-management-certification-test-plan`, runs one t
 
 ### The browser state is made at the authorization endpoint, and forgotten at every sign-in and sign-out
 
-- **The cookie is `__Secure-hodor_browser_state`**, with the prefix that Hodor's other cookies carry. It is `Secure`, `SameSite=None`, `Path=/t/{slug}` and not `HttpOnly`, as Decision 0050 says. Its value is 32 random bytes in base64url, 43 characters. Anything else in it is read as no browser state.
+- **The cookie is `__Secure-hodor_browser_state`**, with the prefix that Hodor's other cookies carry. It is `Secure`, `SameSite=None`, `Path=/tenants/{slug}` and not `HttpOnly`, as Decision 0050 says. Its value is 32 random bytes in base64url, 43 characters. Anything else in it is read as no browser state.
 - **The authorization endpoint makes it.** In a tenant that turns session management on, every answer of the endpoint, `/authorize` and `/authorize/resume`, looks at the browser's session and its cookie:
 
   | The browser has | The browser state of the answer | The cookie |
@@ -40,10 +40,10 @@ The suite's plan, `oidcc-session-management-certification-test-plan`, runs one t
 
 ### The iframe answers only the origins of the client's redirect addresses
 
-- **The page** is `/t/{slug}/oauth2/check-session`, static, with one script of Hodor's that its content security policy names by its SHA-256, as [the page of `form_post`](../architecture/contexts/oauth.md#the-page-of-form_post) does. It loads nothing from any other site.
+- **The page** is `/tenants/{slug}/oauth2/check-session`, static, with one script of Hodor's that its content security policy names by its SHA-256, as [the page of `form_post`](../architecture/contexts/oauth.md#the-page-of-form_post) does. It loads nothing from any other site.
 - **It may be framed by any site served over HTTPS**: `frame-ancestors https:`, and no `X-Frame-Options`. The iframe reads a cookie of Hodor's from within a page of another site, and computes with the browser's SubtleCrypto, which only a secure context has: an ancestor that is not HTTPS could not use it anyway.
 - **A message is `client_id session_state`**, split at its last space, the salt after the last `.` of the second part. Anything else is answered `error`.
-- **The caller's origin is checked** before anything is computed, as the specification's example does. The iframe asks Hodor, at `/t/{slug}/oauth2/check-session/origin`, whether the caller's origin is the origin of one of the client's redirect addresses, the client enabled and its application too. The answer is `200` with `{"registered": true}` or `false`, and carries no header that lets another site read it: only a page of Hodor's own can. The iframe keeps each answer for as long as it is loaded. A caller whose origin is not the client's is answered `error`, and nothing is computed for it.
+- **The caller's origin is checked** before anything is computed, as the specification's example does. The iframe asks Hodor, at `/tenants/{slug}/oauth2/check-session/origin`, whether the caller's origin is the origin of one of the client's redirect addresses, the client enabled and its application too. The answer is `200` with `{"registered": true}` or `false`, and carries no header that lets another site read it: only a page of Hodor's own can. The iframe keeps each answer for as long as it is loaded. A caller whose origin is not the client's is answered `error`, and nothing is computed for it.
 - **Then it answers** `unchanged` when the value it computes from the cookie it reads equals the `session_state`, and `changed` otherwise.
 - **It does not check that the caller is its parent.** The suite's relying party asks from a frame beside the iframe, not from the page that holds both, and the specification's own example answers `event.source`, whoever it is.
 

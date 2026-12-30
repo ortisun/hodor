@@ -1,12 +1,16 @@
 //! The use cases of the authentication context: running a sign-in.
 
-use crate::application::ports::{RoutingQuestion, SignInRouting, TransactionStore};
+use crate::application::flows::FlowService;
+use crate::application::ports::{
+    RoutingQuestion, SignInCompletion, SignInRouting, TransactionStore,
+};
 use crate::application::routing::{Routing, own_address, own_ways_allowed};
 use crate::domain::authenticator::{ExternalInput, StepInput};
 use crate::domain::engine::{FlowEngine, Progress, Submitted, method_not_offered};
 use crate::domain::enrollment::Enrolled;
 use crate::domain::event::AuthenticationEvent;
 use crate::domain::flow::AuthFlow;
+use crate::domain::flow_version::Ended;
 use crate::domain::transaction::{AuthTransaction, TransactionId, TransactionState};
 use hodor_identity::api::{BreakGlassService, BreakGlassUse, IdentifierKind, IdentityService};
 use hodor_kernel::{
@@ -36,6 +40,9 @@ pub enum SignIn {
         transaction_id: TransactionId,
         /// The key of the step that is expected.
         step: String,
+        /// The kinds the person may answer when the step is a choice, in
+        /// the flow's order; empty otherwise.
+        options: Vec<String>,
         /// The recovery codes made with a second factor the last step put
         /// in use, to be shown once; empty otherwise.
         recovery_codes: Vec<Secret<String>>,
@@ -46,6 +53,9 @@ pub enum SignIn {
         transaction_id: TransactionId,
         /// The key of the step that is expected.
         step: String,
+        /// The kinds the person may answer when the step is a choice, in
+        /// the flow's order; empty otherwise.
+        options: Vec<String>,
         /// How many more rejections the sign-in tolerates.
         attempts_left: u32,
     },
@@ -74,6 +84,9 @@ pub struct StartedSignIn {
     pub secret: Secret<String>,
     /// The key of the first step.
     pub step: String,
+    /// The kinds the person may answer when the first step is a choice, in
+    /// the flow's order; empty otherwise.
+    pub options: Vec<String>,
 }
 
 /// What a step-up is asked to do: raise this session of this person,
@@ -137,6 +150,8 @@ pub struct AuthenticationService {
     clock: Arc<dyn Clock>,
     break_glass: Option<BreakGlassService>,
     routing: Routing,
+    completion: Option<Arc<dyn SignInCompletion>>,
+    flows: Option<FlowService>,
 }
 
 impl std::fmt::Debug for AuthenticationService {
@@ -216,6 +231,8 @@ impl AuthenticationService {
             clock,
             break_glass: None,
             routing: None,
+            completion: None,
+            flows: None,
         })
     }
 
@@ -238,6 +255,58 @@ impl AuthenticationService {
     pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
         self.routing = Some(routing);
         self
+    }
+
+    /// Tells `completion` of every sign-in that completes, before its
+    /// session starts, as the federation context needs to make a link that
+    /// waited for it. Without it, nobody is told.
+    #[must_use]
+    pub fn with_completion(mut self, completion: Arc<dyn SignInCompletion>) -> Self {
+        self.completion = Some(completion);
+        self
+    }
+
+    /// Runs each sign-in on the flow its tenant has in force, as `flows`
+    /// keeps it, and records what the version in report-only would have
+    /// asked. Without it, every sign-in runs on the flow given to
+    /// [`AuthenticationService::new`].
+    #[must_use]
+    pub fn with_flows(mut self, flows: FlowService) -> Self {
+        self.flows = Some(flows);
+        self
+    }
+
+    /// The use cases of the tenants' flows this service runs sign-ins
+    /// on, when it was given them.
+    #[must_use]
+    pub const fn flows(&self) -> Option<&FlowService> {
+        self.flows.as_ref()
+    }
+
+    /// The flow a sign-in of the tenant starts on now.
+    async fn flow_now(&self, tenant: &TenantContext) -> Result<Arc<AuthFlow>, DomainError> {
+        match &self.flows {
+            Some(flows) => flows.in_force(tenant).await,
+            None => Ok(self.flow.clone()),
+        }
+    }
+
+    /// The flow a sign-in started on, which it keeps to its end, whatever
+    /// is published meanwhile.
+    async fn flow_of(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+    ) -> Result<Arc<AuthFlow>, DomainError> {
+        let state = transaction.snapshot();
+        match &self.flows {
+            Some(flows) => {
+                flows
+                    .flow_named(tenant, &state.flow_name, state.flow_version)
+                    .await
+            }
+            None => Ok(self.flow.clone()),
+        }
     }
 
     /// Starts a sign-in. Returns its identifier, the secret that binds it
@@ -274,15 +343,18 @@ impl AuthenticationService {
         let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let binding = self.digest.sha256(secret.as_bytes());
 
-        let transaction = AuthTransaction::start(&self.flow, client, binding, self.clock.now())
+        let flow = self.flow_now(tenant).await?;
+        let transaction = AuthTransaction::start(&flow, client, binding, self.clock.now())
             .for_application(application);
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.transactions.insert(uow.as_mut(), &transaction).await?;
         uow.commit().await?;
+        let (step, options) = self.waiting(tenant, &flow, &transaction).await?;
         Ok(StartedSignIn {
             transaction_id: transaction.id(),
             secret: Secret::from(secret),
-            step: self.pending_step(&transaction)?,
+            step,
+            options,
         })
     }
 
@@ -311,9 +383,10 @@ impl AuthenticationService {
         self.random.fill(&mut bytes);
         let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let binding = self.digest.sha256(secret.as_bytes());
-        let satisfied = self.engine.satisfied_by(&self.flow, &request.carried);
+        let flow = self.flow_now(tenant).await?;
+        let satisfied = self.engine.satisfied_by(&flow, &request.carried);
         let mut transaction = AuthTransaction::start_step_up(
-            &self.flow,
+            &flow,
             client,
             binding,
             self.clock.now(),
@@ -325,27 +398,29 @@ impl AuthenticationService {
             request.demanded,
         );
         let demanded = self.demanded(tenant, &transaction).await?;
-        let must_reach = self.flow.minimum_assurance.max(demanded);
+        let must_reach = flow.minimum_assurance.max(demanded);
         if !self
             .engine
-            .reachable(tenant, &self.flow, &transaction, must_reach)
+            .reachable(tenant, &flow, &transaction, must_reach)
             .await?
         {
             return Ok(StepUp::Unreachable);
         }
         self.engine
-            .settle(tenant, &self.flow, &mut transaction, demanded)
+            .settle(tenant, &flow, &mut transaction, demanded)
             .await?;
-        if transaction.all_steps_satisfied(&self.flow) {
+        if transaction.all_steps_satisfied(&flow) {
             return Ok(StepUp::NotNeeded);
         }
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.transactions.insert(uow.as_mut(), &transaction).await?;
         uow.commit().await?;
+        let (step, options) = self.waiting(tenant, &flow, &transaction).await?;
         Ok(StepUp::Started(StartedSignIn {
             transaction_id: transaction.id(),
             secret: Secret::from(secret),
-            step: self.pending_step(&transaction)?,
+            step,
+            options,
         }))
     }
 
@@ -393,9 +468,10 @@ impl AuthenticationService {
         self.random.fill(&mut bytes);
         let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let binding = self.digest.sha256(secret.as_bytes());
-        let satisfied = self.engine.satisfied_by(&self.flow, &proven);
+        let flow = self.flow_now(tenant).await?;
+        let satisfied = self.engine.satisfied_by(&flow, &proven);
         let mut transaction = AuthTransaction::start_proven(
-            &self.flow,
+            &flow,
             client,
             binding,
             self.clock.now(),
@@ -409,19 +485,24 @@ impl AuthenticationService {
         // any sign-in does.
         let demanded = self.demanded(tenant, &transaction).await?;
         self.engine
-            .settle(tenant, &self.flow, &mut transaction, demanded)
+            .settle(tenant, &flow, &mut transaction, demanded)
             .await?;
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.transactions.insert(uow.as_mut(), &transaction).await?;
         uow.commit().await?;
-        if !transaction.all_steps_satisfied(&self.flow) {
+        if !transaction.all_steps_satisfied(&flow) {
+            let (step, options) = self.waiting(tenant, &flow, &transaction).await?;
             return Ok(ProvenSignIn::Started(StartedSignIn {
                 transaction_id: transaction.id(),
                 secret: Secret::from(secret),
-                step: self.pending_step(&transaction)?,
+                step,
+                options,
             }));
         }
-        match self.complete(tenant, transaction, "password").await? {
+        match self
+            .complete(tenant, &flow, transaction, "password")
+            .await?
+        {
             SignIn::Completed { session, token, .. } => {
                 Ok(ProvenSignIn::Completed { session, token })
             }
@@ -444,7 +525,8 @@ impl AuthenticationService {
     ///
     /// Returns an error if the tenant's settings cannot be read.
     pub async fn alternatives(&self, tenant: &TenantContext) -> Result<Vec<String>, DomainError> {
-        self.engine.offered_alternatives(tenant, &self.flow).await
+        let flow = self.flow_now(tenant).await?;
+        self.engine.offered_alternatives(tenant, &flow).await
     }
 
     /// Says which step a sign-in is waiting for, so that its page can be
@@ -462,7 +544,8 @@ impl AuthenticationService {
     ) -> Result<SignIn, DomainError> {
         let transaction = self.load(tenant, id, secret).await?;
         transaction.require_in_progress(self.clock.now())?;
-        self.pending(&transaction)
+        let flow = self.flow_of(tenant, &transaction).await?;
+        self.pending(tenant, &flow, &transaction).await
     }
 
     /// Where a sign-in in progress comes from: the application it is made
@@ -507,13 +590,16 @@ impl AuthenticationService {
     ) -> Result<serde_json::Value, DomainError> {
         let loaded = self.load(tenant, id, secret).await?;
         let mut transaction = loaded.clone();
+        let flow = self.flow_of(tenant, &transaction).await?;
+        let demanded = self.demanded(tenant, &transaction).await?;
         let options = self
             .engine
             .challenge(
                 tenant,
-                &self.flow,
+                &flow,
                 &mut transaction,
                 &asked,
+                demanded,
                 self.clock.now(),
             )
             .await?;
@@ -551,12 +637,13 @@ impl AuthenticationService {
         let now = self.clock.now();
         let step = input.step_key().to_owned();
         let step = step.as_str();
-        self.hold_identifier_to_route(tenant, &transaction, &input, now)
+        let flow = self.flow_of(tenant, &transaction).await?;
+        self.hold_identifier_to_route(tenant, &flow, &transaction, &input, now)
             .await?;
         let demanded = self.demanded(tenant, &transaction).await?;
         let Submitted { progress, enrolled } = self
             .engine
-            .submit_step(tenant, &self.flow, &mut transaction, &input, demanded, now)
+            .submit_step(tenant, &flow, &mut transaction, &input, demanded, now)
             .await?;
         // The factor is in use already, whatever becomes of the sign-in.
         let recovery_codes = match enrolled {
@@ -567,7 +654,7 @@ impl AuthenticationService {
         match progress {
             Progress::Next { .. } => {
                 self.store(tenant, &transaction, None).await?;
-                let mut pending = self.pending(&transaction)?;
+                let mut pending = self.pending(tenant, &flow, &transaction).await?;
                 if let SignIn::Pending {
                     recovery_codes: shown,
                     ..
@@ -582,9 +669,11 @@ impl AuthenticationService {
                     .await?;
                 // The step the sign-in is waiting for, which is not the
                 // one that was tried when an alternative was rejected.
+                let (step, options) = self.waiting(tenant, &flow, &transaction).await?;
                 Ok(SignIn::Rejected {
                     transaction_id: transaction.id(),
-                    step: self.pending_step(&transaction)?,
+                    step,
+                    options,
                     attempts_left,
                 })
             }
@@ -595,22 +684,25 @@ impl AuthenticationService {
             }
             // A temporary password was proved: the person chooses a new one
             // before the sign-in completes.
-            Progress::ReadyToComplete if transaction.awaits_new_password(&self.flow) => {
+            Progress::ReadyToComplete if transaction.awaits_new_password(&flow) => {
                 self.store(tenant, &transaction, None).await?;
                 Ok(SignIn::Pending {
                     transaction_id: transaction.id(),
                     step: NEW_PASSWORD.to_owned(),
+                    options: Vec::new(),
                     recovery_codes,
                 })
             }
-            Progress::ReadyToComplete => match self.complete(tenant, transaction, step).await? {
-                SignIn::Completed { session, token, .. } => Ok(SignIn::Completed {
-                    session,
-                    token,
-                    recovery_codes,
-                }),
-                other => Ok(other),
-            },
+            Progress::ReadyToComplete => {
+                match self.complete(tenant, &flow, transaction, step).await? {
+                    SignIn::Completed { session, token, .. } => Ok(SignIn::Completed {
+                        session,
+                        token,
+                        recovery_codes,
+                    }),
+                    other => Ok(other),
+                }
+            }
         }
     }
 
@@ -621,6 +713,7 @@ impl AuthenticationService {
     async fn hold_identifier_to_route(
         &self,
         tenant: &TenantContext,
+        flow: &AuthFlow,
         transaction: &AuthTransaction,
         input: &StepInput,
         now: hodor_kernel::Timestamp,
@@ -630,7 +723,7 @@ impl AuthenticationService {
         };
         if self.routing.is_none()
             || transaction.state_at(now) != TransactionState::InProgress
-            || self.pending_step(transaction).ok().as_deref() != Some(input.step_key())
+            || Self::pending_step(flow, transaction).ok().as_deref() != Some(input.step_key())
         {
             return Ok(());
         }
@@ -662,7 +755,8 @@ impl AuthenticationService {
         secret: &str,
     ) -> Result<UserId, DomainError> {
         let transaction = self.load(tenant, id, secret).await?;
-        self.waiting_for_new_password(&transaction)
+        let flow = self.flow_of(tenant, &transaction).await?;
+        self.waiting_for_new_password(&flow, &transaction)
     }
 
     /// Completes a sign-in that waited for [`NEW_PASSWORD`], once the
@@ -680,7 +774,8 @@ impl AuthenticationService {
         secret: &str,
     ) -> Result<SignIn, DomainError> {
         let mut transaction = self.load(tenant, id, secret).await?;
-        let user_id = self.waiting_for_new_password(&transaction)?;
+        let flow = self.flow_of(tenant, &transaction).await?;
+        let user_id = self.waiting_for_new_password(&flow, &transaction)?;
         transaction.record_new_password_chosen();
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.record(
@@ -688,21 +783,23 @@ impl AuthenticationService {
             &AuthenticationEvent::TemporaryPasswordReplaced { user_id },
         )?;
         uow.commit().await?;
-        self.complete(tenant, transaction, NEW_PASSWORD).await
+        self.complete(tenant, &flow, transaction, NEW_PASSWORD)
+            .await
     }
 
     fn waiting_for_new_password(
         &self,
+        flow: &AuthFlow,
         transaction: &AuthTransaction,
     ) -> Result<UserId, DomainError> {
         transaction.require_in_progress(self.clock.now())?;
         match transaction.candidate() {
-            Some(user_id) if transaction.awaits_new_password(&self.flow) => Ok(user_id),
+            Some(user_id) if transaction.awaits_new_password(flow) => Ok(user_id),
             _ => Err(DomainError::invalid(
                 "authentication.unexpected_step",
                 format!(
                     "this sign-in is waiting for the `{}` step",
-                    self.pending_step(transaction)?
+                    Self::pending_step(flow, transaction)?
                 ),
             )),
         }
@@ -751,9 +848,41 @@ impl AuthenticationService {
     async fn complete(
         &self,
         tenant: &TenantContext,
-        mut transaction: AuthTransaction,
+        flow: &AuthFlow,
+        transaction: AuthTransaction,
         last_step: &str,
     ) -> Result<SignIn, DomainError> {
+        let demanded = self.demanded(tenant, &transaction).await?;
+        let (outcome, transaction) = self
+            .complete_on(tenant, flow, transaction, last_step, demanded)
+            .await?;
+        // Once the sign-in's answer is decided and its own units of work
+        // committed: what the version in report-only would have asked.
+        if let Some(flows) = &self.flows {
+            let ended = match &outcome {
+                SignIn::Completed { .. } => Some(Ended::Completed),
+                SignIn::Failed => Some(Ended::Failed),
+                _ => None,
+            };
+            if let Some(ended) = ended {
+                flows
+                    .record_sign_in(tenant, &transaction, demanded, ended)
+                    .await;
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Completes a sign-in, answering how it ended and the sign-in as it
+    /// was last stored.
+    async fn complete_on(
+        &self,
+        tenant: &TenantContext,
+        flow: &AuthFlow,
+        mut transaction: AuthTransaction,
+        last_step: &str,
+        demanded: Assurance,
+    ) -> Result<(SignIn, AuthTransaction), DomainError> {
         let now = self.clock.now();
         // The last check, made at the moment of completion: the user must
         // be allowed to sign in now, whatever was true at earlier steps.
@@ -763,14 +892,27 @@ impl AuthenticationService {
         };
         // What the sign-in must reach is read again: the tenant's policy
         // as it is now, whatever it was at earlier steps.
-        let must_reach = self
-            .flow
-            .minimum_assurance
-            .max(self.demanded(tenant, &transaction).await?);
+        let must_reach = flow.minimum_assurance.max(demanded);
         let assurance = self
             .engine
             .assurance(&transaction)
             .filter(|reached| *reached >= must_reach);
+        // Losing trust while another proof was pending invalidates any
+        // earlier decision made with the trusted browser condition.
+        let allowed = if allowed
+            && transaction
+                .snapshot()
+                .signals
+                .is_some_and(|s| s.trusted_device)
+        {
+            if let Some(user) = transaction.candidate() {
+                self.sessions.device_signals(tenant, user).await?.1
+            } else {
+                false
+            }
+        } else {
+            allowed
+        };
         let (Some(assurance), true) = (assurance, allowed) else {
             transaction.cancel();
             self.store(
@@ -779,15 +921,22 @@ impl AuthenticationService {
                 Some(self.failed(last_step, &transaction)),
             )
             .await?;
-            return Ok(SignIn::Failed);
+            return Ok((SignIn::Failed, transaction));
         };
 
         // Marking the transaction completed is guarded by its version, so
         // only one request gets past this point.
-        let user_id = transaction.complete(&self.flow, now)?;
+        let user_id = transaction.complete(flow, now)?;
         self.store(tenant, &transaction, None).await?;
 
         let methods = transaction.snapshot().satisfied_methods.clone();
+        // A link that waited for this sign-in is made now, once the person
+        // proved the account it is for, before the session starts.
+        if let Some(completion) = &self.completion {
+            completion
+                .completed(tenant, transaction.id(), user_id, &methods)
+                .await?;
+        }
         let started = match transaction.snapshot().raised_session {
             // A step-up raises its session, only while it is still active
             // and still the person's.
@@ -804,7 +953,9 @@ impl AuthenticationService {
                 .await
             {
                 Ok(raised) => raised,
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(SignIn::Failed),
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return Ok((SignIn::Failed, transaction));
+                }
                 Err(error) => return Err(error),
             },
             None => {
@@ -848,17 +999,21 @@ impl AuthenticationService {
             )
             .await?;
         let event = AuthenticationEvent::Succeeded {
+            signals: transaction.snapshot().signals,
             user_id,
             session_id: session.id().to_string(),
             methods,
         };
         self.record(uow.as_mut(), &event)?;
         uow.commit().await?;
-        Ok(SignIn::Completed {
-            session: Box::new(session),
-            token,
-            recovery_codes: Vec::new(),
-        })
+        Ok((
+            SignIn::Completed {
+                session: Box::new(session),
+                token,
+                recovery_codes: Vec::new(),
+            },
+            transaction,
+        ))
     }
 
     async fn start_session(
@@ -869,14 +1024,35 @@ impl AuthenticationService {
         assurance: Assurance,
         methods: Vec<String>,
     ) -> Result<(Session, SessionToken), DomainError> {
-        let policy = self
-            .tenants
-            .get(tenant)
-            .await?
-            .snapshot()
-            .settings
-            .session
-            .clone();
+        use hodor_session::api::SessionLimit;
+        use hodor_tenant::api::WhenReached;
+        let found = self.tenants.get(tenant).await?;
+        let settings = &found.snapshot().settings;
+        let policy = &settings.session;
+        let limit = match (
+            settings.session_limit.maximum,
+            settings.session_limit.when_reached,
+        ) {
+            (None, _) => SessionLimit::Unlimited,
+            (Some(n), WhenReached::EndOldest) => SessionLimit::EndOldest(n),
+            (Some(n), WhenReached::RefuseNew) => {
+                // Emergency access must remain possible at the limit.
+                let emergency = if let Some(service) = &self.break_glass {
+                    match service.get(tenant, user_id).await {
+                        Ok(_) => true,
+                        Err(e) if e.code() == "identity.break_glass_account_not_found" => false,
+                        Err(e) => return Err(e),
+                    }
+                } else {
+                    false
+                };
+                if emergency {
+                    SessionLimit::EndOldest(n)
+                } else {
+                    SessionLimit::RefuseNew(n)
+                }
+            }
+        };
         let command = StartSession {
             user_id,
             assurance,
@@ -887,7 +1063,9 @@ impl AuthenticationService {
             },
             client: transaction.snapshot().client.clone(),
         };
-        self.sessions.start(tenant, command, Caller::system()).await
+        self.sessions
+            .start_limited(tenant, command, Caller::system(), limit)
+            .await
     }
 
     /// The assurance a sign-in must reach beyond the flow's own minimum:
@@ -959,12 +1137,11 @@ impl AuthenticationService {
         uow.commit().await
     }
 
-    fn pending_step(&self, transaction: &AuthTransaction) -> Result<String, DomainError> {
-        if transaction.awaits_new_password(&self.flow) {
+    fn pending_step(flow: &AuthFlow, transaction: &AuthTransaction) -> Result<String, DomainError> {
+        if transaction.awaits_new_password(flow) {
             return Ok(NEW_PASSWORD.to_owned());
         }
-        self.flow
-            .steps
+        flow.steps
             .get(transaction.snapshot().current_step)
             .map(|step| step.key.clone())
             .ok_or_else(|| {
@@ -975,10 +1152,43 @@ impl AuthenticationService {
             })
     }
 
-    fn pending(&self, transaction: &AuthTransaction) -> Result<SignIn, DomainError> {
+    /// The step a sign-in waits for, and when it is a choice the kinds the
+    /// person may answer.
+    async fn waiting(
+        &self,
+        tenant: &TenantContext,
+        flow: &AuthFlow,
+        transaction: &AuthTransaction,
+    ) -> Result<(String, Vec<String>), DomainError> {
+        let step = Self::pending_step(flow, transaction)?;
+        let is_choice = flow
+            .steps
+            .get(transaction.snapshot().current_step)
+            .is_some_and(|current| current.key == step && current.is_choice());
+        if !is_choice {
+            return Ok((step, Vec::new()));
+        }
+        let must_reach = flow
+            .minimum_assurance
+            .max(self.demanded(tenant, transaction).await?);
+        let options = self
+            .engine
+            .options_offered(tenant, flow, transaction, must_reach)
+            .await?;
+        Ok((step, options))
+    }
+
+    async fn pending(
+        &self,
+        tenant: &TenantContext,
+        flow: &AuthFlow,
+        transaction: &AuthTransaction,
+    ) -> Result<SignIn, DomainError> {
+        let (step, options) = self.waiting(tenant, flow, transaction).await?;
         Ok(SignIn::Pending {
             transaction_id: transaction.id(),
-            step: self.pending_step(transaction)?,
+            step,
+            options,
             recovery_codes: Vec::new(),
         })
     }

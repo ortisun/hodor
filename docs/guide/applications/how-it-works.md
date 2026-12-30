@@ -7,10 +7,10 @@ This page explains the two ways an application gets tokens from Hodor: a person 
 ![How an application signs a person in with an authorization code: the person in a browser, the application, Hodor at the tenant's address with its authorization endpoint, its hosted sign-in pages and its token endpoint, and the application's interface](../../images/diagrams/authorization-code-flow.svg)
 
 1. The person opens the application in a browser.
-2. The application sends the browser to the tenant's authorization endpoint, `https://<host>/t/<slug>/oauth2/authorize`, with its `client_id`, its redirect address, the scopes it asks for, a `state`, a `nonce` and a PKCE code challenge.
+2. The application sends the browser to the tenant's authorization endpoint, `https://<host>/tenants/<slug>/oauth2/authorize`, with its `client_id`, its redirect address, the scopes it asks for, a `state`, a `nonce` and a PKCE code challenge.
 3. Hodor checks the request and, unless the browser already has a session that is enough, sends the person to the tenant's hosted sign-in pages. For a third-party application, the person is then asked whether they agree.
 4. Hodor sends the browser back to the application's redirect address with an authorization code, the `state` and the tenant's issuer as `iss`.
-5. The application sends the code, its PKCE code verifier and its own credentials to the token endpoint, `https://<host>/t/<slug>/oauth2/token`, and gets an access token, an ID token when it asked for the scope `openid`, and a refresh token when it is allowed one.
+5. The application sends the code, its PKCE code verifier and its own credentials to the token endpoint, `https://<host>/tenants/<slug>/oauth2/token`, and gets an access token, an ID token when it asked for the scope `openid`, and a refresh token when it is allowed one.
 6. The application calls its interface with the access token.
 
 What to know about these steps:
@@ -19,8 +19,11 @@ What to know about these steps:
 - **The request waits ten minutes for the person.** While the person signs in or answers the consent page, Hodor keeps the request, bound to that browser by a cookie, for ten minutes.
 - **The code lives 60 seconds and is redeemed once.** It must be redeemed by the client it was issued to, with the same redirect address and the verifier of its challenge. A second redemption, by anyone, ends everything issued from the first one.
 - **The answer to a refused redemption is always `invalid_grant`.** The reason is in Hodor's logs, not in the answer.
-- **The ID token says who signed in.** It names the person by `sub`, the session by `sid`, when they signed in by `auth_time`, and how by `amr` and `acr`. The person's email address, name and other claims are read at UserInfo, `https://<host>/t/<slug>/oauth2/userinfo`, with the access token.
-- **Every endpoint is in the discovery document**, at `https://<host>/t/<slug>/.well-known/openid-configuration`, and every token is checked against the keys at `https://<host>/t/<slug>/oauth2/jwks`.
+- **The ID token says who signed in.** It names the person by `sub`, the session by `sid`, when they signed in by `auth_time`, and how by `amr` and `acr`. The person's email address, name and other claims are read at UserInfo, `https://<host>/tenants/<slug>/oauth2/userinfo`, with the access token.
+- **Every endpoint is in the discovery document**, at `https://<host>/tenants/<slug>/.well-known/openid-configuration`, and every token is checked against the keys at `https://<host>/tenants/<slug>/oauth2/jwks`.
+
+> [!NOTE]
+> A tenant may also be answered on [a host of its own](../tenants/serve-a-tenant-on-its-own-host.md), such as `login.example.com`, where every address above is the same without `/tenants/<slug>` and the issuer is `https://login.example.com`. An application uses one issuer: what it is given at one address, codes, refresh tokens and sessions, is refused at the other.
 
 The order of every check, each parameter a request may carry and each answer are in [the authorization endpoint](../../architecture/contexts/oauth.md#authorization-endpoint) and [the token endpoint](../../architecture/contexts/oauth.md#token-endpoint-and-client-authentication).
 
@@ -41,7 +44,7 @@ How a family moves, and everything that ends it, are in [refresh tokens](../../a
 1. The calling service sends its own credentials and the scopes it needs to the token endpoint, with `grant_type=client_credentials`, and gets an access token. Nobody signs in.
 2. The calling service calls the resource server with the token, in the header `Authorization: Bearer <token>`.
 3. The resource server checks the token itself, with the tenant's published key set: the signature, the issuer, the expiry, and that its own audience is in `aud`. It then reads the subject and the scopes.
-4. Instead, or as well, a resource server that must know whether the token was revoked asks the introspection endpoint, `https://<host>/t/<slug>/oauth2/introspect`, with the credentials of a client of its own application.
+4. Instead, or as well, a resource server that must know whether the token was revoked asks the introspection endpoint, `https://<host>/tenants/<slug>/oauth2/introspect`, with the credentials of a client of its own application.
 
 What to know about these steps:
 

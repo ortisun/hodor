@@ -4,6 +4,7 @@
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Consent".
 
+use crate::application::authorization_details::DetailsTypes;
 use crate::application::ports::{
     ApplicationStore, AuthorizationRequestStore, ClientStore, ConsentStore, GrantStore,
     ResourceServerStore,
@@ -12,6 +13,7 @@ use crate::domain::authorization::{
     AuthorizationRequest, BrowserSecret, PendingAuthorization, PendingAuthorizationId,
     SignedInPerson,
 };
+use crate::domain::authorization_details::{AuthorizationDetails, ShownDetail};
 use crate::domain::client::{Client, ClientId};
 use crate::domain::consent::{
     Consent, ConsentAction, ConsentActor, ConsentAnswer, ConsentHistoryEntry, consented_scopes,
@@ -21,8 +23,8 @@ use crate::domain::event::OauthEvent;
 use crate::domain::refresh::OFFLINE_ACCESS;
 use crate::domain::resource_server::{OPENID_SCOPES, ResourceServer};
 use hodor_kernel::{
-    Caller, Clock, Digest, DomainError, EventEnvelope, EventMetadata, RandomSource, TenantContext,
-    Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
+    Caller, Clock, Digest, DomainError, EventEnvelope, EventMetadata, OrganizationId, RandomSource,
+    TenantContext, Timestamp, UnitOfWork, UnitOfWorkFactory, UserId,
 };
 use hodor_session::api::SessionId;
 use std::sync::Arc;
@@ -106,6 +108,11 @@ pub struct ConsentQuestion {
     pub scopes: Vec<AskedScope>,
     /// Whether it asks for access while the person is not there.
     pub offline_access: bool,
+    /// The organization the person signs in for, when the request names
+    /// one: the consent page shows its name and logo.
+    pub organization: Option<OrganizationId>,
+    /// The request's authorization details, as the page shows them.
+    pub authorization_details: Vec<ShownDetail>,
 }
 
 /// A consent as a list shows it.
@@ -188,6 +195,7 @@ fn consent_not_found() -> DomainError {
 #[derive(Clone)]
 pub struct ConsentService {
     ports: ConsentPorts,
+    details_types: DetailsTypes,
 }
 
 impl std::fmt::Debug for ConsentService {
@@ -199,8 +207,23 @@ impl std::fmt::Debug for ConsentService {
 impl ConsentService {
     /// Wires the use cases to their ports.
     #[must_use]
-    pub const fn new(ports: ConsentPorts) -> Self {
-        Self { ports }
+    pub fn new(ports: ConsentPorts) -> Self {
+        Self {
+            ports,
+            details_types: DetailsTypes::default(),
+        }
+    }
+
+    /// Shows the authorization details of a request with the words of the
+    /// tenant's types in `types`. Without them, a request's details are
+    /// not shown.
+    #[must_use]
+    pub fn with_authorization_details_types(
+        mut self,
+        types: Arc<dyn crate::application::ports::AuthorizationDetailsTypeStore>,
+    ) -> Self {
+        self.details_types = DetailsTypes::of(types);
+        self
     }
 
     fn record(
@@ -367,6 +390,10 @@ impl ConsentService {
         };
         let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
         let scopes = asked_scopes(&request.scopes, &request.audiences, &servers);
+        let authorization_details = self
+            .details_types
+            .shown(uow.as_mut(), &servers, &request.authorization_details)
+            .await?;
         let registered = client.is_registered().then(|| {
             let settings = &client.snapshot().settings;
             SelfDescription {
@@ -381,6 +408,8 @@ impl ConsentService {
             registered,
             scopes,
             offline_access: request.scopes.iter().any(|scope| scope == OFFLINE_ACCESS),
+            organization: request.organization,
+            authorization_details,
         }))
     }
 
@@ -453,12 +482,17 @@ impl ConsentService {
                             action: ConsentAction::Given,
                             scopes: request.scopes.clone(),
                             audiences: request.audiences.clone(),
+                            authorization_details: request.authorization_details.clone(),
                             by: ConsentActor::Person,
                             at: now,
                         },
                     )
                     .await?;
-                self.record(uow.as_mut(), caller, &[consent.given_event()])?;
+                self.record(
+                    uow.as_mut(),
+                    caller,
+                    &[consent.given_event(request.authorization_details.types())],
+                )?;
             }
             ConsentAnswer::Refused => {
                 self.ports
@@ -471,6 +505,7 @@ impl ConsentService {
                             action: ConsentAction::Refused,
                             scopes: request.scopes.clone(),
                             audiences: request.audiences.clone(),
+                            authorization_details: request.authorization_details.clone(),
                             by: ConsentActor::Person,
                             at: now,
                         },
@@ -482,6 +517,7 @@ impl ConsentService {
                     &[OauthEvent::ConsentRefused {
                         client_id: request.client_id,
                         user_id: person.user_id,
+                        authorization_details_types: request.authorization_details.types(),
                     }],
                 )?;
             }
@@ -568,6 +604,7 @@ impl ConsentService {
                     action: ConsentAction::Withdrawn,
                     scopes: consent.scopes.clone(),
                     audiences: consent.audiences.clone(),
+                    authorization_details: AuthorizationDetails::none(),
                     by,
                     at: now,
                 },

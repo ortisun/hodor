@@ -6,6 +6,8 @@ Every check below runs in continuous integration on every pull request. A pull r
 
 ## Rust crates
 
+The workspace uses Rust 1.101.0. The server, external authorization and certificate issuer images start from a Bookworm builder pinned by digest. Each copies `rust-toolchain.toml` and installs its toolchain with rustup before building. A fresh build needs access to the Rust distribution as well as the crate registry. When changing the toolchain, check the minimum Rust version in the workspace manifest and build all three images.
+
 | Check | Tool | Fails when |
 |---|---|---|
 | Known vulnerabilities | `cargo deny check` | A crate in `Cargo.lock` has an advisory of the RustSec database that is not answered in `deny.toml` |
@@ -16,13 +18,15 @@ Every check below runs in continuous integration on every pull request. A pull r
 
 ## npm packages
 
-Three applications are built with npm: the hosted pages (`frontend/auth-ui`), the admin console (`frontend/admin-console`) and the design system showcase (`frontend/design-system/showcase`). The OpenID conformance runner in `deploy/conformance` also uses npm, but only in continuous integration, and it never ships.
+Three applications are built with npm: the hosted pages (`frontend/auth-ui`), the admin console (`frontend/admin-console`) and the design system showcase (`frontend/design-system/showcase`). The OpenID conformance runner in `deploy/conformance` and the SAML interoperability tests in `deploy/test-environment/saml` also use npm. Both stay outside the shipped image.
 
 | Check | Tool | Fails when |
 |---|---|---|
 | Known vulnerabilities | `npm audit --audit-level=high` | A package has an advisory of high or critical severity |
 | Licenses | `.github/scripts/supply_chain.py licenses` | A package's license is not allowed, as the next section says |
 | The exact versions | `npm ci` | `package-lock.json` does not match `package.json` |
+
+The hosted pages override `htmlparser2` only under `@astryxdesign/cli` → `linkedom`. The CLI builds the checked-in theme. When updating it, try removing the override, regenerate the lockfile and check `npm audit`, `npm run theme-check` and the build. The frontends use TypeScript 6 while `typescript-eslint` requires a version below 6.1.
 
 ### Which licenses are allowed
 
@@ -45,11 +49,11 @@ An action is code that runs in continuous integration with access to the reposit
 
 ## What a release publishes
 
-From 0.3.0, pushing the tag of a release, such as `v0.7.0`, runs the workflow `.github/workflows/release.yml`. It publishes these, all on the GitHub container registry, readable by anyone:
+From 0.3.0, pushing the tag of a release, such as `v0.8.0`, runs the workflow `.github/workflows/release.yml`. It publishes these, all on the GitHub container registry, readable by anyone:
 
 | What | Where |
 |---|---|
-| The image, for `linux/amd64` and `linux/arm64` | `ghcr.io/ortisun/hodor:<version>`, such as `ghcr.io/ortisun/hodor:0.7.0` |
+| The image, for `linux/amd64` and `linux/arm64` | `ghcr.io/ortisun/hodor:<version>`, such as `ghcr.io/ortisun/hodor:0.8.0` |
 | From 0.4.0, the image of [`hodor-ext-authz`](../operations/hodor-ext-authz.md), for the same architectures | `ghcr.io/ortisun/hodor-ext-authz:<version>` |
 | From 0.4.0, the image of [`hodor-cert-manager-issuer`](../operations/hodor-cert-manager-issuer.md), for the same architectures | `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>` |
 | The Helm chart, as an OCI artifact | `oci://ghcr.io/ortisun/charts/hodor`, version `<version>` |
@@ -64,12 +68,12 @@ How the image is made and published:
 To check what you pulled before you run it:
 
 ```bash
-cosign verify ghcr.io/ortisun/hodor:0.7.0 \
+cosign verify ghcr.io/ortisun/hodor:0.8.0 \
   --certificate-identity-regexp '^https://github[.]com/ortisun/hodor/[.]github/workflows/release[.]yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The chart is checked the same way, at `ghcr.io/ortisun/charts/hodor:0.7.0`, and from 0.4.0 the images of `hodor-ext-authz` and `hodor-cert-manager-issuer`, at `ghcr.io/ortisun/hodor-ext-authz:<version>` and `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>`. The three images are built, joined and signed by the same jobs, each from its own Dockerfile.
+The chart is checked the same way, at `ghcr.io/ortisun/charts/hodor:0.8.0`, and from 0.4.0 the images of `hodor-ext-authz` and `hodor-cert-manager-issuer`, at `ghcr.io/ortisun/hodor-ext-authz:<version>` and `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>`. The three images are built, joined and signed by the same jobs, each from its own Dockerfile.
 
 A pull request that changes the workflow or a Dockerfile runs the same builds for both architectures, and publishes and signs nothing. A broken release is then found before the tag, not after.
 

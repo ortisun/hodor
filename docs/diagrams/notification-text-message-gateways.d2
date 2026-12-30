@@ -1,0 +1,27 @@
+# Where text messages go: the worker hands each text to the one gateway the
+# operator chose with HODOR_SMS_PROVIDER: Twilio, a relay of the operator's,
+# or in the development stack the development receiver, which sends nothing.
+# Shown in docs/architecture/contexts/notification.md, section "The gateway".
+...@../../site/diagrams/style.d2
+
+direction: right
+
+hodor: Hodor {
+  class: hodor-area
+  queue: Message queue {class: actor; icon: ../../site/diagrams/icons/outbox.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+  queue -> worker: "texts due" {class: flow}
+}
+
+gateways: "One gateway, chosen by the operator" {
+  class: outside-area
+  twilio: "Twilio\n(twilio)" {class: actor; icon: ../../site/diagrams/icons/text-message.svg}
+  relay: "The operator's relay\n(http)" {class: actor; icon: ../../site/diagrams/icons/backend-service.svg}
+  receiver: "Development receiver\n(development stack)" {class: actor; icon: ../../site/diagrams/icons/text-message.svg}
+}
+
+phone: "Person's phone" {class: actor; icon: ../../site/diagrams/icons/mobile-application.svg}
+
+hodor.worker -> gateways: "the number and the text" {class: flow}
+gateways.twilio -> phone: "delivers" {class: flow}
+gateways.relay -> phone: "through the operator's\nprovider" {class: optional}

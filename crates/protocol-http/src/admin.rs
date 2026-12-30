@@ -14,6 +14,7 @@
 //! request that is refused learns nothing about what it asked for, which
 //! is why bodies and queries are read only after the check.
 
+use crate::address::RequestAddress;
 use crate::claims::ClaimsBody;
 use crate::interaction::{
     CSRF_HEADER, SESSION_COOKIE, SIGN_IN_COOKIE_SECONDS, cookie, csrf_token, refuse_other_origins,
@@ -34,12 +35,13 @@ use hodor_authentication::api::{
     AuthenticationService, FactorService, RECENT_SIGN_IN, StepUp, StepUpRequest, signed_in_recently,
 };
 use hodor_authorization::api::{AuthorizationService, DecisionLog, Permission};
-use hodor_credential::api::{AccessTokenService, ApiKey, ApiKeyService, looks_like_api_key};
+use hodor_credential::api::{AccessTokenService, ApiKeyService, looks_like_api_key};
 use hodor_federation::api::{
     AppleSettings, ChangeProvider, ClaimAttributes, CreateProvider, DirectorySettings,
-    FederationService, IdentityProvider, MicrosoftSettings, ProviderId, ProviderKind,
-    ProviderSettings, ProviderStatus, SamlSettings, callback_address, form_post_address,
-    saml_metadata_address,
+    DisablePolicy, FederationService, GroupMapping, IdentityProvider, MicrosoftSettings,
+    Precedences, ProviderId, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
+    callback_address, callback_address_under, form_post_address, form_post_address_under,
+    precedences_from, saml_metadata_address,
 };
 use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, User, UserKind};
 use hodor_kernel::{
@@ -55,20 +57,24 @@ use hodor_session::api::{
 use hodor_tenant::api::{
     AssuranceLevel, AssuranceLevels, AssuranceRequirement, BackchannelAuthenticationPolicy,
     BreachedUnreachable, Deprovisioning, DpopPolicy, EmailSignInPolicy, PasswordPolicy,
-    PushedRequestPolicy, SessionManagementPolicy, TenantService,
+    PushedRequestPolicy, SessionManagementPolicy, TenantService, TextMessagePolicy,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
 
 mod access_lists;
 mod alerts;
 mod applications;
+mod assertion_issuers;
 mod attributes;
 mod audit;
 mod audit_streams;
 mod authorization;
+mod authorization_details_types;
+mod branding;
 mod break_glass;
 mod certificate_authority;
 mod claim_mappers;
@@ -78,7 +84,10 @@ mod conventions;
 mod decisions;
 mod domains;
 mod factors;
+mod flow;
 mod groups;
+mod host;
+mod messages;
 mod organizations;
 mod people;
 mod posture;
@@ -92,6 +101,7 @@ mod webhooks;
 mod workloads;
 
 pub use certificate_authority::CERTIFICATE_AUTHORITY_AUDIENCE;
+pub use messages::PREVIEW_CONTENT_SECURITY_POLICY;
 pub use posture::record_posture;
 
 /// The OpenAPI document of the interface, as served at `/openapi.json`.
@@ -133,6 +143,13 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/custom-attributes/{name}",
         Permission::UsersWrite,
     ),
+    ("GET", "/users/{user_id}/devices", Permission::SessionsRead),
+    (
+        "DELETE",
+        "/users/{user_id}/devices/{device_id}",
+        Permission::SessionsRevoke,
+    ),
+    ("GET", "/users/{user_id}/sign-ins", Permission::SessionsRead),
     ("GET", "/users/{user_id}/sessions", Permission::SessionsRead),
     ("GET", "/users/{user_id}/export", Permission::UsersExport),
     ("GET", "/users/{user_id}/consents", Permission::UsersRead),
@@ -153,8 +170,18 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ),
     (
         "DELETE",
+        "/users/{user_id}/factors/hotp",
+        Permission::CredentialsWrite,
+    ),
+    (
+        "DELETE",
         "/users/{user_id}/factors/keys/{key_id}",
         Permission::CredentialsWrite,
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/phone-number",
+        Permission::UsersWrite,
     ),
     (
         "DELETE",
@@ -330,6 +357,26 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/applications/{application_id}/clients",
         Permission::ApplicationsWrite,
     ),
+    (
+        "GET",
+        "/applications/{application_id}/saml-clients",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/applications/{application_id}/saml-clients",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "PATCH",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        Permission::ApplicationsWrite,
+    ),
     ("GET", "/clients/{client_id}", Permission::ApplicationsRead),
     (
         "PATCH",
@@ -433,6 +480,23 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/client-registration/software-statement-issuers/{issuer_id}",
         Permission::ApplicationsWrite,
     ),
+    ("GET", "/assertion-issuers", Permission::ApplicationsRead),
+    ("POST", "/assertion-issuers", Permission::ApplicationsWrite),
+    (
+        "GET",
+        "/assertion-issuers/{issuer_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "PUT",
+        "/assertion-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/assertion-issuers/{issuer_id}",
+        Permission::ApplicationsWrite,
+    ),
     (
         "GET",
         "/client-certificate-authorities",
@@ -465,10 +529,42 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         "/resource-servers/{resource_server_id}",
         Permission::ApplicationsWrite,
     ),
+    (
+        "GET",
+        "/resource-servers/{resource_server_id}/authorization-details-types",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "GET",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        Permission::ApplicationsRead,
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        Permission::ApplicationsWrite,
+    ),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check",
+        Permission::ApplicationsRead,
+    ),
     ("GET", "/password-policy", Permission::UsersRead),
     ("PUT", "/password-policy", Permission::UsersWrite),
     ("GET", "/session-policy", Permission::UsersRead),
+    ("GET", "/session-limit", Permission::UsersRead),
     ("PUT", "/session-policy", Permission::UsersWrite),
+    ("PUT", "/session-limit", Permission::UsersWrite),
     ("GET", "/second-factor-policy", Permission::UsersRead),
     ("PUT", "/second-factor-policy", Permission::UsersWrite),
     ("GET", "/registration-policy", Permission::UsersRead),
@@ -481,6 +577,8 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
     ("PUT", "/breached-passwords", Permission::UsersWrite),
     ("GET", "/email-sign-in", Permission::UsersRead),
     ("PUT", "/email-sign-in", Permission::UsersWrite),
+    ("GET", "/text-messages", Permission::UsersRead),
+    ("PUT", "/text-messages", Permission::UsersWrite),
     (
         "GET",
         "/pushed-authorization-requests",
@@ -871,15 +969,84 @@ pub const ADMIN_OPERATIONS: &[(&str, &str, Permission)] = &[
         Permission::UsersWrite,
     ),
     ("GET", "/break-glass-accounts", Permission::UsersRead),
+    ("GET", "/branding", Permission::BrandingRead),
+    ("PUT", "/branding", Permission::BrandingWrite),
+    ("PUT", "/branding/logo", Permission::BrandingWrite),
+    ("DELETE", "/branding/logo", Permission::BrandingWrite),
+    ("GET", "/message-templates", Permission::MessagesRead),
+    (
+        "GET",
+        "/message-templates/{template}/{language}",
+        Permission::MessagesRead,
+    ),
+    (
+        "PUT",
+        "/message-templates/{template}/{language}",
+        Permission::MessagesWrite,
+    ),
+    (
+        "DELETE",
+        "/message-templates/{template}/{language}",
+        Permission::MessagesWrite,
+    ),
+    (
+        "POST",
+        "/message-templates/{template}/{language}:preview",
+        Permission::MessagesWrite,
+    ),
+    ("GET", "/message-sender", Permission::MessagesRead),
+    ("PUT", "/message-sender", Permission::MessagesWrite),
+    ("DELETE", "/message-sender", Permission::MessagesWrite),
+    (
+        "PUT",
+        "/organizations/{organization_id}/logo",
+        Permission::OrganizationsWrite,
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/logo",
+        Permission::OrganizationsWrite,
+    ),
     ("GET", "/domains", Permission::DomainsRead),
     ("POST", "/domains", Permission::DomainsWrite),
     ("GET", "/domains/{domain_id}", Permission::DomainsRead),
     ("DELETE", "/domains/{domain_id}", Permission::DomainsWrite),
+    ("GET", "/host", Permission::DomainsRead),
+    ("PUT", "/host", Permission::DomainsWrite),
+    ("DELETE", "/host", Permission::DomainsWrite),
     (
         "POST",
         "/domains/{domain_id}:verify",
         Permission::DomainsWrite,
     ),
+    ("GET", "/flow", Permission::FlowsRead),
+    ("GET", "/flow/built-in", Permission::FlowsRead),
+    ("GET", "/flow/authenticators", Permission::FlowsRead),
+    ("GET", "/flow/publications", Permission::FlowsRead),
+    ("GET", "/flow/versions", Permission::FlowsRead),
+    ("POST", "/flow/versions", Permission::FlowsWrite),
+    ("GET", "/flow/versions/{number}", Permission::FlowsRead),
+    ("PUT", "/flow/versions/{number}", Permission::FlowsWrite),
+    ("DELETE", "/flow/versions/{number}", Permission::FlowsWrite),
+    (
+        "GET",
+        "/flow/versions/{number}/report",
+        Permission::FlowsRead,
+    ),
+    (
+        "POST",
+        "/flow/versions/{number}/simulations",
+        Permission::FlowsWrite,
+    ),
+    (
+        "POST",
+        "/flow/versions/{number}:publish",
+        Permission::FlowsWrite,
+    ),
+    ("POST", "/flow:rollback", Permission::FlowsWrite),
+    ("PUT", "/flow/report-only", Permission::FlowsWrite),
+    ("DELETE", "/flow/report-only", Permission::FlowsWrite),
+    ("GET", "/flow/report-only/results", Permission::FlowsRead),
     ("GET", "/support-grants", Permission::SupportGrantsRead),
     (
         "GET",
@@ -946,6 +1113,40 @@ pub enum IfMatch {
 /// and a test holds it, [`ADMIN_CHANGES_WITHOUT_A_READ`] and the document
 /// together. See `docs/api/admin-conventions.md`.
 pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
+    ("PUT", "/branding", "/branding", IfMatch::Taken),
+    ("PUT", "/branding/logo", "/branding", IfMatch::Taken),
+    ("DELETE", "/branding/logo", "/branding", IfMatch::Taken),
+    (
+        "PUT",
+        "/message-templates/{template}/{language}",
+        "/message-templates/{template}/{language}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/message-templates/{template}/{language}",
+        "/message-templates/{template}/{language}",
+        IfMatch::Taken,
+    ),
+    ("PUT", "/message-sender", "/message-sender", IfMatch::Taken),
+    (
+        "DELETE",
+        "/message-sender",
+        "/message-sender",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/organizations/{organization_id}/logo",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/organizations/{organization_id}/logo",
+        "/organizations/{organization_id}",
+        IfMatch::Taken,
+    ),
     (
         "PATCH",
         "/users/{user_id}",
@@ -1170,9 +1371,39 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     (
+        "PUT",
+        "/assertion-issuers/{issuer_id}",
+        "/assertion-issuers/{issuer_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/assertion-issuers/{issuer_id}",
+        "/assertion-issuers/{issuer_id}",
+        IfMatch::Taken,
+    ),
+    (
         "PATCH",
         "/resource-servers/{resource_server_id}",
         "/resource-servers/{resource_server_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "PUT",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "DELETE",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check",
+        "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
         IfMatch::Taken,
     ),
     (
@@ -1182,6 +1413,7 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     ("PUT", "/session-policy", "/session-policy", IfMatch::Taken),
+    ("PUT", "/session-limit", "/session-limit", IfMatch::Taken),
     (
         "PUT",
         "/administrator-sessions",
@@ -1207,6 +1439,7 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     ("PUT", "/email-sign-in", "/email-sign-in", IfMatch::Taken),
+    ("PUT", "/text-messages", "/text-messages", IfMatch::Taken),
     (
         "PUT",
         "/pushed-authorization-requests",
@@ -1422,6 +1655,29 @@ pub const ADMIN_CONDITIONAL_CHANGES: &[(&str, &str, &str, IfMatch)] = &[
         IfMatch::Taken,
     ),
     (
+        "PUT",
+        "/flow/versions/{number}",
+        "/flow/versions/{number}",
+        IfMatch::Required,
+    ),
+    (
+        "DELETE",
+        "/flow/versions/{number}",
+        "/flow/versions/{number}",
+        IfMatch::Taken,
+    ),
+    (
+        "POST",
+        "/flow/versions/{number}:publish",
+        "/flow",
+        IfMatch::Required,
+    ),
+    ("POST", "/flow:rollback", "/flow", IfMatch::Required),
+    ("PUT", "/flow/report-only", "/flow", IfMatch::Required),
+    ("DELETE", "/flow/report-only", "/flow", IfMatch::Required),
+    ("PUT", "/host", "/host", IfMatch::Taken),
+    ("DELETE", "/host", "/host", IfMatch::Taken),
+    (
         "POST",
         "/support-grants/{grant_id}:approve",
         "/support-grants/{grant_id}",
@@ -1479,8 +1735,18 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ),
     (
         "DELETE",
+        "/users/{user_id}/factors/hotp",
+        "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
         "/users/{user_id}/factors/keys/{key_id}",
         "a factor no read of one resource shows",
+    ),
+    (
+        "DELETE",
+        "/users/{user_id}/phone-number",
+        "a number no read of one resource shows",
     ),
     (
         "DELETE",
@@ -1492,6 +1758,11 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "/sessions/{session_id}",
         "a session no read of one resource shows",
     ),
+    (
+        "DELETE",
+        "/users/{user_id}/devices/{device_id}",
+        "a browser no read of one resource shows",
+    ),
     ("POST", "/users", "a creation"),
     ("POST", "/identity-providers", "a creation"),
     ("POST", "/routing-rules", "a creation"),
@@ -1499,6 +1770,21 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
     ("POST", "/certificate-authority", "a creation"),
     ("POST", "/certificate-authority/intermediates", "a creation"),
     ("POST", "/applications", "a creation"),
+    (
+        "POST",
+        "/applications/{application_id}/saml-clients",
+        "a creation",
+    ),
+    (
+        "PATCH",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        "a conditional replacement requiring the previous signing pins",
+    ),
+    (
+        "DELETE",
+        "/applications/{application_id}/saml-clients/{client_id}",
+        "a registration with no individual read",
+    ),
     (
         "POST",
         "/applications/{application_id}/clients",
@@ -1516,7 +1802,13 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "a creation",
     ),
     ("POST", "/client-certificate-authorities", "a creation"),
+    ("POST", "/assertion-issuers", "a creation"),
     ("POST", "/resource-servers", "a creation"),
+    (
+        "POST",
+        "/resource-servers/{resource_server_id}/authorization-details-types",
+        "a creation",
+    ),
     (
         "POST",
         "/backchannel-authentication-requests/{request_id}:approve",
@@ -1629,6 +1921,17 @@ pub const ADMIN_CHANGES_WITHOUT_A_READ: &[(&str, &str, &str)] = &[
         "an entry of a list",
     ),
     ("POST", "/domains", "a creation"),
+    ("POST", "/flow/versions", "a creation"),
+    (
+        "POST",
+        "/flow/versions/{number}/simulations",
+        "an answer that keeps nothing",
+    ),
+    (
+        "POST",
+        "/message-templates/{template}/{language}:preview",
+        "a preview, which changes nothing",
+    ),
     ("POST", "/tenants/{slug}/support-grants", "a creation"),
     ("POST", "/posture/acceptances", "a creation"),
     (
@@ -1654,13 +1957,19 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
         "DELETE",
         "/users/{user_id}/factors/authenticator-application",
     ),
+    ("DELETE", "/users/{user_id}/factors/hotp"),
     ("DELETE", "/users/{user_id}/factors/keys/{key_id}"),
+    ("DELETE", "/users/{user_id}/phone-number"),
     ("DELETE", "/users/{user_id}/factors/recovery-codes"),
     ("DELETE", "/custom-attributes/{name}"),
     ("PUT", "/users/{user_id}/break-glass"),
     ("DELETE", "/users/{user_id}/break-glass"),
     ("POST", "/support-grants/{grant_id}:approve"),
     ("DELETE", "/domains/{domain_id}"),
+    ("POST", "/flow/versions/{number}:publish"),
+    ("POST", "/flow:rollback"),
+    ("PUT", "/host"),
+    ("DELETE", "/host"),
     ("POST", "/identity-providers/{provider_id}:disable"),
     ("DELETE", "/routing-rules/{rule_id}"),
     ("POST", "/applications/{application_id}:disable"),
@@ -1682,7 +1991,10 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ("PUT", "/client-registration"),
     ("PUT", "/pushed-authorization-requests"),
     ("PUT", "/dpop"),
+    ("PUT", "/text-messages"),
     ("PUT", "/backchannel-authentication"),
+    ("POST", "/assertion-issuers"),
+    ("PUT", "/assertion-issuers/{issuer_id}"),
     ("PUT", "/decision-log"),
     ("DELETE", "/groups/{group_id}"),
     ("DELETE", "/organizations/{organization_id}"),
@@ -1713,6 +2025,7 @@ pub const ADMIN_RECENT_AUTHENTICATION: &[(&str, &str)] = &[
     ),
     ("PUT", "/password-policy"),
     ("PUT", "/session-policy"),
+    ("PUT", "/session-limit"),
     ("PUT", "/second-factor-policy"),
     ("PUT", "/registration-policy"),
     ("PUT", "/breached-passwords"),
@@ -1754,11 +2067,6 @@ pub struct AdminState {
     /// turns the authority on: its operations are then not routed, not in
     /// the OpenAPI document, and its permissions not listed.
     pub authority: Option<hodor_keys::api::AuthorityService>,
-    /// Checks the access tokens a client presents to sign intermediates,
-    /// for the audience of the certificate authority. `None` unless the
-    /// installation turns the authority on and has keys to check tokens
-    /// with; the signing operation then takes no such token.
-    pub certificate_signing: Option<hodor_oauth::api::ResourceAccessService>,
     /// The applications, their clients and resource servers.
     pub applications: ApplicationService,
     /// The claim mappers of clients.
@@ -1768,6 +2076,9 @@ pub struct AdminState {
     pub client_registration: hodor_oauth::api::ClientRegistrationService,
     /// The tenant's authorities for client certificates.
     pub client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService,
+    /// The issuers of assertions the tenant trusts for the JWT bearer
+    /// grant.
+    pub assertion_issuers: hodor_oauth::api::AssertionIssuerService,
     /// The tenant, for its assurance levels.
     pub tenants: TenantService,
     /// The users' second factors, which an administrator sees and removes.
@@ -1804,7 +2115,9 @@ pub struct AdminState {
     /// The tenant's audit streams to a security event management system
     /// (Decision 0121).
     pub audit_streams: hodor_webhooks::api::AuditStreamService,
-    /// The API keys of service accounts and agents.
+    /// Verifies workload tokens against the audience of the requested API.
+    pub workload_access: Option<hodor_oauth::api::ResourceAccessService>,
+    /// Retired API keys remain available for inventory and revocation.
     pub api_keys: ApiKeyService,
     /// The answers to backchannel authentication requests, which the
     /// tenant's authentication device service reports.
@@ -1828,6 +2141,14 @@ pub struct AdminState {
     pub support_grants: hodor_tenant::api::SupportGrantService,
     /// The domains the tenant claims and proves.
     pub domains: hodor_tenant::api::DomainService,
+    /// The tenant's own host, one of its verified domains (Decision 0131).
+    pub hosts: hodor_tenant::api::HostService,
+    /// The tenant's brand and the logos of the tenant and of its
+    /// organizations (Decision 0129).
+    pub branding: hodor_tenant::api::BrandingService,
+    /// The tenant's versions of the message templates, their previews,
+    /// and its sender (Decision 0132).
+    pub messages: hodor_notification::api::MessageService,
     /// The routing rules, which choose the providers a sign-in is offered
     /// and whether Hodor's own ways are allowed.
     pub routing: hodor_federation::api::RoutingService,
@@ -1836,6 +2157,10 @@ pub struct AdminState {
     pub posture: hodor_tenant::api::PostureService,
     /// The export of a person's data, which every installation makes.
     pub personal_data: crate::personal_data::PersonalData,
+    /// The tenant's sign-in flow: its versions, publishing, rolling back
+    /// and report-only (Decision 0135). `None` answers its routes with
+    /// `404`.
+    pub flows: Option<hodor_authentication::api::FlowService>,
 }
 
 /// What the console interface needs on top of the administration
@@ -1906,6 +2231,9 @@ fn shared_routes() -> Router<Shared> {
                 .delete(people::remove_user),
         )
         .route("/users/{user}/claims", put(replace_user_claims))
+        .route("/users/{user}/devices", get(list_user_devices))
+        .route("/users/{user}/devices/{device}", delete(forget_user_device))
+        .route("/users/{user}/sign-ins", get(list_user_sign_ins))
         .route("/users/{user}/sessions", get(list_user_sessions))
         .route("/users/{user}/export", get(people::export_user))
         .route("/users/{user}/consents", get(list_user_consents))
@@ -1964,6 +2292,10 @@ fn shared_routes() -> Router<Shared> {
             get(read_email_sign_in).put(set_email_sign_in),
         )
         .route(
+            "/text-messages",
+            get(read_text_messages).put(set_text_messages),
+        )
+        .route(
             "/pushed-authorization-requests",
             get(read_pushed_requests).put(set_pushed_requests),
         )
@@ -1977,6 +2309,8 @@ fn shared_routes() -> Router<Shared> {
             get(read_backchannel_authentication).put(set_backchannel_authentication),
         )
         .merge(applications::routes())
+        .merge(assertion_issuers::routes())
+        .merge(authorization_details_types::routes())
         .merge(claim_mappers::routes())
         .merge(client_registration::routes())
         .merge(client_certificate_authorities::routes())
@@ -2001,6 +2335,10 @@ fn shared_routes() -> Router<Shared> {
         .merge(break_glass::routes())
         .merge(support_grants::routes())
         .merge(domains::routes())
+        .merge(host::routes())
+        .merge(branding::routes())
+        .merge(flow::routes())
+        .merge(messages::routes())
         .merge(routing::routes())
 }
 
@@ -2262,6 +2600,88 @@ async fn set_email_sign_in(
                 .map_err(failed)?;
             Ok(Json(EmailSignInBody::from(
                 changed.snapshot().settings.authentication.email_sign_in,
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+/// The tenant's text message policy, as the interface writes it: every
+/// field, always.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextMessagesBody {
+    phone_numbers: bool,
+    sign_in: bool,
+    second_factor: bool,
+    countries: Vec<String>,
+}
+
+impl From<TextMessagePolicy> for TextMessagesBody {
+    fn from(policy: TextMessagePolicy) -> Self {
+        Self {
+            phone_numbers: policy.phone_numbers,
+            sign_in: policy.sign_in,
+            second_factor: policy.second_factor,
+            countries: policy.countries,
+        }
+    }
+}
+
+async fn read_text_messages(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/text-messages").await?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            Ok(Json(TextMessagesBody::from(
+                found
+                    .snapshot()
+                    .settings
+                    .authentication
+                    .text_messages
+                    .clone(),
+            ))
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn set_text_messages(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(&state, &tenant, &headers, "PUT", "/text-messages").await?;
+            let asked: TextMessagesBody = body(&bytes)?;
+            let found = state.tenants.get(&tenant).await.map_err(failed)?;
+            let mut settings = found.snapshot().settings.clone();
+            settings.authentication.text_messages = TextMessagePolicy {
+                phone_numbers: asked.phone_numbers,
+                sign_in: asked.sign_in,
+                second_factor: asked.second_factor,
+                countries: asked.countries,
+            };
+            let changed = state
+                .tenants
+                .change_settings(&tenant, settings, caller)
+                .await
+                .map_err(failed)?;
+            Ok(Json(TextMessagesBody::from(
+                changed
+                    .snapshot()
+                    .settings
+                    .authentication
+                    .text_messages
+                    .clone(),
             ))
             .into_response())
         }
@@ -2559,7 +2979,7 @@ async fn set_backchannel_authentication(
 }
 
 /// The routes of the administration interface, to be mounted under a
-/// tenant at `/api/v1/admin`.
+/// tenant at `/api/v1/administration`.
 pub fn admin_routes(state: AdminState) -> Router {
     let shared = Shared {
         administration: state,
@@ -2596,6 +3016,7 @@ pub fn console_routes(state: ConsoleState) -> Router {
     with_conventions(with_authority(shared_routes(), &shared), &shared)
         .route("/me", get(me))
         .route("/step-up", post(step_up))
+        .route("/message-previews/{preview}", get(messages::read_preview))
         // Cookies are sent by the browser whoever asks, so a request that
         // changes something must come from this origin.
         .layer(middleware::from_fn(refuse_other_origins))
@@ -2725,14 +3146,74 @@ async fn authorize(
     if let Some(caller) = conventions::authorized(method, path) {
         return Ok(caller);
     }
-    let (user_id, key, signed_in_at) = match &state.by_session {
+    authorize_for(state, tenant, headers, method != "GET", method, path, None).await
+}
+
+/// Checks a request as [`authorize`] does, with the permission of the
+/// operation `method` and `path` name, whether or not it is the request
+/// made: a read that `changes_something` is `false` for, such as the
+/// console's read of a preview, can need the permission of a change.
+async fn authorize_as(
+    state: &Shared,
+    tenant: &TenantContext,
+    headers: &HeaderMap,
+    changes_something: bool,
+    method: &str,
+    path: &str,
+) -> Result<Caller, Box<Response>> {
+    authorize_for(
+        state,
+        tenant,
+        headers,
+        changes_something,
+        method,
+        path,
+        None,
+    )
+    .await
+}
+
+/// Checks that the caller of an operation also holds `permission`, which
+/// one of the fields it was given needs beside the operation's own, as
+/// [`authorize`] checks the operation's.
+async fn authorize_also(
+    state: &Shared,
+    tenant: &TenantContext,
+    headers: &HeaderMap,
+    method: &str,
+    path: &str,
+    permission: Permission,
+) -> Result<Caller, Box<Response>> {
+    authorize_for(
+        state,
+        tenant,
+        headers,
+        method != "GET",
+        method,
+        path,
+        Some(permission),
+    )
+    .await
+}
+
+/// [`authorize`], for the operation's own permission or for `permission`.
+async fn authorize_for(
+    state: &Shared,
+    tenant: &TenantContext,
+    headers: &HeaderMap,
+    changes_something: bool,
+    method: &str,
+    path: &str,
+    permission: Option<Permission>,
+) -> Result<Caller, Box<Response>> {
+    let (user_id, workload, signed_in_at) = match &state.by_session {
         None => {
-            let (user_id, key) = by_token(state, tenant, headers).await?;
-            (user_id, key, None)
+            let (user_id, workload) = by_token(state, tenant, headers).await?;
+            (user_id, workload, None)
         }
         Some(by_session) => {
             let person = by_session
-                .recognize(state, tenant, headers, method != "GET")
+                .recognize(state, tenant, headers, changes_something)
                 .await?;
             match by_session.admit(state, tenant, &person).await? {
                 ConsoleSession::Active { .. } => {}
@@ -2748,13 +3229,16 @@ async fn authorize(
             )
         }
     };
-    let permission = ADMIN_OPERATIONS
-        .iter()
-        .find(|(m, p, _)| *m == method && *p == path)
-        .map(|(_, _, permission)| *permission)
-        .ok_or_else(forbidden)?;
-    // A key does no more than its scopes, and no more than its holder.
-    if key.is_some_and(|key| !key.has_scope(permission.as_str())) {
+    let permission = match permission {
+        Some(permission) => permission,
+        None => ADMIN_OPERATIONS
+            .iter()
+            .find(|(m, p, _)| *m == method && *p == path)
+            .map(|(_, _, permission)| *permission)
+            .ok_or_else(forbidden)?,
+    };
+    // A workload needs both the scope and its own role.
+    if workload.is_some_and(|caller| !caller.has_scope(permission.as_str())) {
         return Err(forbidden());
     }
     let decision = state
@@ -2825,28 +3309,53 @@ fn step_up_required() -> Box<Response> {
     )
 }
 
-/// Who an access token belongs to, if it is good and its user may sign in;
-/// or who holds an API key, with the key, if it is good and its holder is a
-/// workload that may act.
+/// A personal administration token or a SPIFFE workload's access token
+/// explicitly issued for the administration API. Never accept a token
+/// issued for an application, a human grant or a delegated person here.
 async fn by_token(
     state: &AdminState,
     tenant: &TenantContext,
     headers: &HeaderMap,
-) -> Result<(UserId, Option<ApiKey>), Box<Response>> {
+) -> Result<(UserId, Option<hodor_oauth::api::ResourceCaller>), Box<Response>> {
     let token = bearer(headers).ok_or_else(not_authenticated)?;
-    if looks_like_api_key(token) {
-        let key = state
-            .api_keys
-            .authenticate(tenant, token)
+    if token.contains('.') {
+        let access = state
+            .workload_access
+            .as_ref()
+            .ok_or_else(not_authenticated)?;
+        // Derive the expected issuer from the resolved tenant and host,
+        // never from claims supplied by the caller.
+        let issuer = if tenant.host().is_some() {
+            state
+                .hosts
+                .get(tenant)
+                .await
+                .map_err(failed)?
+                .issuer
+                .ok_or_else(not_authenticated)?
+        } else {
+            let current = state.tenants.get(tenant).await.map_err(failed)?;
+            RequestAddress::installation(current.snapshot().slug.as_str()).issuer(&state.public_url)
+        };
+        let caller = access
+            .caller(
+                tenant,
+                &issuer,
+                "urn:hodor:administration",
+                Some(token),
+                None,
+            )
             .await
             .map_err(failed)?
-            .ok_or_else(not_authenticated)?;
-        return match state.identity.get(tenant, key.holder_id()).await {
-            Ok(holder) if holder.is_workload_that_may_act() => Ok((holder.id(), Some(key))),
-            Ok(_) => Err(not_authenticated()),
-            Err(error) if error.code() == "identity.user_not_found" => Err(not_authenticated()),
-            Err(error) => Err(failed(error)),
-        };
+            .map_err(|_| not_authenticated())?;
+        if !matches!(
+            caller.principal_kind.as_deref(),
+            Some("service_account" | "agent")
+        ) {
+            return Err(not_authenticated());
+        }
+        let id = caller.subject.parse().map_err(|_| not_authenticated())?;
+        return Ok((id, Some(caller)));
     }
     let token = state
         .tokens
@@ -3166,6 +3675,10 @@ struct SessionBody {
     expires_at: String,
     address: Option<String>,
     description: Option<String>,
+    /// The tenant's host the session was made at, `None` for the
+    /// installation's address.
+    host: Option<String>,
+    location: Option<hodor_session::api::Place>,
 }
 
 impl From<&Session> for SessionBody {
@@ -3178,6 +3691,8 @@ impl From<&Session> for SessionBody {
             expires_at: written(session.expires_at()),
             address: state.client.address.clone(),
             description: state.client.description.clone(),
+            host: state.host.clone(),
+            location: state.location.clone(),
         }
     }
 }
@@ -3333,7 +3848,7 @@ struct StepUpBody {
 async fn step_up(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     address: Option<Extension<ClientAddress>>,
     headers: HeaderMap,
 ) -> Response {
@@ -3390,7 +3905,7 @@ async fn step_up(
                     set_cookie(
                         &mut response,
                         &sign_in_cookie(
-                            &slug,
+                            &here,
                             &format!("{}.{secret}", started.transaction_id),
                             SIGN_IN_COOKIE_SECONDS,
                         ),
@@ -3757,6 +4272,102 @@ async fn user_action(
     )
 }
 
+async fn list_user_devices(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(&state, &tenant, &headers, "GET", "/users/{user_id}/devices").await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            state.identity.get(&tenant, id).await.map_err(failed)?;
+            let records = state.sessions.devices(&tenant, id).await.map_err(failed)?;
+            Ok(Json(PageBody {
+                items: records
+                    .iter()
+                    .map(|d| crate::personal_data::device_body(d, false))
+                    .collect(),
+                next_cursor: None,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
+async fn forget_user_device(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            let caller = authorize(
+                &state,
+                &tenant,
+                &headers,
+                "DELETE",
+                "/users/{user_id}/devices/{device_id}",
+            )
+            .await?;
+            let not_found = || {
+                failed(DomainError::not_found(
+                    "session.device_not_found",
+                    "unknown device",
+                ))
+            };
+            let user: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            let id = parameter(&parameters, "device").ok_or_else(not_found)?;
+            state
+                .sessions
+                .forget_device(&tenant, user, id, caller)
+                .await
+                .map_err(failed)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        .await,
+    )
+}
+
+async fn list_user_sign_ins(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    parameters: RawPathParams,
+) -> Response {
+    respond(
+        async {
+            authorize(
+                &state,
+                &tenant,
+                &headers,
+                "GET",
+                "/users/{user_id}/sign-ins",
+            )
+            .await?;
+            let id: UserId = parameter(&parameters, "user").ok_or_else(user_not_found)?;
+            state.identity.get(&tenant, id).await.map_err(failed)?;
+            let records = state
+                .sessions
+                .sign_ins(&tenant, id, false)
+                .await
+                .map_err(failed)?;
+            Ok(Json(PageBody {
+                items: records
+                    .into_iter()
+                    .map(crate::personal_data::SignInBody::from)
+                    .collect(),
+                next_cursor: None,
+            })
+            .into_response())
+        }
+        .await,
+    )
+}
+
 async fn list_user_sessions(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
@@ -3920,21 +4531,59 @@ struct ProviderBody {
     scopes: Vec<String>,
     creates_users: bool,
     trusts_email: bool,
+    automatic_linking_domains: Vec<String>,
     status: &'static str,
     callback_address: Option<String>,
+    host_callback_address: Option<String>,
     directory: Option<DirectoryBody>,
     saml: Option<SamlBody>,
     metadata_address: Option<String>,
     apple: Option<AppleBody>,
     microsoft: Option<MicrosoftBody>,
     custom_attributes: hodor_federation::api::CustomAttributes,
+    precedence: BTreeMap<String, &'static str>,
+    group_mappings: Vec<GroupMapping>,
+    on_disable: &'static str,
+    policy_run: Option<PolicyRunBody>,
     created_at: String,
     updated_at: String,
 }
 
+/// The run of a disable policy being applied, as an administrator reads
+/// it.
+#[derive(Debug, Serialize)]
+struct PolicyRunBody {
+    policy: &'static str,
+    started_at: String,
+    people: u32,
+}
+
+/// What a provider's addresses are made of: the installation's address of
+/// the tenant, and the origin of the tenant's host when it has one.
+struct ProviderAddresses<'a> {
+    public_url: &'a str,
+    slug: &'a str,
+    host: Option<String>,
+}
+
+/// The addresses of the tenant's providers, its host's read now.
+async fn provider_addresses<'a>(
+    state: &'a Shared,
+    tenant: &TenantContext,
+    slug: &'a str,
+) -> Result<ProviderAddresses<'a>, Box<Response>> {
+    let host = state.hosts.get(tenant).await.map_err(failed)?.issuer;
+    Ok(ProviderAddresses {
+        public_url: &state.public_url,
+        slug,
+        host,
+    })
+}
+
 /// A provider as an administrator reads it. There is no field for the
 /// client secret, so there is no way for one to be written out.
-fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> ProviderBody {
+fn provider_body(provider: &IdentityProvider, addresses: &ProviderAddresses<'_>) -> ProviderBody {
+    let (public_url, slug) = (addresses.public_url, addresses.slug);
     let state = provider.snapshot();
     ProviderBody {
         id: state.id.to_string(),
@@ -3946,7 +4595,21 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         scopes: state.settings.scopes.clone(),
         creates_users: state.settings.creates_users,
         trusts_email: state.settings.trusts_email,
+        automatic_linking_domains: state.settings.automatic_linking_domains.clone(),
         custom_attributes: state.settings.custom_attributes.clone(),
+        precedence: state
+            .settings
+            .precedence
+            .iter()
+            .map(|(field, precedence)| (field.clone(), precedence.as_str()))
+            .collect(),
+        group_mappings: state.settings.group_mappings.clone(),
+        on_disable: state.settings.on_disable.as_str(),
+        policy_run: state.policy_run.as_ref().map(|run| PolicyRunBody {
+            policy: run.policy.as_str(),
+            started_at: written(run.started_at),
+            people: run.people,
+        }),
         status: state.status.as_str(),
         // Nobody leaves for a directory, so nobody comes back from one. A
         // SAML provider is given Hodor's metadata instead. Apple posts its
@@ -3955,6 +4618,15 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
             ProviderKind::Ldap | ProviderKind::Saml => None,
             ProviderKind::Apple => Some(form_post_address(public_url, slug, state.alias.as_str())),
             _ => Some(callback_address(public_url, slug, state.alias.as_str())),
+        },
+        // The same, at the tenant's host: registered at the provider beside
+        // the other, or alone when people sign in only there.
+        host_callback_address: match (state.kind, &addresses.host) {
+            (ProviderKind::Ldap | ProviderKind::Saml, _) | (_, None) => None,
+            (ProviderKind::Apple, Some(origin)) => {
+                Some(form_post_address_under(origin, state.alias.as_str()))
+            }
+            (_, Some(origin)) => Some(callback_address_under(origin, state.alias.as_str())),
         },
         directory: state
             .settings
@@ -3971,6 +4643,8 @@ fn provider_body(provider: &IdentityProvider, public_url: &str, slug: &str) -> P
         saml: state.settings.saml.as_ref().map(|saml| SamlBody {
             single_sign_on_address: saml.single_sign_on_address.clone(),
             certificate: saml.certificate.clone(),
+            additional_certificates: saml.additional_certificates.clone(),
+            single_logout_address: saml.single_logout_address.clone(),
             email_attribute: saml.email_attribute.clone(),
             name_attribute: saml.name_attribute.clone(),
             claim_attributes: saml.claim_attributes.clone(),
@@ -4035,8 +4709,10 @@ impl DirectoryInput {
 /// What only a SAML identity provider has, as an administrator reads it.
 #[derive(Debug, Serialize)]
 struct SamlBody {
+    single_logout_address: Option<String>,
     single_sign_on_address: String,
     certificate: String,
+    additional_certificates: Vec<String>,
     email_attribute: String,
     name_attribute: String,
     claim_attributes: ClaimAttributes,
@@ -4047,8 +4723,10 @@ struct SamlBody {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SamlInput {
+    single_logout_address: Option<String>,
     single_sign_on_address: Option<String>,
     certificate: Option<String>,
+    additional_certificates: Option<Vec<String>>,
     email_attribute: Option<String>,
     name_attribute: Option<String>,
     claim_attributes: Option<ClaimAttributes>,
@@ -4062,6 +4740,13 @@ impl SamlInput {
                 .single_sign_on_address
                 .unwrap_or(on.single_sign_on_address),
             certificate: self.certificate.unwrap_or(on.certificate),
+            single_logout_address: self
+                .single_logout_address
+                .or(on.single_logout_address)
+                .filter(|s| !s.is_empty()),
+            additional_certificates: self
+                .additional_certificates
+                .unwrap_or(on.additional_certificates),
             email_attribute: self.email_attribute.unwrap_or(on.email_attribute),
             name_attribute: self.name_attribute.unwrap_or(on.name_attribute),
             claim_attributes: self.claim_attributes.unwrap_or(on.claim_attributes),
@@ -4137,11 +4822,15 @@ struct NewProviderBody {
     scopes: Option<Vec<String>>,
     creates_users: Option<bool>,
     trusts_email: Option<bool>,
+    automatic_linking_domains: Option<Vec<String>>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
     apple: Option<AppleInput>,
     microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
+    precedence: Option<BTreeMap<String, String>>,
+    group_mappings: Option<Vec<GroupMapping>>,
+    on_disable: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4153,11 +4842,37 @@ struct ProviderChangesBody {
     scopes: Option<Vec<String>>,
     creates_users: Option<bool>,
     trusts_email: Option<bool>,
+    automatic_linking_domains: Option<Vec<String>>,
     directory: Option<DirectoryInput>,
     saml: Option<SamlInput>,
     apple: Option<AppleChanges>,
     microsoft: Option<MicrosoftInput>,
     custom_attributes: Option<hodor_federation::api::CustomAttributes>,
+    precedence: Option<BTreeMap<String, String>>,
+    group_mappings: Option<Vec<GroupMapping>>,
+    on_disable: Option<String>,
+}
+
+/// The optional body of `:disable`: the policy of this time.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisableBody {
+    policy: Option<String>,
+}
+
+/// A precedence as given, its names read.
+fn precedence_given(
+    given: Option<BTreeMap<String, String>>,
+) -> Result<Option<Precedences>, Box<Response>> {
+    given
+        .map(|given| precedences_from(&given))
+        .transpose()
+        .map_err(failed)
+}
+
+/// A disable policy as given, its name read.
+fn disable_policy_given(given: Option<&str>) -> Result<Option<DisablePolicy>, Box<Response>> {
+    given.map(DisablePolicy::parse).transpose().map_err(failed)
 }
 
 /// No `Debug`: this holds a client secret until it is sealed.
@@ -4203,11 +4918,12 @@ async fn list_providers(
                 .find_providers(&tenant, &query)
                 .await
                 .map_err(failed)?;
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
             let page = hodor_kernel::Page {
                 items: found
                     .items
                     .iter()
-                    .map(|provider| provider_body(provider, &state.public_url, &slug))
+                    .map(|provider| provider_body(provider, &addresses))
                     .collect(),
                 next_cursor: found.next_cursor,
             };
@@ -4229,6 +4945,21 @@ async fn create_provider(
             let caller =
                 authorize(&state, &tenant, &headers, "POST", "/identity-providers").await?;
             let new: NewProviderBody = body(&bytes)?;
+            // A mapping gives people groups, so it needs what giving a
+            // group needs.
+            if new.group_mappings.is_some() {
+                authorize_also(
+                    &state,
+                    &tenant,
+                    &headers,
+                    "POST",
+                    "/identity-providers",
+                    Permission::GroupsWrite,
+                )
+                .await?;
+            }
+            let precedence = precedence_given(new.precedence)?.unwrap_or_default();
+            let on_disable = disable_policy_given(new.on_disable.as_deref())?.unwrap_or_default();
             let kind = match new.kind.as_deref() {
                 None | Some("openid_connect") => ProviderKind::OpenIdConnect,
                 Some("github") => ProviderKind::GitHub,
@@ -4236,10 +4967,12 @@ async fn create_provider(
                 Some("saml") => ProviderKind::Saml,
                 Some("apple") => ProviderKind::Apple,
                 Some("microsoft") => ProviderKind::Microsoft,
+                Some("facebook") => ProviderKind::Facebook,
+                Some("linkedin") => ProviderKind::LinkedIn,
                 Some(_) => {
                     return Err(failed(DomainError::invalid(
                         "federation.kind_invalid",
-                        "an identity provider is of the kind `openid_connect`, `github`, `ldap`, `saml`, `apple` or `microsoft`",
+                        "an identity provider is of the kind `openid_connect`, `github`, `ldap`, `saml`, `apple`, `microsoft`, `facebook` or `linkedin`",
                     )));
                 }
             };
@@ -4263,8 +4996,11 @@ async fn create_provider(
                     scopes: new
                         .scopes
                         .unwrap_or_else(|| ProviderSettings::default_scopes_for(kind)),
-                    creates_users: new.creates_users.unwrap_or(true),
+                    creates_users: new
+                        .creates_users
+                        .unwrap_or(ProviderSettings::creates_users_by_default(kind)),
                     trusts_email: new.trusts_email.unwrap_or(false),
+                    automatic_linking_domains: new.automatic_linking_domains.unwrap_or_default(),
                     // Given for a directory, laid over the usual names;
                     // for any other kind it is refused when given.
                     directory: new
@@ -4277,6 +5013,9 @@ async fn create_provider(
                     }),
                     microsoft: new.microsoft.map(MicrosoftSettings::from),
                     custom_attributes: new.custom_attributes.unwrap_or_default(),
+                    precedence,
+                    group_mappings: new.group_mappings.unwrap_or_default(),
+                    on_disable,
                 },
                 client_secret: Secret::from(new.client_secret),
             };
@@ -4284,7 +5023,8 @@ async fn create_provider(
                 .create_provider(&tenant, command, caller)
                 .await
                 .map_err(failed)?;
-            let body = provider_body(&provider, &state.public_url, &slug);
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            let body = provider_body(&provider, &addresses);
             Ok((StatusCode::CREATED, Json(body)).into_response())
         }
         .await,
@@ -4308,7 +5048,8 @@ async fn get_provider(
                 .provider(&tenant, id)
                 .await
                 .map_err(failed)?;
-            Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            Ok(Json(provider_body(&provider, &addresses)).into_response())
         }
         .await,
     )
@@ -4329,6 +5070,19 @@ async fn change_provider(
             let id: ProviderId =
                 parameter(&parameters, "provider").ok_or_else(provider_not_found)?;
             let changes: ProviderChangesBody = body(&bytes)?;
+            if changes.group_mappings.is_some() {
+                authorize_also(
+                    &state,
+                    &tenant,
+                    &headers,
+                    "PATCH",
+                    operation,
+                    Permission::GroupsWrite,
+                )
+                .await?;
+            }
+            let precedence = precedence_given(changes.precedence)?;
+            let on_disable = disable_policy_given(changes.on_disable.as_deref())?;
             let federation = federation(&state)?;
             // What is left out stays as it is.
             let current = federation.provider(&tenant, id).await.map_err(failed)?;
@@ -4345,6 +5099,10 @@ async fn change_provider(
                 scopes: changes.scopes.unwrap_or(now.scopes),
                 creates_users: changes.creates_users.unwrap_or(now.creates_users),
                 trusts_email: changes.trusts_email.unwrap_or(now.trusts_email),
+                // Given, the list replaces the one there was.
+                automatic_linking_domains: changes
+                    .automatic_linking_domains
+                    .unwrap_or(now.automatic_linking_domains),
                 directory: match (changes.directory, now.directory) {
                     (Some(given), Some(was)) => Some(given.over(was)),
                     (Some(given), None) => Some(given.over(DirectorySettings::new("", ""))),
@@ -4369,12 +5127,17 @@ async fn change_provider(
                     .map(MicrosoftSettings::from)
                     .or(now.microsoft),
                 custom_attributes: changes.custom_attributes.unwrap_or(now.custom_attributes),
+                // Each replaced whole when given.
+                precedence: precedence.unwrap_or(now.precedence),
+                group_mappings: changes.group_mappings.unwrap_or(now.group_mappings),
+                on_disable: on_disable.unwrap_or(now.on_disable),
             };
             let provider = federation
                 .change_provider(&tenant, ChangeProvider { id, settings }, caller)
                 .await
                 .map_err(failed)?;
-            Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            Ok(Json(provider_body(&provider, &addresses)).into_response())
         }
         .await,
     )
@@ -4411,13 +5174,15 @@ async fn change_provider_secret(
 }
 
 /// `POST /identity-providers/{provider_id}:disable` and `:enable`. The
-/// action is part of the last segment of the path.
+/// action is part of the last segment of the path. Disabling takes an
+/// optional body, the policy of this time.
 async fn provider_action(
     State(state): State<Shared>,
     Extension(tenant): Extension<TenantContext>,
     Extension(TenantSlug(slug)): Extension<TenantSlug>,
     headers: HeaderMap,
     parameters: RawPathParams,
+    bytes: Bytes,
 ) -> Response {
     respond(
         async {
@@ -4454,11 +5219,24 @@ async fn provider_action(
             };
             let caller = authorize(&state, &tenant, &headers, "POST", operation).await?;
             let id: ProviderId = id.parse().map_err(|_| provider_not_found())?;
-            let provider = federation(&state)?
-                .set_provider_status(&tenant, id, status, caller)
-                .await
-                .map_err(failed)?;
-            Ok(Json(provider_body(&provider, &state.public_url, &slug)).into_response())
+            let federation = federation(&state)?;
+            let provider = match status {
+                ProviderStatus::Disabled => {
+                    let given: DisableBody = if bytes.is_empty() {
+                        DisableBody::default()
+                    } else {
+                        body(&bytes)?
+                    };
+                    let policy = disable_policy_given(given.policy.as_deref())?;
+                    federation
+                        .disable_provider(&tenant, id, policy, caller)
+                        .await
+                }
+                ProviderStatus::Enabled => federation.enable_provider(&tenant, id, caller).await,
+            }
+            .map_err(failed)?;
+            let addresses = provider_addresses(&state, &tenant, &slug).await?;
+            Ok(Json(provider_body(&provider, &addresses)).into_response())
         }
         .await,
     )

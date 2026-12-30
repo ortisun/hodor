@@ -17,7 +17,7 @@ use hodor_kernel::{
     UnitOfWorkFactory, UserId,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Who changes a person's values, which says what they may change.
@@ -341,6 +341,65 @@ impl AttributeService {
             })
             .await
     }
+
+    /// Brings a person's values up to date with what an identity provider
+    /// said at a sign-in after the first, leniently, in the caller's unit
+    /// of work: `provider_wins` are replaced or removed, `person_wins`
+    /// filled only when empty
+    /// ([`AttributeSchema::synchronized_by_provider`]).
+    ///
+    /// # Errors
+    ///
+    /// What changing a user refuses.
+    pub async fn synchronize_from_provider_in(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user: UserId,
+        given: &BTreeMap<String, Value>,
+        (provider_wins, person_wins): (&BTreeSet<String>, &BTreeSet<String>),
+        caller: Caller,
+    ) -> Result<Synchronized, DomainError> {
+        if provider_wins.is_empty() && person_wins.is_empty() {
+            let user = self.identity.get_in(uow, user).await?;
+            return Ok(Synchronized {
+                user,
+                changed: 0,
+                left_out: 0,
+            });
+        }
+        let schema = AttributeSchema::new(self.schema.all_for_values(uow).await?);
+        let now = self.clock.now();
+        let mut counted = (0, 0);
+        let user = self
+            .identity
+            .change_in(uow, user, caller, |user| {
+                let (values, changed, left_out) = schema.synchronized_by_provider(
+                    &user.snapshot().attributes,
+                    given,
+                    provider_wins,
+                    person_wins,
+                );
+                counted = (changed, left_out);
+                Ok(user.change_attributes(values, now)?.into_iter().collect())
+            })
+            .await?;
+        Ok(Synchronized {
+            user,
+            changed: counted.0,
+            left_out: counted.1,
+        })
+    }
+}
+
+/// What [`AttributeService::synchronize_from_provider_in`] changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Synchronized {
+    /// The person as they are now.
+    pub user: User,
+    /// How many attributes changed.
+    pub changed: u32,
+    /// How many values were left out because they break their attribute.
+    pub left_out: u32,
 }
 
 /// A refusal of SCIM's value, saying which attribute of the extension gave

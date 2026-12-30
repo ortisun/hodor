@@ -3,6 +3,8 @@
 
 #![allow(dead_code, reason = "each test file uses the parts it needs")]
 
+pub(crate) mod spiffe;
+
 use hodor_adapters_postgres::testing::TestDatabase;
 use reqwest::header::{COOKIE, SET_COOKIE};
 use reqwest::{Client, Method, Response, StatusCode};
@@ -42,6 +44,8 @@ pub(crate) struct Server {
     process: Child,
     /// Where the public listener answers.
     pub(crate) base: String,
+    /// Where the operations listener answers.
+    pub(crate) ops: String,
     output: Arc<Mutex<Output>>,
     readers: Vec<JoinHandle<()>>,
     /// Whether a panic already showed what the server wrote.
@@ -155,7 +159,10 @@ pub(crate) async fn start_server_with(
         .copied()
         .partition(|(name, _)| *name == "HODOR_BREACHED_PASSWORDS_FILE");
     let list = list.first().map_or(BREACHED_PASSWORDS, |(_, value)| *value);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hodor-server"));
+    // Interoperability CI runs the exact release binary from the container image.
+    let executable = std::env::var_os("HODOR_TEST_SERVER_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_hodor-server").into());
+    let mut command = Command::new(executable);
     if !list.is_empty() {
         command.env("HODOR_BREACHED_PASSWORDS_FILE", list);
     }
@@ -182,6 +189,7 @@ pub(crate) async fn start_server_with(
     let mut server = Server {
         process,
         base: String::new(),
+        ops: String::new(),
         output,
         readers,
         shown: false,
@@ -214,6 +222,7 @@ pub(crate) async fn start_server_with(
             let ready = client.get(format!("http://{ops}/readyz")).send().await;
             if ready.is_ok_and(|response| response.status().is_success()) {
                 server.base = format!("http://{public}");
+                server.ops = format!("http://{ops}");
                 return server;
             }
         }
@@ -366,7 +375,7 @@ impl Browser {
         identifier: &str,
         password: &str,
     ) -> (StatusCode, serde_json::Value) {
-        let base = format!("/t/{tenant}/interaction/sign-in");
+        let base = format!("/tenants/{tenant}/interaction/sign-in");
         self.send(Method::POST, &base, None).await;
         self.send(
             Method::POST,
@@ -629,12 +638,13 @@ pub(crate) async fn encrypted_to_tenant(
 ) -> String {
     use josekit::jwe::{self, JweHeader};
     use josekit::jwk::Jwk;
-    let set: serde_json::Value = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
-        .await
-        .expect("key set")
-        .json()
-        .await
-        .expect("JSON");
+    let set: serde_json::Value =
+        reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
+            .await
+            .expect("key set")
+            .json()
+            .await
+            .expect("JSON");
     let key = set["keys"]
         .as_array()
         .expect("keys")
@@ -666,4 +676,38 @@ pub(crate) fn tampered(compact: &str) -> String {
     let first = ciphertext.remove(0);
     ciphertext.insert(0, if first == 'A' { 'B' } else { 'A' });
     parts.join(".")
+}
+
+/// Seed an active pre-upgrade credential without using the retired HTTP routes.
+pub(crate) async fn legacy_key(
+    database: &TestDatabase,
+    tenant: &hodor_kernel::TenantContext,
+    account: &str,
+    scope: &str,
+    application: Option<&str>,
+) -> (String, String) {
+    let keys = hodor_credential::api::ApiKeyService::new(
+        std::sync::Arc::new(database.app().clone()),
+        std::sync::Arc::new(hodor_adapters_postgres::PgApiKeyStore),
+        std::sync::Arc::new(hodor_adapters_crypto::Sha256Digest),
+        std::sync::Arc::new(hodor_adapters_crypto::OsRandom),
+        std::sync::Arc::new(hodor_kernel::SystemClock),
+    );
+    let (record, secret) = keys
+        .create(
+            tenant,
+            account.parse().expect("account ID"),
+            hodor_credential::api::ApiKeySettings {
+                name: "Reports".to_owned(),
+                scopes: vec![scope.to_owned()],
+                application: application.map(|id| id.parse().expect("application id")),
+            },
+            time::Duration::days(1),
+            hodor_kernel::Caller::system(),
+        )
+        .await
+        .expect("issue administration token");
+    let key = secret.expose().to_owned();
+    let key_id = record.id().to_string();
+    (key_id, key)
 }

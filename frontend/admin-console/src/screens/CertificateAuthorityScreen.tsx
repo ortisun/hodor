@@ -2,7 +2,8 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -473,7 +474,7 @@ function IntermediateDialog({
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={720} purpose="form">
+    <Dialog onOpenChange={onClose} width={720} purpose="form">
       <DialogHeader title={loading.state === "loaded" ? loading.value.subject : text.intermediateTitle} />
       <VStack gap={4} padding={4}>
         {loading.state === "loading" ? <Waiting text={text} /> : null}

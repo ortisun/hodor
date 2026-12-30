@@ -110,13 +110,13 @@ async function linkTokenFor(address: string): Promise<string> {
 export async function choosePassword(tenant: string, address: string): Promise<string> {
   // Made for each run, so that no list of breached passwords holds it.
   const password = `console-tests-${randomUUID()}`;
-  const asked = await fetch(`${SERVER}/t/${tenant}/interaction/recovery`, {
+  const asked = await fetch(`${SERVER}/tenants/${tenant}/interaction/recovery`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: address }),
   });
   expect(asked.status, "asking for a recovery link").toBe(202);
-  const chosen = await fetch(`${SERVER}/t/${tenant}/interaction/recovery/complete`, {
+  const chosen = await fetch(`${SERVER}/tenants/${tenant}/interaction/recovery/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token: await linkTokenFor(address), password }),
@@ -153,7 +153,7 @@ export async function administration(
   body?: unknown,
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  return fetch(`${SERVER}/t/${administrator.tenant}/api/v1/admin${path}`, {
+  return fetch(`${SERVER}/tenants/${administrator.tenant}/api/v1/administration${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${administrator.token}`,
@@ -166,7 +166,7 @@ export async function administration(
 
 /** The address of a screen of the console. */
 export function consoleAt(tenant: string, path = ""): string {
-  return path === "" ? `/t/${tenant}/console` : `/t/${tenant}/console/${path}`;
+  return path === "" ? `/tenants/${tenant}/console` : `/tenants/${tenant}/console/${path}`;
 }
 
 /** Someone who signs in: the tenant, their address and their password. */
@@ -184,12 +184,12 @@ export interface Person {
  */
 export async function signInFromTheConsole(page: Page, person: Person): Promise<void> {
   await page.goto(consoleAt(person.tenant));
-  await expect(page).toHaveURL(new RegExp(`/t/${person.tenant}/account/sign-in`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${person.tenant}/account/sign-in`));
   await page.getByLabel(pages.identifierLabel, { exact: true }).fill(person.address);
   await page.getByRole("button", { name: pages.continue, exact: true }).click();
   await page.getByLabel(pages.passwordLabel, { exact: true }).fill(person.password);
   await page.getByRole("button", { name: pages.signIn, exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${person.tenant}/account$`));
+  await expect(page).toHaveURL(new RegExp(`/tenants/${person.tenant}/account$`));
   await page.goto(consoleAt(person.tenant));
 }
 
@@ -223,7 +223,13 @@ export const test = base.extend<{ misbehavior: string[] }>({
       page.on("console", (message) => {
         // A request the server refused is written to the console by the
         // browser: a stale tag, a step-up asked for, nobody signed in yet.
-        if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) {
+        // The script above is put in every frame, and the frame of a
+        // message's preview, which may run none, refuses it, as it must.
+        if (
+          message.type() === "error" &&
+          !message.text().startsWith("Failed to load resource") &&
+          !refusedByThePreview(message.text())
+        ) {
           seen.push(`console: ${message.text()}`);
         }
       });
@@ -233,6 +239,13 @@ export const test = base.extend<{ misbehavior: string[] }>({
     { auto: true },
   ],
 });
+
+/** Whether the browser says the sandboxed frame of a message's preview refused a script. */
+function refusedByThePreview(text: string): boolean {
+  return /^Blocked script execution in 'http:\/\/[^']+\/tenants\/[^/']+\/console\/api\/message-previews\/[^/']+' because the document's frame is sandboxed and the 'allow-scripts' permission is not set\.$/.test(
+    text,
+  );
+}
 
 /** What the console said it did, in the toast that tells it. */
 export function notified(page: Page, text: string | RegExp): Locator {
@@ -252,8 +265,12 @@ export async function expectAccessible(page: Page): Promise<void> {
         .map((animation) => animation.finished.catch(() => undefined)),
     ),
   );
+  // The checker is a script that runs in each frame, and a frame that may
+  // run no script, such as the preview of a message, keeps it out: the
+  // browser refuses it there, and the check waits until the test times out.
   const found = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .exclude('iframe[sandbox=""]')
     .analyze();
   const violations = found.violations.map(
     (violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,

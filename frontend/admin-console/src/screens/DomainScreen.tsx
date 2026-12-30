@@ -3,51 +3,33 @@ import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useClipboard } from "@astryxdesign/core/hooks";
-import { Check, Copy } from "lucide-react";
 import { useCallback, useState } from "react";
 import { may } from "../actions";
-import type { Domain, Failure } from "../client";
-import { moment, named, type Messages } from "../messages";
+import type { Domain, Failure, HostRead } from "../client";
+import { moment, named } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
 import { FormFailure } from "../parts/FormFailure";
 import { Identifier } from "../parts/Identifier";
 import { asFailure, Failed, useLoaded, Waiting } from "../parts/Loaded";
-import { DomainStatus, LastCheck, nextCheck } from "./DomainsScreen";
+import { Copyable, DomainStatus, LastCheck, nextCheck } from "./DomainsScreen";
 import { useIfAllowed } from "./routing";
 import { follow, Page, type ScreenProps } from "./shared";
-
-/** A value to publish, whole, in the mono family, with a button that copies it. */
-function Copyable({ value, label, text }: { value: string; label: string; text: Messages }) {
-  const { copy, isCopied } = useClipboard();
-  return (
-    <HStack gap={1} vAlign="center" wrap="wrap">
-      <span className="console-mono console-wrap">{value}</span>
-      <IconButton
-        variant="ghost"
-        size="sm"
-        label={isCopied ? text.copied : label}
-        icon={<Icon icon={isCopied ? Check : Copy} />}
-        onClick={() => void copy(value)}
-      />
-    </HStack>
-  );
-}
 
 /**
  * One domain: the `TXT` record to publish, its name and value each with a
  * button that copies it; its state and its checks in words; the routing
- * rules that name it. Verify it now, release it.
+ * rules that name it; whether it is the tenant's host. Verify it now,
+ * release it, make it the tenant's host.
  */
 export function DomainScreen({ id, client, me, text, go, path, say }: ScreenProps & { id: string }) {
   const load = useCallback(() => client.getDomain(id), [client, id]);
   const [loading, again, replace] = useLoaded<Domain>(load);
+  const [hosting, hostAgain] = useLoaded<HostRead>(useCallback(() => client.getHost(), [client]));
+  const [making, setMaking] = useState(false);
   const rules = useIfAllowed(me, "identity-providers:read", useCallback(() => client.listRoutingRules(), [client]));
   const [verifying, setVerifying] = useState<{ busy: boolean; failure: Failure | null }>({ busy: false, failure: null });
   const [releasing, setReleasing] = useState(false);
@@ -71,6 +53,11 @@ export function DomainScreen({ id, client, me, text, go, path, say }: ScreenProp
 
   const shown = loading.value;
   const naming = rules?.filter((rule) => rule.domains.includes(shown.name)) ?? null;
+  const hostRead = hosting.state === "loaded" ? hosting.value : null;
+  const isHost = hostRead?.host?.domainId === shown.id;
+  // A host is made only on a verified domain, by an installation that offers hosts.
+  const mayMakeHost =
+    may(me.permissions, "makeHost") && hostRead !== null && hostRead.target !== null && !isHost && shown.status === "verified";
 
   async function verify() {
     if (verifying.busy) {
@@ -101,6 +88,7 @@ export function DomainScreen({ id, client, me, text, go, path, say }: ScreenProp
         may(me.permissions, "verifyDomain") ? (
           <>
             <Button variant="primary" label={text.verifyDomain} isLoading={verifying.busy} onClick={() => void verify()} />
+            {mayMakeHost ? <Button variant="secondary" label={text.makeHost} onClick={() => setMaking(true)} /> : null}
             <Button variant="destructive" label={text.releaseDomain} onClick={() => setReleasing(true)} />
           </>
         ) : null
@@ -166,6 +154,11 @@ export function DomainScreen({ id, client, me, text, go, path, say }: ScreenProp
               <MetadataListItem label={text.lostAtLabel}>{moment(shown.lostAt, text)}</MetadataListItem>
             ) : null}
             <MetadataListItem label={text.nextCheckLabel}>{nextCheck(shown, text)}</MetadataListItem>
+            {hostRead !== null ? (
+              <MetadataListItem label={text.domainIsHostLabel}>
+                {isHost ? text.domainIsHost : text.domainIsNotHost}
+              </MetadataListItem>
+            ) : null}
           </MetadataList>
         </VStack>
       </Card>
@@ -192,6 +185,37 @@ export function DomainScreen({ id, client, me, text, go, path, say }: ScreenProp
             )}
           </VStack>
         </Card>
+      ) : null}
+
+      {making && hostRead !== null ? (
+        <Confirm
+          action="makeHost"
+          title={text.makeHostTitle(shown.name)}
+          confirmLabel={text.makeHost}
+          typed={shown.name}
+          isDestructive={false}
+          text={text}
+          onClose={() => setMaking(false)}
+          onConfirm={async () => {
+            const made = await client.makeHost(shown.id);
+            setMaking(false);
+            hostAgain();
+            say(text.hostMade(made.host?.name ?? shown.name));
+          }}
+        >
+          <ul className="console-facts">
+            <Consequence what={text.makeHostIssuer} value={text.makeHostIssuerValue(`https://${shown.name}`)} />
+            <Consequence what={text.makeHostKeys} value={text.makeHostKeysValue} />
+            {hostRead.host !== null ? (
+              <Consequence what={text.makeHostReplaces} value={text.makeHostReplacesValue(hostRead.host.name)} />
+            ) : null}
+          </ul>
+          {hostRead.target !== null ? (
+            <Text type="supporting" color="secondary">
+              {text.hostTargetLead(hostRead.target)}
+            </Text>
+          ) : null}
+        </Confirm>
       ) : null}
 
       {releasing ? (

@@ -4,12 +4,13 @@
 //!
 //! Specified in `docs/architecture/contexts/oauth.md`, "Token endpoint and
 //! client authentication", "Revocation, introspection and metadata" and
-//! "Client-initiated backchannel authentication", whose endpoint is here.
+//! "Client-initiated backchannel authentication" and "The device
+//! authorization grant", whose endpoints are here.
 //! These handlers translate between HTTP and the OAuth context; the rules
 //! are the context's.
 
+use crate::address::RequestAddress;
 use crate::bearer::{dpop_proof, with_dpop_nonce};
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -21,10 +22,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hodor_kernel::{CorrelationId, Secret, TenantContext};
 use hodor_oauth::api::{
-    BackchannelAnswer, BackchannelBounds, BackchannelForm, BasicCredentials, ForwardedIdentity,
-    GrantRequest, IntrospectionAnswer, IssuedTokens, Issuer, PushedAnswer, PushedRequest,
-    PushedRequestPolicy, SIGNED_INTROSPECTION_MEDIA_TYPE, TokenError, TokenQuery, TokenRequest,
-    TokenService, asks_for_signed_answer,
+    BackchannelAnswer, BackchannelBounds, BackchannelForm, BasicCredentials,
+    DeviceAuthorizationAnswer, DeviceAuthorizationForm, ForwardedIdentity, GrantRequest,
+    IntrospectionAnswer, IssuedTokens, Issuer, PushedAnswer, PushedRequest, PushedRequestPolicy,
+    SIGNED_INTROSPECTION_MEDIA_TYPE, TokenError, TokenQuery, TokenRequest, TokenService,
+    asks_for_signed_answer,
 };
 use hodor_tenant::api::{TenantService, TenantSettings};
 use serde::Serialize;
@@ -37,7 +39,7 @@ pub struct TokenState {
     /// The tenant's settings: how long a pushed request lives.
     pub tenants: TenantService,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
 }
 
@@ -54,6 +56,7 @@ pub fn token_routes(state: TokenState) -> Router {
         .route("/token", post(token))
         .route("/par", post(push))
         .route("/bc-authorize", post(backchannel_authenticate))
+        .route("/device-authorization", post(device_authorize))
         .route("/revoke", post(revoke))
         .route("/introspect", post(introspect))
         .with_state(state)
@@ -72,6 +75,18 @@ struct TokenAnswer<'a> {
     id_token: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     issued_token_type: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_details: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct DeviceAuthorizationBody<'a> {
+    device_code: &'a str,
+    user_code: &'a str,
+    verification_uri: &'a str,
+    verification_uri_complete: &'a str,
+    expires_in: i64,
+    interval: i64,
 }
 
 #[derive(Serialize)]
@@ -112,7 +127,7 @@ pub(crate) fn backchannel_bounds(settings: &TenantSettings) -> Option<Backchanne
 #[derive(Serialize)]
 struct ErrorAnswer {
     error: &'static str,
-    error_description: &'static str,
+    error_description: std::borrow::Cow<'static, str>,
 }
 
 /// No answer of the token endpoint may be kept by a cache (RFC 6749,
@@ -141,7 +156,7 @@ fn refused(error: TokenError, used_basic: bool, issuer: &str) -> Response {
         status,
         Json(ErrorAnswer {
             error: error.error,
-            error_description: error.description,
+            error_description: error.description.clone(),
         }),
     )
         .into_response();
@@ -165,8 +180,9 @@ async fn refused_by(
     used_basic: bool,
     issuer: &str,
 ) -> Response {
+    let nonce_asked = error.is_use_dpop_nonce();
     let response = refused(error, used_basic, issuer);
-    if !error.is_use_dpop_nonce() {
+    if !nonce_asked {
         return response;
     }
     match state.tokens.dpop_nonce(tenant).await {
@@ -194,6 +210,7 @@ fn answered(tokens: &IssuedTokens) -> Response {
                 .as_ref()
                 .map(|token| token.expose().as_str()),
             issued_token_type: tokens.issued_token_type,
+            authorization_details: tokens.authorization_details.to_optional_value(),
         })
         .into_response(),
     )
@@ -300,19 +317,16 @@ fn read_form(headers: &HeaderMap) -> Result<FormRequest, (TokenError, bool)> {
     }
 }
 
-fn issuer_of(public_url: &str, slug: &str) -> String {
-    format!("{}/t/{slug}", public_url.trim_end_matches('/'))
-}
-
 async fn token(
+    documents: Option<Extension<crate::ClientDocuments>>,
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
         Ok(form) => form,
@@ -325,7 +339,26 @@ async fn token(
             &issuer,
         );
     };
-    let request = match TokenRequest::parse(basic, form_urlencoded::parse(&body).into_owned()) {
+    if used_basic
+        && form_urlencoded::parse(&body)
+            .any(|(name, value)| name == "client_id" && value.starts_with("https://"))
+    {
+        return refused(
+            TokenError::invalid_client("public client expected"),
+            true,
+            &issuer,
+        );
+    }
+    let Some(pairs) =
+        crate::client_documents::resolve(documents, &tenant, &issuer, &body, true).await
+    else {
+        return refused(
+            TokenError::invalid_client("the client is unknown"),
+            used_basic,
+            &issuer,
+        );
+    };
+    let request = match TokenRequest::parse(basic, pairs) {
         Ok(request) => request
             .with_forwarded(forwarded.map(|Extension(found)| found))
             .with_proof(proof.map(str::to_owned)),
@@ -398,12 +431,12 @@ fn pushed(answer: &PushedAnswer) -> Response {
 async fn push(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/par");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
@@ -480,12 +513,12 @@ fn backchannel_answered(answer: &BackchannelAnswer) -> Response {
 async fn backchannel_authenticate(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let bounds = match state.tenants.get(&tenant).await {
         Ok(found) => backchannel_bounds(&found.snapshot().settings),
         Err(error) => {
@@ -554,15 +587,81 @@ async fn backchannel_authenticate(
     }
 }
 
-async fn revoke(
+fn device_answered(answer: &DeviceAuthorizationAnswer) -> Response {
+    not_cached(
+        Json(DeviceAuthorizationBody {
+            device_code: answer.device_code.expose(),
+            user_code: &answer.user_code,
+            verification_uri: &answer.verification_uri,
+            verification_uri_complete: &answer.verification_uri_complete,
+            expires_in: answer.expires_in,
+            interval: answer.interval,
+        })
+        .into_response(),
+    )
+}
+
+/// The device authorization endpoint (RFC 8628, section 3.1): a device
+/// asks for a device code and a user code.
+async fn device_authorize(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
+    let token_endpoint = format!("{issuer}/oauth2/token");
+    let endpoint = format!("{issuer}/oauth2/device-authorization");
+    let FormRequest { basic, used_basic } = match read_form(&headers) {
+        Ok(form) => form,
+        Err((error, used_basic)) => return refused(error, used_basic, &issuer),
+    };
+    let mut form =
+        match DeviceAuthorizationForm::parse(basic, form_urlencoded::parse(&body).into_owned()) {
+            Ok(form) => form,
+            Err(error) => return refused(error, used_basic, &issuer),
+        };
+    form.client = form
+        .client
+        .with_forwarded(forwarded.map(|Extension(found)| found));
+    let answer = state
+        .tokens
+        .device_authorize(
+            &tenant,
+            Issuer {
+                issuer: &issuer,
+                token_endpoint: &token_endpoint,
+            },
+            &endpoint,
+            form,
+            CorrelationId::generate(),
+        )
+        .await;
+    match answer {
+        Ok(Ok(answer)) => device_answered(&answer),
+        Ok(Err(error)) => refused(error, used_basic, &issuer),
+        Err(error) => {
+            tracing::error!(%error, "the device authorization endpoint could not answer");
+            refused(
+                TokenError::server_error("storage failed"),
+                used_basic,
+                &issuer,
+            )
+        }
+    }
+}
+
+async fn revoke(
+    State(state): State<TokenState>,
+    Extension(tenant): Extension<TenantContext>,
+    Extension(address): Extension<RequestAddress>,
+    forwarded: Option<Extension<ForwardedIdentity>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/revoke");
     let FormRequest { basic, used_basic } = match read_form(&headers) {
@@ -608,12 +707,12 @@ async fn revoke(
 async fn introspect(
     State(state): State<TokenState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(address): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let issuer = issuer_of(&state.public_url, &slug);
+    let issuer = address.issuer(&state.public_url);
     let token_endpoint = format!("{issuer}/oauth2/token");
     let endpoint = format!("{issuer}/oauth2/introspect");
     let FormRequest { basic, used_basic } = match read_form(&headers) {

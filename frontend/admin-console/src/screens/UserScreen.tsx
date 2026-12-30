@@ -34,7 +34,12 @@ type KeyRow = { id: string; key: PersonKey };
 type Open = "change" | "email" | "password" | "claims" | "reactivate" | "remove";
 
 /** What is being removed from a person, when the dialog is open. */
-type Removing = { kind: "application" } | { kind: "key"; key: PersonKey } | { kind: "codes" };
+type Removing =
+  | { kind: "application" }
+  | { kind: "hotp" }
+  | { kind: "phone" }
+  | { kind: "key"; key: PersonKey }
+  | { kind: "codes" };
 
 export function UserScreen({ id, client, tenant, me, text, go, path, say }: ScreenProps & { id: string }) {
   const loadUser = useCallback(() => client.getUser(id), [client, id]);
@@ -52,6 +57,8 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
         ? client.listFactors(id)
         : Promise.resolve<PersonFactors>({
             authenticatorApplication: null,
+            hotp: null,
+            phoneNumber: null,
             keys: [],
             recoveryCodesRemaining: 0,
             secondFactorRequired: false,
@@ -62,6 +69,8 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
   const [removing, setRemoving] = useState<Removing | null>(null);
   const [suspending, setSuspending] = useState(false);
   const [reason, setReason] = useState("");
+  const [devicesFor, setDevicesFor] = useState<string | null>(null);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [ending, setEnding] = useState<Session | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadFailure, setDownloadFailure] = useState<Failure | null>(null);
@@ -117,15 +126,26 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
 
   const shown = user.value;
   const who = nameOf(shown, text);
-  // What the person types to confirm: the address, or the identifier when there is none.
-  const typed = shown.identifiers.find((identifier) => identifier.primary)?.value ?? shown.id;
+  // What the person types to confirm: the address, or the identifier when there is none. A phone
+  // number is primary of its own kind, and never what is typed.
+  const typed =
+    shown.identifiers.find((identifier) => identifier.primary && identifier.kind !== "phone")?.value ?? shown.id;
   const active = sessions.state === "loaded" ? sessions.value : [];
   const shownFactors = factors.state === "loaded" ? factors.value : null;
   const secondFactors =
     shownFactors === null
       ? 0
-      : (shownFactors.authenticatorApplication?.inUse === true ? 1 : 0) + shownFactors.keys.length;
+      : (shownFactors.authenticatorApplication?.inUse === true ? 1 : 0) +
+        (shownFactors.hotp?.inUse === true ? 1 : 0) +
+        (shownFactors.phoneNumber?.secondFactor === true ? 1 : 0) +
+        shownFactors.keys.length;
   const mayRemove = may(me.permissions, "removeFactor");
+  const phone = shown.identifiers.find((identifier) => identifier.kind === "phone") ?? null;
+  // Whether the thing removed is one of the person's second factors, for the consequences.
+  const removesASecondFactor =
+    removing !== null &&
+    removing.kind !== "codes" &&
+    (removing.kind !== "phone" || shownFactors?.phoneNumber?.secondFactor === true);
   // The forms of a person's page are a person's: a workload's changes are on its own screen.
   const person = shown.kind === "human" && shown.status !== "deleted";
   const self = shown.id === me.user.id;
@@ -239,14 +259,23 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
             <Heading level={2}>{text.identifiers}</Heading>
             {shown.identifiers.map((identifier) => (
               <HStack key={identifier.id} gap={2} vAlign="center" wrap="wrap">
+                {identifier.kind === "phone" ? <Text weight="semibold">{text.phoneNumber}</Text> : null}
                 <Text>{identifier.value}</Text>
                 <Badge
                   variant={identifier.verified ? "success" : "warning"}
                   label={identifier.verified ? text.verified : text.notVerified}
                 />
                 {identifier.primary ? <Badge label={text.primary} /> : null}
+                {identifier.kind === "phone" && person && may(me.permissions, "removePhoneNumber") ? (
+                  <Button size="sm" label={text.removePhoneNumber} onClick={() => setRemoving({ kind: "phone" })} />
+                ) : null}
               </HStack>
             ))}
+            {person && phone === null ? (
+              <Text type="supporting" color="secondary">
+                {text.phoneOnlyThePerson}
+              </Text>
+            ) : null}
           </VStack>
         </Card>
       </div>
@@ -289,7 +318,7 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
                   {
                     key: "address",
                     header: text.columnAddress,
-                    renderCell: ({ session }) => <span className="console-mono">{session.address ?? "—"}</span>,
+                    renderCell: ({ session }) => <span className="console-mono">{[session.address, session.location].filter(Boolean).join(" · ") || "—"}</span>,
                   },
                   {
                     key: "started",
@@ -313,6 +342,16 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
                 ]}
               />
             ) : null}
+            {devicesFor === id ? (
+              <Browsers key={id} client={client} id={id} text={text} mayForget={may(me.permissions, "forgetBrowser")} />
+            ) : (
+              <Button label={text.knownBrowsers} onClick={() => setDevicesFor(id)} />
+            )}
+            {historyFor === id ? (
+              <RecentSignIns key={id} client={client} id={id} text={text} />
+            ) : (
+              <Button label={text.recentSignIns} onClick={() => setHistoryFor(id)} />
+            )}
           </VStack>
         </Card>
       ) : null}
@@ -342,6 +381,34 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
                     </>
                   )}
                 </HStack>
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text weight="semibold">{text.hotpToken}</Text>
+                  {shownFactors.hotp === null ? (
+                    <Text color="secondary">{text.noHotpOffered}</Text>
+                  ) : (
+                    <>
+                      <Badge
+                        variant={shownFactors.hotp.inUse ? "success" : "neutral"}
+                        label={shownFactors.hotp.inUse ? text.inUse : text.notInUse}
+                      />
+                      {shownFactors.hotp.inUse && mayRemove ? (
+                        <Button size="sm" label={text.removeHotp} onClick={() => setRemoving({ kind: "hotp" })} />
+                      ) : null}
+                    </>
+                  )}
+                </HStack>
+                {shownFactors.phoneNumber !== null ? (
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Text weight="semibold">{text.phoneNumber}</Text>
+                    <Text>{shownFactors.phoneNumber.hint}</Text>
+                    <Badge
+                      variant={shownFactors.phoneNumber.secondFactor ? "success" : "neutral"}
+                      label={
+                        shownFactors.phoneNumber.secondFactor ? text.phoneCountsAsSecondFactor : text.phoneSignsInOnly
+                      }
+                    />
+                  </HStack>
+                ) : null}
                 <Table<KeyRow>
                   data={shownFactors.keys.map((key) => ({ id: key.id, key }))}
                   idKey="id"
@@ -401,15 +468,19 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
         </Card>
       ) : null}
 
-      {removing !== null && shownFactors !== null ? (
+      {removing !== null && (shownFactors !== null || removing.kind === "phone") ? (
         <Confirm
-          action="removeFactor"
+          action={removing.kind === "phone" ? "removePhoneNumber" : "removeFactor"}
           title={
             removing.kind === "application"
               ? text.removeApplicationTitle
-              : removing.kind === "key"
-                ? text.removePersonKeyTitle(removing.key.name)
-                : text.removeCodesTitle
+              : removing.kind === "hotp"
+                ? text.removeHotp
+                : removing.kind === "phone"
+                  ? text.removePhoneNumber
+                  : removing.kind === "key"
+                    ? text.removePersonKeyTitle(removing.key.name)
+                    : text.removeCodesTitle
           }
           confirmLabel={text.remove}
           typed={typed}
@@ -418,6 +489,11 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
           onConfirm={async () => {
             if (removing.kind === "application") {
               await client.removeAuthenticatorApplication(shown.id);
+            } else if (removing.kind === "hotp") {
+              await client.removeHotp(shown.id);
+            } else if (removing.kind === "phone") {
+              await client.removePhoneNumber(shown.id);
+              againUser();
             } else if (removing.kind === "key") {
               await client.removePersonKey(shown.id, removing.key.id);
             } else {
@@ -429,13 +505,18 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
           }}
         >
           <ul className="console-facts">
-            {removing.kind !== "codes" ? (
+            {removing.kind === "phone" ? (
+              <>
+                <Consequence what={text.removeConsequenceIdentifier} value={text.removeConsequenceUseValue} />
+                <Consequence what={text.removeConsequenceAddsAgain} value={text.removeConsequenceAddsAgainValue} />
+              </>
+            ) : removing.kind !== "codes" ? (
               <Consequence what={text.removeConsequenceUse} value={text.removeConsequenceUseValue} />
             ) : null}
-            {removing.kind !== "codes" && secondFactors === 1 ? (
+            {removesASecondFactor && shownFactors !== null && secondFactors === 1 ? (
               <Consequence what={text.removeConsequenceLast} value={shownFactors.recoveryCodesRemaining} />
             ) : null}
-            {removing.kind !== "codes" && secondFactors === 1 && shownFactors.secondFactorRequired ? (
+            {removesASecondFactor && shownFactors !== null && secondFactors === 1 && shownFactors.secondFactorRequired ? (
               <Consequence what={text.removeConsequenceLocked} value={text.removeConsequenceLockedValue} />
             ) : null}
             <Consequence what={text.removeConsequenceSessions} value={text.removeConsequenceSessionsValue} />
@@ -584,5 +665,65 @@ export function UserScreen({ id, client, tenant, me, text, go, path, say }: Scre
         </Confirm>
       ) : null}
     </Page>
+  );
+}
+
+function Browsers({ client, id, text, mayForget }: Pick<ScreenProps, "client" | "text"> & { id: string; mayForget: boolean }) {
+  const load = useCallback(() => client.devices(id), [client, id]);
+  const [devices, again] = useLoaded(load);
+  const [forgetting, setForgetting] = useState<string | null>(null);
+  if (devices.state === "loading") return <Waiting text={text} />;
+  if (devices.state === "failed") return <Failed failure={devices.failure} again={again} text={text} />;
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>{text.knownBrowsers}</Heading>
+      {devices.value.length === 0 ? <Text>{text.noBrowsers}</Text> : null}
+      {devices.value.map((item) => (
+        <VStack key={item.id} gap={1}>
+          <Text>{item.description ?? text.unknownDevice} · {moment(item.lastSeen, text)}</Text>
+          {item.trustedUntil ? <Text color="secondary">{text.browserTrustExpiry} {moment(item.trustedUntil, text)}</Text> : null}
+          {mayForget ? <Button size="sm" label={text.forgetBrowser} onClick={() => setForgetting(item.id)} /> : null}
+        </VStack>
+      ))}
+      {forgetting !== null ? (
+        <Confirm
+          action="forgetBrowser"
+          title={text.forgetBrowser}
+          confirmLabel={text.forgetBrowser}
+          text={text}
+          onClose={() => setForgetting(null)}
+          onConfirm={async () => {
+            await client.forgetBrowser(id, forgetting);
+            setForgetting(null);
+            again();
+          }}
+        >
+          <Text>{text.forgetBrowserHelp}</Text>
+        </Confirm>
+      ) : null}
+    </VStack>
+  );
+}
+
+function RecentSignIns({ client, id, text }: Pick<ScreenProps, "client" | "text"> & { id: string }) {
+  const load = useCallback(() => client.signIns(id), [client, id]);
+  const [history, again] = useLoaded(load);
+  if (history.state === "loading") return <Waiting text={text} />;
+  if (history.state === "failed") return <Failed failure={history.failure} again={again} text={text} />;
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>{text.recentSignIns}</Heading>
+      {history.value.length === 0 ? <Text>{text.noRecentSignIns}</Text> : null}
+      {history.value.map((entry, index) => {
+        const label = entry.outcome === "signed_in" ? text.historySignedIn
+          : entry.outcome === "stepped_up" ? text.historySteppedUp : text.historyRefused;
+        return (
+          <VStack key={`${entry.recordedAt}-${index}`} gap={1}>
+            <Text>{moment(entry.recordedAt, text)} · {label}</Text>
+            <Text color="secondary">{[entry.description ?? text.unknownDevice, entry.address, entry.location, entry.host].filter(Boolean).join(" · ")}</Text>
+          </VStack>
+        );
+      })}
+    </VStack>
   );
 }

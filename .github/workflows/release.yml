@@ -176,3 +176,20 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
             echo "signature checked: $artifact"
           done
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          kubectl_version: v1.37.1
+          install_only: true
+      - name: Install and upgrade the signed registry artifacts on kind
+        run: |
+          mkdir pulled
+          helm pull "$CHARTS/hodor" --version "$VERSION" --destination pulled
+          cmp "chart/hodor-$VERSION.tgz" "pulled/hodor-$VERSION.tgz"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -er .digest)"
+          cosign verify "$IMAGE@$digest" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/v$VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          docker pull "$IMAGE@$digest"
+          docker tag "$IMAGE@$digest" "$IMAGE:$VERSION"
+          bash deploy/install/helm/test-upgrade.sh "pulled/hodor-$VERSION.tgz" "$IMAGE:$VERSION"

@@ -10,7 +10,7 @@ A person's email address is changed by the person on their profile page, or by a
 
 ## To change your own address
 
-1. Open your profile page, `/t/<tenant>/account/profile`.
+1. Open your profile page, `/tenants/<tenant>/account/profile`.
 2. Under **Email address**, choose **Change address**, type the new address and send it.
 3. Open the message that arrives at the new address and follow its link within 24 hours.
 4. The page that opens says the address is now your account's. Sign in with it from now on.
@@ -28,7 +28,7 @@ The message reaches the new address only if it can be used. Until you follow the
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:change-email \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a:change-email \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"email": "ana.souza@example.com"}'
 ```

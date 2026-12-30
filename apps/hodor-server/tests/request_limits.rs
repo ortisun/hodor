@@ -64,7 +64,7 @@ async fn within_one_window() {
 /// does.
 async fn guess(server: &Server, slug: &str) -> reqwest::Response {
     reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .basic_auth("guessed-client", Some("wrong secret"))
         .header("content-type", "application/x-www-form-urlencoded")
         .body("grant_type=client_credentials")

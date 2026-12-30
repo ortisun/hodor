@@ -154,12 +154,26 @@ pub enum ExpiredKind {
     Sessions,
     /// Sign-ins in progress that expired.
     SignIns,
+    /// Records of report-only whose run ended.
+    FlowReports,
+    /// Sign-in outcomes kept independently of active sessions.
+    SignInHistory,
+    /// Forgotten after the last sign-in on a browser.
+    KnownDevices,
+    /// Links that waited at a sign-in for the person to prove their
+    /// account, expired.
+    PendingLinks,
     /// Registration and recovery links that were used, replaced or expired.
     VerificationTokens,
     /// Codes and links to sign in by email that expired.
     EmailSignIns,
+    /// Codes by text message, to sign in or to verify a phone number,
+    /// that expired.
+    TextMessageCodes,
     /// Messages that were sent, failed or expired.
     Messages,
+    /// The previews of a message the console showed, once expired.
+    MessagePreviews,
     /// Security key and passkey registrations never finished.
     WebauthnRegistrations,
     /// Authorization requests kept while a person signed in.
@@ -172,6 +186,9 @@ pub enum ExpiredKind {
     RefreshTokenFamilies,
     /// Remembered `jti` of client assertions that expired.
     ClientAssertions,
+    /// Remembered `jti` of the assertions of the JWT bearer grant that
+    /// expired.
+    JwtBearerAssertions,
     /// Consents withdrawn or expired. Their history stays.
     Consents,
     /// Access tokens of the administration interface that expired or were
@@ -191,6 +208,8 @@ pub enum ExpiredKind {
     /// Backchannel authentication requests that expired, whatever their
     /// state.
     BackchannelAuthenticationRequests,
+    /// Device authorization requests that expired, whatever their state.
+    DeviceAuthorizations,
     /// The counters of limits on requests whose window ended.
     RequestCounters,
     /// The idempotency keys of the administration interface past their
@@ -278,20 +297,56 @@ const SESSIONS: (&str, &str) = (
     ),
 );
 
+macro_rules! history_moment {
+    ($now:literal) => {
+        concat!(
+            "COALESCE(",
+            $now,
+            "::timestamptz - make_interval(days => (",
+            "SELECT (t.settings -> 'retention' ->> 'sign_in_history_days')::integer ",
+            "FROM tenant.tenant AS t WHERE t.id = s.tenant_id)), $1::timestamptz)"
+        )
+    };
+}
+
+const SIGN_IN_HISTORY: (&str, &str) = (
+    concat!(
+        "SELECT DISTINCT s.tenant_id FROM session.sign_in_history AS s WHERE ",
+        "s.recorded_at <= ",
+        history_moment!("$3"),
+        " LIMIT $2"
+    ),
+    concat!(
+        "WITH chosen AS (SELECT s.ctid AS place FROM session.sign_in_history AS s ",
+        "WHERE s.tenant_id = $2 AND ",
+        "s.recorded_at <= ",
+        history_moment!("$4"),
+        " LIMIT $3 FOR UPDATE OF s SKIP LOCKED) DELETE FROM session.sign_in_history ",
+        "WHERE tenant_id = $2 AND ctid IN (SELECT place FROM chosen)"
+    ),
+);
+
 impl ExpiredKind {
     /// Every kind, in the order the worker starts their jobs.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 30] = [
         Self::Sessions,
         Self::SignIns,
+        Self::FlowReports,
+        Self::SignInHistory,
+        Self::KnownDevices,
+        Self::PendingLinks,
         Self::VerificationTokens,
         Self::EmailSignIns,
+        Self::TextMessageCodes,
         Self::Messages,
+        Self::MessagePreviews,
         Self::WebauthnRegistrations,
         Self::AuthorizationRequests,
         Self::AuthorizationCodes,
         Self::RevokedGrants,
         Self::RefreshTokenFamilies,
         Self::ClientAssertions,
+        Self::JwtBearerAssertions,
         Self::Consents,
         Self::AdministrationAccessTokens,
         Self::WebhookDeliveries,
@@ -300,6 +355,7 @@ impl ExpiredKind {
         Self::FrontChannelLogouts,
         Self::DpopProofs,
         Self::BackchannelAuthenticationRequests,
+        Self::DeviceAuthorizations,
         Self::RequestCounters,
         Self::IdempotencyKeys,
         Self::ResourceLocks,
@@ -311,15 +367,22 @@ impl ExpiredKind {
         match self {
             Self::Sessions => "sessions",
             Self::SignIns => "sign_ins",
+            Self::FlowReports => "flow_reports",
+            Self::SignInHistory => "sign_in_history",
+            Self::KnownDevices => "known_devices",
+            Self::PendingLinks => "pending_links",
             Self::VerificationTokens => "verification_tokens",
             Self::EmailSignIns => "email_sign_ins",
+            Self::TextMessageCodes => "text_message_codes",
             Self::Messages => "messages",
+            Self::MessagePreviews => "message_previews",
             Self::WebauthnRegistrations => "webauthn_registrations",
             Self::AuthorizationRequests => "authorization_requests",
             Self::AuthorizationCodes => "authorization_codes",
             Self::RevokedGrants => "revoked_grants",
             Self::RefreshTokenFamilies => "refresh_token_families",
             Self::ClientAssertions => "client_assertions",
+            Self::JwtBearerAssertions => "jwt_bearer_assertions",
             Self::Consents => "consents",
             Self::AdministrationAccessTokens => "administration_access_tokens",
             Self::WebhookDeliveries => "webhook_deliveries",
@@ -328,6 +391,7 @@ impl ExpiredKind {
             Self::FrontChannelLogouts => "frontchannel_logouts",
             Self::DpopProofs => "dpop_proofs",
             Self::BackchannelAuthenticationRequests => "backchannel_authentication_requests",
+            Self::DeviceAuthorizations => "device_authorizations",
             Self::RequestCounters => "request_counters",
             Self::IdempotencyKeys => "idempotency_keys",
             Self::ResourceLocks => "resource_locks",
@@ -339,9 +403,12 @@ impl ExpiredKind {
     #[must_use]
     pub const fn default_retention_days(self) -> u32 {
         match self {
-            Self::WebauthnRegistrations
+            Self::PendingLinks
+            | Self::WebauthnRegistrations
             | Self::AuthorizationRequests
             | Self::ClientAssertions
+            | Self::JwtBearerAssertions
+            | Self::MessagePreviews
             | Self::FrontChannelLogouts
             | Self::DpopProofs
             | Self::RequestCounters
@@ -349,12 +416,16 @@ impl ExpiredKind {
             | Self::ResourceLocks => 0,
             Self::SignIns
             | Self::EmailSignIns
+            | Self::TextMessageCodes
             | Self::AuthorizationCodes
-            | Self::BackchannelAuthenticationRequests => 1,
+            | Self::BackchannelAuthenticationRequests
+            | Self::DeviceAuthorizations => 1,
+            Self::SignInHistory | Self::KnownDevices => 90,
             Self::Sessions | Self::VerificationTokens => 7,
             Self::Messages
             | Self::RevokedGrants
             | Self::RefreshTokenFamilies
+            | Self::FlowReports
             | Self::Consents
             | Self::AdministrationAccessTokens
             | Self::WebhookDeliveries
@@ -369,11 +440,27 @@ impl ExpiredKind {
             // that set its own retention of ended sessions has the moment
             // of its own, `now` (`$4`) less its days, read from its row.
             Self::Sessions => SESSIONS,
+            Self::SignInHistory => SIGN_IN_HISTORY,
+            Self::KnownDevices => expired_rows!("session.known_device", "last_seen <= $1"),
             Self::SignIns => expired_rows!("authentication.transaction", "expires_at <= $1"),
+            // A run ends when its row says, while it is the tenant's
+            // latest; an earlier run ended before the latest started.
+            Self::FlowReports => expired_rows!(
+                "authentication.flow_report",
+                "EXISTS (SELECT 1 FROM authentication.flow AS f \
+                 WHERE f.tenant_id = flow_report.tenant_id AND CASE \
+                 WHEN f.report_only_version = flow_report.report_only_version \
+                 AND f.report_only_started_at = flow_report.report_only_started_at \
+                 THEN f.report_only_until <= $1 ELSE f.report_only_started_at <= $1 END)"
+            ),
+            Self::PendingLinks => expired_rows!("federation.pending_link", "expires_at <= $1"),
             // A used one expires ten minutes after it was made at the
             // latest, so its expiry says when it stopped being useful.
             Self::EmailSignIns => {
                 expired_rows!("authentication.email_sign_in", "expires_at <= $1")
+            }
+            Self::TextMessageCodes => {
+                expired_rows!("authentication.text_message_code", "expires_at <= $1")
             }
             Self::VerificationTokens => expired_rows!(
                 "authentication.verification_token",
@@ -383,6 +470,9 @@ impl ExpiredKind {
                 "notification.message",
                 "status <> 'pending' AND COALESCE(sent_at, expires_at) <= $1"
             ),
+            Self::MessagePreviews => {
+                expired_rows!("notification.message_preview", "expires_at <= $1")
+            }
             Self::WebauthnRegistrations => {
                 expired_rows!("credential.webauthn_registration", "expires_at <= $1")
             }
@@ -401,6 +491,9 @@ impl ExpiredKind {
                 "(expires_at <= $1 OR (status = 'revoked' AND revoked_at <= $1))"
             ),
             Self::ClientAssertions => expired_rows!("oauth.client_assertion", "expires_at <= $1"),
+            Self::JwtBearerAssertions => {
+                expired_rows!("oauth.jwt_bearer_assertion", "expires_at <= $1")
+            }
             Self::Consents => {
                 expired_rows!("oauth.consent", "(withdrawn_at <= $1 OR expires_at <= $1)")
             }
@@ -428,6 +521,9 @@ impl ExpiredKind {
                 "oauth.backchannel_authentication_request",
                 "expires_at <= $1"
             ),
+            Self::DeviceAuthorizations => {
+                expired_rows!("oauth.device_authorization", "expires_at <= $1")
+            }
             Self::RequestCounters => {
                 expired_rows!("tenant.request_counter", "window_end <= $1")
             }
@@ -501,10 +597,13 @@ impl ExpiredRowCleanup {
     /// Returns an error if the database cannot be reached.
     pub async fn run(&self, now: Timestamp, batch: u32) -> Result<CleanupReport, DomainError> {
         let before = now - self.retention;
-        let sessions = self.kind == ExpiredKind::Sessions;
+        let tenant_retention = matches!(
+            self.kind,
+            ExpiredKind::Sessions | ExpiredKind::SignInHistory
+        );
         let (find, remove) = self.kind.queries();
         let mut finding = sqlx::query_as(find).bind(before).bind(TENANTS_PER_PASS);
-        if sessions {
+        if tenant_retention {
             finding = finding.bind(now);
         }
         let tenants: Vec<(Uuid,)> = finding
@@ -526,7 +625,7 @@ impl ExpiredRowCleanup {
                 .bind(before)
                 .bind(tenant_id)
                 .bind(i64::from(batch));
-            if sessions {
+            if tenant_retention {
                 removing = removing.bind(now);
             }
             let removed = removing

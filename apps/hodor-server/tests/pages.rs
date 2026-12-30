@@ -68,7 +68,7 @@ async fn the_server_serves_the_pages_of_the_directory_it_is_given() {
     let built = Built::new();
     let server = start_server_with(&database, &[("HODOR_PAGES_DIRECTORY", built.path())]).await;
 
-    let page = reqwest::get(format!("{}/t/acme/account/sign-in", server.base))
+    let page = reqwest::get(format!("{}/tenants/acme/account/sign-in", server.base))
         .await
         .expect("response");
     assert_eq!(page.status(), StatusCode::OK);
@@ -95,13 +95,13 @@ async fn the_server_serves_the_pages_of_the_directory_it_is_given() {
     );
 
     // A tenant that does not exist has no pages, like it has nothing else.
-    let nobody = reqwest::get(format!("{}/t/nobody/account/sign-in", server.base))
+    let nobody = reqwest::get(format!("{}/tenants/nobody/account/sign-in", server.base))
         .await
         .expect("response");
     assert_eq!(nobody.status(), StatusCode::NOT_FOUND);
 
     // The interaction interface the pages call is on the same origin.
-    let session = reqwest::get(format!("{}/t/acme/interaction/session", server.base))
+    let session = reqwest::get(format!("{}/tenants/acme/interaction/session", server.base))
         .await
         .expect("response");
     assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
@@ -113,7 +113,10 @@ async fn without_a_directory_the_server_serves_no_pages() {
     create_tenant(&database, "acme").await;
     let server = start_server(&database).await;
 
-    for path in ["/t/acme/account/sign-in", "/auth-ui/assets/index-abc123.js"] {
+    for path in [
+        "/tenants/acme/account/sign-in",
+        "/auth-ui/assets/index-abc123.js",
+    ] {
         let answer = reqwest::get(format!("{}{path}", server.base))
             .await
             .expect("response");

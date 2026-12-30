@@ -77,8 +77,11 @@ pub enum UserEvent {
         user_id: UserId,
         /// The removed login identifier.
         identifier_id: IdentifierId,
-        /// `username` or `email`.
+        /// `username`, `email` or `phone`.
         identifier_kind: &'static str,
+        /// `removed`, or `claimed_by_another` for a phone number another
+        /// person of the tenant verified.
+        reason: &'static str,
     },
     /// Another identifier of a kind became primary.
     PrimaryIdentifierChanged {

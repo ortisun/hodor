@@ -1,22 +1,40 @@
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { FileInput } from "@astryxdesign/core/FileInput";
 import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { Link } from "@astryxdesign/core/Link";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { type MouseEvent, useCallback, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useState } from "react";
 import { may } from "../actions";
-import type { Provider } from "../client";
+import type { DisablePolicy, Provider } from "../client";
 import { moment, named } from "../messages";
 import { Confirm, Consequence } from "../parts/Confirm";
 import { Identifier } from "../parts/Identifier";
 import { Failed, useLoaded, Waiting } from "../parts/Loaded";
 import { ProviderForm } from "./ProviderForm";
+import {
+  AbsentPart,
+  DisablePolicyField,
+  groupsAbsence,
+  linkingAbsence,
+  MappingLine,
+  PolicyRunBanner,
+  precedenceRows,
+  takesPrecedence,
+} from "./ProviderLifecycle";
 import { ProviderStatus } from "./ProvidersScreen";
-import { Page, type ScreenProps } from "./shared";
+import { domainsByName, routes, useIfAllowed } from "./routing";
+import { follow, Page, type ScreenProps } from "./shared";
+
+/** How often a page with a disable policy being applied reads the provider again, in milliseconds. */
+const POLICY_RUN_REFRESH = 10_000;
 
 type Open = "change" | "secret" | "disable" | "enable" | null;
 
@@ -28,6 +46,40 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
   // Apple's key comes from a file, with the identifier Apple gave it.
   const [keyFile, setKeyFile] = useState<File | null>(null);
   const [keyId, setKeyId] = useState("");
+  // The disable policy of this time: the provider's own unless changed in the dialog.
+  const [policy, setPolicy] = useState<DisablePolicy>("keep");
+  const domains = domainsByName(useIfAllowed(me, "domains:read", useCallback(() => client.listDomains(), [client])));
+
+  // The names of the groups the mappings give, read once for each group.
+  const groupIds =
+    loading.state === "loaded" ? [...new Set(loading.value.groupMappings.map((mapping) => mapping.groupId))].sort().join(" ") : "";
+  const groupNames = useIfAllowed(
+    me,
+    "groups:read",
+    useCallback(async () => {
+      const names = new Map<string, string>();
+      for (const groupId of groupIds.split(" ").filter((one) => one !== "")) {
+        // A group removed since keeps its identifier.
+        await client.getGroup(groupId).then(
+          (group) => names.set(groupId, group.name),
+          () => undefined,
+        );
+      }
+      return names;
+    }, [client, groupIds]),
+  );
+
+  // While a disable policy is being applied, the page reads the provider again every ten seconds.
+  const running = loading.state === "loaded" && loading.value.policyRun !== null;
+  useEffect(() => {
+    if (!running) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      client.getProvider(id).then(replace, () => undefined);
+    }, POLICY_RUN_REFRESH);
+    return () => clearInterval(timer);
+  }, [running, client, id, replace]);
 
   function back(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
@@ -84,6 +136,9 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
   // A SAML provider has no secret; a directory's is the password Hodor binds with, and Apple's is its private key.
   const hasSecret = !saml;
   const enabled = provider.status === "enabled";
+  const anyTenant = provider.microsoft?.anyTenant ?? false;
+  const linkingWhyNot = linkingAbsence(provider.kind, anyTenant);
+  const groupsWhyNot = groupsAbsence(provider.kind, anyTenant);
   const pairs = (mapping: Record<string, string>) =>
     Object.keys(mapping).length === 0 ? (
       <Text color="secondary">{text.noPairs}</Text>
@@ -113,7 +168,14 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
               />
             ) : null}
             {enabled ? (
-              <Button variant="destructive" label={text.disableProvider} onClick={() => setOpen("disable")} />
+              <Button
+                variant="destructive"
+                label={text.disableProvider}
+                onClick={() => {
+                  setPolicy(provider.onDisable);
+                  setOpen("disable");
+                }}
+              />
             ) : (
               <Button variant="primary" label={text.enableProvider} onClick={() => setOpen("enable")} />
             )}
@@ -121,6 +183,8 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
         ) : null
       }
     >
+      {provider.policyRun !== null ? <PolicyRunBanner run={provider.policyRun} text={text} /> : null}
+
       {provider.callbackAddress !== null ? (
         <Card>
           <VStack gap={2} hAlign="start">
@@ -250,6 +314,99 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
 
       <Card>
         <VStack gap={3}>
+          {linkingWhyNot !== null ? (
+            <AbsentPart title={text.automaticLinkingTitle} why={named(text.automaticLinkingAbsent, linkingWhyNot)} />
+          ) : (
+            <>
+              <Heading level={2}>{text.automaticLinkingTitle}</Heading>
+              {provider.automaticLinkingDomains.length === 0 ? (
+                <Text color="secondary">{text.noAutomaticLinking}</Text>
+              ) : (
+                <>
+                  <VStack as="ul" gap={1} hAlign="start">
+                    {provider.automaticLinkingDomains.map((name) => {
+                      const found = domains?.get(name);
+                      return (
+                        <HStack as="li" key={name} gap={2} vAlign="center">
+                          {found === undefined ? (
+                            <span className="console-mono">{name}</span>
+                          ) : (
+                            <Link
+                              href={path({ name: "domain", id: found.id })}
+                              onClick={(event) => follow(event, go, { name: "domain", id: found.id })}
+                            >
+                              <span className="console-mono">{name}</span>
+                            </Link>
+                          )}
+                          {domains !== null && !routes(found) ? <Badge variant="warning" label={text.linksNothingYet} /> : null}
+                        </HStack>
+                      );
+                    })}
+                  </VStack>
+                  {domains !== null && provider.automaticLinkingDomains.some((name) => !routes(domains.get(name))) ? (
+                    <Text type="supporting" color="secondary">
+                      {text.linksNothingYetHint}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+            </>
+          )}
+        </VStack>
+      </Card>
+
+      <Card>
+        <VStack gap={3}>
+          {takesPrecedence(provider.kind) ? (
+            <>
+              <Heading level={2}>{text.precedenceTitle}</Heading>
+              <MetadataList>
+                {precedenceRows(provider, null, text).map(([label, chosen]) => (
+                  <MetadataListItem key={label} label={label}>
+                    {chosen}
+                  </MetadataListItem>
+                ))}
+              </MetadataList>
+              <Text type="supporting" color="secondary">
+                {text.precedenceHint}
+              </Text>
+            </>
+          ) : (
+            <AbsentPart title={text.precedenceTitle} why={text.precedenceAppleAbsent} />
+          )}
+        </VStack>
+      </Card>
+
+      <Card>
+        <VStack gap={3}>
+          {groupsWhyNot !== null ? (
+            <AbsentPart title={text.groupMappingsTitle} why={named(text.groupMappingsAbsent, groupsWhyNot)} />
+          ) : (
+            <>
+              <Heading level={2}>{text.groupMappingsTitle}</Heading>
+              {provider.groupMappings.length === 0 ? (
+                <Text color="secondary">{text.noPairs}</Text>
+              ) : (
+                <VStack as="ul" gap={1} hAlign="start">
+                  {provider.groupMappings.map((mapping, row) => (
+                    <MappingLine
+                      key={row}
+                      mapping={mapping}
+                      groupNames={groupNames}
+                      href={path({ name: "group", id: mapping.groupId })}
+                      onFollow={(event) => follow(event, go, { name: "group", id: mapping.groupId })}
+                      text={text}
+                    />
+                  ))}
+                </VStack>
+              )}
+            </>
+          )}
+        </VStack>
+      </Card>
+
+      <Card>
+        <VStack gap={3}>
           <Heading level={2}>{text.settings}</Heading>
           <MetadataList>
             <MetadataListItem label={text.aliasLabel}>
@@ -294,6 +451,14 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
             <MetadataListItem label={text.trustsEmailLabel}>
               {provider.trustsEmail ? text.trustsEmailYes : text.trustsEmailNo}
             </MetadataListItem>
+            <MetadataListItem label={text.onDisableTitle}>
+              <VStack gap={0}>
+                <Text>{named(text.disablePolicyNames, provider.onDisable)}</Text>
+                <Text type="supporting" color="secondary">
+                  {named(text.disablePolicyHints, provider.onDisable)}
+                </Text>
+              </VStack>
+            </MetadataListItem>
             <MetadataListItem label={text.created}>{moment(provider.createdAt, text)}</MetadataListItem>
             <MetadataListItem label={text.changed}>{moment(provider.updatedAt, text)}</MetadataListItem>
           </MetadataList>
@@ -305,7 +470,8 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
           adding={false}
           current={provider}
           client={client}
-          mayReadAttributes={me.permissions.includes("users:read")}
+          me={me}
+          groupNames={groupNames}
           text={text}
           onClose={close}
           onDone={(changed) => {
@@ -398,16 +564,20 @@ export function ProviderScreen({ id, client, me, text, go, path, say }: ScreenPr
           text={text}
           onClose={close}
           onConfirm={async () => {
-            replace(await client.disableProvider(provider.id));
+            replace(await client.disableProvider(provider.id, policy));
             close();
             say(text.providerDisabled(provider.displayName));
           }}
         >
+          <DisablePolicyField label={text.disablePolicyLabel} value={policy} onChange={setPolicy} text={text} />
           <ul className="console-facts">
             <Consequence what={text.disableConsequenceOffered} value={text.disableConsequenceOfferedValue} />
             <Consequence what={text.disableConsequenceSignIn} value={text.disableConsequenceSignInValue} />
+            <Consequence what={text.disableConsequenceSessions} value={named(text.disableSessionsValues, policy)} />
+            <Consequence what={text.disableConsequenceLinks} value={named(text.disableLinksValues, policy)} />
             <Consequence what={text.disableConsequenceAccounts} value={text.disableConsequenceAccountsValue} />
           </ul>
+          {policy === "keep" ? null : <Banner status="warning" title={text.disableEndsYours} />}
         </Confirm>
       ) : null}
 

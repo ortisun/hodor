@@ -77,6 +77,8 @@ At the project owner's request, signing in with external identities is built bef
 3. Adaptive authentication: more factors, flow editing, risk signals, session limits.
 4. The device grant, the JWT bearer grant and rich authorization requests.
 
+The four milestones are [complete](progress.md#milestones-20-to-36-what-070-to-100-hold). Upgrading to the 0.8.0 pre-release requires [migrating tenant endpoints](../operations/tenant-endpoints.md).
+
 0.9.0 is Milestones 28 to 32, what Phase 6 left, Phase 7, and Phase 5's stretch:
 
 1. The SAML identity provider.

@@ -17,7 +17,7 @@ At [Apple's developer site](https://developer.apple.com/account/resources/identi
 2. **A Services ID.** Under Identifiers, add a Services ID, such as `com.example.signin`. This is the **client identifier** Hodor is given. Turn on **Sign in with Apple** for it, and under **Configure**:
     1. choose the App ID of step 1 as its primary App ID;
     2. under **Domains and Subdomains**, enter the host of the tenant's address, such as `auth.example.com`;
-    3. under **Return URLs**, enter the provider's **form post address**: `https://auth.example.com/t/<tenant>/interaction/sign-in/providers/<alias>/form-post`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added, as its `callback_address`.
+    3. under **Return URLs**, enter the provider's **form post address**: `https://auth.example.com/tenants/<tenant>/interaction/sign-in/providers/<alias>/form-post`, with the tenant's slug and the alias you chose. Hodor also shows it once the provider is added, as its `callback_address`.
 3. **A key.** Under Keys, add a key with **Sign in with Apple** turned on, configured for the App ID of step 1. Download it: Apple gives the file, `AuthKey_<key identifier>.p8`, **once**. Note the **key identifier**, 10 letters and digits, shown beside it.
 4. **The team identifier.** The 10 letters and digits shown at the top right of the page, under your name, or under Membership details.
 5. **The private relay.** People may hide their address from you; Apple then gives an address of its private relay, which forwards only mail from senders you registered. Under Services, **Sign in with Apple for Email Communication**, register the address Hodor sends mail from, the installation's `HODOR_MAIL_FROM`, or its domain with the records Apple asks for. Without it, a person who hid their address never receives a code, a link or a message from the tenant.
@@ -45,14 +45,14 @@ hodor-cli provider add --tenant acme --alias apple --kind apple --name "Apple" \
 ```
 
 ```text
-created apple enabled https://appleid.apple.com https://auth.example.com/t/acme/interaction/sign-in/providers/apple/form-post
-register this address at the provider: https://auth.example.com/t/acme/interaction/sign-in/providers/apple/form-post
+created apple enabled https://appleid.apple.com https://auth.example.com/tenants/acme/interaction/sign-in/providers/apple/form-post
+register this address at the provider: https://auth.example.com/tenants/acme/interaction/sign-in/providers/apple/form-post
 ```
 
 #### With the administration interface
 
 ```bash
-curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers \
+curl -s -X POST https://auth.example.com/tenants/acme/api/v1/administration/identity-providers \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile key AuthKey_KEY1234567.p8 '{
         alias: "apple", kind: "apple", display_name: "Apple",
@@ -72,7 +72,7 @@ curl -s -X POST https://auth.example.com/t/acme/api/v1/admin/identity-providers 
   "creates_users": true,
   "trusts_email": false,
   "status": "enabled",
-  "callback_address": "https://auth.example.com/t/acme/interaction/sign-in/providers/apple/form-post",
+  "callback_address": "https://auth.example.com/tenants/acme/interaction/sign-in/providers/apple/form-post",
   "directory": null,
   "saml": null,
   "apple": { "team_id": "A1B2C3D4E5", "key_id": "KEY1234567" },
@@ -102,7 +102,7 @@ Apple lets a team revoke a key and make another. Replace it in Hodor with the ne
 #### With the administration interface
 
 ```bash
-curl -s -X PUT https://auth.example.com/t/acme/api/v1/admin/identity-providers/0193f1e4-2b7a-7c51-8d0e-5a4b3c2d1e0f/client-secret \
+curl -s -X PUT https://auth.example.com/tenants/acme/api/v1/administration/identity-providers/0193f1e4-2b7a-7c51-8d0e-5a4b3c2d1e0f/client-secret \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile key AuthKey_NEWKEY7890.p8 '{client_secret: $key, key_id: "NEWKEY7890"}')"
 ```

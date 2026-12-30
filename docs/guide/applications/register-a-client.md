@@ -15,7 +15,7 @@ The application carries the name people see and decides whether they are asked f
 
 #### With the administration console
 
-1. Open the console of the tenant, `https://<host>/t/<slug>/console`.
+1. Open the console of the tenant, `https://<host>/tenants/<slug>/console`.
 2. Under **Access**, choose **Applications**.
 3. Choose **Register application**.
 4. Type the **Name shown to people**.
@@ -37,7 +37,7 @@ Leave out `--first-party` for a third-party application, whose people are asked 
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing", "first_party": true}' | python3 -m json.tool
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/applications -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing", "first_party": true}' | python3 -m json.tool
 ```
 
 ```json
@@ -65,7 +65,7 @@ curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications -H "Autho
     - For a client with a secret, type **First secret lives, in days**, 1 to 730; 365 unless you change it.
     - For **Its own key, in a certificate** (`self_signed_tls_client_auth`), add the key on the client's page once it is created, as for **Its own key**.
     - For **A certificate forwarded by the proxy** (`tls_client_auth`), choose under **Identity the certificate names**: a **SPIFFE identifier** or a **Linkerd identity**, for the client of a workload, or **A subject value**, for any other client, with its **Subject member** and **Subject value**. A subject value is checked against the tenant's [authorities for client certificates](../../api/admin-api.md#authorities-for-client-certificates).
-    - For a client that acts as a service account or an agent, with the client credentials grant alone, type the workload's identifier in **Acts as** ([clients that act as a workload](../../architecture/contexts/oauth.md#clients-that-act-as-a-workload)).
+    - For a client that acts as a service account or an agent, choose SPIFFE authentication, enter the exact SPIFFE ID and type the workload's identifier in **Acts as** ([clients that act as a workload](../../architecture/contexts/oauth.md#clients-that-act-as-a-workload)).
 6. Type the **Redirect addresses**, one a line, and the **Scopes it may ask for**, separated by spaces, such as `openid email`.
    For an application that runs in a browser and calls the token endpoint or UserInfo itself, type its **Allowed origins**, one a line, such as `https://billing.example.com`.
 7. For a client that needs more protection, such as one of a bank, choose whether its **Tokens are bound to a key with DPoP**, whether it **Requires pushed requests**, and its **Security profile**. A client of a profile must keep every [rule of the profile](../../architecture/contexts/oauth.md#security-profiles); one that does not is refused, and the console says which rule. A client is not held to a profile while the tenant's client registration is on and open to anyone: limit registration to initial access tokens or software statements first.
@@ -107,7 +107,7 @@ If the application's page calls the token endpoint and UserInfo itself, from its
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/applications/01a23b99-40db-73a4-8ac9-c09d00eea44d/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing web site", "type": "confidential", "grant_types": ["authorization_code", "refresh_token"], "redirect_uris": ["https://billing.example.com/callback"], "allowed_scopes": ["openid", "email"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id"], client["authentication_method"], client["client_secret"])'
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/applications/01a23b99-40db-73a4-8ac9-c09d00eea44d/clients -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"name": "Billing web site", "type": "confidential", "grant_types": ["authorization_code", "refresh_token"], "redirect_uris": ["https://billing.example.com/callback"], "allowed_scopes": ["openid", "email"]}' | python3 -c 'import json, sys; client = json.load(sys.stdin); print(client["id"], client["authentication_method"], client["client_secret"])'
 ```
 
 ```text
@@ -133,7 +133,7 @@ A single-page application redeems its code, refreshes its tokens and reads UserI
 With the administration interface, give them when the client is made, or change them later; the list given replaces the one the client had:
 
 ```bash
-curl -s -X PATCH http://localhost:8080/t/acme/api/v1/admin/clients/01a23b99-bbbb-70c0-892b-08e91c525cd4 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"allowed_origins": ["https://billing.example.com"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["allowed_origins"])'
+curl -s -X PATCH http://localhost:8080/tenants/acme/api/v1/administration/clients/01a23b99-bbbb-70c0-892b-08e91c525cd4 -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -d '{"allowed_origins": ["https://billing.example.com"]}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["allowed_origins"])'
 ```
 
 ```text

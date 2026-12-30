@@ -177,6 +177,90 @@ async fn a_code_presented_twice_at_once_is_accepted_once_on_postgres() {
     assert!(!events.contains(enrollment.secret()), "{events}");
 }
 
+#[tokio::test]
+async fn the_postgres_store_of_hotp_tokens_passes_the_contract() {
+    use hodor_adapters_postgres::PgHotpStore;
+    use hodor_credential::testing::{HotpPorts, run_hotp_contract};
+    let database = TestDatabase::start().await;
+    run_hotp_contract(HotpPorts {
+        units_of_work: database.app(),
+        hotps: &PgHotpStore,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_hotp_code_presented_twice_at_once_is_accepted_once_on_postgres() {
+    use hodor_adapters_postgres::PgHotpStore;
+    use hodor_credential::api::{HotpCheck, HotpDigits, HotpService, hotp_code};
+    use hodor_credential::testing::{FakeHmacSha1, base32_secret};
+    use hodor_kernel::random::testing::CountingRandom;
+    use hodor_kernel::sealing::testing::FakeSecretBox;
+
+    let database = TestDatabase::start().await;
+    let clock = Arc::new(FixedClock::at(
+        Timestamp::UNIX_EPOCH + time::Duration::days(20_000),
+    ));
+    let service = HotpService::new(
+        Arc::new(database.app().clone()),
+        Arc::new(PgHotpStore),
+        Arc::new(FakeSecretBox),
+        Arc::new(FakeHmacSha1),
+        Arc::new(CountingRandom::default()),
+        clock,
+    );
+    let tenant = TenantContext::assume(TenantId::generate());
+    let user = UserId::generate();
+    let enrollment = service
+        .begin_enrollment(&tenant, user, "Acme", "ana@example.com")
+        .await
+        .expect("begin");
+    let secret = base32_secret(enrollment.secret());
+    let token = |counter| secret_code(hotp_code(&FakeHmacSha1, &secret, counter, HotpDigits::Six));
+    service
+        .confirm_enrollment(&tenant, user, &token(0), Caller::system())
+        .await
+        .expect("confirm");
+
+    let code = token(3);
+    let (first, second) = tokio::join!(
+        service.verify(&tenant, Some(user), &code),
+        service.verify(&tenant, Some(user), &code),
+    );
+    let answers = [first, second];
+    let verified = answers
+        .iter()
+        .filter(|answer| matches!(answer, Ok(HotpCheck::Verified)))
+        .count();
+    assert_eq!(verified, 1, "{answers:?}");
+    // A code of a counter already passed is refused even though it is
+    // right.
+    assert_eq!(
+        service
+            .verify(&tenant, Some(user), &token(2))
+            .await
+            .expect("verify"),
+        HotpCheck::Rejected
+    );
+
+    // Only the sealed secret is stored, and the events name no secret.
+    let (stored, counter, events): (Vec<u8>, i64, String) = sqlx::query_as(
+        "SELECT (SELECT sealed_secret FROM credential.hotp),
+                (SELECT next_counter FROM credential.hotp),
+                (SELECT string_agg(payload::text, ' ') FROM platform.outbox)",
+    )
+    .fetch_one(database.owner())
+    .await
+    .expect("state");
+    assert_eq!(counter, 4);
+    assert!(
+        !stored
+            .windows(secret.len())
+            .any(|window| window == secret.as_slice())
+    );
+    assert!(!events.contains(enrollment.secret()), "{events}");
+}
+
 fn secret_code(value: String) -> Secret<String> {
     Secret::from(value)
 }

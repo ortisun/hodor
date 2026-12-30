@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import type { Failure } from "../client";
 import { describe } from "../messages";
+import { useRegistrationOpen } from "../parts/Brand";
 import { Field } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
@@ -35,6 +36,7 @@ export function AskPage({ tenant, client, text, path, purpose, forApplication = 
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const registrationOpen = useRegistrationOpen();
 
   async function ask() {
     const address = email.trim();
@@ -67,6 +69,21 @@ export function AskPage({ tenant, client, text, path, purpose, forApplication = 
   // A person who signs in from here signs in for the application, even
   // when someone is signed in already.
   const signIn = forAnApplication ? `${path("sign-in")}?continue=authorization` : path("sign-in");
+
+  if (registering && !registrationOpen) {
+    // The tenant accepts no registration: nothing is asked. The server
+    // refuses one anyway; the page only stops offering it.
+    return (
+      <Frame tenant={tenant} title={text.registrationClosedTitle} text={text}>
+        <Words>{text.registrationClosedLead}</Words>
+        <Ways>
+          <li>
+            <PageLink href={signIn}>{text.goToSignIn}</PageLink>
+          </li>
+        </Ways>
+      </Frame>
+    );
+  }
 
   if (sentTo !== null) {
     return (

@@ -420,6 +420,50 @@ async fn codes_and_links_to_sign_in_are_removed_a_day_after_they_expired() {
     assert_eq!(ExpiredKind::EmailSignIns.default_retention_days(), 1);
 }
 
+#[tokio::test]
+async fn codes_by_text_message_are_removed_a_day_after_they_expired() {
+    let database = TestDatabase::start().await;
+    let now = now();
+    let tenant = TenantContext::assume(TenantId::generate());
+    let mut transaction = database.app().begin(&tenant).await.expect("begin");
+    let insert = "INSERT INTO authentication.text_message_code (tenant_id, id, purpose,
+                      transaction_id, number_key, phone_number, user_id, code_hash, created_at,
+                      expires_at)
+                  VALUES ($1, $2, $3, $4, $5, $6, $7, $5, $8, $9)";
+    let two_days_ago = now - Duration::days(2);
+    let rows: [(&str, Timestamp); 3] = [
+        // Expired two days ago, of a sign-in and of a verification.
+        ("sign_in", two_days_ago),
+        ("phone_verification", two_days_ago),
+        // Expired within the retention.
+        ("second_factor", now - Duration::hours(1)),
+    ];
+    for (seed, (purpose, expires)) in (0_u128..).zip(rows) {
+        let verification = purpose == "phone_verification";
+        sqlx::query(insert)
+            .bind(tenant.tenant_id().as_uuid())
+            .bind(Uuid::now_v7())
+            .bind(purpose)
+            .bind((!verification).then(Uuid::now_v7))
+            .bind(hash(seed + 700))
+            .bind(verification.then_some("+5511912345678"))
+            .bind(Uuid::now_v7())
+            .bind(expires - Duration::minutes(5))
+            .bind(expires)
+            .execute(transaction.connection())
+            .await
+            .expect("a code");
+    }
+    transaction.commit().await.expect("commit");
+
+    let report = job(&database, ExpiredKind::TextMessageCodes)
+        .run(now, 10)
+        .await
+        .expect("a pass");
+    assert_eq!(report.removed, 2, "the one expired within a day is kept");
+    assert_eq!(ExpiredKind::TextMessageCodes.default_retention_days(), 1);
+}
+
 #[test]
 fn kinds_are_named_once_each() {
     let mut names: Vec<&str> = ExpiredKind::ALL.iter().map(|kind| kind.name()).collect();
@@ -538,4 +582,64 @@ mod account_deletions {
             "nothing is due before it was asked"
         );
     }
+}
+
+#[tokio::test]
+async fn browser_recognition_expires_after_ninety_days_of_inactivity() {
+    let database = TestDatabase::start().await;
+    let tenant = tenant_keeping_sessions(&database, 30).await;
+    let now = now();
+    for age in [89, 90] {
+        sqlx::query(
+            "INSERT INTO session.known_device
+                (tenant_id, id, user_id, secret_hash, first_seen, last_seen)
+             VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, $3, $3)",
+        )
+        .bind(tenant.tenant_id().as_uuid())
+        .bind(vec![0_u8; 32])
+        .bind(now - Duration::days(age))
+        .execute(database.owner())
+        .await
+        .expect("add browser");
+    }
+    let cleanup = job(&database, ExpiredKind::KnownDevices);
+    assert_eq!(cleanup.run(now, 10).await.expect("first pass").removed, 1);
+    assert_eq!(
+        cleanup
+            .run(now + Duration::days(1), 10)
+            .await
+            .expect("second pass")
+            .removed,
+        1
+    );
+}
+
+#[tokio::test]
+async fn sign_in_history_uses_its_own_retention_in_each_tenant() {
+    let database = TestDatabase::start().await;
+    let short = tenant_keeping_sessions(&database, 30).await;
+    let standard = tenant_keeping_sessions(&database, 0).await;
+    sqlx::query("UPDATE tenant.tenant SET settings=jsonb_set(settings,'{retention,sign_in_history_days}','2') WHERE id=$1")
+        .bind(short.tenant_id().as_uuid()).execute(database.owner()).await.expect("set history retention");
+    let now = now();
+    for tenant in [&short, &standard] {
+        sqlx::query("INSERT INTO session.sign_in_history (tenant_id,user_id,recorded_at,outcome,assurance,methods)
+        VALUES ($1,gen_random_uuid(),$2,'refused_by_limit','single_factor',ARRAY['password'])")
+        .bind(tenant.tenant_id().as_uuid()).bind(now-Duration::days(3)).execute(database.owner()).await.expect("add history");
+    }
+    let cleanup = job(&database, ExpiredKind::SignInHistory);
+    assert_eq!(cleanup.run(now, 10).await.expect("first pass").removed, 1);
+    let left: Uuid = sqlx::query_scalar("SELECT tenant_id FROM session.sign_in_history")
+        .fetch_one(database.owner())
+        .await
+        .expect("remaining tenant");
+    assert_eq!(left, standard.tenant_id().as_uuid());
+    assert_eq!(
+        cleanup
+            .run(now + Duration::days(90), 10)
+            .await
+            .expect("second pass")
+            .removed,
+        1
+    );
 }

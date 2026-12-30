@@ -1,9 +1,10 @@
 import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useEffect, useState } from "react";
-import type { ConsentQuestion, Failure, SelfDescription } from "../client";
+import type { ConsentOrganization, ConsentQuestion, Failure, SelfDescription } from "../client";
 import type { Messages } from "../messages";
 import { describe } from "../messages";
+import { Details } from "../parts/Details";
 import { Frame } from "../parts/Frame";
 import { Notice } from "../parts/Notice";
 import { Action } from "../parts/Submit";
@@ -46,6 +47,22 @@ function SelfDescribed({ described, text }: { described: SelfDescription; text: 
         </Ways>
       )}
     </>
+  );
+}
+
+/**
+ * The organization the person signs in for, named as text, beside the logo
+ * its tenant gave it, which Hodor serves.
+ */
+function ForOrganization({ organization, text }: { organization: ConsentOrganization; text: Messages }) {
+  return (
+    <div className="auth-consent-organization">
+      {organization.logo === null ? null : (
+        // The name beside it says the same: the logo is decoration.
+        <img className="auth-brand-logo" src={organization.logo} alt="" />
+      )}
+      <Words>{text.consentForOrganization(organization.name)}</Words>
+    </div>
   );
 }
 
@@ -143,14 +160,20 @@ export function ConsentPage({ tenant, client, text, go, leave, path }: PageProps
   return (
     <Frame tenant={tenant} title={text.consentTitle(question.application)} text={text}>
       {notice}
+      {question.organization === null ? null : (
+        <ForOrganization organization={question.organization} text={text} />
+      )}
       {question.registered === null ? null : <SelfDescribed described={question.registered} text={text} />}
       <Words>{text.consentLead}</Words>
-      <ul className="auth-consent-scopes">
-        {question.scopes.map((scope) => (
-          <li key={scope.scope}>{wordsFor(scope, text)}</li>
-        ))}
-        {question.offlineAccess ? <li>{text.consentOffline}</li> : null}
-      </ul>
+      {question.scopes.length === 0 && !question.offlineAccess ? null : (
+        <ul className="auth-consent-scopes">
+          {question.scopes.map((scope) => (
+            <li key={scope.scope}>{wordsFor(scope, text)}</li>
+          ))}
+          {question.offlineAccess ? <li>{text.consentOffline}</li> : null}
+        </ul>
+      )}
+      <Details details={question.authorizationDetails} text={text} />
       <VStack gap={3}>
         <Action
           label={busy ? text.working : text.consentAllow}

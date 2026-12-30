@@ -75,7 +75,7 @@ def cli(*arguments, environment=()):
 
 def the_tenant():
     step(f"The tenant {TENANT}")
-    if request("GET", f"{SERVER}/t/{TENANT}/account/sign-in").status == 200:
+    if request("GET", f"{SERVER}/tenants/{TENANT}/account/sign-in").status == 200:
         shown("it is there already")
         return
     said = cli("tenant", "create", "--slug", TENANT, "--name", "Test", "--open-registration")
@@ -115,10 +115,10 @@ def the_person():
     if Browser().sign_in(TENANT, PERSON, PASSWORD).json().get("status") == "completed":
         shown("they are there already, and sign in with their password")
         return
-    asked = request("POST", f"{SERVER}/t/{TENANT}/interaction/registration", {"email": PERSON})
+    asked = request("POST", f"{SERVER}/tenants/{TENANT}/interaction/registration", {"email": PERSON})
     check(asked.status == 202, f"{PERSON} asked to register")
     _, token = link_from_message(PERSON, TENANT)
-    done = request("POST", f"{SERVER}/t/{TENANT}/interaction/registration/complete",
+    done = request("POST", f"{SERVER}/tenants/{TENANT}/interaction/registration/complete",
                    {"token": token, "password": PASSWORD, "display_name": "Test Person"})
     check(done.status == 204, f"{PERSON} chose a password")
     signed_in = Browser().sign_in(TENANT, PERSON, PASSWORD)
@@ -145,9 +145,9 @@ def main():
     token, expires = a_token()
 
     print("\nThe test environment is ready.\n")
-    print(f"   The pages of the tenant          {SERVER}/t/{TENANT}/account")
+    print(f"   The pages of the tenant          {SERVER}/tenants/{TENANT}/account")
     print(f"   A person with a password         {PERSON} / {PASSWORD}")
-    print(f"   The administration interface     {SERVER}/t/{TENANT}/api/v1/admin/")
+    print(f"   The administration interface     {SERVER}/tenants/{TENANT}/api/v1/administration/")
     print(f"   An administrator's token         {token}")
     print(f"                                    good until {expires}")
 

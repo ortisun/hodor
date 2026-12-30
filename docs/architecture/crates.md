@@ -14,6 +14,7 @@ The specification proposes 26 crates. This design has 24: four merges and two ad
 | — | `adapters-http` (new) | The single SSRF-protected outbound HTTP client, used by federation, Open Policy Agent, webhooks and JWKS fetching |
 | — | `adapters-policy-check` (new) | Runs the `opa` binary for the policy lifecycle ([Decision 0026](../decisions/0026-policy-checks-in-a-sandbox.md)). A separate crate so that starting processes stays out of the Open Policy Agent engine, which is a context extension |
 | — | `adapters-smtp` (new) | Delivers email for the notification context. A separate crate so that the mail library and its dependencies stay out of every binary that sends no mail |
+| — | `adapters-sms` (new) | Hands text messages to Twilio or to an operator's relay for the notification context ([Decision 0134](../decisions/0134-hotp-text-messages-and-phone-numbers.md)). A separate crate so that what text messages need stays out of every binary that sends none |
 | — | `adapters-dns` (new) | Looks up the DNS records that prove a tenant's domains ([Decision 0123](../decisions/0123-verified-domains.md)). A separate crate so that the resolver library stays out of what does not resolve, and out of the guarded HTTP client, whose names are resolved by the operating system |
 | — | `webhooks` (new) | Endpoints, subscriptions and deliveries of webhooks. A base context of its own rather than part of `notification`, which writes messages to people ([Decision 0032](../decisions/0032-webhooks.md)) |
 | — | `tests/containers` (new) | How the integration tests start containers and reach their ports, in one place ([containers in tests](testing.md#containers-in-tests)). Test support, in no layer |
@@ -58,6 +59,7 @@ hodor/
 │   ├── adapters-ldap/          # Milestone 2: directories over LDAP
 │   ├── adapters-policy-check/  # Milestone 5: the opa binary, for the policy lifecycle
 │   ├── adapters-smtp/
+│   ├── adapters-sms/           # Milestone 26: text messages, through Twilio or a relay
 │   └── observability/
 ├── frontend/{admin-console,account-console,auth-ui}/
 ├── migrations/
@@ -82,15 +84,16 @@ The adapters and the apps use the crates of the lower layers. This table is the 
 |---|---|
 | `adapters-postgres` | `tenant`, `identity`, `credential`, `session`, `keys`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `notification`, `webhooks` |
 | `adapters-redis` | `session`, `authentication`, `oauth`, `authorization` |
-| `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks` |
+| `adapters-crypto` | `credential`, `keys`, `oauth`, `authorization-opa`, `webhooks`, `federation`, whose port `HmacSha256` it implements for Facebook's proof ([Decision 0126](../decisions/0126-facebook-linkedin-and-gitlab.md)) |
 | `adapters-kms` | `keys` |
 | `adapters-http` | `webhooks`, whose port `SyslogSender` it implements ([Decision 0121](../decisions/0121-alerts-and-audit-streams.md)) |
 | `adapters-dns` | `tenant` |
 | `adapters-ldap` | `federation` |
 | `adapters-smtp` | `notification` |
+| `adapters-sms` | `notification` |
 | `adapters-policy-check` | `authorization-opa` |
 | `observability` | `kernel` only |
-| `protocol-http` | `tenant`, `identity`, `credential`, `session`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `keys`, `webhooks` |
+| `protocol-http` | `tenant`, `identity`, `credential`, `session`, `authentication`, `federation`, `oauth`, `provisioning`, `authorization`, `authorization-opa`, `audit`, `keys`, `webhooks`, `notification`, whose service of a tenant's messages the administration interface serves ([Decision 0132](../decisions/0132-a-tenants-messages.md)) |
 | `hodor-server`, `hodor-worker`, `hodor-cli` | Any crate: they are the composition roots |
 | `hodor-ext-authz`, `hodor-cert-manager-issuer` | `observability` only |
 
@@ -150,6 +153,7 @@ Each one is evaluated (maintenance, audits, open advisories, license) before it 
 | LDAP | `ldap3` | Phase 6 |
 | SAML | `xml-sec`, behind a narrow profile of Hodor's own | [Decision 0019](../decisions/0019-saml-signature-verification.md). Only `hodor-saml` may depend on it, or on any other XML library |
 | WebAssembly | `wasmtime` (component model) | Phase 8 |
+| JSON Schema of authorization details | Hodor's own checker of a closed profile of draft 2020-12, with `regex` for `pattern` | [Decision 0136](../decisions/0136-rich-authorization-requests.md), Issue-197. In the `oauth` domain, with no input or output; `jsonschema` and `boon` were set aside |
 | X.509 certificate paths | `rustls-webpki`, with `x509-parser` to read a certificate's names | [Decision 0056](../decisions/0056-forwarded-client-identity.md). Only `adapters-crypto` checks a path, behind the OAuth context's `CertificateCheck` port |
 | gRPC, Envoy's external authorization | `tonic`, `prost`, and `envoy-types` for Envoy's generated types | [Decision 0058](../decisions/0058-hodor-ext-authz.md). `envoy-types` ships the types compiled from Envoy's `.proto` files under the Apache License 2.0, so no build needs `protoc` or the network. Only `hodor-ext-authz` depends on them, and the server's tests, which call it |
 | Kubernetes | `kube` and `k8s-openapi`, the Kubernetes client for Rust, with its controller runtime | [Decision 0074](../decisions/0074-hodor-cert-manager-issuer.md). Only `hodor-cert-manager-issuer` depends on them. cert-manager's resources are read as JSON of its own types, with no generated code |

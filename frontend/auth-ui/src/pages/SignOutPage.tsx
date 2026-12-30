@@ -12,11 +12,11 @@ import { asFailure, type PageProps } from "./shared";
  * the application wants the person back stays with the server, which
  * sends the browser there from the finish address.
  */
-export function SignOutPage({ tenant, client, text, go, leave }: PageProps) {
-  const finish = `/t/${tenant}/oauth2/logout/finish`;
+export function SignOutPage({ tenant, base, client, text, go, leave }: PageProps) {
+  const finish = `${base}/oauth2/logout/finish`;
   // The applications of the session are told through the browser first;
   // that page then goes on to the finish.
-  const signedOut = `/t/${tenant}/account/signed-out?continue=logout`;
+  const signedOut = `${base}/account/signed-out?continue=logout`;
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);

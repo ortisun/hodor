@@ -13,6 +13,8 @@ import { ACTIONS } from "./actions";
 export const READS = [
   "GET /users",
   "GET /users/{user_id}",
+  "GET /users/{user_id}/devices",
+  "GET /users/{user_id}/sign-ins",
   "GET /users/{user_id}/sessions",
   "GET /users/{user_id}/factors",
   "GET /users/{user_id}/groups",
@@ -42,6 +44,8 @@ export const READS = [
   "GET /resource-servers/{resource_server_id}/roles/{role}",
   "GET /resource-servers/{resource_server_id}/binding",
   "GET /resource-servers/{resource_server_id}/access-entries",
+  "GET /resource-servers/{resource_server_id}/authorization-details-types",
+  "GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
   "GET /access-entries/{entry_id}",
   "GET /pushed-authorization-requests",
   "GET /dpop",
@@ -92,12 +96,14 @@ export const READS = [
   "GET /keys/{key_set}",
   "GET /password-policy",
   "GET /session-policy",
+  "GET /session-limit",
   "GET /second-factor-policy",
   "GET /registration-policy",
   "GET /administrator-sessions",
   "GET /scim-deprovisioning",
   "GET /breached-passwords",
   "GET /email-sign-in",
+  "GET /text-messages",
   "GET /request-limits",
   "GET /assurance-levels",
   "GET /certificate-authority",
@@ -111,6 +117,19 @@ export const READS = [
   "GET /routing-rules/{rule_id}",
   "GET /domains",
   "GET /domains/{domain_id}",
+  "GET /host",
+  "GET /branding",
+  "GET /flow",
+  "GET /flow/built-in",
+  "GET /flow/authenticators",
+  "GET /flow/publications",
+  "GET /flow/versions",
+  "GET /flow/versions/{number}",
+  "GET /flow/versions/{number}/report",
+  "GET /flow/report-only/results",
+  "GET /message-templates",
+  "GET /message-templates/{template}/{language}",
+  "GET /message-sender",
 ] as const;
 
 /**
@@ -144,6 +163,12 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /client-registration/software-statement-issuers/{issuer_id}":
     "/client-registration/software-statement-issuers/{issuer_id}",
   "PATCH /resource-servers/{resource_server_id}": "/resource-servers/{resource_server_id}",
+  "PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}":
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+  "DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}":
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
+  "POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check":
+    "/resource-servers/{resource_server_id}/authorization-details-types/{type_id}",
   "PUT /pushed-authorization-requests": "/pushed-authorization-requests",
   "PUT /dpop": "/dpop",
   "PUT /session-management": "/session-management",
@@ -192,12 +217,14 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /client-certificate-authorities/{authority_id}": "/client-certificate-authorities/{authority_id}",
   "PUT /password-policy": "/password-policy",
   "PUT /session-policy": "/session-policy",
+  "PUT /session-limit": "/session-limit",
   "PUT /second-factor-policy": "/second-factor-policy",
   "PUT /registration-policy": "/registration-policy",
   "PUT /administrator-sessions": "/administrator-sessions",
   "PUT /scim-deprovisioning": "/scim-deprovisioning",
   "PUT /breached-passwords": "/breached-passwords",
   "PUT /email-sign-in": "/email-sign-in",
+  "PUT /text-messages": "/text-messages",
   "PUT /request-limits": "/request-limits",
   "PUT /assurance-levels": "/assurance-levels",
   "PUT /retention": "/retention",
@@ -209,6 +236,24 @@ export const READ_OF: Readonly<Record<string, string>> = {
   "DELETE /routing-rules/{rule_id}": "/routing-rules/{rule_id}",
   "POST /domains/{domain_id}:verify": "/domains/{domain_id}",
   "DELETE /domains/{domain_id}": "/domains/{domain_id}",
+  "PUT /host": "/host",
+  "DELETE /host": "/host",
+  "PUT /branding": "/branding",
+  "PUT /branding/logo": "/branding",
+  "DELETE /branding/logo": "/branding",
+  "PUT /organizations/{organization_id}/logo": "/organizations/{organization_id}",
+  "DELETE /organizations/{organization_id}/logo": "/organizations/{organization_id}",
+  "PUT /flow/versions/{number}": "/flow/versions/{number}",
+  "DELETE /flow/versions/{number}": "/flow/versions/{number}",
+  // Publishing, rolling back and report-only send the tag of the flow, not of a version.
+  "POST /flow/versions/{number}:publish": "/flow",
+  "POST /flow:rollback": "/flow",
+  "PUT /flow/report-only": "/flow",
+  "DELETE /flow/report-only": "/flow",
+  "PUT /message-templates/{template}/{language}": "/message-templates/{template}/{language}",
+  "DELETE /message-templates/{template}/{language}": "/message-templates/{template}/{language}",
+  "PUT /message-sender": "/message-sender",
+  "DELETE /message-sender": "/message-sender",
 };
 
 const PLATFORM =
@@ -216,8 +261,23 @@ const PLATFORM =
 const DEVICE =
   "Not a tenant console's: the answer to a backchannel request, given for the person by the authentication device service the tenant trusts";
 
+const SAML_CLIENTS =
+  "Issue-203: SAML client registration, signing certificate rotation and removal currently use the administration API";
+
+const ASSERTION_ISSUERS =
+  "Not a tenant console's: the issuers of assertions of the JWT bearer grant are named, changed and removed through the administration interface and hodor-cli assertion-issuer (Decision 0133)";
+
 /** Every other operation of the interface, with why it is not a tenant console's (Decision 0120), or the later issue that brings it. */
 export const NOT_IN_THE_CONSOLE: Readonly<Record<string, string>> = {
+  "GET /applications/{application_id}/saml-clients": SAML_CLIENTS,
+  "POST /applications/{application_id}/saml-clients": SAML_CLIENTS,
+  "PATCH /applications/{application_id}/saml-clients/{client_id}": SAML_CLIENTS,
+  "DELETE /applications/{application_id}/saml-clients/{client_id}": SAML_CLIENTS,
+  "GET /assertion-issuers": ASSERTION_ISSUERS,
+  "POST /assertion-issuers": ASSERTION_ISSUERS,
+  "GET /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,
+  "PUT /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,
+  "DELETE /assertion-issuers/{issuer_id}": ASSERTION_ISSUERS,
   "GET /users/{user_id}/backchannel-authentication-requests": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:approve": DEVICE,
   "POST /backchannel-authentication-requests/{request_id}:deny": DEVICE,

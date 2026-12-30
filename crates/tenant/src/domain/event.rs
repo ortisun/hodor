@@ -1,9 +1,11 @@
 //! What happens to tenants, as other contexts hear about it.
 
+use crate::domain::branding::{Language, Theme};
 use crate::domain::limits::{Bound, LimitedEndpoint};
 use crate::domain::settings::TenantSettings;
-use hodor_kernel::{Actor, DomainEvent, TenantId, Timestamp};
+use hodor_kernel::{Actor, DomainEvent, OrganizationId, TenantId, Timestamp};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// An event of the tenant context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -77,6 +79,39 @@ pub enum TenantEvent {
         /// The new settings.
         settings: TenantSettings,
     },
+    /// The brand was replaced: its name, default language, messages and
+    /// theme.
+    BrandingChanged {
+        /// The tenant.
+        tenant_id: TenantId,
+        /// The tenant's name.
+        name: String,
+        /// The language the pages fall back to.
+        default_language: Language,
+        /// The message on the sign-in page, by language.
+        sign_in_message: BTreeMap<Language, String>,
+        /// The theme, or none for Hodor's colors.
+        theme: Option<Theme>,
+    },
+    /// A logo was set, replacing the one before.
+    LogoChanged {
+        /// The organization whose logo it is, or none for the tenant's own.
+        organization_id: Option<OrganizationId>,
+        /// The SHA-256 of the PNG Hodor wrote, in lowercase hexadecimal.
+        sha256: String,
+        /// Its width, in pixels.
+        width: u32,
+        /// Its height, in pixels.
+        height: u32,
+    },
+    /// A logo was removed.
+    LogoRemoved {
+        /// The organization whose logo it was, or none for the tenant's
+        /// own.
+        organization_id: Option<OrganizationId>,
+        /// The SHA-256 of the logo removed.
+        sha256: String,
+    },
     /// A bound of a limited endpoint refused a request for the first time
     /// in its window. Never carries the address.
     RequestLimitReached {
@@ -109,6 +144,9 @@ impl DomainEvent for TenantEvent {
             Self::Purged { .. } => "tenant.purged",
             Self::SettingsChanged { .. } => "tenant.settings_changed",
             Self::RequestLimitReached { .. } => "tenant.request_limit_reached",
+            Self::BrandingChanged { .. } => "tenant.branding_changed",
+            Self::LogoChanged { .. } => "tenant.logo_changed",
+            Self::LogoRemoved { .. } => "tenant.logo_removed",
         }
     }
 }

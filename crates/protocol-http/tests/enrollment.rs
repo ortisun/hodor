@@ -55,7 +55,7 @@ use tower::ServiceExt as _;
 const PASSWORD: &str = "correct horse battery staple";
 const HOST: &str = "auth.example";
 const ORIGIN: &str = "https://auth.example";
-const STEPS: &str = "/t/acme/interaction/sign-in/steps";
+const STEPS: &str = "/tenants/acme/interaction/sign-in/steps";
 
 struct Tenants {
     acme: TenantContext,
@@ -318,6 +318,7 @@ async fn world() -> World {
         personal_data,
         routing: None,
         authorizations: None,
+        phone_numbers: None,
     };
     let router = public_router(
         Arc::new(Tenants { acme, globex }),
@@ -429,8 +430,13 @@ impl Browser {
     }
 
     async fn start(&mut self, world: &World) -> Reply {
-        self.send(world, Method::POST, "/t/acme/interaction/sign-in", None)
-            .await
+        self.send(
+            world,
+            Method::POST,
+            "/tenants/acme/interaction/sign-in",
+            None,
+        )
+        .await
     }
 
     async fn identifier(&mut self, world: &World, typed: &str) -> Reply {
@@ -438,7 +444,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/identifier",
+            "/tenants/acme/interaction/sign-in/steps/identifier",
             Some(body),
         )
         .await
@@ -449,7 +455,7 @@ impl Browser {
         self.send(
             world,
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/password",
+            "/tenants/acme/interaction/sign-in/steps/password",
             Some(body),
         )
         .await
@@ -459,7 +465,7 @@ impl Browser {
         self.send(
             world,
             Method::GET,
-            &format!("/t/{tenant}/interaction/session"),
+            &format!("/tenants/{tenant}/interaction/session"),
             None,
         )
         .await

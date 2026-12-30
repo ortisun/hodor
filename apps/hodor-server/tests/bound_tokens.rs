@@ -169,6 +169,7 @@ async fn world(settings: &[(&str, &str)]) -> World {
     let mut all = vec![("HODOR_SECRET_KEYS", ROOT_KEY)];
     all.extend_from_slice(settings);
     let server = start_server_with(&database, &all).await;
+    support::spiffe::trust(&database, &tenant).await;
     let mut world = World {
         server,
         _database: database,
@@ -202,7 +203,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -291,9 +295,13 @@ impl World {
         let mut form = form_urlencoded::Serializer::new(String::new());
         form.extend_pairs(pairs);
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded");
         match &client.1 {
+            Some(id) if id.starts_with("spiffe://") => {}
             Some(secret) => {
                 request = request.header(
                     "authorization",
@@ -310,7 +318,13 @@ impl World {
         if let Some((name, value)) = forwarded {
             request = request.header(*name, value);
         }
-        let response = request.body(form.finish()).send().await.expect("response");
+        let body = match client.1.as_deref() {
+            Some(id) if id.starts_with("spiffe://") => {
+                support::spiffe::form("acme", &client.0, id, pairs)
+            }
+            _ => form.finish(),
+        };
+        let response = request.body(body).send().await.expect("response");
         let status = response.status();
         (status, response.json().await.unwrap_or(Value::Null))
     }
@@ -343,7 +357,7 @@ impl World {
         forwarded: &Forwarded,
     ) -> (StatusCode, String) {
         let mut request = Client::new()
-            .request(method, format!("{}/t/acme{path}", self.server.base))
+            .request(method, format!("{}/tenants/acme{path}", self.server.base))
             .bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
@@ -390,7 +404,7 @@ impl World {
     /// rather than the `Authorization` header.
     async fn userinfo_in_form(&self, token: &str, forwarded: &Forwarded) -> (StatusCode, String) {
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/userinfo", self.server.base))
+            .post(format!("{}/tenants/acme/oauth2/userinfo", self.server.base))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
                 form_urlencoded::Serializer::new(String::new())
@@ -411,14 +425,20 @@ impl World {
     }
 
     async fn administration(&self, token: &str, forwarded: &Forwarded) -> (StatusCode, String) {
-        self.bearer(Method::GET, "/api/v1/admin/users", token, None, forwarded)
-            .await
+        self.bearer(
+            Method::GET,
+            "/api/v1/administration/users",
+            token,
+            None,
+            forwarded,
+        )
+        .await
     }
 
     async fn discovery(&self) -> Value {
         Client::new()
             .get(format!(
-                "{}/t/acme/.well-known/openid-configuration",
+                "{}/tenants/acme/.well-known/openid-configuration",
                 self.server.base
             ))
             .send()
@@ -447,7 +467,7 @@ impl World {
         let (status, location, body) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/acme/oauth2/authorize?{query}"),
+                &format!("/tenants/acme/oauth2/authorize?{query}"),
                 None,
             )
             .await;
@@ -709,7 +729,7 @@ async fn a_pushed_request_of_a_bound_client_leads_to_tokens_bound_to_its_certifi
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -783,7 +803,10 @@ async fn a_bound_token_gets_no_signed_userinfo_answer_without_its_certificate() 
     // With it, the answer signed with the client's algorithm.
     let (name, value) = client_cert(&mine).expect("a header");
     let response = Client::new()
-        .get(format!("{}/t/acme/oauth2/userinfo", world.server.base))
+        .get(format!(
+            "{}/tenants/acme/oauth2/userinfo",
+            world.server.base
+        ))
         .bearer_auth(&access)
         .header(name, value)
         .send()
@@ -849,11 +872,12 @@ async fn token_exchange_checks_the_subject_token_and_the_actor_token() {
             "type": "confidential",
             "grant_types": ["client_credentials", TOKEN_EXCHANGE],
             "allowed_scopes": ["read"],
-            "principal": agent["id"],
+            "principal": agent["id"],"spiffe_id": "spiffe://workloads.test/agent",
             "exchange_rules": [{ "subject_audience": SHOP, "audience": SHOP }],
         }))
         .await;
-    let helper = (id.clone(), secret.expect("a secret"));
+    assert!(secret.is_none());
+    let helper = (id.clone(), "spiffe://workloads.test/agent".to_owned());
     let actor = issued(&world.token(&helper, "read", &None).await);
 
     // The person's token is bound to their client's certificate: the agent
@@ -1027,10 +1051,7 @@ async fn an_administrator_sets_the_binding_and_discovery_offers_it_with_a_certif
         )
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
-    assert_eq!(
-        refused["code"],
-        "oauth.client_certificate_bound_access_tokens_invalid"
-    );
+    assert_eq!(refused["code"], "oauth.client_spiffe_id_invalid");
 
     // A server that reads no certificate does not offer the binding.
     for settings in [

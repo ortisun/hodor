@@ -1,7 +1,8 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxList, CheckboxListItem } from "@astryxdesign/core/CheckboxList";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -115,7 +116,7 @@ export function UnitForm({ current, units, submit, onDone, onClose, text }: Unit
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={560} purpose="form">
+    <Dialog onOpenChange={onClose} width={560} purpose="form">
       <DialogHeader
         title={current === null ? text.createUnitTitle : text.changeUnitTitle(current.name)}
         subtitle={<Ladder action={current === null ? "createUnit" : "changeUnit"} text={text} />}
@@ -227,7 +228,7 @@ export function MemberForm({ organization, current, units, client, submit, onClo
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={560} purpose="form">
+    <Dialog onOpenChange={onClose} width={560} purpose="form">
       <DialogHeader
         title={current === null ? text.putMemberTitle(organization) : text.changeMemberUnitsTitle}
         subtitle={<Ladder action="putOrganizationMember" text={text} />}
@@ -304,7 +305,7 @@ export function InviteForm({ organization, units, submit, onClose, text }: Invit
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={560} purpose="form">
+    <Dialog onOpenChange={onClose} width={560} purpose="form">
       <DialogHeader title={text.inviteTitle(organization)} subtitle={<Ladder action="invite" text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>

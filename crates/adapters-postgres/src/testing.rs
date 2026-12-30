@@ -180,6 +180,10 @@ const PLATFORM_TABLES: &[&str] = &[
     // known; names and identifiers only, written by a trigger. Justified in
     // docs/architecture/contexts/tenant.md, "platform.verified_domain".
     "platform.verified_domain",
+    // Which tenant each host belongs to, found before any tenant is known;
+    // names and identifiers only, written by a trigger. Justified in
+    // docs/architecture/contexts/tenant.md, "platform.tenant_host".
+    "platform.tenant_host",
 ];
 
 /// Checks every table in the database against the tenant isolation rules of

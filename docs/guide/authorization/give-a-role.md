@@ -56,7 +56,7 @@ Name the principal with one of `--user`, `--client` or `--group`, and the scope 
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/role-assignments \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/role-assignments \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" \
   -d '{
@@ -96,7 +96,7 @@ Open the page of the user, the client or the group. **Roles** lists each role th
 #### With the administration interface
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/role-assignments \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users/0193f1c2-6c1e-7d4a-9a3b-1f2e3d4c5b6a/role-assignments \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -129,7 +129,7 @@ Name the scope the role was given for. The command prints `not held` when the pr
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST \
-  "http://localhost:8080/t/acme/api/v1/admin/role-assignments:revoke" \
+  "http://localhost:8080/tenants/acme/api/v1/administration/role-assignments:revoke" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" \
   -d '{

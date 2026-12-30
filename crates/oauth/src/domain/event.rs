@@ -1,15 +1,18 @@
 //! What the OAuth context tells the rest of the system. Events carry
 //! identifiers, names and audiences; never a secret or its hash.
 
-use crate::domain::application::ApplicationId;
+use crate::domain::application::{ApplicationId, SamlClientId};
 use crate::domain::authorization::GrantId;
+use crate::domain::authorization_details::AuthorizationDetailsTypeId;
 use crate::domain::backchannel::LogoutDeliveryId;
 use crate::domain::backchannel_authentication::BackchannelRequestId;
 use crate::domain::backchannel_notification::BackchannelNotificationId;
 use crate::domain::claim_mapper::ClaimMapperId;
 use crate::domain::client::ClientId;
 use crate::domain::client_certificate::ClientCertificateAuthorityId;
+use crate::domain::device_authorization::DeviceAuthorizationId;
 use crate::domain::initial_access_token::InitialAccessTokenId;
+use crate::domain::jwt_bearer::{AssertionIssuerId, LinkedProviderId};
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::resource_server::ResourceServerId;
 use crate::domain::secret::ClientSecretId;
@@ -22,6 +25,39 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum OauthEvent {
+    /// One browser decision on the release of an assertion.
+    SamlConsentDecided {
+        /// The registered client.
+        client_id: SamlClientId,
+        /// Whether the person approved this sign-on.
+        approved: bool,
+    },
+    /// A fresh authentication request was accepted for signing.
+    SamlRequestAccepted {
+        /// The selected client.
+        client_id: SamlClientId,
+    },
+    /// A SAML service provider was registered.
+    SamlClientRegistered {
+        /// Application that owns this registration.
+        application_id: ApplicationId,
+        /// SAML registration.
+        client_id: SamlClientId,
+    },
+    /// The approved signing keys of a SAML service provider changed.
+    SamlSigningKeysChanged {
+        /// Owner of the registration.
+        application_id: ApplicationId,
+        /// Updated registration.
+        client_id: SamlClientId,
+    },
+    /// A SAML service provider was removed.
+    SamlClientRemoved {
+        /// Application that owned this registration.
+        application_id: ApplicationId,
+        /// SAML registration.
+        client_id: SamlClientId,
+    },
     /// An application was registered.
     ApplicationCreated {
         /// The application.
@@ -158,6 +194,43 @@ pub enum OauthEvent {
         /// Its audience.
         audience: String,
     },
+    /// A type of authorization details was registered on a resource
+    /// server.
+    AuthorizationDetailsTypeCreated {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` holds.
+        #[serde(rename = "type")]
+        type_name: String,
+        /// The SHA-256 of its schema, in hexadecimal.
+        schema_sha256: String,
+    },
+    /// A type of authorization details was given new words or a new
+    /// schema.
+    AuthorizationDetailsTypeChanged {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` holds.
+        #[serde(rename = "type")]
+        type_name: String,
+        /// The SHA-256 of its schema, in hexadecimal.
+        schema_sha256: String,
+    },
+    /// A type of authorization details was removed, and with it from the
+    /// types every client may ask for.
+    AuthorizationDetailsTypeRemoved {
+        /// The resource server.
+        resource_server_id: ResourceServerId,
+        /// The type, by its identifier.
+        authorization_details_type_id: AuthorizationDetailsTypeId,
+        /// What a detail's `type` held.
+        #[serde(rename = "type")]
+        type_name: String,
+    },
     /// An authorization code was issued. Never carries the code or its
     /// hash.
     AuthorizationCodeIssued {
@@ -195,6 +268,10 @@ pub enum OauthEvent {
         user_id: UserId,
         /// The scopes the consent now holds.
         scopes: Vec<String>,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A person refused what a client asked for.
     ConsentRefused {
@@ -202,6 +279,10 @@ pub enum OauthEvent {
         client_id: ClientId,
         /// The person.
         user_id: UserId,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A consent was withdrawn, and the grants made under it revoked.
     ConsentWithdrawn {
@@ -235,6 +316,10 @@ pub enum OauthEvent {
         /// When it expires.
         #[serde(with = "time::serde::rfc3339")]
         expires_at: Timestamp,
+        /// The types of the token's authorization details, when it has
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// An access token was issued through the browser, by the
     /// authorization endpoint, to a marked client. Never carries the token.
@@ -316,6 +401,10 @@ pub enum OauthEvent {
         /// When it expires.
         #[serde(with = "time::serde::rfc3339")]
         expires_at: Timestamp,
+        /// The types of the new token's authorization details, when it
+        /// has any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// A claim mapper was created.
     ClaimMapperCreated {
@@ -491,6 +580,10 @@ pub enum OauthEvent {
         user_id: UserId,
         /// Where the answer came from: `account_page` or `device_service`.
         through: &'static str,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
     },
     /// The person denied a backchannel authentication request.
     BackchannelAuthenticationDenied {
@@ -502,6 +595,39 @@ pub enum OauthEvent {
         user_id: UserId,
         /// Where the answer came from: `account_page` or `device_service`.
         through: &'static str,
+    },
+    /// A device asked for a device code and a user code. Never carries
+    /// either.
+    DeviceAuthorizationRequested {
+        /// The request.
+        request_id: DeviceAuthorizationId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// When the request expires.
+        expires_at: Timestamp,
+    },
+    /// A person approved a device authorization request on the device
+    /// page.
+    DeviceAuthorizationApproved {
+        /// The request.
+        request_id: DeviceAuthorizationId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
+        /// The types of the request's authorization details, when it had
+        /// any; never their values.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        authorization_details_types: Vec<String>,
+    },
+    /// A person denied a device authorization request on the device page.
+    DeviceAuthorizationDenied {
+        /// The request.
+        request_id: DeviceAuthorizationId,
+        /// The client that asked.
+        client_id: ClientId,
+        /// The person.
+        user_id: UserId,
     },
     /// A notification of ping or push failed for the last time, was
     /// refused by its client, or could no longer be sent. Never carries the
@@ -516,11 +642,106 @@ pub enum OauthEvent {
         /// How many attempts were made.
         attempts: u32,
     },
+    /// A tenant named an issuer of assertions for the JWT bearer grant.
+    AssertionIssuerAdded(DescribedAssertionIssuer),
+    /// An issuer of assertions was changed.
+    AssertionIssuerChanged(DescribedAssertionIssuer),
+    /// A tenant stopped trusting an issuer of assertions: its tokens
+    /// stopped being in force with it.
+    AssertionIssuerRemoved {
+        /// The issuer's identifier.
+        issuer_id: AssertionIssuerId,
+        /// The `iss` its assertions held.
+        issuer: String,
+    },
+    /// An access token was issued for an assertion of the JWT bearer
+    /// grant, the client its actor. Never carries the assertion or its
+    /// `sub`.
+    JwtBearerTokenIssued {
+        /// The client that presented the assertion.
+        client_id: ClientId,
+        /// The issuer that signed it.
+        issuer_id: AssertionIssuerId,
+        /// The issuer's `iss`.
+        issuer: String,
+        /// The assertion's `jti`.
+        assertion_jti: String,
+        /// The person or the workload the token is for.
+        subject_id: UserId,
+        /// `person`, `service_account` or `agent`.
+        subject_kind: &'static str,
+        /// The token's scopes.
+        scopes: Vec<String>,
+        /// The token's audiences.
+        audiences: Vec<String>,
+        /// The token's `jti`.
+        token_id: String,
+        /// When the token expires.
+        expires_at: Timestamp,
+    },
+    /// An assertion whose signature verified was refused: replayed, or its
+    /// subject mapped to nobody, or to someone who may not act. Never
+    /// carries its `sub`.
+    JwtBearerAssertionRefused {
+        /// The client that presented it.
+        client_id: ClientId,
+        /// The issuer that signed it.
+        issuer_id: AssertionIssuerId,
+        /// The issuer's `iss`.
+        issuer: String,
+        /// The assertion's `jti`.
+        assertion_jti: String,
+        /// `replayed`, `subject_unknown` or `subject_inactive`.
+        reason: &'static str,
+        /// The person or the workload found, when one was.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subject_id: Option<UserId>,
+        /// Its kind, when one was found.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subject_kind: Option<&'static str>,
+    },
+}
+
+/// An issuer of assertions as its events describe it: never a key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DescribedAssertionIssuer {
+    /// Its identifier.
+    pub issuer_id: AssertionIssuerId,
+    /// The `iss` its assertions hold.
+    pub issuer: String,
+    /// Its name.
+    pub name: String,
+    /// How many keys it was given; none when it has an address.
+    pub keys: usize,
+    /// Its key set address, if its keys are there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jwks_uri: Option<String>,
+    /// Its algorithms.
+    pub algorithms: Vec<&'static str>,
+    /// The clients it lists.
+    pub client_ids: Vec<String>,
+    /// The scopes it may give.
+    pub scopes: Vec<String>,
+    /// The most lifetime of its assertions, in seconds.
+    pub max_lifetime_seconds: i64,
+    /// `user_id`, `linked_identity` or `workload_bindings`.
+    pub subject_rule: &'static str,
+    /// The identity provider of `linked_identity`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_provider_id: Option<LinkedProviderId>,
+    /// How many bindings `workload_bindings` has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bindings: Option<usize>,
 }
 
 impl DomainEvent for OauthEvent {
     fn event_type(&self) -> &'static str {
         match self {
+            Self::SamlClientRegistered { .. } => "oauth.saml_client_registered",
+            Self::SamlSigningKeysChanged { .. } => "oauth.saml_signing_keys_changed",
+            Self::SamlClientRemoved { .. } => "oauth.saml_client_removed",
+            Self::SamlConsentDecided { .. } => "oauth.saml_consent_decided",
+            Self::SamlRequestAccepted { .. } => "oauth.saml_request_accepted",
             Self::ApplicationCreated { .. } => "oauth.application_created",
             Self::ApplicationChanged { .. } => "oauth.application_changed",
             Self::ApplicationEnabled { .. } => "oauth.application_enabled",
@@ -547,6 +768,15 @@ impl DomainEvent for OauthEvent {
             }
             Self::ResourceServerCreated { .. } => "oauth.resource_server_created",
             Self::ResourceServerChanged { .. } => "oauth.resource_server_changed",
+            Self::AuthorizationDetailsTypeCreated { .. } => {
+                "oauth.authorization_details_type_created"
+            }
+            Self::AuthorizationDetailsTypeChanged { .. } => {
+                "oauth.authorization_details_type_changed"
+            }
+            Self::AuthorizationDetailsTypeRemoved { .. } => {
+                "oauth.authorization_details_type_removed"
+            }
             Self::AuthorizationCodeIssued { .. } => "oauth.authorization_code_issued",
             Self::IdTokenIssued { .. } => "oauth.id_token_issued",
             Self::GrantRevoked { .. } => "oauth.grant_revoked",
@@ -589,6 +819,14 @@ impl DomainEvent for OauthEvent {
             Self::BackchannelNotificationSetAside { .. } => {
                 "oauth.backchannel_notification_set_aside"
             }
+            Self::DeviceAuthorizationRequested { .. } => "oauth.device_authorization_requested",
+            Self::DeviceAuthorizationApproved { .. } => "oauth.device_authorization_approved",
+            Self::DeviceAuthorizationDenied { .. } => "oauth.device_authorization_denied",
+            Self::AssertionIssuerAdded(_) => "oauth.assertion_issuer_added",
+            Self::AssertionIssuerChanged(_) => "oauth.assertion_issuer_changed",
+            Self::AssertionIssuerRemoved { .. } => "oauth.assertion_issuer_removed",
+            Self::JwtBearerTokenIssued { .. } => "oauth.jwt_bearer_token_issued",
+            Self::JwtBearerAssertionRefused { .. } => "oauth.jwt_bearer_assertion_refused",
         }
     }
 }

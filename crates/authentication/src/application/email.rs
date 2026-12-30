@@ -8,6 +8,7 @@
 //! counted with the password's lockout before it is looked at, and one
 //! conditional update uses it up once.
 
+use super::links::address_of;
 use crate::application::account::{locale_of, written};
 use crate::application::authenticators::{identifier_key, lockout_rules};
 use crate::application::guard::AttemptGuard;
@@ -72,6 +73,9 @@ pub struct EmailAuthenticator {
     method: EmailMethod,
     ports: Arc<EmailSignInPorts>,
     routing: Routing,
+    /// The port tenants' hosts are answered at, for a link asked for on
+    /// one.
+    host_port: u16,
 }
 
 impl std::fmt::Debug for EmailAuthenticator {
@@ -107,6 +111,7 @@ impl EmailAuthenticator {
             method,
             ports: Arc::new(ports),
             routing: None,
+            host_port: 443,
         }
     }
 
@@ -116,6 +121,14 @@ impl EmailAuthenticator {
     #[must_use]
     pub fn with_routing(mut self, routing: Arc<dyn SignInRouting>) -> Self {
         self.routing = Some(routing);
+        self
+    }
+
+    /// The same alternative, writing a link asked for on a tenant's own
+    /// host with `port` when it is not 443.
+    #[must_use]
+    pub const fn with_tenant_host_port(mut self, port: u16) -> Self {
+        self.host_port = port;
         self
     }
 
@@ -261,10 +274,15 @@ impl Authenticator for EmailAuthenticator {
                     Template::SignInLink,
                     (
                         "link",
+                        // To the address the person asked at.
                         format!(
-                            "{}/t/{}/account/sign-in-link#token={}",
-                            ports.public_url,
-                            settings.slug,
+                            "{}/account/sign-in-link#token={}",
+                            address_of(
+                                &ports.public_url,
+                                self.host_port,
+                                tenant,
+                                settings.slug.as_str()
+                            ),
                             secret.expose()
                         ),
                     ),

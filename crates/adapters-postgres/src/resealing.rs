@@ -41,10 +41,28 @@ pub const SEALED_COLUMNS: &[SealedColumn] = &[
         purpose: hodor_federation::api::CODE_VERIFIER_PURPOSE,
     },
     SealedColumn {
+        table: "federation.saml_session",
+        key: "transaction_id",
+        column: "binding",
+        purpose: hodor_federation::api::SAML_SESSION_PURPOSE,
+    },
+    SealedColumn {
+        table: "oauth.saml_participant",
+        key: "id",
+        column: "binding",
+        purpose: hodor_oauth::api::SAML_PARTICIPANT_PURPOSE,
+    },
+    SealedColumn {
         table: "credential.totp",
         key: "id",
         column: "sealed_secret",
         purpose: hodor_credential::api::TOTP_SEALING_PURPOSE,
+    },
+    SealedColumn {
+        table: "credential.hotp",
+        key: "id",
+        column: "sealed_secret",
+        purpose: hodor_credential::api::HOTP_SEALING_PURPOSE,
     },
     SealedColumn {
         table: "oauth.refresh_token_family",

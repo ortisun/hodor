@@ -105,6 +105,11 @@ export function ComingBackPage({ tenant, client, text, go, leave, path, provider
       if (result.status === "pending") {
         return () => go("sign-in");
       }
+      // An account has the address the provider vouched for: the sign-in
+      // page asks the person to sign in to it, and says why.
+      if (result.status === "rejected" && result.link !== undefined) {
+        return () => go("sign-in");
+      }
       if (result.status !== "completed") {
         return () => go("sign-in", "provider-refused");
       }

@@ -8,11 +8,14 @@ use hodor_adapters_crypto::{
 };
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    PgApplicationStore, PgClientStore, PgKeyStore, PgPasswordStore, PgResourceServerStore,
-    PgTenantDirectory, PgTenantRepository, PgUserRepository,
+    PgApplicationStore, PgClientStore, PgInvitationRepository, PgKeyStore, PgLogoStore,
+    PgOrganizationRepository, PgPasswordStore, PgResourceServerStore, PgTenantDirectory,
+    PgTenantRepository, PgUserRepository,
 };
 use hodor_credential::api::{CredentialService, NewPassword, PasswordRules};
-use hodor_identity::api::{CreateUser, IdentifierKind, IdentityService, Profile, UserKind};
+use hodor_identity::api::{
+    CreateUser, IdentifierKind, IdentityService, OrganizationService, Profile, UserKind,
+};
 use hodor_kernel::{Caller, Secret, SystemClock, TenantContext};
 use hodor_keys::api::{KeyAlgorithm, KeyService, RotationPolicy};
 use hodor_oauth::api::{
@@ -20,7 +23,7 @@ use hodor_oauth::api::{
     ClientType, CreateClient, CreateResourceServer, GrantType, ResourceServerSettings,
     ScopeDefinition, s256_challenge,
 };
-use hodor_tenant::api::{CreateTenant, TenantService};
+use hodor_tenant::api::{BrandingService, CreateTenant, LogoOwner, TenantService};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -222,7 +225,7 @@ fn authorize(slug: &str, client_id: ClientId, scope: &str, extra: &[(&str, &str)
     ];
     pairs.extend_from_slice(extra);
     format!(
-        "/t/{slug}/oauth2/authorize?{}",
+        "/tenants/{slug}/oauth2/authorize?{}",
         form_urlencoded::Serializer::new(String::new())
             .extend_pairs(pairs)
             .finish()
@@ -258,22 +261,22 @@ async fn asked_and_answered(
         .navigate(Method::GET, &authorize("acme", client_id, scope, &[]), None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (status, question) = browser
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{question}");
     let (status, answer) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": decision })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(answer["continue"], "/t/acme/oauth2/authorize/resume");
+    assert_eq!(answer["continue"], "/tenants/acme/oauth2/authorize/resume");
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     sent_back(&location.expect("a redirect"))
@@ -281,7 +284,7 @@ async fn asked_and_answered(
 
 async fn token(server: &Server, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
     let response = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/token", server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -298,7 +301,7 @@ async fn token(server: &Server, pairs: &[(&str, &str)]) -> (StatusCode, Value) {
 /// The status UserInfo answers an access token with.
 async fn userinfo(server: &Server, access: &str) -> StatusCode {
     reqwest::Client::new()
-        .get(format!("{}/t/acme/oauth2/userinfo", server.base))
+        .get(format!("{}/tenants/acme/oauth2/userinfo", server.base))
         .bearer_auth(access)
         .send()
         .await
@@ -322,12 +325,12 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
         )
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     assert!(browser.cookies.contains_key("__Secure-hodor_authorization"));
 
     // The page learns what to show: the application, and the scopes.
     let (status, question) = browser
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{question}");
     assert_eq!(question["application"], "Billing");
@@ -351,7 +354,7 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
     let (status, refused) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "allow" })),
         )
         .await;
@@ -362,7 +365,7 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
     let (status, answer) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "allow" })),
         )
         .await;
@@ -370,7 +373,7 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
     let (status, again) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "deny" })),
         )
         .await;
@@ -378,7 +381,7 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
     assert_eq!(again["code"], "oauth.consent_request_not_found");
 
     let (status, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
     let answer = sent_back(&location.expect("a redirect"));
@@ -406,7 +409,7 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
             None,
         )
         .await;
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (_, location, _) = browser
         .navigate(
             Method::GET,
@@ -424,7 +427,7 @@ async fn a_third_party_application_asks_once_and_the_person_agrees() {
 
     // The person sees what they agreed to.
     let (status, listed) = browser
-        .send(Method::GET, "/t/acme/interaction/consents", None)
+        .send(Method::GET, "/tenants/acme/interaction/consents", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     let consents = listed["consents"].as_array().expect("consents");
@@ -448,7 +451,7 @@ async fn a_refusal_is_access_denied_and_the_request_is_only_the_asked_persons() 
             None,
         )
         .await;
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let kept = ana.cookies["__Secure-hodor_authorization"].clone();
 
     // Bruno, with Ana's request in his browser, is not who was asked.
@@ -457,13 +460,13 @@ async fn a_refusal_is_access_denied_and_the_request_is_only_the_asked_persons() 
         .cookies
         .insert("__Secure-hodor_authorization".to_owned(), kept.clone());
     let (status, body) = bruno
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["code"], "oauth.consent_request_not_found");
     // Nor is anybody in another tenant, where Ana's session means nothing.
     let (status, _) = ana
-        .send(Method::GET, "/t/globex/interaction/consent", None)
+        .send(Method::GET, "/tenants/globex/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
@@ -481,9 +484,9 @@ async fn a_refusal_is_access_denied_and_the_request_is_only_the_asked_persons() 
             None,
         )
         .await;
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (_, location, _) = ana
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     assert_eq!(
         sent_back(&location.expect("a redirect"))["error"],
@@ -523,12 +526,12 @@ async fn withdrawing_a_consent_ends_its_refresh_tokens_and_asks_again() {
 
     // Withdrawn by the person, with the session's CSRF token.
     browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     let (status, body) = browser
         .send(
             Method::DELETE,
-            &format!("/t/acme/interaction/consents/{client_id}"),
+            &format!("/tenants/acme/interaction/consents/{client_id}"),
             None,
         )
         .await;
@@ -536,7 +539,7 @@ async fn withdrawing_a_consent_ends_its_refresh_tokens_and_asks_again() {
     let (status, body) = browser
         .send(
             Method::DELETE,
-            &format!("/t/acme/interaction/consents/{client_id}"),
+            &format!("/tenants/acme/interaction/consents/{client_id}"),
             None,
         )
         .await;
@@ -564,7 +567,7 @@ async fn withdrawing_a_consent_ends_its_refresh_tokens_and_asks_again() {
             None,
         )
         .await;
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
 
     // The history keeps what happened, and the audit log what was done.
     let actions: Vec<String> =
@@ -611,7 +614,7 @@ async fn redeemed(server: &Server, client_id: ClientId, code: &str) -> (Value, V
     .await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
     let info: Value = reqwest::Client::new()
-        .get(format!("{}/t/acme/oauth2/userinfo", server.base))
+        .get(format!("{}/tenants/acme/oauth2/userinfo", server.base))
         .bearer_auth(tokens["access_token"].as_str().expect("access token"))
         .send()
         .await
@@ -643,9 +646,9 @@ async fn the_claims_parameter_never_gives_a_claim_of_a_scope_the_person_did_not_
     // asked about it either: the page is a page of scopes.
     let (status, location, _) = browser.navigate(Method::GET, &asking("openid"), None).await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (_, question) = browser
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(
         question["scopes"],
@@ -654,12 +657,12 @@ async fn the_claims_parameter_never_gives_a_claim_of_a_scope_the_person_did_not_
     browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "allow" })),
         )
         .await;
     let (_, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     let answer = sent_back(&location.expect("a redirect"));
     let (identity, info) = redeemed(&server, client_id, &answer["code"]).await;
@@ -750,7 +753,10 @@ async fn a_client_that_registered_itself_asks_in_its_own_words_even_in_a_first_p
     tenant(&database, "acme").await;
     let server = server(&database).await;
     let discovery = |server: &Server| {
-        let url = format!("{}/t/acme/.well-known/openid-configuration", server.base);
+        let url = format!(
+            "{}/tenants/acme/.well-known/openid-configuration",
+            server.base
+        );
         async move {
             reqwest::get(url)
                 .await
@@ -768,11 +774,11 @@ async fn a_client_that_registered_itself_asks_in_its_own_words_even_in_a_first_p
     assert_eq!(
         discovery(&server).await["registration_endpoint"],
         // The default public address of the server.
-        "http://localhost:8080/t/acme/oauth2/register"
+        "http://localhost:8080/tenants/acme/oauth2/register"
     );
 
     let response = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/register", server.base))
+        .post(format!("{}/tenants/acme/oauth2/register", server.base))
         .json(&json!({
             "redirect_uris": [REDIRECT],
             "client_name": "Partner portal",
@@ -831,9 +837,9 @@ async fn a_client_that_registered_itself_asks_in_its_own_words_even_in_a_first_p
         .navigate(Method::GET, &authorize("acme", client, "openid", &[]), None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (status, question) = browser
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{question}");
     assert_eq!(question["application"], "Partner portal");
@@ -850,18 +856,18 @@ async fn a_client_that_registered_itself_asks_in_its_own_words_even_in_a_first_p
     let (status, _) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "allow" })),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
     let (_, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     let answer = sent_back(&location.expect("a redirect"));
     let code = answer.get("code").expect("a code").clone();
     let exchange = |secret: String, code: String| {
-        let url = format!("{}/t/acme/oauth2/token", server.base);
+        let url = format!("{}/tenants/acme/oauth2/token", server.base);
         let client_id = client_id.clone();
         async move {
             let response = reqwest::Client::new()
@@ -902,7 +908,7 @@ async fn a_client_that_registered_itself_asks_in_its_own_words_even_in_a_first_p
 
     // The account page names it by its own name.
     let (status, consents) = browser
-        .send(Method::GET, "/t/acme/interaction/consents", None)
+        .send(Method::GET, "/tenants/acme/interaction/consents", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(consents["consents"][0]["application"], "Partner portal");
@@ -927,7 +933,7 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
     let http = reqwest::Client::new();
 
     let response = http
-        .post(format!("{}/t/acme/oauth2/register", server.base))
+        .post(format!("{}/tenants/acme/oauth2/register", server.base))
         .json(&json!({
             "redirect_uris": [REDIRECT],
             "client_name": "Partner portal",
@@ -951,7 +957,7 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
     assert!(first.starts_with("hodor_rat_"));
     assert_eq!(
         registered["registration_client_uri"],
-        format!("http://localhost:8080/t/acme/oauth2/register/{client_id}")
+        format!("http://localhost:8080/tenants/acme/oauth2/register/{client_id}")
     );
     assert_eq!(
         registered["initiate_login_uri"],
@@ -982,28 +988,28 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
         .navigate(Method::GET, &authorize("acme", client, "openid", &[]), None)
         .await;
     assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(location.as_deref(), Some("/t/acme/account/consent"));
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
     let (status, question) = browser
-        .send(Method::GET, "/t/acme/interaction/consent", None)
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{question}");
     let (status, _) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/consent",
+            "/tenants/acme/interaction/consent",
             Some(json!({ "decision": "allow" })),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
     let (_, location, _) = browser
-        .navigate(Method::GET, "/t/acme/oauth2/authorize/resume", None)
+        .navigate(Method::GET, "/tenants/acme/oauth2/authorize/resume", None)
         .await;
     let code = sent_back(&location.expect("a redirect"))
         .get("code")
         .expect("a code")
         .clone();
     let response = http
-        .post(format!("{}/t/acme/oauth2/token", server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", server.base))
         .basic_auth(&client_id, Some(&secret))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
@@ -1024,12 +1030,12 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
     let access = tokens["access_token"].as_str().expect("access").to_owned();
     assert_eq!(userinfo(&server, &access).await, StatusCode::OK);
     let (status, consents) = browser
-        .send(Method::GET, "/t/acme/interaction/consents", None)
+        .send(Method::GET, "/tenants/acme/interaction/consents", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         consents["consents"][0]["sign_in_uri"],
-        "https://billing.example.com/start?iss=http%3A%2F%2Flocalhost%3A8080%2Ft%2Facme"
+        "https://billing.example.com/start?iss=http%3A%2F%2Flocalhost%3A8080%2Ftenants%2Facme"
     );
 
     // A change: a new token, and the first one refused.
@@ -1066,7 +1072,7 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
         .expect("response");
     assert_eq!(old.status(), StatusCode::UNAUTHORIZED);
     let (_, consents) = browser
-        .send(Method::GET, "/t/acme/interaction/consents", None)
+        .send(Method::GET, "/tenants/acme/interaction/consents", None)
         .await;
     assert_eq!(
         consents["consents"][0]["application"],
@@ -1102,7 +1108,123 @@ async fn a_registered_client_manages_its_registration_and_is_gone_once_it_remove
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{refused}");
     assert_eq!(refused["error"], "invalid_client");
     let (_, consents) = browser
-        .send(Method::GET, "/t/acme/interaction/consents", None)
+        .send(Method::GET, "/tenants/acme/interaction/consents", None)
         .await;
     assert_eq!(consents["consents"], json!([]));
+}
+
+#[tokio::test]
+async fn the_consent_page_names_the_organization_a_person_signs_in_for_with_its_logo() {
+    let database = TestDatabase::start().await;
+    let client_id = tenant(&database, "acme").await;
+    let acme = TenantContext::assume(
+        hodor_tenant::api::TenantDirectory::find_by_slug(
+            &PgTenantDirectory::new(database.app().clone()),
+            "acme",
+        )
+        .await
+        .expect("the directory")
+        .expect("acme")
+        .tenant_id,
+    );
+    let units = || Arc::new(database.app().clone());
+    let clock = Arc::new(SystemClock);
+    let organizations = OrganizationService::new(
+        units(),
+        Arc::new(PgOrganizationRepository),
+        Arc::new(PgInvitationRepository),
+        Arc::new(PgUserRepository),
+        clock.clone(),
+    );
+    let initech = organizations
+        .create(&acme, "Initech", None, Caller::system())
+        .await
+        .expect("organization")
+        .id();
+    let ana = IdentityService::new(units(), Arc::new(PgUserRepository), clock.clone())
+        .find_by_login(&acme, "ana@example.com")
+        .await
+        .expect("a lookup")
+        .expect("Ana")
+        .id();
+    organizations
+        .add_member(
+            &acme,
+            initech,
+            ana,
+            std::collections::BTreeSet::new(),
+            Caller::system(),
+        )
+        .await
+        .expect("member");
+    let branding = BrandingService::new(
+        units(),
+        Arc::new(PgTenantRepository),
+        Arc::new(PgLogoStore),
+        Arc::new(Sha256Digest),
+        clock,
+    );
+    let server = server(&database).await;
+    let mut browser = signed_in(&server, "ana@example.com").await;
+    let named = initech.to_string();
+
+    // Without a logo, the organization is named and its logo is null.
+    let (_, location, _) = browser
+        .navigate(
+            Method::GET,
+            &authorize("acme", client_id, "openid", &[("organization", &named)]),
+            None,
+        )
+        .await;
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
+    let (status, question) = browser
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{question}");
+    assert_eq!(
+        question["organization"],
+        json!({ "name": "Initech", "logo": null })
+    );
+
+    let logo = branding
+        .set_logo(
+            &acme,
+            LogoOwner::Organization(initech),
+            &hodor_tenant::testing::png_file(8, 4, 3),
+            Caller::system(),
+        )
+        .await
+        .expect("a logo");
+    let (status, question) = browser
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{question}");
+    let address = format!("/tenants/acme/branding/logos/{}.png", logo.sha256);
+    assert_eq!(
+        question["organization"],
+        json!({ "name": "Initech", "logo": address })
+    );
+    let served = reqwest::get(format!("{}{address}", server.base))
+        .await
+        .expect("the logo");
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.headers()["content-type"], "image/png");
+    assert_eq!(
+        served.headers()["content-security-policy"],
+        "default-src 'none'; sandbox"
+    );
+
+    // A request that names no organization carries none.
+    let (_, location, _) = browser
+        .navigate(
+            Method::GET,
+            &authorize("acme", client_id, "openid email", &[]),
+            None,
+        )
+        .await;
+    assert_eq!(location.as_deref(), Some("/tenants/acme/account/consent"));
+    let (_, question) = browser
+        .send(Method::GET, "/tenants/acme/interaction/consent", None)
+        .await;
+    assert!(question.get("organization").is_none(), "{question}");
 }

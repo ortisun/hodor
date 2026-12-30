@@ -11,6 +11,7 @@ mod attribute;
 mod audit;
 mod audit_streams;
 mod authentication;
+mod authentication_flow;
 mod authorization;
 mod break_glass;
 mod certificate_authority;
@@ -33,13 +34,16 @@ mod notification;
 mod oauth;
 mod oauth_access_token;
 mod oauth_authorization;
+mod oauth_authorization_details;
 mod oauth_backchannel_authentication;
 mod oauth_backchannel_notification;
 mod oauth_claim_mapper;
 mod oauth_client_certificate_authority;
 mod oauth_consent;
+mod oauth_device_authorization;
 mod oauth_dpop;
 mod oauth_frontchannel;
+mod oauth_jwt_bearer;
 mod oauth_logout;
 mod oauth_pairwise;
 mod oauth_refresh;
@@ -59,6 +63,9 @@ mod session;
 mod support_grant;
 mod tenant;
 mod tenant_domain;
+mod tenant_host;
+mod tenant_logo;
+mod tenant_messages;
 mod tenant_purge;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -74,8 +81,10 @@ pub use audit_streams::{
     PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
 };
 pub use authentication::{
-    PgAttemptStore, PgEmailSignInStore, PgTransactionStore, PgVerificationTokenStore,
+    PgAttemptStore, PgEmailSignInStore, PgTextMessageCodeStore, PgTransactionStore,
+    PgVerificationTokenStore,
 };
+pub use authentication_flow::{PgFlowAdministrators, PgFlowApplications, PgFlowStore};
 pub use authorization::{PgEngineBindingStore, PgNativeRoleStore, PgRoleAssignmentStore};
 pub use break_glass::PgBreakGlassAccountStore;
 pub use certificate_authority::PgAuthorityStore;
@@ -84,14 +93,18 @@ pub use cleanup::{
     PendingAuthorizationCleanup,
 };
 pub use credential::{
-    PgAccessTokenStore, PgPasswordStore, PgRecoveryCodeStore, PgTotpStore, PgWebAuthnStore,
+    PgAccessTokenStore, PgHotpStore, PgPasswordStore, PgRecoveryCodeStore, PgTotpStore,
+    PgWebAuthnStore,
 };
 pub use database::{Database, TenantTransaction, connect_pool, ping_pool};
 pub use decision_log::{
     DAYS_PREPARED_AHEAD, DecisionLogMaintenance, DecisionLogMaintenanceReport, PgDecisionLogStore,
 };
 pub use erasure::{ERASED_TABLES, KEPT_TABLES, PgPersonalDataEraser};
-pub use federation::{PgLinkStore, PgPendingAuthorizationStore, PgProviderStore};
+pub use federation::{
+    PgLinkStore, PgMappedMembershipStore, PgPendingAuthorizationStore, PgPendingLinkStore,
+    PgProviderStore, ProviderLifecycleWork,
+};
 pub use group::{PgGroupPolicy, PgGroupRepository};
 pub use identity::{PgUserRepository, PgWorkloadRepository};
 pub use interface_guards::{PgIdempotencyStore, PgResourceLocks};
@@ -106,6 +119,7 @@ pub use oauth_access_token::PgAccessTokenRecordStore;
 pub use oauth_authorization::{
     PgAuthorizationCodeStore, PgAuthorizationRequestStore, PgGrantStore,
 };
+pub use oauth_authorization_details::PgAuthorizationDetailsTypeStore;
 pub use oauth_backchannel_authentication::PgBackchannelRequestStore;
 pub use oauth_backchannel_notification::{
     PgBackchannelNotificationStore, PgDueBackchannelNotifications,
@@ -113,8 +127,10 @@ pub use oauth_backchannel_notification::{
 pub use oauth_claim_mapper::PgClaimMapperStore;
 pub use oauth_client_certificate_authority::PgClientCertificateAuthorityStore;
 pub use oauth_consent::PgConsentStore;
+pub use oauth_device_authorization::PgDeviceAuthorizationStore;
 pub use oauth_dpop::PgDpopProofStore;
 pub use oauth_frontchannel::PgFrontChannelLogoutStore;
+pub use oauth_jwt_bearer::{PgAssertionIssuerStore, PgJwtBearerAssertionStore};
 pub use oauth_logout::{PgDueLogoutDeliveries, PgLogoutDeliveryStore, PgSessionClients};
 pub use oauth_pairwise::PgPairwiseSecretStore;
 pub use oauth_refresh::PgRefreshTokenStore;
@@ -142,6 +158,9 @@ pub use sqlx::{Error, PgPool};
 pub use support_grant::PgSupportGrantStore;
 pub use tenant::{PgTenantDirectory, PgTenantRepository};
 pub use tenant_domain::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
+pub use tenant_host::{PgHostDirectory, PgHostStore};
+pub use tenant_logo::PgLogoStore;
+pub use tenant_messages::{PgMessageBrand, PgMessageSenders, PgMessageTemplates, PgSenderDomains};
 pub use tenant_purge::{
     KeyReportSigner, PgTenantPurgeStore, PurgePass, TENANTS_PER_PASS, TenantPurgeJob,
     children_first, tenant_tables_in_purge_order,

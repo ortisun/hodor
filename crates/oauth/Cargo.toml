@@ -20,6 +20,7 @@ hodor-identity.workspace = true
 hodor-kernel.workspace = true
 hodor-keys.workspace = true
 hodor-session.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

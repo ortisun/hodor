@@ -439,6 +439,7 @@ impl World {
             .expect("a mode");
         let (mut request, auth_req_id) = BackchannelRequest::receive(
             NewBackchannelRequest {
+                authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
                 client_id: client.id(),
                 user_id: person,
                 scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
@@ -660,7 +661,7 @@ where
     false
 }
 
-/// The tenant's published key set, as `/t/{slug}/oauth2/jwks` answers it.
+/// The tenant's published key set, as `/tenants/{slug}/oauth2/jwks` answers it.
 async fn key_set(keys: KeyService, tenant: &TenantContext) -> JwkSet {
     let answer = hodor_protocol_http::key_set_routes(keys)
         .layer(Extension(tenant.clone()))
@@ -685,7 +686,7 @@ fn verified(token: &str, set: &JwkSet, client: &Client) -> Value {
     let jwk = set.find(&header.kid.expect("kid")).expect("published");
     let mut validation = Validation::new(header.alg);
     validation.set_audience(&[client.id().to_string()]);
-    validation.set_issuer(&[format!("{PUBLIC_URL}/t/acme")]);
+    validation.set_issuer(&[format!("{PUBLIC_URL}/tenants/acme")]);
     validation.set_required_spec_claims(&["iss", "aud", "exp", "sub"]);
     decode::<Value>(
         token,

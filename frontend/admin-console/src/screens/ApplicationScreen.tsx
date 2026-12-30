@@ -265,6 +265,7 @@ export function ApplicationScreen({ id, client, me, text, go, path, say }: Scree
 
       {open === "client" ? (
         <ClientForm
+          client={client}
           current={null}
           text={text}
           onClose={close}

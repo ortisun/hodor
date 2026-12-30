@@ -20,12 +20,12 @@ The people who run your installation, the administrators of its system tenant, r
 ## To ask for a grant, as a platform administrator
 
 ```bash
-curl -s -X POST http://localhost:8080/t/system/api/v1/admin/tenants/acme/support-grants \
+curl -s -X POST http://localhost:8080/tenants/system/api/v1/administration/tenants/acme/support-grants \
   -H "Authorization: Bearer <your token of the system tenant>" -H 'Content-Type: application/json' \
   -d '{"reason": "Ticket 4512: ana@example.com cannot sign in since Tuesday", "scope": ["users:read", "audit:read"], "minutes": 60}'
 ```
 
-The answer is the grant, in the state `requested`, with its `id`. The scope holds permissions that only read, those of the `tenant_auditor` role but `tenants:read` and `support-grants:read`; the minutes are from 15 to 480, counted from the approval. Tell the tenant's administrators the grant's identifier: they see it waiting, and it expires after 24 hours without an answer. `GET /t/system/api/v1/admin/tenants/acme/support-grants/{grant_id}` says when it is approved.
+The answer is the grant, in the state `requested`, with its `id`. The scope holds permissions that only read, those of the `tenant_auditor` role but `tenants:read` and `support-grants:read`; the minutes are from 15 to 480, counted from the approval. Tell the tenant's administrators the grant's identifier: they see it waiting, and it expires after 24 hours without an answer. `GET /tenants/system/api/v1/administration/tenants/acme/support-grants/{grant_id}` says when it is approved.
 
 ## To answer a grant, as the tenant's administrator
 
@@ -42,14 +42,14 @@ The grant's state and when it ends show in the table.
 List the grants asked of your tenant, newest first:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/support-grants \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/support-grants \
   -H "Authorization: Bearer <the token>"
 ```
 
 Read who asked, `requested_by`, why, `reason`, which permissions, `scope`, and for how long, `minutes`. Then approve it as asked:
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/support-grants/<grant id>:approve \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/support-grants/<grant id>:approve \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -60,7 +60,7 @@ or deny it, with `:deny`. An approved grant is `active` from now for its minutes
 Ask the tenant's own administration interface, at its address, with your token of the system tenant and the grant's identifier:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users?search=ana \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users?search=ana \
   -H "Authorization: Bearer <your token of the system tenant>" \
   -H "Hodor-Support-Grant: <grant id>"
 ```
@@ -70,7 +70,7 @@ The answer is what the tenant's own administrator would see. Only you, who asked
 When you are done, end the grant yourself:
 
 ```bash
-curl -s -X POST http://localhost:8080/t/system/api/v1/admin/tenants/acme/support-grants/<grant id>:withdraw \
+curl -s -X POST http://localhost:8080/tenants/system/api/v1/administration/tenants/acme/support-grants/<grant id>:withdraw \
   -H "Authorization: Bearer <your token of the system tenant>"
 ```
 
@@ -83,7 +83,7 @@ On **Support grants**, choose the grant, then **End**, and **End grant** in the 
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/support-grants/<grant id>:end \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/support-grants/<grant id>:end \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -104,7 +104,7 @@ hodor-cli tenant end-support-grant --slug acme --grant <grant id>
 Every grant tells its whole story in your audit log: `tenant.support_grant_requested`, `tenant.support_grant_approved` or `tenant.support_grant_denied`, one `tenant.support_grant_used` per read with its path, and `tenant.support_grant_ended`. Filter them by the grant:
 
 ```bash
-curl -s "http://localhost:8080/t/acme/api/v1/admin/audit-records?filter[target]=<grant id>" \
+curl -s "http://localhost:8080/tenants/acme/api/v1/administration/audit-records?filter[target]=<grant id>" \
   -H "Authorization: Bearer <the token>"
 ```
 

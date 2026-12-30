@@ -2,6 +2,7 @@
 
 pub(crate) mod application;
 pub(crate) mod authorization;
+pub(crate) mod authorization_details;
 pub(crate) mod backchannel;
 pub(crate) mod backchannel_authentication;
 pub(crate) mod backchannel_notification;
@@ -13,6 +14,7 @@ pub(crate) mod client;
 pub(crate) mod client_certificate;
 pub(crate) mod client_metadata;
 pub(crate) mod consent;
+pub(crate) mod device_authorization;
 pub(crate) mod dpop;
 pub(crate) mod event;
 pub(crate) mod exchange;
@@ -20,6 +22,7 @@ pub(crate) mod forwarded;
 pub(crate) mod frontchannel;
 pub(crate) mod initial_access_token;
 pub(crate) mod introspection;
+pub(crate) mod jwt_bearer;
 pub(crate) mod key;
 pub(crate) mod key_set;
 pub(crate) mod lists;

@@ -58,6 +58,9 @@ spec:
             # The server's address: the issuer of the logout tokens the worker sends starts with it.
             - name: HODOR_PUBLIC_URL
               value: {{ include "hodor.publicUrl" . | quote }}
+            # The port of tenants' hosts: the issuer of what the worker sends for a host has it when it is not 443.
+            - name: HODOR_TENANT_HOST_PORT
+              value: {{ .Values.tenantHosts.port | quote }}
             - name: HODOR_DATABASE_MAX_CONNECTIONS
               value: {{ .Values.worker.databaseMaxConnections | quote }}
             {{- if .Values.mail.enabled }}
@@ -65,19 +68,55 @@ spec:
             - name: HODOR_MAIL_FROM
               value: {{ .Values.mail.from | quote }}
             {{- end }}
+            {{- with .Values.textMessages }}
+            {{- if .provider }}
+            - name: HODOR_SMS_PROVIDER
+              value: {{ .provider | quote }}
+            {{- with .from }}
+            - name: HODOR_SMS_FROM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq .provider "twilio" }}
+            - name: HODOR_SMS_TWILIO_ACCOUNT
+              value: {{ required "textMessages.twilio.account is required for twilio" .twilio.account | quote }}
+            - name: HODOR_SMS_TWILIO_KEY
+              value: {{ required "textMessages.twilio.key is required for twilio" .twilio.key | quote }}
+            {{- include "hodor.secretEnvironment" (list $ "HODOR_SMS_TWILIO_SECRET" $.Values.secret.keys.twilioSecret) | nindent 12 }}
+            {{- with .twilio.messagingService }}
+            - name: HODOR_SMS_TWILIO_MESSAGING_SERVICE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .twilio.url }}
+            - name: HODOR_SMS_TWILIO_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- else if eq .provider "http" }}
+            - name: HODOR_SMS_HTTP_URL
+              value: {{ required "textMessages.http.url is required for http" .http.url | quote }}
+            {{- include "hodor.secretEnvironment" (list $ "HODOR_SMS_HTTP_TOKEN" $.Values.secret.keys.textMessageRelayToken) | nindent 12 }}
+            {{- else }}
+            {{- fail "textMessages.provider must be twilio, http or empty" }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- include "hodor.authoritiesEnvironment" . | nindent 12 }}
             {{- with .Values.worker.extraEnvironment }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- with printf "%s\n%s" (include "hodor.keyProviderVolumeMounts" . | trim) (include "hodor.authoritiesVolumeMounts" . | trim) | trim }}
           volumeMounts:
+            - name: policy-scratch
+              mountPath: /tmp
+          {{- with printf "%s\n%s" (include "hodor.keyProviderVolumeMounts" . | trim) (include "hodor.authoritiesVolumeMounts" . | trim) | trim }}
             {{- . | nindent 12 }}
           {{- end }}
           {{- include "hodor.probes" . | nindent 10 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
-      {{- with printf "%s\n%s" (include "hodor.keyProviderVolumes" . | trim) (include "hodor.authoritiesVolumes" . | trim) | trim }}
       volumes:
+        - name: policy-scratch
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- with printf "%s\n%s" (include "hodor.keyProviderVolumes" . | trim) (include "hodor.authoritiesVolumes" . | trim) | trim }}
         {{- . | nindent 8 }}
       {{- end }}
       {{- include "hodor.spread" (list . "worker") | nindent 6 }}

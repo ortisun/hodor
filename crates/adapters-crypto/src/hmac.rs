@@ -1,9 +1,11 @@
 //! HMAC-SHA-1, for the codes of authenticator applications, and
-//! HMAC-SHA256, for the signatures of webhooks and the pairwise subject
-//! identifiers of OAuth.
+//! HMAC-SHA256, for the signatures of webhooks, the pairwise subject
+//! identifiers of OAuth and the proof of a call to Facebook's Graph
+//! interface.
 
 use aws_lc_rs::hmac;
 use hodor_credential::api::HmacSha1;
+use hodor_federation::api::HmacSha256 as GraphProofHmac;
 use hodor_oauth::api::HmacSha256 as PairwiseHmac;
 use hodor_webhooks::api::HmacSha256;
 
@@ -29,7 +31,9 @@ impl HmacSha1 for AwsLcHmacSha1 {
 /// [`HmacSha256`] on `aws-lc-rs`, for the signatures of webhooks (see
 /// `docs/architecture/contexts/webhooks.md`, "How it is signed"), and the
 /// pairwise subject identifiers of OAuth (see
-/// `docs/architecture/contexts/oauth.md`, "The identifier").
+/// `docs/architecture/contexts/oauth.md`, "The identifier"), and the proof
+/// of a call to Facebook's Graph interface (see
+/// `docs/architecture/contexts/federation.md`, "Signing in with Facebook").
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AwsLcHmacSha256;
 
@@ -48,6 +52,12 @@ impl HmacSha256 for AwsLcHmacSha256 {
 }
 
 impl PairwiseHmac for AwsLcHmacSha256 {
+    fn mac(&self, key: &[u8], message: &[u8]) -> [u8; 32] {
+        hmac_sha256(key, message)
+    }
+}
+
+impl GraphProofHmac for AwsLcHmacSha256 {
     fn mac(&self, key: &[u8], message: &[u8]) -> [u8; 32] {
         hmac_sha256(key, message)
     }

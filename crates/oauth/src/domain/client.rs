@@ -654,9 +654,7 @@ impl AuthenticationMethod {
 fn spiffe_id_required(reason: &'static str) -> DomainError {
     DomainError::invalid(
         "oauth.client_spiffe_id_invalid",
-        "a client using `spiffe_jwt` or `spiffe_x509` is bound to one SPIFFE identifier, one \
-         using `tls_client_auth` to one SPIFFE identifier or one Linkerd identity, and each \
-         acts as a service account; only such a client has one",
+        "a service account or agent requires a SPIFFE ID with `spiffe_jwt`, `spiffe_x509` or `tls_client_auth`",
     )
     .with_detail(reason)
 }
@@ -727,7 +725,7 @@ fn check_identities(
             Err(linkerd_identity_invalid(NO_LINKERD_IDENTITY))
         }
         _ if spiffe && !principal => Err(spiffe_id_required(
-            "a client bound to a SPIFFE identifier acts as a service account",
+            "a client bound to a SPIFFE identifier acts as a service account or agent",
         )),
         _ if linkerd && !principal => Err(linkerd_identity_invalid(
             "a client bound to a Linkerd identity acts as a service account",
@@ -772,6 +770,12 @@ pub enum GrantType {
     /// polls for the tokens (OpenID Connect Client-Initiated Backchannel
     /// Authentication).
     Ciba,
+    /// A device without a keyboard polls for the tokens while a person
+    /// types the code it shows (RFC 8628).
+    DeviceCode,
+    /// A confidential client trades an assertion of an issuer the tenant
+    /// trusts for an access token (RFC 7523, section 2.1).
+    JwtBearer,
 }
 
 /// The name of the token exchange grant, as RFC 8693 writes it.
@@ -780,6 +784,12 @@ pub const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-e
 /// The name of the backchannel authentication grant, as OpenID Connect
 /// Client-Initiated Backchannel Authentication writes it.
 pub const CIBA_GRANT: &str = "urn:openid:params:grant-type:ciba";
+
+/// The name of the device authorization grant, as RFC 8628 writes it.
+pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// The name of the JWT bearer grant, as RFC 7523 writes it.
+pub const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /// How a client of the backchannel authentication grant gets its tokens,
 /// its `backchannel_token_delivery_mode`. See
@@ -950,6 +960,8 @@ impl GrantType {
             Self::ClientCredentials => "client_credentials",
             Self::TokenExchange => TOKEN_EXCHANGE_GRANT,
             Self::Ciba => CIBA_GRANT,
+            Self::DeviceCode => DEVICE_CODE_GRANT,
+            Self::JwtBearer => JWT_BEARER_GRANT,
         }
     }
 
@@ -965,6 +977,8 @@ impl GrantType {
             "client_credentials" => Ok(Self::ClientCredentials),
             TOKEN_EXCHANGE_GRANT => Ok(Self::TokenExchange),
             CIBA_GRANT => Ok(Self::Ciba),
+            DEVICE_CODE_GRANT => Ok(Self::DeviceCode),
+            JWT_BEARER_GRANT => Ok(Self::JwtBearer),
             _ => Err(grants_invalid("the grant is not one Hodor knows")),
         }
     }
@@ -1054,6 +1068,11 @@ pub struct ClientSettings {
     pub post_logout_redirect_uris: Vec<String>,
     /// The scopes it may ask for.
     pub allowed_scopes: Vec<String>,
+    /// The types of authorization details it may ask for, its
+    /// `authorization_details_types`: at most 20, each a type of the
+    /// tenant, which the use case checks. None for a client that
+    /// registered itself.
+    pub authorization_details_types: Vec<String>,
     /// Whether it must send a code challenge. Always true for a public
     /// client.
     pub require_pkce: bool,
@@ -1149,10 +1168,8 @@ pub struct ClientSettings {
     /// What an agent's client may exchange for which audience; empty
     /// unless it has the token exchange grant.
     pub exchange_rules: Vec<ExchangeRule>,
-    /// The one SPIFFE identifier whose JWT-SVIDs prove who the client is,
-    /// for a client using `spiffe_jwt` only. Whether its principal is a
-    /// service account is checked by whoever binds it, through the
-    /// identity context.
+    /// Exact SPIFFE ID of the workload proved by a JWT-SVID or forwarded
+    /// certificate. A legacy binding missing this field cannot authenticate.
     pub spiffe_id: Option<SpiffeId>,
     /// The one Linkerd identity Linkerd's proxy, or a certificate a proxy
     /// forwards, must name, for a client using `linkerd_identity`, or
@@ -1373,6 +1390,27 @@ fn without_repeats<T: PartialEq>(values: Vec<T>) -> Vec<T> {
 }
 
 impl ClientSettings {
+    /// Check the effective binding, including clients loaded from older databases.
+    /// A client acting solely for its application has no workload principal.
+    ///
+    /// # Errors
+    ///
+    /// Returns `oauth.client_spiffe_id_invalid` for a non-SPIFFE workload.
+    pub fn check_workload_binding(&self) -> Result<(), DomainError> {
+        if self.principal.is_some()
+            && !(self.spiffe_id.is_some()
+                && (self.authentication_method.uses_spiffe_id()
+                    || self.authentication_method == AuthenticationMethod::TlsClientAuth)
+                && self.linkerd_identity.is_none()
+                && self.certificate_subject.is_none())
+        {
+            return Err(spiffe_id_required(
+                "every workload authenticates with its SPIFFE ID",
+            ));
+        }
+        Ok(())
+    }
+
     /// The workload's identity the client is bound to, if any.
     #[must_use]
     pub fn workload_identity(&self) -> Option<WorkloadIdentity> {
@@ -1411,6 +1449,7 @@ impl ClientSettings {
             redirect_uris,
             post_logout_redirect_uris: Vec::new(),
             allowed_scopes: Vec::new(),
+            authorization_details_types: Vec::new(),
             require_pkce: true,
             id_token_algorithm: IdTokenAlgorithm::default(),
             userinfo_algorithm: None,
@@ -1480,6 +1519,9 @@ impl ClientSettings {
     /// Returns an `Invalid` error naming the first rule broken.
     pub fn checked(self, client_type: ClientType) -> Result<Self, DomainError> {
         let name = text::name(&self.name, "oauth.client_name_invalid")?;
+        crate::domain::authorization_details::check_client_types(
+            &self.authorization_details_types,
+        )?;
         match (client_type, self.authentication_method) {
             (ClientType::Public, AuthenticationMethod::None) => {}
             (ClientType::Confidential, method) if method != AuthenticationMethod::None => {}
@@ -1498,10 +1540,11 @@ impl ClientSettings {
         }
         let has_code = grant_types.contains(&GrantType::AuthorizationCode);
         let backchannel = grant_types.contains(&GrantType::Ciba);
-        if grant_types.contains(&GrantType::RefreshToken) && !has_code && !backchannel {
+        let device = grant_types.contains(&GrantType::DeviceCode);
+        if grant_types.contains(&GrantType::RefreshToken) && !has_code && !backchannel && !device {
             return Err(grants_invalid(
-                "`refresh_token` without `authorization_code` or the backchannel \
-                 authentication grant",
+                "`refresh_token` without `authorization_code`, the backchannel authentication \
+                 grant or the device authorization grant",
             ));
         }
         // Only a confidential client asks for a person's sign-in through the
@@ -1558,6 +1601,12 @@ impl ClientSettings {
         if grant_types.contains(&GrantType::ClientCredentials) && client_type == ClientType::Public
         {
             return Err(grants_invalid("`client_credentials` for a public client"));
+        }
+        // An assertion is never enough by itself: the client that presents
+        // it proves who it is (Decision 0133). One with a principal is
+        // refused below, as it may have no grant but its own two.
+        if grant_types.contains(&GrantType::JwtBearer) && client_type == ClientType::Public {
+            return Err(grants_invalid("the JWT bearer grant for a public client"));
         }
         let exchanges = grant_types.contains(&GrantType::TokenExchange);
         if self.principal.is_some()
@@ -1841,6 +1890,7 @@ impl ClientSettings {
             redirect_uris,
             post_logout_redirect_uris,
             allowed_scopes,
+            authorization_details_types: self.authorization_details_types,
             require_pkce: self.require_pkce,
             id_token_algorithm: self.id_token_algorithm,
             userinfo_algorithm: self.userinfo_algorithm,
@@ -2404,6 +2454,14 @@ impl Client {
         if settings == self.state.settings {
             return Ok(Vec::new());
         }
+        // A client that registered itself asks for no type of
+        // authorization details: an administrator gives it none either.
+        if self.is_registered() && !settings.authorization_details_types.is_empty() {
+            return Err(DomainError::invalid(
+                "oauth.client_authorization_details_types_invalid",
+                "a client that registered itself cannot be given types of authorization details",
+            ));
+        }
         // A client's keys are in one place: kept by Hodor, or at its
         // address.
         if settings.jwks_uri.is_some() && !self.state.keys.is_empty() {
@@ -2668,6 +2726,110 @@ mod tests {
             vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
             vec!["https://payroll.example.com/callback".to_owned()],
         )
+    }
+
+    #[test]
+    fn a_public_or_confidential_client_may_have_the_device_authorization_grant() {
+        let television = |client_type: ClientType| {
+            ClientSettings::new(
+                "Television",
+                client_type,
+                vec![GrantType::DeviceCode, GrantType::RefreshToken],
+                Vec::new(),
+            )
+        };
+        // Public, with refresh tokens, no redirect address and no response
+        // type.
+        let checked = television(ClientType::Public)
+            .checked(ClientType::Public)
+            .expect("kept");
+        assert_eq!(
+            checked.grant_types,
+            vec![GrantType::RefreshToken, GrantType::DeviceCode]
+        );
+        assert!(checked.response_types.is_empty());
+        assert!(checked.redirect_uris.is_empty());
+        assert_eq!(checked.backchannel_delivery_mode, None);
+        television(ClientType::Confidential)
+            .checked(ClientType::Confidential)
+            .expect("confidential");
+        assert_eq!(
+            GrantType::parse(DEVICE_CODE_GRANT).expect("known"),
+            GrantType::DeviceCode
+        );
+        assert_eq!(
+            GrantType::DeviceCode.as_str(),
+            "urn:ietf:params:oauth:grant-type:device_code"
+        );
+
+        // Never for a client with a principal.
+        let mut workload = television(ClientType::Confidential);
+        workload.grant_types = vec![GrantType::ClientCredentials, GrantType::DeviceCode];
+        workload.principal = Some(UserId::generate());
+        assert_eq!(
+            workload
+                .checked(ClientType::Confidential)
+                .expect_err("principal")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+    }
+
+    #[test]
+    fn only_a_confidential_client_without_a_principal_may_have_the_jwt_bearer_grant() {
+        let partner = |client_type: ClientType, grants: Vec<GrantType>| {
+            ClientSettings::new("Partner", client_type, grants, Vec::new())
+        };
+        let checked = partner(ClientType::Confidential, vec![GrantType::JwtBearer])
+            .checked(ClientType::Confidential)
+            .expect("kept");
+        assert_eq!(checked.grant_types, vec![GrantType::JwtBearer]);
+        assert!(checked.response_types.is_empty());
+        assert_eq!(
+            GrantType::parse(JWT_BEARER_GRANT).expect("known"),
+            GrantType::JwtBearer
+        );
+        assert_eq!(
+            GrantType::JwtBearer.as_str(),
+            "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        );
+
+        // Never for a public client.
+        let mut public = partner(ClientType::Public, vec![GrantType::JwtBearer]);
+        public.authentication_method = AuthenticationMethod::None;
+        assert_eq!(
+            public
+                .checked(ClientType::Public)
+                .expect_err("public")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Never with `refresh_token` alone: the grant gives none.
+        assert_eq!(
+            partner(
+                ClientType::Confidential,
+                vec![GrantType::JwtBearer, GrantType::RefreshToken],
+            )
+            .checked(ClientType::Confidential)
+            .expect_err("refresh")
+            .code(),
+            "oauth.client_grants_invalid"
+        );
+
+        // Never for a client with a principal.
+        let mut workload = partner(
+            ClientType::Confidential,
+            vec![GrantType::ClientCredentials, GrantType::JwtBearer],
+        );
+        workload.principal = Some(UserId::generate());
+        assert_eq!(
+            workload
+                .checked(ClientType::Confidential)
+                .expect_err("principal")
+                .code(),
+            "oauth.client_grants_invalid"
+        );
     }
 
     #[test]

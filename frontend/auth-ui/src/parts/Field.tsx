@@ -9,7 +9,7 @@ interface FieldProps {
   /** What is wrong with what was typed, if anything. */
   error?: string | null;
   name: string;
-  type?: "text" | "email" | "password";
+  type?: "text" | "email" | "password" | "tel";
   autoComplete: string;
   /** Which keyboard a phone shows: digits only, for a code. */
   inputMode?: "numeric";

@@ -14,6 +14,7 @@ axum.workspace = true
 clap.workspace = true
 hodor-adapters-crypto.workspace = true
 hodor-adapters-dns.workspace = true
+hodor-adapters-geolocation.workspace = true
 hodor-adapters-http.workspace = true
 hodor-adapters-kms.workspace = true
 hodor-adapters-ldap.workspace = true
@@ -36,12 +37,17 @@ hodor-provisioning.workspace = true
 hodor-session.workspace = true
 hodor-tenant.workspace = true
 hodor-webhooks.workspace = true
+opentelemetry.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+miniz_oxide.workspace = true
+hodor-saml = { workspace = true, features = ["testing"] }
+hodor-test-containers.workspace = true
+testcontainers.workspace = true
 aws-lc-rs.workspace = true
 # The software authenticator, for the factors of the cross-tenant suite.
 hodor-adapters-crypto = { workspace = true, features = ["testing"] }
@@ -63,6 +69,8 @@ hodor-adapters-postgres = { workspace = true, features = ["testing"] }
 hodor-kernel = { workspace = true, features = ["testing"] }
 # The doubles of the OAuth ports the tests do not exercise.
 hodor-oauth = { workspace = true, features = ["testing"] }
+# The PNG files of the tests of logos.
+hodor-tenant = { workspace = true, features = ["testing"] }
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true
 sqlx.workspace = true

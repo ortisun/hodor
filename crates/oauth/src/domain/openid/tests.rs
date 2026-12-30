@@ -6,7 +6,7 @@ use hodor_kernel::UserId;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_session::api::SessionId;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)
@@ -84,6 +84,33 @@ fn each_method_is_named_as_rfc_8176_names_it() {
         ["mfa"]
     );
     assert!(authentication_methods(&methods(&["something-new"])).is_empty());
+}
+
+#[test]
+fn hotp_and_text_messages_are_named_as_rfc_8176_names_them() {
+    assert_eq!(
+        authentication_methods(&methods(&["password", "hotp"])),
+        ["pwd", "otp", "mfa"]
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["password", "text_message"])),
+        ["pwd", "sms", "mfa"],
+        "a text after the password is something held"
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["text_message_code"])),
+        ["sms"],
+        "the alternative alone is one factor, something known"
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["text_message_code", "webauthn"])),
+        ["sms", "pop", "mfa"],
+        "each value in its fixed place"
+    );
+    assert_eq!(
+        authentication_methods(&methods(&["password", "totp", "text_message"])),
+        ["pwd", "otp", "sms", "mfa"]
+    );
 }
 
 const ACR_MULTI_FACTOR: &str = "urn:hodor:acr:mfa";
@@ -358,7 +385,7 @@ fn every_bad_access_token_is_refused_for_its_own_reason() {
             invalid("the token's key is not published by this tenant"),
         ),
         (
-            changed_claim("iss", json!("https://hodor.example.com/t/globex")),
+            changed_claim("iss", json!("https://hodor.example.com/tenants/globex")),
             invalid("the token is from another issuer"),
         ),
         (
@@ -627,6 +654,23 @@ fn discovery_names_only_what_is_built() {
         .expect("a list")
         .push(json!("implicit"));
     assert_eq!(document["grant_types_supported"], grants);
+    assert!(
+        document["grant_types_supported"]
+            .as_array()
+            .expect("a list")
+            .contains(&json!("urn:ietf:params:oauth:grant-type:device_code"))
+    );
+    // The JWT bearer grant is named in every tenant (Decision 0133).
+    assert!(
+        document["grant_types_supported"]
+            .as_array()
+            .expect("a list")
+            .contains(&json!("urn:ietf:params:oauth:grant-type:jwt-bearer"))
+    );
+    assert_eq!(
+        document["device_authorization_endpoint"],
+        format!("{ISSUER}/oauth2/device-authorization")
+    );
     assert_eq!(
         document["response_types_supported"],
         json!([
@@ -768,9 +812,10 @@ fn discovery_names_only_what_is_built() {
     assert_eq!(document["request_uri_parameter_supported"], json!(true));
     assert_eq!(document["require_request_uri_registration"], json!(true));
     assert_eq!(document["claims_parameter_supported"], json!(true));
-    for absent in ["registration_endpoint", "device_authorization_endpoint"] {
-        assert!(document.get(absent).is_none(), "{absent} is not built");
-    }
+    assert!(
+        document.get("registration_endpoint").is_none(),
+        "registration_endpoint is not built"
+    );
 }
 
 #[test]
@@ -846,14 +891,15 @@ fn the_metadata_page_names_the_version_of_the_spiffe_draft() {
 #[test]
 fn a_signed_userinfo_answer_holds_the_claims_with_iss_and_aud_and_no_expiry() {
     let claims = json!({"sub": "248289761001", "name": "Ana Lima", "email": "ana@example.com"});
-    let signed = signed_userinfo_claims(claims, "https://hodor.example.com/t/acme", "client-1");
+    let signed =
+        signed_userinfo_claims(claims, "https://hodor.example.com/tenants/acme", "client-1");
     assert_eq!(
         signed,
         json!({
             "sub": "248289761001",
             "name": "Ana Lima",
             "email": "ana@example.com",
-            "iss": "https://hodor.example.com/t/acme",
+            "iss": "https://hodor.example.com/tenants/acme",
             "aud": "client-1",
         })
     );

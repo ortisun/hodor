@@ -18,9 +18,9 @@ Find the records of one person, one client, one address or one kind of event, ov
     - **Target**: an identifier the record's details name, such as a user's or a session's.
     - **Client**: the `client_id` the request came through.
     - **Address**: an address, or a network such as `203.0.113.0/24`.
-    - **Since** and **Until**: the span of time, since included and until excluded.
-3. Choose the **Order**: **Newest first** or **Oldest first**.
-4. Choose **Filter**. Each record shows its **Number**, **Action**, **Actor** and when it **Happened**; choose **Load more** for the next page.
+    - **Since** includes the start time and **Before** excludes the end time. Use the calendar and clock in UTC or enter an RFC 3339 timestamp. The shortcuts fill both fields for today in UTC, the last 24 hours or the last 7 days.
+3. Select **Newest first** or **Oldest first** under **Order**.
+4. Choose **Filter** to apply the changes. To see all records again, choose **Clear filters** and then **Filter**. Each record shows its **Number**, **Action**, **Actor** and when it **Happened**; choose **Load more** for the next page.
 5. Choose **View record** to read one record whole, with its details, its correlation and the hashes that chain it to the record before.
 
 #### With the administration interface
@@ -28,7 +28,7 @@ Find the records of one person, one client, one address or one kind of event, ov
 Ask for the records of one actor and one context, newest first:
 
 ```bash
-curl -s -G http://localhost:8080/t/acme/api/v1/admin/audit-records \
+curl -s -G http://localhost:8080/tenants/acme/api/v1/administration/audit-records \
   -H "Authorization: Bearer <the token>" \
   --data-urlencode "filter[actor]=user:0193f1c2-7d1e-7c55-a4f2-5be0a3c1d9e4" \
   --data-urlencode "filter[action]=identity.*" \

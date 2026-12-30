@@ -127,3 +127,41 @@ pub fn ops_router(health: Health) -> Router {
         .route("/startupz", get(startupz))
         .with_state(health)
 }
+
+/// What the web server in front asks: `GET /tenant-hosts?domain=<name>`.
+#[derive(Debug, serde::Deserialize)]
+struct TenantHostQuestion {
+    #[serde(default)]
+    domain: String,
+}
+
+/// Answers `200` with an empty body when the name is the host of an active
+/// tenant that holds its domain, and `404` otherwise.
+async fn tenant_host(
+    State(hosts): State<hodor_tenant::api::HostService>,
+    axum::extract::Query(question): axum::extract::Query<TenantHostQuestion>,
+) -> Response {
+    match hosts.is_served(&question.domain).await {
+        Ok(true) => StatusCode::OK.into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::warn!(
+                code = error.code(),
+                "a tenant's host could not be looked up"
+            );
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    }
+}
+
+/// The question the web server in front asks the operations listener
+/// before it obtains a certificate for a name: whether it is a tenant's
+/// own host (`docs/architecture/contexts/tenant.md`, "Certificates").
+///
+/// * `/tenant-hosts?domain=<name>`: `200` for the host of an active tenant
+///   whose domain is held, `404` for any other name.
+pub fn tenant_host_routes(hosts: hodor_tenant::api::HostService) -> Router {
+    Router::new()
+        .route("/tenant-hosts", get(tenant_host))
+        .with_state(hosts)
+}

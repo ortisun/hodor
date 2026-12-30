@@ -59,7 +59,7 @@ export const ptBRPolicies: typeof enPolicies = {
   checkVersion: "Verificar",
   testVersion: "Testar",
   simulateVersion: "Simular",
-  readAgain: "Ler de novo",
+  readAgain: "Atualizar",
   draftFromVersion: "Rascunhar a partir desta versão",
   checkAsked: (number: number | string) =>
     `A versão ${number} é verificada na próxima passada do worker. Escolha Ler de novo daqui a pouco.`,
@@ -174,18 +174,18 @@ export const ptBRPolicies: typeof enPolicies = {
 
   // The audit log's filters
   auditActor: "Ator",
-  auditActorHint: "user:<identificador>, client:<identificador>, system ou anonymous",
+  auditActorHint: "user:<id>, system…",
   auditAction: "Ação",
-  auditActionHint: "Um tipo de evento, ou todo evento de um contexto, como identity.*",
+  auditActionHint: "Evento ou identity.*",
   auditTarget: "Alvo",
   auditClient: "Cliente",
   auditAddress: "Endereço",
-  auditAddressHint: "Um endereço, ou uma rede como 203.0.113.0/24",
+  auditAddressHint: "IP ou rede",
   auditSince: "Desde",
-  auditUntil: "Até",
+  auditUntil: "Antes de",
   auditOrder: "Ordem",
-  newestFirst: "Mais novos primeiro",
-  oldestFirst: "Mais antigos primeiro",
+  newestFirst: "Mais recentes",
+  oldestFirst: "Mais antigos",
   recordClient: "Cliente",
   recordAddress: "Endereço",
 };

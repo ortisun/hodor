@@ -1,10 +1,21 @@
+import { Fingerprint, KeyRound, Mail, MessageSquare } from "lucide-react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { NoticeName, PageName } from "../address";
-import type { Client, Enrollment, EnrollmentKind, Failure, OfferedProvider, Route, SignInAnswer } from "../client";
-import { describe, fieldProblem, type Messages } from "../messages";
+import type {
+  Client,
+  Enrollment,
+  EnrollmentKind,
+  Failure,
+  OfferedProvider,
+  Route,
+  SignInAnswer,
+  WaitingLink,
+} from "../client";
+import { describe, fieldProblem, type Messages, phoneProblem } from "../messages";
+import { useBrand } from "../parts/Brand";
 import { Field, PasswordField } from "../parts/Field";
 import { Form } from "../parts/Form";
 import { Frame } from "../parts/Frame";
@@ -17,8 +28,20 @@ import { asFailure, grouped, type PageProps } from "./shared";
 
 type View =
   | { kind: "loading" }
-  /** The sign-in waits for a step. `shown` counts answers, so that each one gets a fresh form. */
-  | { kind: "step"; step: string; rejected: boolean; attemptsLeft: number | null; shown: number }
+  /**
+   * The sign-in waits for a step. `shown` counts answers, so that each one gets a fresh form. `linked` says the
+   * answer was a provider's identity that waits for the person to prove their account, not a wrong answer.
+   * `options` are those of a step that is a choice, in their order; none for any other step.
+   */
+  | {
+      kind: "step";
+      step: string;
+      options: string[];
+      rejected: boolean;
+      linked: boolean;
+      attemptsLeft: number | null;
+      shown: number;
+    }
   | { kind: "ended" }
   /** Nothing could be shown at all. */
   | { kind: "stopped"; failure: Failure };
@@ -170,16 +193,56 @@ interface SignInPageProps extends PageProps {
   afterSignIn?: PageName;
 }
 
-/** The steps a recovery code can stand in for. */
-const SECOND_FACTORS = ["webauthn", "totp"];
+/** The steps a recovery code can stand in for, and the options of a choice this page has a form for. */
+const SECOND_FACTORS = ["webauthn", "totp", "hotp", "text_message"];
 /** The step at which a person whose organization requires a second factor, and who has none, sets one up. */
 const ENROLLMENT = "enrollment";
 /** The step at which a person who signed in with a temporary password chooses their own. */
 const NEW_PASSWORD = "new_password";
 /** The steps this page knows how to show. */
-const KNOWN_STEPS = ["identifier", "password", "totp", "webauthn", ENROLLMENT, NEW_PASSWORD];
+const KNOWN_STEPS = ["identifier", "password", "totp", "hotp", "text_message", "webauthn", ENROLLMENT, NEW_PASSWORD];
 /** The person has a second factor by now: the sign-in starts again, to ask for it. */
 const ENROLLMENT_NOT_NEEDED = "authentication.enrollment_not_needed";
+
+/** How long after a text the page offers to send another, in milliseconds. */
+export const RESEND_AFTER_MS = 30_000;
+
+/** The digits of the end of a number, as the server writes it, such as `••78`. */
+function ending(hint: string | null): string {
+  return (hint ?? "").replace(/\D/g, "");
+}
+
+/** The words of the button that chooses an option of a choice; a kind without its own words is named. */
+function optionLabel(kind: string, text: Messages): string {
+  switch (kind) {
+    case "webauthn":
+      return text.choiceSecurityKey;
+    case "totp":
+      return text.choiceApplicationCode;
+    case "hotp":
+      return text.choiceTokenCode;
+    case "text_message":
+      return text.choiceTextMessage;
+    default:
+      return text.choiceOther(kind);
+  }
+}
+
+/** The words of the way back from the recovery code form: to the factor it stood in for, or to the options. */
+function backFromRecovery(factor: string | null, text: Messages): string {
+  switch (factor) {
+    case "webauthn":
+      return text.useSecurityKeyInstead;
+    case "totp":
+      return text.useAuthenticatorApplication;
+    case "hotp":
+      return text.useTokenCode;
+    case "text_message":
+      return text.useTextMessageInstead;
+    default:
+      return text.chooseAnotherWay;
+  }
+}
 
 /** A code or a link the person asked for by email, in place of the identifier and the password. */
 interface ByEmail {
@@ -214,9 +277,40 @@ export function SignInPage({
   /** What is wrong with the new password, said next to its field. */
   const [passwordProblem, setPasswordProblem] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  /** The second of two codes of an HOTP token, typed to bring it back in step. */
+  const [nextCode, setNextCode] = useState("");
+  /** Whether the person said their token's codes are not accepted, and gives two in a row. */
+  const [resynchronizing, setResynchronizing] = useState(false);
+  /** The code by text message asked for at the `text_message` step, with the end of the number it went to. */
+  const [texted, setTexted] = useState<{ ending: string } | null>(null);
+  /** Whether the tenant offers a code by text message in place of the identifier and the password. */
+  const [byTextOffered, setByTextOffered] = useState(false);
+  /** The number a code by text message was asked for, while the sign-in waits for its first step. */
+  const [byText, setByText] = useState<{ number: string } | null>(null);
+  /** The person asked for a code by text message without typing a number: its own field is shown. */
+  const [needNumber, setNeedNumber] = useState(false);
+  const [phoneNumber, setPhoneNumber] = useState("");
+  /** What is wrong with the number typed, said next to its field. */
+  const [numberProblem, setNumberProblem] = useState<string | null>(null);
+  /** How many texts were asked for; each one waits before another is offered. */
+  const [texts, setTexts] = useState(0);
+  /** Whether another text may be asked for now. */
+  const [resendReady, setResendReady] = useState(false);
+  useEffect(() => {
+    if (texts === 0) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setResendReady(true), RESEND_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [texts]);
   /** Whether the person chose to give a recovery code where the code of their application is asked. */
   const [recovering, setRecovering] = useState(false);
-  /** How many times the person switched between the two; the field shown after a switch takes the focus. */
+  /**
+   * The option the person chose, when the step is a choice of several (Issue-191). Choosing is not answering:
+   * they may choose another until the step is satisfied.
+   */
+  const [chosen, setChosen] = useState<string | null>(null);
+  /** How many times the person switched between forms; the field shown after a switch takes the focus. */
   const [switches, setSwitches] = useState(0);
   const codeField = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
@@ -229,6 +323,8 @@ export function SignInPage({
   }, [switches]);
   const switchTo = (recovery: boolean) => {
     setCode("");
+    setNextCode("");
+    setResynchronizing(false);
     setRecovering(recovery);
     setSwitches((count) => count + 1);
   };
@@ -249,6 +345,8 @@ export function SignInPage({
   const [passkeyNoAnswer, setPasskeyNoAnswer] = useState(false);
   /** The conditional request that offers passkeys in the identifier field, while it waits. */
   const offering = useRef<AbortController | null>(null);
+  // Aborting the browser prompt does not stop a challenge already updating the sign-in.
+  const pendingChallenges = useRef(new Set<Promise<unknown>>());
   /** The ways to sign in by email the tenant offers. */
   const [byEmailOffered, setByEmailOffered] = useState<{ code: boolean; link: boolean }>({
     code: false,
@@ -267,6 +365,8 @@ export function SignInPage({
   const [keyNoAnswer, setKeyNoAnswer] = useState(false);
   /** Recovery codes made with a factor just set up, to keep before the page goes on, and the answer to go on with. */
   const [keeping, setKeeping] = useState<{ codes: string[]; then: SignInAnswer } | null>(null);
+  /** The provider whose identity waits for the person to sign in to their account, in this sign-in. */
+  const [linking, setLinking] = useState<WaitingLink | null>(null);
 
   const show = useCallback(
     (answer: SignInAnswer) => {
@@ -288,10 +388,18 @@ export function SignInPage({
         setView({ kind: "ended" });
         return;
       }
+      if (answer.link !== undefined) {
+        // The person proves the account with its own way in: the identifier form, not a directory's.
+        setLinking(answer.link);
+        setDirectory(null);
+      }
       setView((before) => {
         // A choice made for one step does not carry over to the next.
         if (before.kind !== "step" || before.step !== (answer.step ?? "")) {
           setRecovering(false);
+          setResynchronizing(false);
+          setTexted(null);
+          setChosen(null);
           setSettingUp(null);
           setKeyNoAnswer(false);
         }
@@ -299,6 +407,8 @@ export function SignInPage({
           kind: "step",
           step: answer.step ?? "",
           rejected: answer.status === "rejected",
+          linked: answer.link !== undefined,
+          options: answer.options ?? [],
           attemptsLeft: answer.attemptsLeft,
           shown: before.kind === "step" ? before.shown + 1 : 0,
         };
@@ -327,6 +437,7 @@ export function SignInPage({
       (offered) => {
         if (current) {
           setByEmailOffered({ code: offered.includes("email_code"), link: offered.includes("email_link") });
+          setByTextOffered(offered.includes("text_message_code"));
         }
       },
       () => undefined,
@@ -388,6 +499,8 @@ export function SignInPage({
     if (afresh) {
       // A new sign-in never asked for anything.
       setByEmail(null);
+      setByText(null);
+      setNeedNumber(false);
     }
     apply(await findOut(client, afresh, signInAgain));
   };
@@ -404,6 +517,7 @@ export function SignInPage({
       const answer = await request();
       setPassword("");
       setCode("");
+      setNextCode("");
       show(answer);
     } catch (thrown) {
       const failed = asFailure(thrown);
@@ -468,7 +582,14 @@ export function SignInPage({
     setPassword("");
     setCode("");
     setRecovering(false);
+    setResynchronizing(false);
+    setChosen(null);
     setByEmail(null);
+    setByText(null);
+    setNeedNumber(false);
+    setNumberProblem(null);
+    setTexted(null);
+    setLinking(null);
     setNeedAddress(false);
     setAddressed(null);
     setTaking(null);
@@ -608,11 +729,16 @@ export function SignInPage({
    */
   async function askSecurityKey() {
     setNoAnswer(false);
+    // Without an answer the sign-in still waits for what it waited for: the key's own step, or a choice that offers it.
+    const waiting: SignInAnswer =
+      view.kind === "step"
+        ? { status: "pending", step: view.step, attemptsLeft: null, options: view.options }
+        : { status: "pending", step: "webauthn", attemptsLeft: null };
     await send(async () => {
       const answer = await askAuthenticator(await client.webAuthnOptions());
       if (answer === null) {
         setNoAnswer(true);
-        return { status: "pending", step: "webauthn", attemptsLeft: null };
+        return waiting;
       }
       return client.submitWebAuthn(answer);
     });
@@ -688,6 +814,95 @@ export function SignInPage({
   }
 
   /**
+   * Asks for a text, and starts waiting before another is offered. A
+   * refusal `refused` says nothing about is shown; one it handled is not.
+   * Asking keeps nothing in the sign-in, so it is never sent twice.
+   */
+  async function askText(request: () => Promise<void>, refused: (failed: Failure) => boolean = () => false) {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    setExpired(false);
+    try {
+      await request();
+      setCode("");
+      setResendReady(false);
+      setTexts((count) => count + 1);
+      // The rejection of an earlier code is not about this one.
+      setView((before) => (before.kind === "step" ? { ...before, rejected: false, shown: before.shown + 1 } : before));
+    } catch (thrown) {
+      const failed = asFailure(thrown);
+      const code = failed.code ?? "";
+      if (GONE.includes(code)) {
+        setExpired(true);
+        await open(true);
+      } else if (OUT_OF_STEP.includes(code)) {
+        await open(false);
+      } else if (!refused(failed)) {
+        setFailure(failed);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Texts a code to the person's own number, at the `text_message` step. Nothing is sent until they ask. */
+  async function askTextMessage() {
+    await askText(async () => {
+      setTexted({ ending: ending(await client.askTextMessage()) });
+    });
+  }
+
+  /**
+   * Asks for a code by text message to the number typed, in place of the
+   * identifier and the password. The answer is the same whoever the number
+   * belongs to; a number that is not one, or of a country the tenant does
+   * not list, is said next to its field, since that says nothing about
+   * anyone.
+   */
+  async function askByText(typed: string) {
+    const number = typed.trim();
+    if (number === "") {
+      setNeedNumber(true);
+      setNumberProblem(text.phoneNumberInvalid);
+      return;
+    }
+    stopOffering();
+    setNumberProblem(null);
+    await askText(
+      async () => {
+        await client.askTextMessageCode(number, text.locale);
+        setByText({ number });
+        setNeedNumber(false);
+      },
+      (failed) => {
+        const problem = phoneProblem(failed, text);
+        if (problem === null) {
+          return false;
+        }
+        setPhoneNumber(number);
+        setNeedNumber(true);
+        setNumberProblem(problem);
+        return true;
+      },
+    );
+  }
+
+  /** "Text me a code": with what was typed when it is a number, otherwise with a field of its own. */
+  function textMeACode() {
+    if (identifier.trim().startsWith("+")) {
+      void askByText(identifier);
+      return;
+    }
+    stopOffering();
+    setFailure(null);
+    setNumberProblem(null);
+    setNeedNumber(true);
+  }
+
+  /**
    * A code or a link by email was refused for the address: when its route
    * sends it to the organization's provider, the page says so and follows
    * the route; otherwise it says that this way is not offered.
@@ -737,13 +952,46 @@ export function SignInPage({
   const atFirstStep = view.kind === "step" && view.step === "identifier";
   const waitsByEmail = atFirstStep && byEmail !== null;
   /** The first step shows its field and the route's providers: nothing else stands in their place. */
-  const plainFirstStep = atFirstStep && directory === null && byEmail === null && addressed === null && taking === null;
+  const plainFirstStep =
+    atFirstStep &&
+    directory === null &&
+    byEmail === null &&
+    byText === null &&
+    !needNumber &&
+    addressed === null &&
+    taking === null;
   /** Hodor's own ways are offered: a field for an identifier or a username, a passkey, a code or a link by email. */
   const asksIdentifier = plainFirstStep && ownWays;
   /** The field is shown: for the identifier, or, when the route allows no own way, for the address whose route is asked. */
   const showsField = plainFirstStep && (ownWays || byAddress);
   const shownAt = view.kind === "step" ? view.shown : -1;
+  /** The options of the choice the sign-in waits for; none when it waits for anything else. */
+  const options = view.kind === "step" ? view.options : [];
+  const choosing = options.length > 0;
+  /** A step at which a second factor is asked for, which a recovery code can stand in for. */
+  const atSecondFactor = view.kind === "step" && (choosing || SECOND_FACTORS.includes(view.step));
+  /**
+   * The second factor whose form is shown: the step's own kind, or, at a choice, the option chosen. A choice of
+   * one option shows its form at once; a choice of several shows its options until one is chosen.
+   */
+  let factor: string | null = null;
+  if (view.kind === "step" && atSecondFactor && !choosing) {
+    factor = view.step;
+  } else if (options.length === 1) {
+    factor = options[0] ?? null;
+  } else if (chosen !== null && options.includes(chosen)) {
+    factor = chosen;
+  }
+  /** The way back to the options is offered only when there are others to go back to. */
+  const severalOptions = options.length > 1;
 
+  /** Chooses an option of a choice, or, with `null`, goes back to the options. Nothing is sent. */
+  const choose = (kind: string | null) => {
+    setChosen(kind);
+    setCode("");
+    setNoAnswer(false);
+    setSwitches((count) => count + 1);
+  };
   // Where the browser can, the passkeys it holds are offered in the
   // identifier field. The request is abandoned when the step is left.
   useEffect(() => {
@@ -757,7 +1005,10 @@ export function SignInPage({
         return;
       }
       try {
-        const options = await client.passkeyOptions();
+        const challenge = client.passkeyOptions();
+        const pending = pendingChallenges.current;
+        pending.add(challenge);
+        const options = await challenge.finally(() => pending.delete(challenge));
         if (controller.signal.aborted) {
           return;
         }
@@ -784,6 +1035,10 @@ export function SignInPage({
   }
 
   const told = noticeText(notice, text);
+  const brand = useBrand();
+  // The tenant's own words, in the language of the page, shown as text.
+  const message = brand?.signInMessage[text.locale] ?? null;
+  const registrationOpen = brand?.registrationOpen ?? true;
 
   if (keeping !== null) {
     return (
@@ -818,6 +1073,7 @@ export function SignInPage({
 
   return (
     <Frame tenant={tenant} title={text.signInTitle} text={text}>
+      {message === null ? null : <Words quiet>{message}</Words>}
       {told !== null && view.kind !== "stopped" ? <Notice kind={told.kind}>{told.said}</Notice> : null}
       {expired ? <Notice kind="info">{text.signInExpired}</Notice> : null}
       {failure !== null ? <Notice kind="danger">{describe(failure, text)}</Notice> : null}
@@ -842,7 +1098,11 @@ export function SignInPage({
         </>
       ) : null}
 
-      {view.kind === "step" && view.rejected ? (
+      {linking !== null && view.kind === "step" ? (
+        <Notice kind="info">{text.linkWaiting(linking.displayName)}</Notice>
+      ) : null}
+
+      {view.kind === "step" && view.rejected && !view.linked ? (
         <Notice kind="danger">
           {view.attemptsLeft !== null ? `${text.rejected} ${text.attemptsLeft(view.attemptsLeft)}` : text.rejected}
         </Notice>
@@ -852,7 +1112,11 @@ export function SignInPage({
         <Form
           key={`directory-${view.shown}`}
           onSubmit={(event) =>
-            submit(event, () => client.signInWithDirectory(directory.alias, identifier, password))
+            submit(event, async () => {
+              // Wait for the sign-in update, never for the authenticator. Do not replay a password.
+              await Promise.allSettled(pendingChallenges.current);
+              return client.signInWithDirectory(directory.alias, identifier, password);
+            })
           }
         >
           <Field
@@ -933,6 +1197,7 @@ export function SignInPage({
             {addressed.route.providers.map((provider) => (
               <li key={provider.alias}>
                 <Action
+                  icon={KeyRound}
                   label={text.continueWith(provider.displayName)}
                   busy={busy}
                   onClick={() => void leaveFor(provider)}
@@ -975,7 +1240,8 @@ export function SignInPage({
           key={view.shown}
           onSubmit={(event) => {
             event.preventDefault();
-            void continueFrom(identifier, byAddress);
+            // A phone number has no domain to route by.
+            void continueFrom(identifier, byAddress && !identifier.trim().startsWith("+"));
           }}
         >
           {passkeyNoAnswer && ownWays ? <Notice kind="danger">{text.passkeyNoAnswer}</Notice> : null}
@@ -991,14 +1257,73 @@ export function SignInPage({
           {needAddress ? <Notice kind="danger">{text.typeAddressFirst}</Notice> : null}
           <Submit label={text.continue} busy={busy} text={text} />
           {ownWays && webAuthnAvailable() ? (
-            <Action label={text.signInWithPasskey} busy={busy} onClick={() => void askPasskey()} />
+            <Action icon={Fingerprint} label={text.signInWithPasskey} busy={busy} onClick={() => void askPasskey()} />
           ) : null}
           {ownWays && byEmailOffered.code ? (
-            <Action label={text.emailMeACode} busy={busy} onClick={() => void askByEmail("code")} />
+            <Action icon={Mail} label={text.emailMeACode} busy={busy} onClick={() => void askByEmail("code")} />
           ) : null}
           {ownWays && byEmailOffered.link ? (
-            <Action label={text.emailMeALink} busy={busy} onClick={() => void askByEmail("link")} />
+            <Action icon={Mail} label={text.emailMeALink} busy={busy} onClick={() => void askByEmail("link")} />
           ) : null}
+          {ownWays && byTextOffered ? <Action icon={MessageSquare} label={text.textMeACode} busy={busy} onClick={textMeACode} /> : null}
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && atFirstStep && needNumber && byText === null ? (
+        <Form
+          key={`phone-${view.shown}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void askByText(phoneNumber);
+          }}
+        >
+          <Field
+            label={text.phoneNumberLabel}
+            hint={text.phoneNumberHint}
+            name="phone-number"
+            type="tel"
+            autoComplete="tel"
+            autoFocus
+            verbatim
+            value={phoneNumber}
+            error={numberProblem}
+            onChange={setPhoneNumber}
+          />
+          <Submit label={text.textMeACode} busy={busy} text={text} />
+          <Action
+            variant="ghost"
+            label={text.otherWays}
+            onClick={() => {
+              setNeedNumber(false);
+              setNumberProblem(null);
+              setFailure(null);
+            }}
+          />
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && atFirstStep && byText !== null ? (
+        <Form
+          key={`text-message-code-${view.shown}`}
+          onSubmit={(event) => submit(event, () => client.submitTextMessageCode(code))}
+        >
+          <Notice kind="info">{text.textMessageCodeSent}</Notice>
+          <Field
+            label={text.textMessageCodeLabel}
+            hint={text.textMessageCodeHint}
+            name="text-message-code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            verbatim
+            value={code}
+            onChange={setCode}
+          />
+          <Submit label={text.signIn} busy={busy} text={text} />
+          {resendReady ? (
+            <Action variant="ghost" label={text.sendAnotherCode} busy={busy} onClick={() => void askByText(byText.number)} />
+          ) : null}
+          <Action variant="ghost" label={text.useAnotherNumber} onClick={() => void startAgain()} />
         </Form>
       ) : null}
 
@@ -1009,6 +1334,7 @@ export function SignInPage({
             {providers.map((provider) => (
               <li key={provider.alias}>
                 <Action
+                  icon={KeyRound}
                   label={text.continueWith(provider.displayName)}
                   busy={busy}
                   onClick={() => void leaveFor(provider)}
@@ -1086,7 +1412,33 @@ export function SignInPage({
         </Form>
       ) : null}
 
-      {view.kind === "step" && SECOND_FACTORS.includes(view.step) && recovering ? (
+      {view.kind === "step" && atSecondFactor && !recovering && choosing && factor === null ? (
+        <VStack gap={4}>
+          {identifier !== "" ? <Words quiet>{text.signingInAs(identifier)}</Words> : null}
+          <Words>{text.choiceLead}</Words>
+          <Ways>
+            {options.map((kind) => (
+              <li key={kind}>
+                <Action label={optionLabel(kind, text)} onClick={() => choose(kind)} />
+              </li>
+            ))}
+          </Ways>
+          <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+          <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
+        </VStack>
+      ) : null}
+
+      {view.kind === "step" && atSecondFactor && !recovering && factor !== null && !SECOND_FACTORS.includes(factor) ? (
+        <>
+          {/* An option this page has no form for: it says so rather than guess, and the others stay offered. */}
+          <Notice kind="danger">{text.unknownStep}</Notice>
+          {severalOptions ? <Action label={text.chooseAnotherWay} onClick={() => choose(null)} /> : null}
+          <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+          <Action variant="ghost" label={text.startAgain} onClick={() => void startAgain()} />
+        </>
+      ) : null}
+
+      {view.kind === "step" && atSecondFactor && recovering ? (
         <Form key={view.shown} onSubmit={(event) => submit(event, () => client.submitRecoveryCode(code))}>
           {identifier !== "" ? <Words quiet>{text.signingInAs(identifier)}</Words> : null}
           <Field
@@ -1103,14 +1455,14 @@ export function SignInPage({
           <Submit label={text.signIn} busy={busy} text={text} />
           <Action
             variant="ghost"
-            label={view.step === "webauthn" ? text.useSecurityKeyInstead : text.useAuthenticatorApplication}
+            label={backFromRecovery(factor, text)}
             onClick={() => switchTo(false)}
           />
           <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
         </Form>
       ) : null}
 
-      {view.kind === "step" && view.step === "totp" && !recovering ? (
+      {view.kind === "step" && atSecondFactor && factor === "totp" && !recovering ? (
         <Form key={view.shown} onSubmit={(event) => submit(event, () => client.submitTotp(code))}>
           {identifier !== "" ? <Words quiet>{text.signingInAs(identifier)}</Words> : null}
           <Field
@@ -1131,11 +1483,133 @@ export function SignInPage({
             label={text.useRecoveryCode}
             onClick={() => switchTo(true)}
           />
+          {severalOptions ? (
+            <Action variant="ghost" label={text.chooseAnotherWay} onClick={() => choose(null)} />
+          ) : null}
           <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
         </Form>
       ) : null}
 
-      {view.kind === "step" && view.step === "webauthn" && !recovering ? (
+      {view.kind === "step" && atSecondFactor && factor === "hotp" && !recovering && !resynchronizing ? (
+        <Form key={view.shown} onSubmit={(event) => submit(event, () => client.submitHotp(code))}>
+          {identifier !== "" ? <Words quiet>{text.signingInAs(identifier)}</Words> : null}
+          <Field
+            label={text.hotpLabel}
+            hint={text.hotpHint}
+            name="code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            verbatim
+            inputRef={codeField}
+            value={code}
+            onChange={setCode}
+          />
+          <Submit label={text.signIn} busy={busy} text={text} />
+          {view.rejected ? (
+            <Action
+              variant="ghost"
+              label={text.hotpNotAccepted}
+              onClick={() => {
+                setCode("");
+                setResynchronizing(true);
+              }}
+            />
+          ) : null}
+          <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+          {severalOptions ? (
+            <Action variant="ghost" label={text.chooseAnotherWay} onClick={() => choose(null)} />
+          ) : null}
+          <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && atSecondFactor && factor === "hotp" && !recovering && resynchronizing ? (
+        <Form
+          key={`resynchronize-${view.shown}`}
+          onSubmit={(event) => submit(event, () => client.submitHotp(code, nextCode))}
+        >
+          <Words>{text.hotpResynchronizeLead}</Words>
+          <Field
+            label={text.hotpFirstCodeLabel}
+            name="code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            verbatim
+            value={code}
+            onChange={setCode}
+          />
+          <Field
+            label={text.hotpNextCodeLabel}
+            name="next-code"
+            autoComplete="off"
+            inputMode="numeric"
+            verbatim
+            value={nextCode}
+            onChange={setNextCode}
+          />
+          <Submit label={text.signIn} busy={busy} text={text} />
+          <Action
+            variant="ghost"
+            label={text.hotpOneCode}
+            onClick={() => {
+              setCode("");
+              setNextCode("");
+              setResynchronizing(false);
+            }}
+          />
+          <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && atSecondFactor && factor === "text_message" && !recovering && texted === null ? (
+        <Form
+          key={`text-message-${view.shown}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void askTextMessage();
+          }}
+        >
+          {identifier !== "" ? <Words quiet>{text.signingInAs(identifier)}</Words> : null}
+          <Words>{text.textMessageLead}</Words>
+          <Submit label={text.textMessageAsk} busy={busy} text={text} />
+          <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+          {severalOptions ? (
+            <Action variant="ghost" label={text.chooseAnotherWay} onClick={() => choose(null)} />
+          ) : null}
+          <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && atSecondFactor && factor === "text_message" && !recovering && texted !== null ? (
+        <Form key={view.shown} onSubmit={(event) => submit(event, () => client.submitTextMessage(code))}>
+          <Notice kind="info">{text.textMessageSentTo(texted.ending)}</Notice>
+          <Field
+            label={text.textMessageCodeLabel}
+            hint={text.textMessageCodeHint}
+            name="code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            autoFocus
+            verbatim
+            inputRef={codeField}
+            value={code}
+            onChange={setCode}
+          />
+          <Submit label={text.signIn} busy={busy} text={text} />
+          {resendReady ? (
+            <Action variant="ghost" label={text.sendAnotherCode} busy={busy} onClick={() => void askTextMessage()} />
+          ) : null}
+          <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+          {severalOptions ? (
+            <Action variant="ghost" label={text.chooseAnotherWay} onClick={() => choose(null)} />
+          ) : null}
+          <Action variant="ghost" label={text.useAnotherIdentifier} onClick={() => void startAgain()} />
+        </Form>
+      ) : null}
+
+      {view.kind === "step" && atSecondFactor && factor === "webauthn" && !recovering ? (
         <Form
           key={view.shown}
           onSubmit={(event) => {
@@ -1153,6 +1627,9 @@ export function SignInPage({
             <Notice kind="danger">{text.securityKeyUnavailable}</Notice>
           )}
           <Action variant="ghost" label={text.useRecoveryCode} onClick={() => switchTo(true)} />
+          {severalOptions ? (
+            <Action variant="ghost" label={text.chooseAnotherWay} onClick={() => choose(null)} />
+          ) : null}
           <Action variant="ghost" label={text.startAgain} onClick={() => void startAgain()} />
         </Form>
       ) : null}
@@ -1238,7 +1715,7 @@ export function SignInPage({
         </VStack>
       ) : null}
 
-      {view.kind === "step" && !KNOWN_STEPS.includes(view.step) ? (
+      {view.kind === "step" && !choosing && !KNOWN_STEPS.includes(view.step) ? (
         <>
           <Notice kind="danger">{text.unknownStep}</Notice>
           <Action label={text.startAgain} onClick={() => void startAgain()} />
@@ -1249,9 +1726,11 @@ export function SignInPage({
         <li>
           <PageLink href={path("recover")}>{text.forgotPassword}</PageLink>
         </li>
-        <li>
-          {text.noAccountYet} <PageLink href={path("register")}>{text.register}</PageLink>
-        </li>
+        {registrationOpen ? (
+          <li>
+            {text.noAccountYet} <PageLink href={path("register")}>{text.register}</PageLink>
+          </li>
+        ) : null}
       </Ways>
     </Frame>
   );

@@ -1,6 +1,6 @@
 [package]
 name = "hodor-saml"
-description = "SAML as computation on text: checks responses from identity providers, writes requests and metadata."
+description = "SAML service provider and identity provider profiles for browser sign-on."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,11 +10,12 @@ license.workspace = true
 
 [features]
 # An identity provider with keys of its own, which signs real responses, for
-# tests of code that checks them. Signing is compiled only with this feature.
-testing = ["xml-sec/xmldsig-sign", "dep:aws-lc-rs", "dep:rcgen"]
+# tests of code that checks them.
+testing = ["dep:rcgen"]
 
 [dependencies]
-aws-lc-rs = { workspace = true, optional = true }
+aws-lc-rs.workspace = true
+zeroize.workspace = true
 base64.workspace = true
 form_urlencoded.workspace = true
 miniz_oxide.workspace = true
@@ -22,9 +23,11 @@ rcgen = { workspace = true, optional = true }
 thiserror.workspace = true
 time.workspace = true
 x509-parser.workspace = true
-xml-sec.workspace = true
+xml-sec = { workspace = true, features = ["xmldsig-sign"] }
 
 [dev-dependencies]
+proptest.workspace = true
+tokio.workspace = true
 hodor-saml = { path = ".", features = ["testing"] }
 
 [lints]

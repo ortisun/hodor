@@ -10,6 +10,87 @@ hodor_kernel::define_id!(
     SessionId
 );
 
+hodor_kernel::define_id!(
+    /// Public identifier of a remembered browser. It proves no possession.
+    DeviceId
+);
+
+/// One browser recognized for a person within a tenant and host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// Public identifier.
+    pub id: DeviceId,
+    /// Owner in the current tenant.
+    pub user_id: UserId,
+    /// Digest of an independent random browser secret. Never serialize this.
+    pub secret_hash: TokenHash,
+    /// Name of the tenant host, if used.
+    pub host: Option<String>,
+    /// Time of the first completed sign-in.
+    pub first_seen: Timestamp,
+    /// Last completed sign-in.
+    pub last_seen: Timestamp,
+    /// Description supplied by the browser.
+    pub description: Option<String>,
+    /// Expiry set by an explicit trust operation, never extended by use.
+    pub trusted_until: Option<Timestamp>,
+}
+
+/// A country and optional region from the local geolocation database.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Place {
+    /// ISO 3166-1 alpha-2 country code.
+    pub country: String,
+    /// The first administrative subdivision.
+    pub region: Option<String>,
+    /// Coordinates rounded to whole degrees for distance estimates.
+    #[serde(skip)]
+    pub coordinates: Option<(i16, i16)>,
+}
+
+/// Address lookup, never part of the proof of identity.
+pub trait Geolocation: Send + Sync {
+    /// Unknown and private addresses have no place.
+    fn locate(&self, address: std::net::IpAddr) -> Option<Place>;
+}
+
+/// A completed sign-in, step-up or session-limit refusal. Contains no credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInRecord {
+    /// Time of the decision.
+    pub recorded_at: Timestamp,
+    /// Stable public name of the decision.
+    pub outcome: String,
+    /// Absent on refusal.
+    pub session_id: Option<SessionId>,
+    /// Strength of the proof.
+    pub assurance: Assurance,
+    /// Methods proven by the person.
+    pub methods: Vec<String>,
+    /// Original browser and client address.
+    pub client: ClientInfo,
+    /// Tenant host, when used.
+    pub host: Option<String>,
+    /// Approximate place at the start of the session.
+    pub location: Option<Place>,
+}
+
+impl SignInRecord {
+    pub(crate) fn from_session(session: &Session, outcome: &str, recorded_at: Timestamp) -> Self {
+        let state = session.snapshot();
+        Self {
+            recorded_at,
+            outcome: outcome.to_owned(),
+            session_id: (outcome != "refused_by_limit").then_some(session.id()),
+            assurance: state.assurance,
+            methods: state.methods.clone(),
+            client: state.client.clone(),
+            host: state.host.clone(),
+            location: state.location.clone(),
+        }
+    }
+}
+
 /// How strongly the user proved who they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Assurance {
@@ -88,13 +169,13 @@ impl ClientInfo {
 /// The secret a browser presents: 32 random bytes as 64 hexadecimal
 /// characters. Returned once, when a session starts or its token is
 /// replaced, and stored nowhere.
-pub struct SessionToken(Secret<String>);
+pub struct SessionToken(Secret<String>, Option<Secret<String>>);
 
 impl SessionToken {
     /// Number of characters in a token.
     pub const LENGTH: usize = 64;
 
-    fn generate(random: &dyn RandomSource) -> Self {
+    pub(crate) fn generate(random: &dyn RandomSource) -> Self {
         let mut bytes = [0_u8; 32];
         random.fill(&mut bytes);
         let mut text = String::with_capacity(Self::LENGTH);
@@ -102,7 +183,17 @@ impl SessionToken {
             text.push(char::from_digit(u32::from(byte >> 4), 16).unwrap_or('0'));
             text.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap_or('0'));
         }
-        Self(Secret::from(text))
+        Self(Secret::from(text), None)
+    }
+
+    pub(crate) fn set_device_cookie(&mut self, secret: Self) {
+        self.1 = Some(secret.0);
+    }
+
+    /// New device secret for its separate HttpOnly cookie, if one was issued.
+    #[must_use]
+    pub fn device_cookie(&self) -> Option<&str> {
+        self.1.as_ref().map(|value| value.expose().as_str())
     }
 
     /// The token, to be handed to the browser and nowhere else.
@@ -174,6 +265,8 @@ pub enum SessionState {
 /// The state of a session as it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSnapshot {
+    /// The device on which this session began.
+    pub device_id: Option<DeviceId>,
     /// The session's identifier.
     pub id: SessionId,
     /// Whose session it is.
@@ -202,6 +295,11 @@ pub struct SessionSnapshot {
     pub revoked_at: Option<Timestamp>,
     /// Why it was ended.
     pub revocation_reason: Option<String>,
+    /// The tenant's host it was made at, `None` for the installation's
+    /// address: its token is good only there.
+    pub host: Option<String>,
+    /// Approximate place at the start of the session.
+    pub location: Option<Place>,
 }
 
 /// A browser session of a user.
@@ -254,6 +352,7 @@ impl Session {
         };
         let session = Self {
             state: SessionSnapshot {
+                device_id: None,
                 id,
                 user_id,
                 token_hash: token.hash(digest),
@@ -268,9 +367,29 @@ impl Session {
                 client: client.trimmed(),
                 revoked_at: None,
                 revocation_reason: None,
+                host: None,
+                location: None,
             },
         };
         Ok((session, token, event))
+    }
+
+    /// The same session, made at the tenant's host `host`, or at the
+    /// installation's address for `None`.
+    #[must_use]
+    pub fn at_host(mut self, host: Option<String>) -> Self {
+        self.state.host = host;
+        self
+    }
+
+    pub(crate) fn on_device(mut self, id: DeviceId) -> Self {
+        self.state.device_id = Some(id);
+        self
+    }
+
+    pub(crate) fn at_location(mut self, place: Option<Place>) -> Self {
+        self.state.location = place;
+        self
     }
 
     /// Rebuilds a session from stored state.

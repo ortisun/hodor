@@ -18,8 +18,8 @@ A person who consented to an application keeps that consent until it expires or 
 #### With the administration interface
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users/<the person's identifier>/consents -H "Authorization: Bearer <the token>"
-curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/users/<the person's identifier>/consents/<the client's identifier> \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users/<the person's identifier>/consents -H "Authorization: Bearer <the token>"
+curl -s -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/users/<the person's identifier>/consents/<the client's identifier> \
   -H "Authorization: Bearer <the token>"
 ```
 

@@ -29,8 +29,8 @@ use serde_json::json;
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const OTHER_ISSUER: &str = "https://hodor.example.com/t/globex";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const OTHER_ISSUER: &str = "https://hodor.example.com/tenants/globex";
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
@@ -230,7 +230,7 @@ async fn check(
     world: &World,
     tenant: &TenantContext,
     parameters: &AuthorizationParameters,
-) -> Result<AuthorizationRequest, (AuthorizationRefusal, &'static str)> {
+) -> Result<AuthorizationRequest, Box<(AuthorizationRefusal, &'static str)>> {
     let request = world
         .service
         .check(
@@ -247,10 +247,13 @@ async fn check(
         .check_hint(tenant, ISSUER, request)
         .await
         .expect("storage")
+        .map_err(Box::new)
 }
 
-fn invalid_request(result: Result<AuthorizationRequest, (AuthorizationRefusal, &'static str)>) {
-    match result {
+fn invalid_request(
+    result: Result<AuthorizationRequest, Box<(AuthorizationRefusal, &'static str)>>,
+) {
+    match result.map_err(|refused| *refused) {
         Err((AuthorizationRefusal::Redirect(error), _)) => {
             assert_eq!(error.error, "invalid_request");
             assert_eq!(error.redirect_uri, REDIRECT);
@@ -475,7 +478,8 @@ async fn a_service_that_cannot_check_a_hint_refuses_it() {
     invalid_request(
         bare.check_hint(&acme, ISSUER, request)
             .await
-            .expect("storage"),
+            .expect("storage")
+            .map_err(Box::new),
     );
 }
 

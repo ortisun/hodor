@@ -264,7 +264,7 @@ class Application:
             "scope": "openid", "state": encode(secrets.token_bytes(12)), "nonce": encode(secrets.token_bytes(12)),
             "code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256", **extra,
         }
-        answer = browser.call("GET", f"/t/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+        answer = browser.call("GET", f"/tenants/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
         return answer, parameters, verifier
 
     def tokens(self, location, parameters, verifier):
@@ -274,7 +274,7 @@ class Application:
               "the browser was sent back to the application with a code and its state")
         basic = base64.b64encode(
             f"{urllib.parse.quote(self.client_id)}:{urllib.parse.quote(self.secret)}".encode()).decode()
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                            {"grant_type": "authorization_code", "code": back["code"],
                             "redirect_uri": REDIRECT_URI, "code_verifier": verifier},
                            {"Authorization": f"Basic {basic}"})
@@ -288,7 +288,7 @@ class Application:
         """Checks a token's signature against the tenant's published key set."""
         header, payload, signature = token.split(".")
         kid = json.loads(decode(header))["kid"]
-        keys = request("GET", f"{SERVER}/t/{self.tenant}/oauth2/jwks").json().get("keys", [])
+        keys = request("GET", f"{SERVER}/tenants/{self.tenant}/oauth2/jwks").json().get("keys", [])
         key = next((key for key in keys if key.get("kid") == kid), None)
         check(key is not None and key.get("crv") == "P-256", f"{what} names a key of the published key set")
         public = (int.from_bytes(decode(key["x"]), "big"), int.from_bytes(decode(key["y"]), "big"))
@@ -313,13 +313,13 @@ def a_tenant_and_a_person(tenant, other, address):
         said = cli("tenant", "create", "--slug", slug, "--name", name, "--open-registration")
         check(slug in said, f"the command-line tool created {slug}")
     cli("keys", "rotate", "--tenant", tenant)
-    check(any(request("GET", f"{SERVER}/t/{tenant}/oauth2/jwks").json().get("keys", [])),
+    check(any(request("GET", f"{SERVER}/tenants/{tenant}/oauth2/jwks").json().get("keys", [])),
           f"{tenant} has a signing key, published")
     said = cli("tenant", "assurance-levels", "--slug", tenant,
                "--level", f"{SINGLE_FACTOR}=single_factor", "--level", f"{MULTI_FACTOR}=multi_factor",
                "--level", f"{PHISHING_RESISTANT}=phishing_resistant")
     check(PHISHING_RESISTANT in said, f"{tenant} names three assurance levels, one of them phishing-resistant")
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     _, token = link_from_message(address, tenant)
     browser, done = from_the_link(tenant, "registration", token, PASSWORD)
@@ -342,7 +342,7 @@ def a_password_session(tenant, address, application):
     step("Signed in with a password")
     browser = Browser()
     check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signed in with the password alone")
-    session = browser.call("GET", f"/t/{tenant}/interaction/session").json()
+    session = browser.call("GET", f"/tenants/{tenant}/interaction/session").json()
     shown(f"the session holds {session.get('methods')}")
     answer, parameters, verifier = application.authorize(browser)
     check(answer.status in (302, 303), "the application gets a code at once: the session is enough")
@@ -356,16 +356,16 @@ def a_password_session(tenant, address, application):
 
 def an_authenticator_application(browser, tenant):
     step("An authenticator application")
-    begun = browser.call("POST", f"/t/{tenant}/interaction/factors/authenticator-application")
+    begun = browser.call("POST", f"/tenants/{tenant}/interaction/factors/authenticator-application")
     check(begun.status == 201 and begun.json().get("uri", "").startswith("otpauth://totp/"),
           "the person was given a secret, as text and as the address a QR code shows")
     application = AuthenticatorApplication(begun.json()["secret"])
-    confirmed = browser.call("POST", f"/t/{tenant}/interaction/factors/authenticator-application/confirmation",
+    confirmed = browser.call("POST", f"/tenants/{tenant}/interaction/factors/authenticator-application/confirmation",
                              {"code": application.code()})
     codes = confirmed.json().get("recovery_codes", [])
     check(confirmed.status == 200 and len(codes) == 10, "a code confirmed it, and ten recovery codes came with it")
     shown(f"the first recovery code: {codes[0]}")
-    listed = browser.call("GET", f"/t/{tenant}/interaction/factors").json()
+    listed = browser.call("GET", f"/tenants/{tenant}/interaction/factors").json()
     check(listed["authenticator_application"]["in_use"] and listed["recovery_codes"]["remaining"] == 10,
           "the person's factors list the application and ten recovery codes")
     return application, codes
@@ -377,9 +377,9 @@ def a_step_up(browser, tenant, application, authenticator):
     location = answer.headers.get("Location", "")
     check(answer.status in (302, 303) and "/account/sign-in" in location,
           "the application asked for multi-factor: the person is sent to sign in, the session is not enough")
-    asked = browser.call("GET", f"/t/{tenant}/interaction/sign-in").json()
+    asked = browser.call("GET", f"/tenants/{tenant}/interaction/sign-in").json()
     check(asked.get("step") == "totp", "only the code of the application is asked: not the identifier, not the password")
-    done = browser.call("POST", f"/t/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
+    done = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
     check(completed(done) and done.json().get("continue", "").endswith("/oauth2/authorize/resume"),
           "the code completed the step-up, which goes back to the application's request")
     resumed = browser.call("GET", done.json()["continue"])
@@ -401,9 +401,9 @@ def a_tenant_that_requires_it(tenant, address, authenticator):
     answer = browser.sign_in(tenant, address, PASSWORD)
     check(answer.status == 200 and answer.json().get("status") == "pending" and answer.json().get("step") == "totp",
           "the password alone does not complete the sign-in: the code is asked for")
-    done = browser.call("POST", f"/t/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
+    done = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/totp", {"code": authenticator.code()})
     check(completed(done), "the code completed it")
-    methods = browser.call("GET", f"/t/{tenant}/interaction/session").json().get("methods")
+    methods = browser.call("GET", f"/tenants/{tenant}/interaction/session").json().get("methods")
     check(methods == ["password", "totp"], f"the session holds {methods}")
 
 
@@ -411,15 +411,15 @@ def a_recovery_code(tenant, address, codes):
     step("A recovery code")
     browser = Browser()
     check(browser.sign_in(tenant, address, PASSWORD).json().get("step") == "totp", "the code is asked for")
-    done = browser.call("POST", f"/t/{tenant}/interaction/sign-in/steps/recovery_code", {"code": codes[0].lower()})
+    done = browser.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/recovery_code", {"code": codes[0].lower()})
     check(completed(done), "a recovery code stood in for it, written in lower case")
-    methods = browser.call("GET", f"/t/{tenant}/interaction/session").json().get("methods")
+    methods = browser.call("GET", f"/tenants/{tenant}/interaction/session").json().get("methods")
     check(methods == ["password", "recovery_code"], f"the session holds {methods}")
     again = Browser()
     again.sign_in(tenant, address, PASSWORD)
-    used = again.call("POST", f"/t/{tenant}/interaction/sign-in/steps/recovery_code", {"code": codes[0]})
+    used = again.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/recovery_code", {"code": codes[0]})
     check(rejected(used) and used.json().get("step") == "totp", "the same recovery code is refused the second time")
-    listed = browser.call("GET", f"/t/{tenant}/interaction/factors").json()
+    listed = browser.call("GET", f"/tenants/{tenant}/interaction/factors").json()
     check(listed["recovery_codes"]["remaining"] == 9, "nine recovery codes are left")
     return browser
 
@@ -427,23 +427,23 @@ def a_recovery_code(tenant, address, codes):
 def a_passkey(browser, tenant, application):
     step("A passkey")
     passkey = Passkey(SERVER)
-    begun = browser.call("POST", f"/t/{tenant}/interaction/webauthn/registrations", {"passkey": True})
+    begun = browser.call("POST", f"/tenants/{tenant}/interaction/webauthn/registrations", {"passkey": True})
     options = begun.json().get("public_key", {})
     check(begun.status == 201 and options.get("authenticatorSelection", {}).get("residentKey") == "required",
           "registering a passkey asks for a discoverable credential and a verified person")
-    finished = browser.call("POST", f"/t/{tenant}/interaction/webauthn/registrations/{begun.json()['registration_id']}",
+    finished = browser.call("POST", f"/tenants/{tenant}/interaction/webauthn/registrations/{begun.json()['registration_id']}",
                             passkey.register(options))
     check(finished.status == 201, f"the passkey is registered as {finished.json().get('name')}")
 
     alone = Browser()
-    started = alone.call("POST", f"/t/{tenant}/interaction/sign-in")
+    started = alone.call("POST", f"/tenants/{tenant}/interaction/sign-in")
     check(started.json().get("step") == "identifier", "a new sign-in waits for an identifier")
-    challenge = alone.call("POST", f"/t/{tenant}/interaction/sign-in/steps/passkey/options").json()["public_key"]
+    challenge = alone.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/passkey/options").json()["public_key"]
     check(challenge.get("allowCredentials") == [] and challenge.get("userVerification") == "required",
           "the passkey's challenge names no credential and requires a verified person")
-    done = alone.call("POST", f"/t/{tenant}/interaction/sign-in/steps/passkey", passkey.answer(challenge))
+    done = alone.call("POST", f"/tenants/{tenant}/interaction/sign-in/steps/passkey", passkey.answer(challenge))
     check(completed(done), "the passkey alone signed the person in, with no identifier and no password")
-    methods = alone.call("GET", f"/t/{tenant}/interaction/session").json().get("methods")
+    methods = alone.call("GET", f"/tenants/{tenant}/interaction/session").json().get("methods")
     check(methods == ["passkey"], f"the session holds {methods}, which the tenant's policy accepts")
     answer, parameters, verifier = application.authorize(alone, acr_values=PHISHING_RESISTANT)
     check(answer.status in (302, 303) and answer.headers.get("Location", "").startswith(REDIRECT_URI),
@@ -458,9 +458,9 @@ def a_passkey(browser, tenant, application):
 def tenants_apart(other, passkey):
     step("Tenants apart")
     browser = Browser()
-    browser.call("POST", f"/t/{other}/interaction/sign-in")
-    challenge = browser.call("POST", f"/t/{other}/interaction/sign-in/steps/passkey/options").json()["public_key"]
-    answer = browser.call("POST", f"/t/{other}/interaction/sign-in/steps/passkey", passkey.answer(challenge))
+    browser.call("POST", f"/tenants/{other}/interaction/sign-in")
+    challenge = browser.call("POST", f"/tenants/{other}/interaction/sign-in/steps/passkey/options").json()["public_key"]
+    answer = browser.call("POST", f"/tenants/{other}/interaction/sign-in/steps/passkey", passkey.answer(challenge))
     check(rejected(answer), f"the same passkey is refused by {other}: the credential is unknown there")
 
 
@@ -472,12 +472,12 @@ def an_administrator(tenant, other, user_id, address):
     check(said.get("role") == "tenant_administrator", f"{operator} is an administrator of {tenant}")
     headers = {"Authorization": f"Bearer {said['token']}"}
     administrator = said["user"].split()[0]
-    base = f"{SERVER}/t/{tenant}/api/v1/admin/users/{user_id}/factors"
+    base = f"{SERVER}/tenants/{tenant}/api/v1/administration/users/{user_id}/factors"
     factors = request("GET", base, headers=headers).json()
     check(factors["authenticator_application"]["in_use"] and len(factors["keys"]) == 1
           and factors["second_factor_required"],
           "the administrator sees an application, one passkey and the tenant's policy, and no secret")
-    there = request("GET", f"{SERVER}/t/{other}/api/v1/admin/users/{user_id}/factors", headers=headers)
+    there = request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/users/{user_id}/factors", headers=headers)
     check(there.status == 401 and there.code == "admin.not_authenticated",
           f"the administrator's token is refused by {other}")
     removed = request("DELETE", f"{base}/keys/{factors['keys'][0]['id']}", headers=headers)
@@ -498,7 +498,7 @@ def an_administrator(tenant, other, user_id, address):
     def records():
         items, cursor = [], None
         while True:
-            page = request("GET", f"{SERVER}/t/{tenant}/api/v1/admin/audit-records?limit=200"
+            page = request("GET", f"{SERVER}/tenants/{tenant}/api/v1/administration/audit-records?limit=200"
                            + (f"&cursor={cursor}" if cursor else ""), headers=headers).json()
             items += page.get("items", [])
             cursor = page.get("next_cursor")
@@ -514,6 +514,94 @@ def an_administrator(tenant, other, user_id, address):
     check(said.startswith("intact: "), f"the chain of {tenant} is {said}")
 
 
+def brand_and_messages(tenant, other, address):
+    step("Keep the brand and messages within their own tenant")
+    issued = dict(line.split(" ", 1) for line in
+                  cli("admin", "bootstrap", "--tenant", tenant, "--email", f"brand-{address}").splitlines())
+    headers = {"Authorization": f"Bearer {issued['token']}"}
+    base = f"{SERVER}/tenants/{tenant}/api/v1/administration"
+    brand = {
+        "name": "Acme",
+        "default_language": "en",
+        "sign_in_message": {"en": "Acme only."},
+        "theme": {
+            "light": {"accent": "#0b5cad", "text_on_accent": "#ffffff", "accent_text": "#0b5cad"},
+            "dark": {"accent": "#4d9be6", "text_on_accent": "#0f1114", "accent_text": "#8cc0f2"},
+        },
+    }
+    saved = request("PUT", f"{base}/branding", brand, headers)
+    check(saved.status == 200, "the tenant saves a theme with checked contrast")
+    public = request("GET", f"{SERVER}/tenants/{tenant}/interaction/tenant").json()
+    theme = public["theme"]
+    check(public["sign_in_message"] == brand["sign_in_message"] and request("GET", SERVER + theme).status == 200,
+          "the hosted pages get the tenant's greeting and stylesheet")
+    elsewhere = theme.replace(f"/tenants/{tenant}/", f"/tenants/{other}/")
+    check(request("GET", SERVER + elsewhere).status == 404, "another tenant cannot serve this stylesheet")
+    path = f"{base}/message-templates/email_verification/en"
+    message = {"subject": "Welcome to Acme", "body": "[Confirm your address at Acme]({{link}})"}
+    preview = request("POST", f"{path}:preview", message, headers).json()
+    check("Confirm your address at Acme" in preview["text"] and "Confirm your address at Acme" in preview["html"],
+          "the preview contains both plain text and HTML")
+    check(request("GET", path, headers=headers).json()["source"] == "built_in", "preview saves nothing")
+    saved = request("PUT", path, message, headers)
+    check(saved.status == 200 and saved.json()["source"] == "tenant", "the version is saved for this tenant")
+    elsewhere = path.replace(f"/tenants/{tenant}/", f"/tenants/{other}/")
+    check(request("GET", elsewhere, headers=headers).status in (401, 403),
+          "the token cannot read messages from another tenant")
+
+
+def publish_flow(tenant, address):
+    step("Edit and publish a tenant flow")
+    editor = f"editor-{address}"
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": editor})
+    check(asked.status == 202, "the flow editor can register")
+    _, token = link_from_message(editor, tenant)
+    browser, done = from_the_link(tenant, "registration", token, PASSWORD)
+    check(ended_signed_in(browser, done), "the editor has a working password")
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
+    an_authenticator_application(browser, tenant)
+    issued = dict(line.split(" ", 1) for line in
+                  cli("admin", "bootstrap", "--tenant", tenant, "--email", editor).splitlines())
+    headers = {"Authorization": f"Bearer {issued['token']}"}
+    base = f"{SERVER}/tenants/{tenant}/api/v1/administration/flow"
+    original = request("GET", base, headers=headers)
+    draft = request("POST", f"{base}/versions", {"from": "built-in"}, headers)
+    check(draft.status == 201, f"the built-in flow can be drafted ({draft.status}, {draft.code})")
+    version = f"{base}/versions/{draft.json()['number']}"
+    document = draft.json()["document"]
+    document["description"] = "Require the enrolled second factor when the application asks for it"
+    document["steps"] = [item for item in document["steps"] if item["authenticator"] != "text_message"]
+    document["alternatives"] = [{"authenticator": "passkey"}]
+    current = request("GET", version, headers=headers)
+    edited = request("PUT", version, {"document": document}, {**headers, "If-Match": current.headers["ETag"]})
+    check(edited.status == 200, f"the edited draft is saved ({edited.status}, {edited.code})")
+    published = request("POST", f"{version}:publish", {"digest": edited.json()["digest"]},
+                        {**headers, "If-Match": original.headers["ETag"]})
+    check(published.status == 200, f"the edited version is live ({published.status}, {published.code})")
+
+
+def browser_trust(browser, tenant, other):
+    step("Remember a browser only after fresh multi-factor proof")
+    base = f"/tenants/{tenant}/interaction"
+    browser.call("GET", f"{base}/session")
+    trusted = browser.call("PUT", f"{base}/devices/current/trust")
+    check(trusted.status == 200 and trusted.json().get("trusted_until"),
+          f"the browser earned time-limited trust ({trusted.status}, {trusted.code})")
+    devices = browser.call("GET", f"{base}/devices").json()["items"]
+    device = next(d for d in devices if d["current"])
+    check(device["trusted_until"] == trusted.json()["trusted_until"] and "secret_hash" not in device,
+          "the current browser shows the expiry without disclosing its credential")
+    denied = browser.call("GET", f"/tenants/{other}/interaction/devices")
+    check(denied.status == 401, "the session and browser cookies give no access to another tenant")
+    removed = browser.call("DELETE", f"{base}/devices/{device['id']}")
+    remaining = browser.call("GET", f"{base}/devices").json()["items"]
+    check(removed.status == 204 and all(d["id"] != device["id"] for d in remaining),
+          "forgetting the browser removes its trust and preserves the session")
+    history = browser.call("GET", f"{base}/sign-ins").json()["items"]
+    check({item["outcome"] for item in history} >= {"signed_in", "stepped_up"},
+          "the person sees their sign-in and their step-up")
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)
     suffix = format(int(time.time() * 1000), "x")
@@ -522,9 +610,12 @@ def main():
     try:
         a_tenant_and_a_person(tenant, other, address)
         application = an_application(tenant)
+        brand_and_messages(tenant, other, address)
+        publish_flow(tenant, address)
         browser, user_id = a_password_session(tenant, address, application)
         authenticator, codes = an_authenticator_application(browser, tenant)
         a_step_up(browser, tenant, application, authenticator)
+        browser_trust(browser, tenant, other)
         a_tenant_that_requires_it(tenant, address, authenticator)
         fresh = a_recovery_code(tenant, address, codes)
         passkey = a_passkey(fresh, tenant, application)

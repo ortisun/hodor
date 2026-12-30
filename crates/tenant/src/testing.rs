@@ -24,11 +24,20 @@ use hodor_kernel::{
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+mod logos;
+pub use logos::{
+    InMemoryLogos, LogoStorePorts, in_memory_branding, png_file, png_file_of_noise,
+    png_file_with_text, run_logo_contract, sample_logo,
+};
+
 mod domains;
 pub use domains::{
     DomainStorePorts, FakeResolver, InMemoryDomains, claimed_domain, in_memory_domains,
     run_domain_contract,
 };
+
+mod hosts;
+pub use hosts::{HostStorePorts, InMemoryHostDirectory, in_memory_hosts, run_host_contract};
 
 /// Tenants kept in memory, implementing both ports. A tenant whose row is
 /// purged stays in the directory as deleted, as the directory of
@@ -1321,13 +1330,13 @@ impl InMemorySupportGrants {
 
     fn check(&self) -> Result<(), DomainError> {
         use std::sync::atomic::Ordering;
-        let taken = self
-            .calls_left
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
-                usize::MAX => Some(left),
-                0 => None,
-                _ => Some(left - 1),
-            });
+        let taken =
+            self.calls_left
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| match left {
+                    usize::MAX => Some(left),
+                    0 => None,
+                    _ => Some(left - 1),
+                });
         if taken.is_err() {
             return Err(DomainError::new(
                 hodor_kernel::ErrorKind::Unavailable,

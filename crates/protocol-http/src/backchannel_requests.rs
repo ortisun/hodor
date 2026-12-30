@@ -7,6 +7,7 @@
 //! the OAuth, session and authentication contexts; the rules are the OAuth
 //! context's.
 
+use crate::address::RequestAddress;
 use crate::authorize::{assurance_for, requirement_for};
 use crate::interaction::{
     CSRF_HEADER, SESSION_COOKIE, SIGN_IN_COOKIE_SECONDS, cookie, csrf_token, refuse_other_origins,
@@ -14,7 +15,6 @@ use crate::interaction::{
 };
 use crate::problem::Problem;
 use crate::request::ClientAddress;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
@@ -163,6 +163,10 @@ struct RequestBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     binding_message: Option<String>,
     expires_at: String,
+    /// The request's authorization details, as the page shows them; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_details: Vec<hodor_oauth::api::ShownDetail>,
 }
 
 impl From<WaitingRequest> for RequestBody {
@@ -175,6 +179,7 @@ impl From<WaitingRequest> for RequestBody {
             offline_access: waiting.offline_access,
             binding_message: snapshot.binding_message.clone(),
             expires_at: snapshot.expires_at.format(&Rfc3339).unwrap_or_default(),
+            authorization_details: waiting.authorization_details,
         }
     }
 }
@@ -237,7 +242,7 @@ fn unreachable() -> Response {
 
 /// The sign-in of the session as it approves: every method, the time of
 /// the latest, and the tenant's level they reach.
-fn sign_in_of(
+pub(crate) fn sign_in_of(
     session: &Session,
     reached: Option<Assurance>,
     settings: &TenantSettings,
@@ -274,7 +279,7 @@ fn client_of(headers: &HeaderMap, address: Option<std::net::IpAddr>) -> ClientIn
 async fn answer(
     State(state): State<BackchannelRequestsState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     address: Option<Extension<ClientAddress>>,
     headers: HeaderMap,
     parameters: RawPathParams,
@@ -368,12 +373,12 @@ async fn answer(
                 let handle = format!("{}.{}", started.transaction_id, started.secret.expose());
                 let mut response = Json(StatusBody {
                     status: "step_up",
-                    next: Some(format!("/t/{slug}/account/sign-in?continue=account")),
+                    next: Some(format!("{here}/account/sign-in?continue=account")),
                 })
                 .into_response();
                 set_cookie(
                     &mut response,
-                    &sign_in_cookie(&slug, &handle, SIGN_IN_COOKIE_SECONDS),
+                    &sign_in_cookie(&here, &handle, SIGN_IN_COOKIE_SECONDS),
                 );
                 response
             }

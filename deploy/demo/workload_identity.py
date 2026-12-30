@@ -52,7 +52,7 @@ SERVER = f"http://localhost:{PORT}"
 # issuer starts with: publicUrl in hodor-values.yaml.
 INSIDE = "http://hodor.hodor.svc:8080"
 
-ISTIO_VERSION = "1.30.8"
+ISTIO_VERSION = "1.32.2"
 ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 SPIRE_DOMAIN = "workloads.example.org"
 OTHER_DOMAIN = "elsewhere.example.org"
@@ -315,7 +315,7 @@ def forwarded(cluster):
 
     def answers():
         try:
-            return request("GET", f"{SERVER}/t/system/.well-known/openid-configuration").status == 200
+            return request("GET", f"{SERVER}/tenants/system/.well-known/openid-configuration").status == 200
         except Failed:
             return False
 
@@ -337,7 +337,7 @@ class Administrator:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def call(self, method, path, body=None, expected=(200, 201, 202, 204)):
-        answer = request(method, f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, self.headers)
+        answer = request(method, f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, self.headers)
         if answer.status not in expected:
             raise Failed(f"{method} {path} answered {answer.status}: {answer.text}")
         return answer.json() if answer.text else {}
@@ -434,7 +434,7 @@ def jwt_svid(cluster, audience):
 
 
 def tenant_key_set(admin):
-    return request("GET", f"{SERVER}/t/{admin.tenant}/oauth2/jwks").json().get("keys", [])
+    return request("GET", f"{SERVER}/tenants/{admin.tenant}/oauth2/jwks").json().get("keys", [])
 
 
 def signed_by(token, keys):
@@ -451,7 +451,7 @@ def signed_by(token, keys):
 
 
 def evaluate_inside(cluster, namespace, deployment, tenant, token, account):
-    return cluster.curl(namespace, deployment, f"{INSIDE}/t/{tenant}/api/v1/authorization/evaluate",
+    return cluster.curl(namespace, deployment, f"{INSIDE}/tenants/{tenant}/api/v1/authorization/evaluate",
                         "--header", f"Authorization: Bearer {token}", "--header", "Content-Type: application/json",
                         "--data", json.dumps({"subject": {"type": "user", "id": account},
                                               "resource": {"type": "invoice", "id": "invoice-42"},
@@ -468,7 +468,7 @@ def allowed(answer, what):
 def a_token_with_a_jwt_svid(cluster, admin, account, client, bundle):
     step("A token with a JWT-SVID")
     tenant = admin.tenant
-    issuer = f"{INSIDE}/t/{tenant}"
+    issuer = f"{INSIDE}/tenants/{tenant}"
     svid = jwt_svid(cluster, issuer)
     claims = claims_of(svid)
     check(claims.get("sub") == SPIRE_ID and claims.get("aud") in ([issuer], issuer),
@@ -477,7 +477,7 @@ def a_token_with_a_jwt_svid(cluster, admin, account, client, bundle):
           "signed by a key of the bundle Hodor fetched from SPIRE")
     fields = {"grant_type": "client_credentials", "client_id": client, "client_assertion_type": JWT_SPIFFE,
               "client_assertion": svid, "resource": API, "scope": "authz:evaluate"}
-    answer = cluster.curl("payroll", "payroll", f"{INSIDE}/t/{tenant}/oauth2/token", *form(fields))
+    answer = cluster.curl("payroll", "payroll", f"{INSIDE}/tenants/{tenant}/oauth2/token", *form(fields))
     check(answer.status == 200, "payroll gets a token with it, as its client assertion"
           + ("" if answer.status == 200 else f" (answered {answer.status} {answer.text})"))
     token = answer.json()["access_token"]
@@ -509,7 +509,7 @@ def a_token_with_no_credential(cluster, admin, account, client):
     step("A token with no credential at all, the sidecar presenting its certificate")
     tenant = admin.tenant
     fields = {"grant_type": "client_credentials", "client_id": client, "resource": API, "scope": "authz:evaluate"}
-    answer = cluster.curl("payroll", "payroll", f"{INSIDE}/t/{tenant}/oauth2/token", *form(fields))
+    answer = cluster.curl("payroll", "payroll", f"{INSIDE}/tenants/{tenant}/oauth2/token", *form(fields))
     check(answer.status == 200, f"payroll gets a token with its client_id alone, over the mesh's mutual TLS"
           + ("" if answer.status == 200 else f" (answered {answer.status} {answer.text})"))
     token = answer.json()["access_token"]
@@ -522,7 +522,7 @@ def a_token_with_no_credential(cluster, admin, account, client):
           "its cnf is the SHA-256 of the certificate payroll's sidecar presented")
     allowed(evaluate_inside(cluster, "payroll", "payroll", tenant, token, account),
             "the bound token is taken from payroll, whose sidecar presents the certificate")
-    introspected = cluster.curl("payroll", "payroll", f"{INSIDE}/t/{tenant}/oauth2/introspect",
+    introspected = cluster.curl("payroll", "payroll", f"{INSIDE}/tenants/{tenant}/oauth2/introspect",
                                 *form({"token": token, "client_id": client}))
     body = introspected.json()
     check(introspected.status == 200 and body.get("active") is True and body.get("cnf") == claims["cnf"],
@@ -536,7 +536,7 @@ def the_bound_token_without_its_certificate(cluster, admin, account, token):
     answer = evaluate_inside(cluster, "outside", "outsider", tenant, token, account)
     check(answer.status == 401 and "invalid_token" in answer.headers.get("www-authenticate", ""),
           f"from outsider, outside the mesh: {answer.status}, {answer.headers.get('www-authenticate')}")
-    answer = request("POST", f"{SERVER}/t/{tenant}/api/v1/authorization/evaluate",
+    answer = request("POST", f"{SERVER}/tenants/{tenant}/api/v1/authorization/evaluate",
                      {"subject": {"type": "user", "id": account}, "resource": {"type": "invoice", "id": "invoice-42"},
                       "action": "approve"}, {"Authorization": f"Bearer {token}"})
     check(answer.status == 401, f"from this machine, through the port forward: {answer.status}")
@@ -550,17 +550,17 @@ def refused_client(answer, what):
 def jwt_svids_refused(cluster, admin, other, fields):
     step("A JWT-SVID twice, one of another trust domain and one for another tenant: all refused")
     tenant = admin.tenant
-    token_endpoint = f"{INSIDE}/t/{tenant}/oauth2/token"
+    token_endpoint = f"{INSIDE}/tenants/{tenant}/oauth2/token"
     refused_client(cluster.curl("payroll", "payroll", token_endpoint, *form(fields)),
                    "the same JWT-SVID, presented a second time: invalid_client")
-    elsewhere = cluster.spire("jwt", "mint", "-spiffeID", OTHER_ID, "-audience", f"{INSIDE}/t/{tenant}",
+    elsewhere = cluster.spire("jwt", "mint", "-spiffeID", OTHER_ID, "-audience", f"{INSIDE}/tenants/{tenant}",
                               "-ttl", "300s", namespace="elsewhere", target="deployment/spire-server").stdout.strip()
     check(claims_of(elsewhere).get("sub") == OTHER_ID,
           f"the SPIRE server of {OTHER_DOMAIN} mints a JWT-SVID of {OTHER_ID} for the tenant's issuer")
     refused_client(cluster.curl("payroll", "payroll", token_endpoint,
                                 *form({**fields, "client_assertion": elsewhere})),
                    f"presented for payroll's client: invalid_client, the tenant does not trust {OTHER_DOMAIN}")
-    for_other = jwt_svid(cluster, f"{INSIDE}/t/{other.tenant}")
+    for_other = jwt_svid(cluster, f"{INSIDE}/tenants/{other.tenant}")
     check(claims_of(for_other).get("sub") == SPIRE_ID,
           f"the SPIRE agent gives payroll a JWT-SVID of its own for {other.tenant}'s issuer")
     refused_client(cluster.curl("payroll", "payroll", token_endpoint,
@@ -572,11 +572,11 @@ def forged_header(cluster, admin, fields):
     step("X-Forwarded-Client-Cert sent from outside the mesh, ignored")
     tenant = admin.tenant
     forged = (f"By=spiffe://{MESH_DOMAIN}/ns/hodor/sa/hodor;Hash={'ab' * 32};Subject=\"\";URI={MESH_ID}")
-    answer = cluster.curl("outside", "outsider", f"{INSIDE}/t/{tenant}/oauth2/token",
+    answer = cluster.curl("outside", "outsider", f"{INSIDE}/tenants/{tenant}/oauth2/token",
                           "--header", f"X-Forwarded-Client-Cert: {forged}", *form(fields))
     refused_client(answer, f"outsider names payroll's identity in the header: invalid_client, "
                            f"Hodor's sidecar took the header away")
-    answer = post_form(f"{SERVER}/t/{tenant}/oauth2/token", fields, {"X-Forwarded-Client-Cert": forged})
+    answer = post_form(f"{SERVER}/tenants/{tenant}/oauth2/token", fields, {"X-Forwarded-Client-Cert": forged})
     refused_client(answer, "sent through the port forward, from an address Hodor does not trust: invalid_client")
 
 
@@ -600,14 +600,14 @@ def the_bundle_kept_current(cluster, admin, added):
 def tenants_apart(cluster, admin, other, account, token, in_mesh, spire_domain):
     step("Tenants apart")
     check(other.call("GET", "/trust-domains")["items"] == [], f"{other.tenant} trusts no trust domain")
-    answer = request("GET", f"{SERVER}/t/{other.tenant}/api/v1/admin/trust-domains/{spire_domain}",
+    answer = request("GET", f"{SERVER}/tenants/{other.tenant}/api/v1/administration/trust-domains/{spire_domain}",
                      headers=other.headers)
     check(answer.status == 404 and answer.code == "keys.trust_domain_not_found",
           f"the administrator of {other.tenant} finds no trust domain of {admin.tenant}'s identifier")
     answer = evaluate_inside(cluster, "payroll", "payroll", other.tenant, token, account)
     check(answer.status == 401, f"the bound token is refused by {other.tenant}, even with its certificate")
     fields = {"grant_type": "client_credentials", "client_id": in_mesh}
-    refused_client(cluster.curl("payroll", "payroll", f"{INSIDE}/t/{other.tenant}/oauth2/token", *form(fields)),
+    refused_client(cluster.curl("payroll", "payroll", f"{INSIDE}/tenants/{other.tenant}/oauth2/token", *form(fields)),
                    f"and payroll's certificate gets no token from {other.tenant}")
 
 

@@ -12,6 +12,7 @@ use super::{
     ADMIN_CONDITIONAL_CHANGES, ADMIN_OPERATIONS, IfMatch, Shared, authorize, failed, problem,
     support_grants,
 };
+use crate::address::RequestAddress;
 use crate::tenant::TenantSlug;
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -253,6 +254,7 @@ pub(super) async fn guard(
         guarded: &guarded,
         tenant: &tenant,
         slug: request.extensions().get::<TenantSlug>().cloned(),
+        address: request.extensions().get::<RequestAddress>().cloned(),
         caller: &caller,
         path: &path,
         resource: change.map(|(read, if_match)| (filled(read, &values), if_match)),
@@ -268,6 +270,8 @@ struct Work<'a> {
     tenant: &'a TenantContext,
     /// The tenant's slug, for the reads of the resource.
     slug: Option<TenantSlug>,
+    /// The address the request reached, for the same reads.
+    address: Option<RequestAddress>,
     caller: &'a Caller,
     path: &'a str,
     /// The resource the request changes, by the path of its read.
@@ -461,6 +465,9 @@ impl Work<'_> {
         read.extensions_mut().insert(self.tenant.clone());
         if let Some(slug) = &self.slug {
             read.extensions_mut().insert(slug.clone());
+        }
+        if let Some(address) = &self.address {
+            read.extensions_mut().insert(address.clone());
         }
         let answer = self.guarded.reader.clone().oneshot(read).await.ok()?;
         if answer.status() != StatusCode::OK {

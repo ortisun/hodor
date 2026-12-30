@@ -49,7 +49,7 @@ const STATE: &str = "af0ifjsldkj & more";
 const ROOT_KEY: &str = "test:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
 
 fn issuer(slug: &str) -> String {
-    format!("http://localhost:8080/t/{slug}")
+    format!("http://localhost:8080/tenants/{slug}")
 }
 
 /// The clients of a tenant: one of every response type, one of `code`
@@ -298,7 +298,7 @@ async fn answered(browser: &mut Browser, slug: &str, query: &str) -> SentBack {
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/{slug}/oauth2/authorize?{query}"),
+            &format!("/tenants/{slug}/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -316,7 +316,7 @@ fn left_half(value: &str) -> String {
 /// The claims of `token`, checked with a library of its own against the
 /// tenant's published key set.
 async fn checked(server: &Server, slug: &str, client_id: ClientId, token: &str) -> Value {
-    let key_set: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -343,7 +343,7 @@ async fn checked(server: &Server, slug: &str, client_id: ClientId, token: &str) 
 async fn redeem(server: &Server, slug: &str, client_id: ClientId, code: &str) -> Value {
     let id = client_id.to_string();
     let response = reqwest::Client::new()
-        .post(format!("{}/t/{slug}/oauth2/token", server.base))
+        .post(format!("{}/tenants/{slug}/oauth2/token", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())
@@ -381,7 +381,7 @@ async fn an_id_token_comes_in_the_fragment_after_the_sign_in_with_the_claims_of_
     let (status, location, _) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -389,14 +389,20 @@ async fn an_id_token_comes_in_the_fragment_after_the_sign_in_with_the_claims_of_
     assert!(
         location
             .expect("a redirect")
-            .starts_with("/t/acme/account/sign-in?"),
+            .starts_with("/tenants/acme/account/sign-in?"),
         "to the sign-in"
     );
     let (_, signed_in) = browser.sign_in("acme", "ana@example.com", PASSWORD).await;
-    assert_eq!(signed_in["continue"], "/t/acme/oauth2/authorize/resume");
+    assert_eq!(
+        signed_in["continue"],
+        "/tenants/acme/oauth2/authorize/resume"
+    );
     let response = browser
         .client
-        .get(format!("{}/t/acme/oauth2/authorize/resume", server.base))
+        .get(format!(
+            "{}/tenants/acme/oauth2/authorize/resume",
+            server.base
+        ))
         .header(
             "cookie",
             browser
@@ -438,7 +444,7 @@ async fn an_id_token_comes_in_the_fragment_after_the_sign_in_with_the_claims_of_
     assert_eq!(claims["email"], "ana@example.com");
     assert_eq!(claims["email_verified"], false);
     let (_, session) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(claims["sid"], session["session_id"]);
     assert_eq!(claims["sub"], session["user_id"]);
@@ -515,7 +521,7 @@ async fn a_pairwise_client_is_named_the_same_through_the_browser_and_at_the_toke
     let mut browser = Browser::not_following(&server);
     browser.sign_in("acme", "ana@example.com", PASSWORD).await;
     let (_, session) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
 
     let answer = answered(
@@ -726,7 +732,7 @@ async fn a_code_and_an_id_token_come_posted_by_the_page_of_form_post() {
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -755,7 +761,7 @@ async fn a_code_and_an_id_token_come_posted_by_the_page_of_form_post() {
     let (status, _, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -768,7 +774,7 @@ async fn a_code_and_an_id_token_come_posted_by_the_page_of_form_post() {
 /// The claims of an access token, checked with a library of its own
 /// against the tenant's published key set, for the issuer as an audience.
 async fn checked_access_token(server: &Server, slug: &str, token: &str) -> Value {
-    let key_set: JwkSet = reqwest::get(format!("{}/t/{slug}/oauth2/jwks", server.base))
+    let key_set: JwkSet = reqwest::get(format!("{}/tenants/{slug}/oauth2/jwks", server.base))
         .await
         .expect("key set")
         .json()
@@ -793,7 +799,7 @@ async fn checked_access_token(server: &Server, slug: &str, token: &str) -> Value
 
 async fn userinfo(server: &Server, slug: &str, token: &str) -> (StatusCode, Value) {
     let response = reqwest::Client::new()
-        .get(format!("{}/t/{slug}/oauth2/userinfo", server.base))
+        .get(format!("{}/tenants/{slug}/oauth2/userinfo", server.base))
         .bearer_auth(token)
         .send()
         .await
@@ -818,7 +824,10 @@ async fn a_marked_client_gets_an_access_token_in_the_fragment_that_lives_five_mi
     );
     let response = browser
         .client
-        .get(format!("{}/t/acme/oauth2/authorize?{query}", server.base))
+        .get(format!(
+            "{}/tenants/acme/oauth2/authorize?{query}",
+            server.base
+        ))
         .header(
             "cookie",
             browser
@@ -983,7 +992,7 @@ async fn a_request_for_a_token_asks_only_for_what_the_mark_allows_and_comes_post
     let (status, location, body) = browser
         .navigate(
             Method::GET,
-            &format!("/t/acme/oauth2/authorize?{query}"),
+            &format!("/tenants/acme/oauth2/authorize?{query}"),
             None,
         )
         .await;
@@ -1019,7 +1028,7 @@ async fn a_pushed_request_for_an_access_token_is_answered_in_the_fragment() {
 
     let id = clients.every.to_string();
     let pushed = reqwest::Client::new()
-        .post(format!("{}/t/acme/oauth2/par", server.base))
+        .post(format!("{}/tenants/acme/oauth2/par", server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(
             form_urlencoded::Serializer::new(String::new())

@@ -47,7 +47,7 @@ REDIRECT = "https://partner.example.com/callback"
 def register(tenant, body, token=None):
     """A registration at the tenant's registration endpoint."""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    return request("POST", f"{SERVER}/t/{tenant}/oauth2/register", body, headers)
+    return request("POST", f"{SERVER}/tenants/{tenant}/oauth2/register", body, headers)
 
 
 def managed(method, address, token, body=None):
@@ -86,11 +86,11 @@ def two_tenants(tenant, other, suffix):
 
 def not_turned_on(tenant):
     step("A tenant that has not turned registration on")
-    said = request("GET", f"{SERVER}/t/{tenant}/.well-known/openid-configuration").json()
+    said = request("GET", f"{SERVER}/tenants/{tenant}/.well-known/openid-configuration").json()
     check("registration_endpoint" not in said or said["registration_endpoint"] is None,
           "discovery names no registration endpoint")
     answer = register(tenant, {"redirect_uris": [REDIRECT]})
-    shown(f"POST /t/{tenant}/oauth2/register answered {answer.status}")
+    shown(f"POST /tenants/{tenant}/oauth2/register answered {answer.status}")
     check(answer.status == 404, "the registration endpoint is no address at all")
 
 
@@ -107,8 +107,8 @@ def turned_on(admin):
           "on, for clients of the code grant alone")
     check(policy["confidential_clients_without_pkce"] is False,
           "and every client that registers itself uses PKCE, unless the administrator says otherwise")
-    said = request("GET", f"{SERVER}/t/{admin.tenant}/.well-known/openid-configuration").json()
-    check(said.get("registration_endpoint") == f"{SERVER}/t/{admin.tenant}/oauth2/register",
+    said = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration").json()
+    check(said.get("registration_endpoint") == f"{SERVER}/tenants/{admin.tenant}/oauth2/register",
           "discovery names the registration endpoint")
     made = admin.call("POST", "/client-registration/initial-access-tokens",
                       {"name": "Partner portal team", "max_registrations": 1})
@@ -185,7 +185,7 @@ def keys_at_an_address(admin, suffix):
                      "registered with its key set address")
     client_id = answer["client_id"]
     check("client_secret" not in answer, "and no secret: it proves who it is with its keys")
-    issuer = f"{SERVER}/t/{admin.tenant}"
+    issuer = f"{SERVER}/tenants/{admin.tenant}"
 
     def introspected(key):
         now = int(time.time())

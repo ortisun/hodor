@@ -33,12 +33,23 @@ jobs:
   test:
     name: Build and test
     runs-on: ubuntu-latest
+    env:
+      # Line tables are enough for a test's backtrace, and keep the build of
+      # every crate and test binary within the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
+      # The runner's own toolchains for other languages take most of its
+      # disk; the workspace's tests need the room.
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+      - name: Rehearse PostgreSQL point-in-time recovery
+        run: python3 deploy/demo/rehearse_restore.py
 
   supply-chain:
     name: Dependency checks
@@ -61,6 +72,7 @@ jobs:
           frontend/admin-console/package-lock.json
           frontend/design-system/showcase/package-lock.json
           deploy/conformance/package-lock.json
+          deploy/test-environment/saml/package-lock.json
 
   console:
     name: Admin console
@@ -235,6 +247,9 @@ jobs:
       - name: Run the demonstration of Milestone 23
         working-directory: .
         run: python3 deploy/demo/the_consoles_completed.py
+      - name: Run the demonstration of the device authorization grant
+        working-directory: .
+        run: python3 deploy/demo/device_authorization.py
       # Last: its second worker removes the ended sessions and delivered
       # messages of every tenant of the stack.
       - name: Run the demonstration of Milestone 6
@@ -252,7 +267,7 @@ jobs:
           docker compose -f deploy/docker/compose.yaml up --wait --no-build server worker
           python3 deploy/demo/applications.py
           docker compose -f deploy/docker/compose.yaml exec -T -e BAO_TOKEN=development-root-token openbao \
-            bao list -address=http://127.0.0.1:8200 hodor-transit/keys | grep -q '^tenant-'
+            bao list -address=http://127.0.0.1:8200 hodor-transit/keys | grep '^tenant-' > /dev/null
       - name: Show what the stack logged
         if: failure()
         working-directory: .
@@ -286,6 +301,10 @@ jobs:
           version: v4.3.1
       - name: Build the image
         run: docker build --file deploy/docker/Dockerfile --tag hodor:milestone-10 .
+      - name: Install and upgrade the packaged chart on kind
+        run: |
+          helm package deploy/install/helm/hodor --destination "$RUNNER_TEMP/chart"
+          bash deploy/install/helm/test-upgrade.sh "$RUNNER_TEMP"/chart/hodor-*.tgz hodor:milestone-10
       - name: Run the demonstration of Milestone 10
         run: python3 deploy/demo/workload_identity.py
       - name: Show what the cluster logged
@@ -500,7 +519,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CHART: deploy/install/helm/hodor
-      REQUIRED: --set image.repository=registry.example.com/hodor --set publicUrl=https://login.example.com --set secret.name=hodor
+      REQUIRED: --set=image.repository=registry.example.com/hodor,publicUrl=https://login.example.com,secret.name=hodor
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The chart and the binaries carry the same version
@@ -511,12 +530,12 @@ jobs:
           echo "binaries $binaries, chart $chart, application $application"
           test -n "$binaries" && test "$binaries" = "$chart" && test "$binaries" = "$application"
       - name: Lint the chart
-        run: helm lint "$CHART" --strict $REQUIRED
+        run: helm lint "$CHART" --strict "$REQUIRED"
       - name: Render the chart with its defaults
-        run: helm template hodor "$CHART" --namespace hodor $REQUIRED > /dev/null
+        run: helm template hodor "$CHART" --namespace hodor "$REQUIRED" > /dev/null
       - name: Render the chart with every optional part
         run: >
-          helm template hodor "$CHART" --namespace hodor $REQUIRED
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED"
           --set ingress.enabled=true --set ingress.className=nginx
           --set server.autoscaling.enabled=true
           --set networkPolicy.enabled=true --set networkPolicy.egress.enabled=true
@@ -541,6 +560,21 @@ jobs:
           --set certManagerIssuer.clientId=0193f3c0-2d4e-7b1a-9c55-6b1f2c9d4e01
           --set certManagerIssuer.approveWithCertManager.enabled=true
           > /dev/null
+      - name: Render the chart with tenants' own hosts, and refuse a name that is not a host
+        run: |
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set ingress.enabled=true \
+            --set tenantHosts.target=tenants.hodor.example.net --set tenantHosts.port=8443 \
+            --set "tenantHosts.names={sso.example.org,id.acme.example}" > rendered.yaml
+          grep -q 'host: "sso.example.org"' rendered.yaml
+          grep -q 'secretName: hodor-host-sso-example-org' rendered.yaml
+          grep -q 'secretName: hodor-host-id-acme-example' rendered.yaml
+          grep -A1 'name: HODOR_TENANT_HOST_TARGET' rendered.yaml | grep '"tenants.hodor.example.net"' > /dev/null
+          test "$(grep -A1 'name: HODOR_TENANT_HOST_PORT' rendered.yaml | grep -c '"8443"')" = 2
+          if helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set ingress.enabled=true \
+            --set "tenantHosts.names={Login.Example.com}" > /dev/null 2>&1; then
+            echo "a name in capitals was rendered"; exit 1
+          fi
+          rm rendered.yaml
       - name: Render the chart with cert-manager's issuer alone, signing in with its key
         run: >
           helm lint "$CHART" --strict
@@ -560,22 +594,24 @@ jobs:
           && grep -q 'kind: CustomResourceDefinition' rendered.yaml
       - name: Render the chart with the certificate authority on, and refuse it for development alone
         run: |
-          helm template hodor "$CHART" --namespace hodor $REQUIRED \
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED" \
             --set certificateAuthority.enabled=true --set keyProvider.openbao.enabled=true \
             --set keyProvider.openbao.address=https://openbao.openbao.svc:8200 > rendered.yaml
-          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep -q 'value: "on"'
-          helm template hodor "$CHART" --namespace hodor $REQUIRED \
+          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep 'value: "on"' > /dev/null
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED" \
             --set certificateAuthority.enabled=true --set certificateAuthority.development=true > rendered.yaml
-          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep -q 'value: "development"'
-          if helm template hodor "$CHART" --namespace hodor $REQUIRED --set certificateAuthority.development=true > /dev/null 2>&1; then
+          grep -A1 'name: HODOR_CERTIFICATE_AUTHORITY' rendered.yaml | grep 'value: "development"' > /dev/null
+          if helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set certificateAuthority.development=true > /dev/null 2>&1; then
             echo "development without enabled was rendered"; exit 1
           fi
       - name: Render the chart signing in to OpenBao with an AppRole
         run: >
-          helm template hodor "$CHART" --namespace hodor $REQUIRED
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED"
           --set keyProvider.openbao.enabled=true --set keyProvider.openbao.authMethod=approle
           --set keyProvider.openbao.address=https://openbao.openbao.svc:8200
           > /dev/null
+      - name: Check the mesh examples, generated policies and Open Policy Agent settings
+        run: ruby deploy/install/helm/test-mesh.rb
       - name: Lint and render the chart inside each service mesh
         env:
           ISTIO: >-
@@ -587,44 +623,46 @@ jobs:
             --set gatewayIdentities={gateway.edge.serviceaccount.identity.linkerd.cluster.local}
             --set networkPolicy.enabled=true --set networkPolicy.egress.enabled=true
         run: |
+          read -r -a linkerd_args <<< "$LINKERD"
           for mesh in "$ISTIO" "$LINKERD"; do
-            helm lint "$CHART" --strict $REQUIRED $mesh
-            helm template hodor "$CHART" --namespace hodor $REQUIRED $mesh > rendered.yaml
+            read -r -a mesh_args <<< "$mesh"
+            helm lint "$CHART" --strict "$REQUIRED" "${mesh_args[@]}"
+            helm template hodor "$CHART" --namespace hodor "$REQUIRED" "${mesh_args[@]}" > rendered.yaml
             grep -q 'name: HODOR_GATEWAY_IDENTITIES' rendered.yaml
-            grep -q -e '127.0.0.6,::6' -e '$(POD_ADDRESSES)' rendered.yaml
+            grep -q -e '127.0.0.6,::6' -e "\$(POD_ADDRESSES)" rendered.yaml
           done
           # mesh.provider puts hodor-ext-authz in the mesh too, and with Linkerd opens port 4143 on it to its
           # own callers only (Decision 0078).
-          EXT_AUTHZ="--set extAuthz.enabled=true --set extAuthz.tenant=acme --set networkPolicy.enabled=true"
-          helm template hodor "$CHART" --namespace hodor $REQUIRED $EXT_AUTHZ --set mesh.provider=istio > rendered.yaml
-          grep -B1 -A12 'app.kubernetes.io/component: ext-authz' rendered.yaml | grep -q 'sidecar.istio.io/inject: "true"'
-          helm template hodor "$CHART" --namespace hodor $REQUIRED $EXT_AUTHZ $LINKERD > rendered.yaml
+          EXT_AUTHZ="--set=extAuthz.enabled=true,extAuthz.tenant=acme,networkPolicy.enabled=true"
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED" "$EXT_AUTHZ" --set mesh.provider=istio > rendered.yaml
+          grep -B1 -A12 'app.kubernetes.io/component: ext-authz' rendered.yaml | grep 'sidecar.istio.io/inject: "true"' > /dev/null
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED" "$EXT_AUTHZ" "${linkerd_args[@]}" > rendered.yaml
           # The server, the worker and hodor-ext-authz; the migration job is left out by mesh.injectMigration.
           test "$(grep -c 'linkerd.io/inject: enabled' rendered.yaml)" = 3
           grep -q 'name: hodor-server-mesh' rendered.yaml
           grep -q 'name: hodor-ext-authz-mesh' rendered.yaml
           # Inside a mesh with no gateway named, no forwarded address is read.
-          helm template hodor "$CHART" --namespace hodor $REQUIRED --set mesh.provider=istio > rendered.yaml
-          grep -A1 'name: HODOR_FORWARDED_HEADER' rendered.yaml | grep -q '"none"'
+          helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set mesh.provider=istio > rendered.yaml
+          grep -A1 'name: HODOR_FORWARDED_HEADER' rendered.yaml | grep '"none"' > /dev/null
           rm rendered.yaml
       - name: The chart refuses to render without its required values
         run: |
           refused() { if "$@" > /dev/null 2>&1; then echo "accepted, and should not be: $*"; return 1; fi; }
           refused helm template hodor "$CHART" --namespace hodor
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set publicUrl=https://login.example.com/path
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set mail.enabled=true
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set keyProvider.signingKeys=openbao
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set keyProvider.openbao.enabled=true
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set extAuthz.enabled=true
-          ISSUER="--set certManagerIssuer.enabled=true --set certManagerIssuer.tenant=acme --set certManagerIssuer.clientId=c"
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set certManagerIssuer.enabled=true
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set certManagerIssuer.enabled=true --set certManagerIssuer.tenant=acme
-          refused helm template hodor "$CHART" --namespace hodor $ISSUER --set certManagerIssuer.only=true
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED $ISSUER --set certManagerIssuer.authentication.method=private_key_jwt
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED $ISSUER --set certManagerIssuer.authentication.method=client_secret_basic
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set mesh.provider=consul
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set gatewayIdentities={spiffe://cluster.local/ns/edge/sa/gateway}
-          refused helm template hodor "$CHART" --namespace hodor $REQUIRED --set mesh.provider=istio --set forwardedHeader=none --set gatewayIdentities={spiffe://cluster.local/ns/edge/sa/gateway}
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set publicUrl=https://login.example.com/path
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set mail.enabled=true
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set keyProvider.signingKeys=openbao
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set keyProvider.openbao.enabled=true
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set extAuthz.enabled=true
+          ISSUER="--set=certManagerIssuer.enabled=true,certManagerIssuer.tenant=acme,certManagerIssuer.clientId=c"
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set certManagerIssuer.enabled=true
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set certManagerIssuer.enabled=true --set certManagerIssuer.tenant=acme
+          refused helm template hodor "$CHART" --namespace hodor "$ISSUER" --set certManagerIssuer.only=true
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" "$ISSUER" --set certManagerIssuer.authentication.method=private_key_jwt
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" "$ISSUER" --set certManagerIssuer.authentication.method=client_secret_basic
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set mesh.provider=unknown
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set "gatewayIdentities={spiffe://cluster.local/ns/edge/sa/gateway}"
+          refused helm template hodor "$CHART" --namespace hodor "$REQUIRED" --set mesh.provider=istio --set forwardedHeader=none --set "gatewayIdentities={spiffe://cluster.local/ns/edge/sa/gateway}"
       - name: The Compose file is valid with every part
         env:
           HODOR_IMAGE: hodor:test

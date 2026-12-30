@@ -37,7 +37,7 @@ posture_worsened medium on
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/alerts \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/alerts \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"security_contacts": ["security@acme.example"], "turned_off": []}'
 ```
@@ -59,7 +59,7 @@ Each alert arrives signed, as every webhook does, with the alert, its severity, 
 Every alert is in the audit log, as `webhooks.alert_raised`:
 
 ```bash
-curl -s -G http://localhost:8080/t/acme/api/v1/admin/audit-records \
+curl -s -G http://localhost:8080/tenants/acme/api/v1/administration/audit-records \
   -H "Authorization: Bearer <the token>" \
   --data-urlencode "filter[action]=webhooks.alert_raised"
 ```

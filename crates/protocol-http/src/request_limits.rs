@@ -16,11 +16,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hodor_kernel::{CorrelationId, Digest, TenantContext};
 use hodor_tenant::api::{
-    Admission, LimitedEndpoint, LimitedRequest, RequestLimits, WINDOW_SECONDS,
+    Admission, LimitedEndpoint, LimitedRequest, RequestLimits, WINDOW_SECONDS, counted_address,
 };
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::Counter;
-use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 
 /// What the layer needs: the use case that counts, and a digest for the
@@ -70,7 +69,7 @@ fn uncounted_requests() -> &'static Counter<u64> {
 }
 
 /// The path of a request inside its tenant: `/oauth2/token` for
-/// `/t/acme/oauth2/token`.
+/// `/tenants/acme/oauth2/token`.
 fn path_in_tenant(request: &Request) -> String {
     let path = request
         .extensions()
@@ -83,8 +82,8 @@ fn path_in_tenant(request: &Request) -> String {
         segments.next(),
         segments.next(),
     ) {
-        (Some(""), Some("t"), Some(_), Some(rest)) => format!("/{rest}"),
-        (Some(""), Some("t"), Some(_), None) => "/".to_owned(),
+        (Some(""), Some("tenants"), Some(_), Some(rest)) => format!("/{rest}"),
+        (Some(""), Some("tenants"), Some(_), None) => "/".to_owned(),
         _ => path.to_owned(),
     }
 }
@@ -95,18 +94,29 @@ pub(crate) fn endpoint_of(method: &Method, path: &str) -> Option<LimitedEndpoint
     let post = method == Method::POST;
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match segments.as_slice() {
+        ["saml", "idp", "launch"] if method == Method::GET => {
+            Some(LimitedEndpoint::IdentityProvider)
+        }
+        ["saml", "idp", "consent"] if post => Some(LimitedEndpoint::IdentityProvider),
+        ["saml", "idp", "sso"] if post || method == Method::GET => {
+            Some(LimitedEndpoint::IdentityProvider)
+        }
         ["oauth2", "token"] if post => Some(LimitedEndpoint::Token),
         ["oauth2", "par"] if post => Some(LimitedEndpoint::PushedRequest),
         ["oauth2", "bc-authorize"] if post => Some(LimitedEndpoint::BackchannelAuthentication),
+        ["oauth2", "device-authorization"] if post => Some(LimitedEndpoint::DeviceAuthorization),
         ["oauth2", "revoke"] if post => Some(LimitedEndpoint::Revocation),
         ["oauth2", "introspect"] if post => Some(LimitedEndpoint::Introspection),
         ["oauth2", "authorize"] if post || method == Method::GET => {
             Some(LimitedEndpoint::Authorization)
         }
         ["oauth2", "register"] | ["oauth2", "register", _] => Some(LimitedEndpoint::Registration),
-        ["api", "v1", "authorization", ..] => Some(LimitedEndpoint::AuthorizationApi),
+        ["api", "v1", "authorization", ..] | ["mcp"] => Some(LimitedEndpoint::AuthorizationApi),
         ["interaction", "sign-in", "providers", _] if post => {
             Some(LimitedEndpoint::IdentityProvider)
+        }
+        ["interaction", "device"] | ["interaction", "device", "answer"] if post => {
+            Some(LimitedEndpoint::DeviceVerification)
         }
         ["interaction", ..] => Some(LimitedEndpoint::Interaction),
         _ => None,
@@ -121,25 +131,11 @@ const fn answers_oauth_errors(endpoint: LimitedEndpoint) -> bool {
         LimitedEndpoint::Token
             | LimitedEndpoint::PushedRequest
             | LimitedEndpoint::BackchannelAuthentication
+            | LimitedEndpoint::DeviceAuthorization
             | LimitedEndpoint::Revocation
             | LimitedEndpoint::Introspection
             | LimitedEndpoint::Registration
     )
-}
-
-/// The address counted: an IPv4 address as it is, an IPv6 one by its
-/// network of 64 bits, which one host usually holds whole.
-pub(crate) fn counted_address(address: IpAddr) -> String {
-    match address.to_canonical() {
-        IpAddr::V4(address) => address.to_string(),
-        IpAddr::V6(address) => {
-            let segments = address.segments();
-            format!(
-                "{:x}:{:x}:{:x}:{:x}::/64",
-                segments[0], segments[1], segments[2], segments[3]
-            )
-        }
-    }
 }
 
 /// Undoes the form encoding of a value: `+` is a space and `%XX` a byte.
@@ -316,7 +312,7 @@ fn refusal(endpoint: LimitedEndpoint, admission: &Admission) -> Response {
     with_headers(response, admission)
 }
 
-/// The layer of every route under `/t/{slug}`: counts a request of a
+/// The layer of every route under `/tenants/{slug}`: counts a request of a
 /// limited endpoint, after the tenant is resolved and before any handler.
 pub(crate) async fn limit_requests(
     State(limiting): State<Arc<RequestLimiting>>,
@@ -395,11 +391,48 @@ mod tests {
         for (method, path, expected) in [
             (&post, "/oauth2/token", Some(LimitedEndpoint::Token)),
             (&get, "/oauth2/token", None),
+            (
+                &get,
+                "/saml/idp/sso",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &post,
+                "/saml/idp/sso",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &get,
+                "/saml/idp/launch",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (
+                &post,
+                "/saml/idp/consent",
+                Some(LimitedEndpoint::IdentityProvider),
+            ),
+            (&post, "/mcp", Some(LimitedEndpoint::AuthorizationApi)),
             (&post, "/oauth2/par", Some(LimitedEndpoint::PushedRequest)),
             (
                 &post,
                 "/oauth2/bc-authorize",
                 Some(LimitedEndpoint::BackchannelAuthentication),
+            ),
+            (
+                &post,
+                "/oauth2/device-authorization",
+                Some(LimitedEndpoint::DeviceAuthorization),
+            ),
+            (&get, "/oauth2/device-authorization", None),
+            (
+                &post,
+                "/interaction/device",
+                Some(LimitedEndpoint::DeviceVerification),
+            ),
+            (
+                &post,
+                "/interaction/device/answer",
+                Some(LimitedEndpoint::DeviceVerification),
             ),
             (&post, "/oauth2/revoke", Some(LimitedEndpoint::Revocation)),
             (
@@ -434,7 +467,7 @@ mod tests {
                 "/api/v1/authorization/evaluate",
                 Some(LimitedEndpoint::AuthorizationApi),
             ),
-            (&post, "/api/v1/admin/users", None),
+            (&post, "/api/v1/administration/users", None),
             (
                 &post,
                 "/interaction/sign-in/providers/github",
@@ -460,18 +493,6 @@ mod tests {
         ] {
             assert_eq!(endpoint_of(method, path), expected, "{method} {path}");
         }
-    }
-
-    #[test]
-    fn an_address_is_counted_whole_and_an_ipv6_one_by_its_network() {
-        let v4: IpAddr = "203.0.113.7".parse().expect("address");
-        assert_eq!(counted_address(v4), "203.0.113.7");
-        let mapped: IpAddr = "::ffff:203.0.113.7".parse().expect("address");
-        assert_eq!(counted_address(mapped), "203.0.113.7");
-        let one: IpAddr = "2001:db8:1:2:aaaa::1".parse().expect("address");
-        let other: IpAddr = "2001:db8:1:2:bbbb::9".parse().expect("address");
-        assert_eq!(counted_address(one), "2001:db8:1:2::/64");
-        assert_eq!(counted_address(one), counted_address(other));
     }
 
     #[test]
@@ -503,7 +524,7 @@ mod tests {
     #[test]
     fn the_path_inside_the_tenant_is_read_from_the_original_address() {
         let request = Request::builder()
-            .uri("/t/acme/oauth2/token")
+            .uri("/tenants/acme/oauth2/token")
             .body(Body::empty())
             .expect("request");
         assert_eq!(path_in_tenant(&request), "/oauth2/token");

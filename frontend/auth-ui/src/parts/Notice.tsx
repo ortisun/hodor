@@ -1,11 +1,11 @@
 import { Banner } from "@astryxdesign/core/Banner";
 
 interface NoticeProps {
-  kind: "danger" | "success" | "info";
+  kind: "danger" | "warning" | "success" | "info";
   children: string;
 }
 
-const status = { danger: "error", success: "success", info: "info" } as const;
+const status = { danger: "error", warning: "warning", success: "success", info: "info" } as const;
 
 /** A message about the whole form. A failure is announced at once. */
 export function Notice({ kind, children }: NoticeProps) {

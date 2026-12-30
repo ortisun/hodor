@@ -9,8 +9,8 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{PublicKey, UserId};
 use hodor_session::api::SessionId;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
 
 fn now() -> Timestamp {
     Timestamp::UNIX_EPOCH + Duration::days(20_000)
@@ -78,6 +78,84 @@ fn each_way_of_proving_who_the_client_is_is_read() {
             verifier: None,
         }
     );
+}
+
+#[test]
+fn a_device_poll_is_read_with_its_device_code() {
+    let request = TokenRequest::parse(
+        None,
+        pairs(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("device_code", "the-device-code"),
+            ("client_id", "one"),
+        ]),
+    )
+    .expect("a poll");
+    assert_eq!(request.client.method(), AuthenticationMethod::None);
+    assert_eq!(
+        request.grant,
+        GrantRequest::Device {
+            device_code: Secret::from("the-device-code".to_owned()),
+        }
+    );
+    let missing = refused(TokenRequest::parse(
+        None,
+        pairs(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", "one"),
+        ]),
+    ));
+    assert_eq!(missing.error, "invalid_request");
+    assert!(SUPPORTED_GRANT_TYPES.contains(&"urn:ietf:params:oauth:grant-type:device_code"));
+}
+
+#[test]
+fn an_assertion_of_the_jwt_bearer_grant_is_read_once_with_its_scope_and_resource() {
+    let grant = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+    let basic = || {
+        Some(BasicCredentials {
+            client_id: "one".to_owned(),
+            secret: Secret::from("s".to_owned()),
+        })
+    };
+    let request = TokenRequest::parse(
+        basic(),
+        pairs(&[
+            ("grant_type", grant),
+            ("assertion", "a.b.c"),
+            ("scope", "invoices:read"),
+            ("resource", "https://api.example.com"),
+        ]),
+    )
+    .expect("an assertion");
+    assert_eq!(
+        request.client.method(),
+        AuthenticationMethod::ClientSecretBasic
+    );
+    assert_eq!(
+        request.grant,
+        GrantRequest::JwtBearer {
+            assertion: Secret::from("a.b.c".to_owned()),
+            scope: Some("invoices:read".to_owned()),
+            resource: Some("https://api.example.com".to_owned()),
+        }
+    );
+    // Missing, or given twice, the request is malformed.
+    let missing = refused(TokenRequest::parse(
+        basic(),
+        pairs(&[("grant_type", grant)]),
+    ));
+    assert_eq!(missing.error, "invalid_request");
+    let twice = refused(TokenRequest::parse(
+        basic(),
+        pairs(&[
+            ("grant_type", grant),
+            ("assertion", "a.b.c"),
+            ("assertion", "d.e.f"),
+        ]),
+    ));
+    assert_eq!(twice.error, "invalid_request");
+    assert!(SUPPORTED_GRANT_TYPES.contains(&grant));
 }
 
 /// The `Basic` credentials and the form of a request, and the error it gets.
@@ -625,6 +703,7 @@ fn a_token_about_a_client_has_no_auth_time() {
         principal_kind: None,
         act: None,
         amr: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     };
     let claims = super::claims_for(
         ISSUER,
@@ -655,6 +734,7 @@ fn person_subject(
         principal_kind: None,
         act: None,
         amr: None,
+        authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(),
     }
 }
 

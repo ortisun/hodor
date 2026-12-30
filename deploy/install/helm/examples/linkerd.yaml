@@ -1,0 +1,34 @@
+# Full installation. Replace the public URL, Secret name and application client ID.
+publicUrl: https://login.example.com
+secret:
+  name: hodor
+mesh:
+  provider: linkerd
+  injectMigration: false
+networkPolicy:
+  enabled: true
+extAuthz:
+  enabled: true
+  # An external provider rotates a JWT-SVID for this one SPIFFE client.
+  replicas: 1
+  jwtSvidSecretName: hodor-adapter-svid
+  tenant: acme
+  token: bearer
+  networkPolicy:
+    ingressFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: envoy-gateway-system
+  applications:
+    - destination: orders.example.com
+      clientId: 0193f1c2-6a1d-7c55-b0c8-6b1f2c9d4e01
+      audience: https://orders.example.com
+      requireToken: true
+      protection:
+        namespace: shop
+        name: orders
+      routes:
+        - methods: [GET]
+          path: /orders/{id}
+          resourceType: order
+          action: read

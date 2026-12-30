@@ -91,7 +91,7 @@ export function ProvidersScreen({ client, me, text, go, path, say }: ScreenProps
         <ProviderForm
           adding
           client={client}
-          mayReadAttributes={me.permissions.includes("users:read")}
+          me={me}
           text={text}
           onClose={() => setAdding(false)}
           onDone={(provider) => {

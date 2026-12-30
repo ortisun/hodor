@@ -57,7 +57,7 @@ def signed_in(tenant, address):
     token, which the account pages' changes carry."""
     browser = Browser()
     check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signed in with the password")
-    browser.call("GET", f"/t/{tenant}/interaction/session")
+    browser.call("GET", f"/tenants/{tenant}/interaction/session")
     return browser
 
 
@@ -78,7 +78,7 @@ class TaggedConsole(Console):
     def tagged(self, method, path, body, tag):
         """A change with `If-Match`, raw: what the console interface answered."""
         def send():
-            return self.browser.call(method, f"/t/{self.tenant}/console/api{path}", body, {"If-Match": tag})
+            return self.browser.call(method, f"/tenants/{self.tenant}/console/api{path}", body, {"If-Match": tag})
         answer = send()
         if answer.code in ("console.step_up_required", "console.reauthentication_required"):
             self.step_up()
@@ -106,20 +106,20 @@ class ThirdPartyApplication(SectorApplication):
             "code_challenge": encode(sha256(verifier.encode())), "code_challenge_method": "S256",
             "prompt": "consent",
         }
-        answer = browser.call("GET", f"/t/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
-        check(answer.headers.get("Location") == f"/t/{self.tenant}/account/consent",
+        answer = browser.call("GET", f"/tenants/{self.tenant}/oauth2/authorize?" + urllib.parse.urlencode(parameters))
+        check(answer.headers.get("Location") == f"/tenants/{self.tenant}/account/consent",
               f"{self.name} is not the tenant's own: the browser is sent to the consent page")
         # The consent page names the application, and gives the session's CSRF
         # token the answer carries.
-        question = browser.call("GET", f"/t/{self.tenant}/interaction/consent")
+        question = browser.call("GET", f"/tenants/{self.tenant}/interaction/consent")
         check(question.status == 200 and question.json().get("application") == self.name,
               f"the consent page asks about {self.name}")
-        allowed = browser.call("POST", f"/t/{self.tenant}/interaction/consent", {"decision": "allow"})
+        allowed = browser.call("POST", f"/tenants/{self.tenant}/interaction/consent", {"decision": "allow"})
         check(allowed.status == 200, f"the person allows {self.name} (answered {allowed.status})")
         resumed = browser.call("GET", allowed.json()["continue"])
         back = query_of(resumed.headers.get("Location", ""))
         check(back.get("state") == parameters["state"] and "code" in back, f"{self.name} gets a code")
-        answer = post_form(f"{SERVER}/t/{self.tenant}/oauth2/token",
+        answer = post_form(f"{SERVER}/tenants/{self.tenant}/oauth2/token",
                            {"grant_type": "authorization_code", "code": back["code"],
                             "redirect_uri": self.redirect_uri, "code_verifier": verifier}, self.basic())
         check(answer.status == 200 and "refresh_token" in answer.json(),
@@ -129,12 +129,12 @@ class ThirdPartyApplication(SectorApplication):
 
 
 def introspected(application, token):
-    answer = post_form(f"{SERVER}/t/{application.tenant}/oauth2/introspect", {"token": token}, application.basic())
+    answer = post_form(f"{SERVER}/tenants/{application.tenant}/oauth2/introspect", {"token": token}, application.basic())
     return answer.status == 200 and answer.json().get("active") is True
 
 
 def refreshed(application, token):
-    return post_form(f"{SERVER}/t/{application.tenant}/oauth2/token",
+    return post_form(f"{SERVER}/tenants/{application.tenant}/oauth2/token",
                      {"grant_type": "refresh_token", "refresh_token": token}, application.basic())
 
 
@@ -423,9 +423,9 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
     travel_tokens, travel_identity = travel.signed_in(first)
     payroll_tokens, _ = payroll.signed_in(first)
     second = signed_in(tenant, address)
-    first_id = first.call("GET", f"/t/{tenant}/interaction/session").json()["session_id"]
-    second_id = second.call("GET", f"/t/{tenant}/interaction/session").json()["session_id"]
-    listed = first.call("GET", f"/t/{tenant}/interaction/sessions").json()["sessions"]
+    first_id = first.call("GET", f"/tenants/{tenant}/interaction/session").json()["session_id"]
+    second_id = second.call("GET", f"/tenants/{tenant}/interaction/session").json()["session_id"]
+    listed = first.call("GET", f"/tenants/{tenant}/interaction/sessions").json()["sessions"]
     applications = {one["session_id"]: sorted(app["application"] for app in one["applications"]) for one in listed}
     shown(f"her sessions and their applications: {applications}")
     # She has a third session: the one choosing her password signed her in to.
@@ -437,25 +437,25 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
 
     step("One application signed out, the other session ended")
     before = len(received(f"/{tenant}/travel"))
-    out = first.call("DELETE", f"/t/{tenant}/interaction/sessions/{first_id}/applications/{travel.client_id}")
+    out = first.call("DELETE", f"/tenants/{tenant}/interaction/sessions/{first_id}/applications/{travel.client_id}")
     check(out.status == 204, "she signs Travel out of her first session")
     delivery = until("Travel's logout token", lambda: received(f"/{tenant}/travel")[before:] or None)[0]
     claims = travel.checked(urllib.parse.parse_qs(delivery["body"])["logout_token"][0], "the logout token")
     check(claims.get("sid") == travel_identity["sid"], "Travel is told through the back channel, for that session")
     check(refreshed(travel, travel_tokens["refresh_token"]).status == 400, "Travel's refresh token no longer works")
     check(introspected(payroll, payroll_tokens["access_token"]), "Payroll's access token is still active")
-    listed = first.call("GET", f"/t/{tenant}/interaction/sessions").json()["sessions"]
+    listed = first.call("GET", f"/tenants/{tenant}/interaction/sessions").json()["sessions"]
     check([sorted(app["application"] for app in one["applications"]) for one in listed
            if one["session_id"] == first_id] == [["Payroll"]], "the first session keeps Payroll")
-    ended = first.call("DELETE", f"/t/{tenant}/interaction/sessions/{second_id}")
-    check(ended.status == 204 and second.call("GET", f"/t/{tenant}/interaction/session").status == 401,
+    ended = first.call("DELETE", f"/tenants/{tenant}/interaction/sessions/{second_id}")
+    check(ended.status == 204 and second.call("GET", f"/tenants/{tenant}/interaction/session").status == 401,
           "she ends her second session from the first: that browser is signed out")
 
     step("A consent withdrawn")
-    consents = first.call("GET", f"/t/{tenant}/interaction/consents").json()["consents"]
+    consents = first.call("GET", f"/tenants/{tenant}/interaction/consents").json()["consents"]
     check([consent["application"] for consent in consents] == ["Travel"], "her consent to Travel stands")
-    withdrawn = first.call("DELETE", f"/t/{tenant}/interaction/consents/{travel.client_id}")
-    history = first.call("GET", f"/t/{tenant}/interaction/consents/history").json()["entries"]
+    withdrawn = first.call("DELETE", f"/tenants/{tenant}/interaction/consents/{travel.client_id}")
+    history = first.call("GET", f"/tenants/{tenant}/interaction/consents/history").json()["entries"]
     check(withdrawn.status == 204 and history[0]["action"] == "withdrawn" and history[0]["by"] == "person",
           "she withdraws it, and the history says so")
 
@@ -465,9 +465,9 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
     subject = f"provider-subject-{suffix}"
     check(rejected(through_openid(Browser(), tenant, subject, address)),
           "at the provider, with her address vouched for, nobody is let in: an address alone links nothing")
-    begun = first.call("POST", f"/t/{tenant}/interaction/links/development")
+    begun = first.call("POST", f"/tenants/{tenant}/interaction/links/development")
     check(begun.status == 200, "signed in a moment ago, she begins linking the development provider")
-    linked = first.call("POST", f"/t/{tenant}/interaction/links/development/callback",
+    linked = first.call("POST", f"/tenants/{tenant}/interaction/links/development/callback",
                         provider_code(begun.json()["redirect"], subject, address))
     check(linked.status == 200 and linked.json().get("status") == "linked", "she proves who she is there: linked")
     through = Browser()
@@ -477,7 +477,7 @@ def the_account_pages(tenant, address, bia, travel, payroll, suffix):
     step("Her data")
     # The download is a GET that carries the session's CSRF token, as the
     # account page sends it: a link elsewhere cannot start it.
-    downloaded = first.call("GET", f"/t/{tenant}/interaction/data", headers={"X-CSRF-Token": first.csrf_token})
+    downloaded = first.call("GET", f"/tenants/{tenant}/interaction/data", headers={"X-CSRF-Token": first.csrf_token})
     export = downloaded.json()
     check(downloaded.status == 200 and export.get("export") == "hodor.personal_data.v1"
           and export["person"]["id"] == bia and "attachment" in downloaded.headers.get("Content-Disposition", ""),
@@ -507,8 +507,8 @@ def the_export_by_an_administrator(console, bia, other_bia):
 def the_deletion(console, tenant, address, bia):
     step("Her account's deletion, cancelled by signing in")
     browser = signed_in(tenant, address)
-    grace = browser.call("GET", f"/t/{tenant}/interaction/deletion").json()
-    asked = browser.call("POST", f"/t/{tenant}/interaction/deletion", {"confirmation": "delete"})
+    grace = browser.call("GET", f"/tenants/{tenant}/interaction/deletion").json()
+    asked = browser.call("POST", f"/tenants/{tenant}/interaction/deletion", {"confirmation": "delete"})
     check(asked.status == 202 and "__Secure-hodor_session" not in browser.cookies,
           f"she asks; due {asked.json().get('due_at')}, after the tenant's {grace['grace_days']} days, "
           "and every session of hers ended")
@@ -522,7 +522,7 @@ def the_deletion(console, tenant, address, bia):
     retention, tag = console.read("/retention")
     console.change("PUT", "/retention", {**retention, "account_deletion_grace_days": 1}, tag)
     browser = signed_in(tenant, address)
-    asked = browser.call("POST", f"/t/{tenant}/interaction/deletion", {"confirmation": "delete"})
+    asked = browser.call("POST", f"/tenants/{tenant}/interaction/deletion", {"confirmation": "delete"})
     check(asked.status == 202, f"the tenant's grace set to one day in the console, she asks again: due "
                                f"{asked.json().get('due_at')}")
     in_tenant(tenant, f"UPDATE identity.\"user\" SET deletion_due_at = now() - interval '1 minute' "
@@ -560,11 +560,11 @@ def tenants_apart(console, other_operator, other, address, bia, other_bia):
     step("Tenants apart")
     check(completed(Browser().sign_in(other, address, PASSWORD)),
           f"the person with the same address in {other} still signs in")
-    refused(request("GET", f"{SERVER}/t/{other}/api/v1/admin/users/{bia}/export", None, other_operator.headers),
+    refused(request("GET", f"{SERVER}/tenants/{other}/api/v1/administration/users/{bia}/export", None, other_operator.headers),
             404, "identity.user_not_found", "the other tenant's administrator cannot export her")
     status = other_operator.call("GET", "/policy-status")
     check(not status.get("latest"), "the other tenant has no policy published")
-    cookie = console.browser.call("GET", f"/t/{other}/console/api/users/{other_bia}/export")
+    cookie = console.browser.call("GET", f"/tenants/{other}/console/api/users/{other_bia}/export")
     check(cookie.status == 401, "Ana's console cookie is not authenticated at the other tenant's console")
 
 

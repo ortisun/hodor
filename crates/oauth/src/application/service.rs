@@ -1,7 +1,8 @@
 //! The use cases of applications, clients and resource servers.
 
 use crate::application::ports::{
-    ApplicationStore, ClientRegistrationStore, ClientStore, ResourceServerStore,
+    ApplicationStore, AuthorizationDetailsTypeStore, ClientRegistrationStore, ClientStore,
+    ResourceServerStore,
 };
 use crate::domain::application::{
     Application, ApplicationId, ApplicationSettings, MAX_APPLICATIONS, Status,
@@ -27,12 +28,19 @@ use hodor_kernel::{
 use std::sync::Arc;
 use time::Duration;
 
+mod details_types;
 mod managed;
 mod registered;
+mod saml;
+pub use details_types::{
+    RegisterAuthorizationDetailsType, authorization_details_type_not_found,
+    authorization_details_type_taken,
+};
 pub use managed::{ChangeRegistration, ChangedRegistration, ManageRegistration};
 pub use registered::{
     MOST_REGISTRATIONS_PER_ADDRESS, REGISTRATION_WINDOW, RegisterClient, RegisteredClient,
 };
+pub use saml::{RegisterSamlClient, SamlAdmission, SamlSignOn};
 
 /// What is needed to create a client.
 #[derive(Debug, Clone)]
@@ -246,6 +254,7 @@ pub struct ApplicationService {
     destinations: Option<Arc<dyn DestinationCheck>>,
     sector_documents: Option<Arc<dyn HttpClient>>,
     registration: Option<Arc<dyn ClientRegistrationStore>>,
+    authorization_details_types: Option<Arc<dyn AuthorizationDetailsTypeStore>>,
 }
 
 impl std::fmt::Debug for ApplicationService {
@@ -294,6 +303,7 @@ impl ApplicationService {
             destinations: None,
             sector_documents: None,
             registration: None,
+            authorization_details_types: None,
         }
     }
 
@@ -656,15 +666,15 @@ impl ApplicationService {
 
     // Clients.
 
-    /// The service account a workload's identity names in the tenant: the
+    /// The workload a SPIFFE identity names in the tenant: the
     /// principal the tenant's enabled clients bound to it act as, if any.
-    /// An identity binds the clients of one service account only
+    /// An identity binds the clients of one workload only
     /// (Decision 0058), so there is at most one.
     ///
     /// # Errors
     ///
     /// Returns an error if storage fails.
-    pub async fn service_account_of(
+    pub async fn workload_of(
         &self,
         tenant: &TenantContext,
         identity: &WorkloadIdentity,
@@ -676,6 +686,7 @@ impl ApplicationService {
             .await?
             .into_iter()
             .filter(Client::is_enabled)
+            .filter(|client| client.snapshot().settings.check_workload_binding().is_ok())
             .find_map(|client| client.principal()))
     }
 
@@ -737,6 +748,8 @@ impl ApplicationService {
             return Err(application_not_found());
         }
         self.check_open_registration(uow.as_mut(), &client.snapshot().settings)
+            .await?;
+        self.check_client_details_types(uow.as_mut(), &client.snapshot().settings)
             .await?;
         let existing = self
             .clients
@@ -810,6 +823,8 @@ impl ApplicationService {
             let mut uow = self.units_of_work.begin(tenant).await?;
             self.check_open_registration(uow.as_mut(), &settings)
                 .await?;
+            self.check_client_details_types(uow.as_mut(), &settings)
+                .await?;
         }
         let now = self.clock.now();
         self.change_client_with(tenant, id, caller, |client| {
@@ -837,6 +852,7 @@ impl ApplicationService {
         let now = self.clock.now();
         let (random, digest) = (self.random.clone(), self.digest.clone());
         self.change_client_with(tenant, id, caller, move |client| {
+            client.snapshot().settings.check_workload_binding()?;
             client.rotate_secret(
                 command.lifetime,
                 command.keep_previous_for,
@@ -887,6 +903,7 @@ impl ApplicationService {
         let now = self.clock.now();
         let key = ClientKey::parse(jwk, now)?;
         self.change_client_with(tenant, id, caller, |client| {
+            client.snapshot().settings.check_workload_binding()?;
             Ok(((), vec![client.add_key(key, now)?]))
         })
         .await

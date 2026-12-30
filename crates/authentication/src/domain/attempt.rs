@@ -10,6 +10,13 @@ pub enum AttemptSubject {
     Identifier([u8; 32]),
     /// A network address, by its digest.
     Address([u8; 32]),
+    /// A phone number a code by text message was asked for, by the digest
+    /// the identifier step makes of it. Counted apart from signing in:
+    /// asking never locks anyone out.
+    TextMessageNumber([u8; 32]),
+    /// A network address that asked for a code by text message, by its
+    /// digest.
+    TextMessageAddress([u8; 32]),
 }
 
 impl AttemptSubject {
@@ -19,6 +26,8 @@ impl AttemptSubject {
         match self {
             Self::Identifier(_) => "identifier",
             Self::Address(_) => "address",
+            Self::TextMessageNumber(_) => "text_message_number",
+            Self::TextMessageAddress(_) => "text_message_address",
         }
     }
 
@@ -26,7 +35,10 @@ impl AttemptSubject {
     #[must_use]
     pub const fn key(&self) -> &[u8; 32] {
         match self {
-            Self::Identifier(key) | Self::Address(key) => key,
+            Self::Identifier(key)
+            | Self::Address(key)
+            | Self::TextMessageNumber(key)
+            | Self::TextMessageAddress(key) => key,
         }
     }
 }
@@ -54,8 +66,12 @@ impl LockoutRules {
     #[must_use]
     pub const fn limit_for(&self, subject: &AttemptSubject) -> u32 {
         match subject {
-            AttemptSubject::Identifier(_) => self.max_failures,
-            AttemptSubject::Address(_) => self.max_failures.saturating_mul(Self::ADDRESS_FACTOR),
+            AttemptSubject::Identifier(_) | AttemptSubject::TextMessageNumber(_) => {
+                self.max_failures
+            }
+            AttemptSubject::Address(_) | AttemptSubject::TextMessageAddress(_) => {
+                self.max_failures.saturating_mul(Self::ADDRESS_FACTOR)
+            }
         }
     }
 }

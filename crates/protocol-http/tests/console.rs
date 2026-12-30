@@ -77,6 +77,8 @@ struct World {
     units_of_work: InMemoryUnitOfWorkFactory,
     acme: TenantContext,
     globex: TenantContext,
+    /// The tenants' versions of the templates and the previews kept.
+    tenant_messages: hodor_notification::testing::tenant_messages::InMemoryTenantMessages,
 }
 
 /// The password every person of this world is given.
@@ -99,8 +101,17 @@ fn applications(
     hodor_oauth::api::ConsentService,
     hodor_oauth::api::ClaimMapperService,
     hodor_oauth::api::ClientRegistrationService,
+    hodor_oauth::api::AssertionIssuerService,
 ) {
     let stores = hodor_oauth::testing::InMemoryStores::default();
+    let assertion_issuers = hodor_oauth::testing::assertion_issuer_service(
+        Arc::new(units_of_work.clone()),
+        &stores,
+        &hodor_oauth::testing::AssertionSubjectsOf::new(
+            &hodor_oauth::testing::StandingOf::default(),
+        ),
+        clock.clone(),
+    );
     let client_registration = hodor_oauth::testing::client_registration_service(
         Arc::new(units_of_work.clone()),
         &stores,
@@ -129,8 +140,15 @@ fn applications(
             digest: Arc::new(FakeDigest),
             random: Arc::new(hodor_oauth::testing::DistinctRandom),
             clock,
-        });
-    (applications, consents, claim_mappers, client_registration)
+        })
+        .with_authorization_details_types(Arc::new(stores.authorization_details_types));
+    (
+        applications,
+        consents,
+        claim_mappers,
+        client_registration,
+        assertion_issuers,
+    )
 }
 
 /// The use cases of people's factors on in-memory stores, with
@@ -291,6 +309,7 @@ async fn world() -> World {
     let oauth = applications(&units_of_work, clock.clone());
     let authorization_parts = authorization_services(&units_of_work, clock.clone());
     let tenant_rows = InMemoryTenants::default();
+    let domain_rows = hodor_tenant::testing::InMemoryDomains::default();
     let tenants = TenantService::new(
         Arc::new(units_of_work.clone()),
         Arc::new(tenant_rows.clone()),
@@ -340,7 +359,10 @@ async fn world() -> World {
     );
     let idempotency_keys = hodor_tenant::testing::InMemoryIdempotencyKeys::default();
     let resource_locks = hodor_tenant::testing::InMemoryResourceLocks::default();
+    let tenant_messages =
+        hodor_notification::testing::tenant_messages::InMemoryTenantMessages::default();
     let administration = AdminState {
+        flows: None,
         tokens: tokens.clone(),
         authorization: authorization.clone(),
         identity: identity.clone(),
@@ -359,7 +381,7 @@ async fn world() -> World {
         key_rotation: hodor_keys::api::RotationPolicy::DEFAULT,
         // Trust domains are tested in `admin.rs`; here none is fetched.
         authority: None,
-        certificate_signing: None,
+        workload_access: None,
         trust_domains: hodor_keys::api::TrustDomainService::new(
             hodor_keys::api::TrustDomainPorts {
                 units_of_work: units(),
@@ -373,6 +395,7 @@ async fn world() -> World {
         applications: oauth.0,
         claim_mappers: oauth.2.clone(),
         client_registration: oauth.3.clone(),
+        assertion_issuers: oauth.4.clone(),
         client_certificate_authorities: hodor_oauth::api::ClientCertificateAuthorityService::new(
             hodor_oauth::api::ClientCertificateAuthorityPorts {
                 units_of_work: units(),
@@ -437,7 +460,8 @@ async fn world() -> World {
             Arc::new(FakeDigest),
             Arc::new(SequentialRandom::default()),
             clock.clone(),
-        ),
+        )
+        .retired(),
         backchannel_answers: {
             let stores = hodor_oauth::testing::InMemoryStores::default();
             hodor_oauth::api::BackchannelAnswers::new(hodor_oauth::api::BackchannelAnswerPorts {
@@ -479,9 +503,16 @@ async fn world() -> World {
         ),
         domains: hodor_tenant::testing::in_memory_domains(
             units(),
-            hodor_tenant::testing::InMemoryDomains::default(),
+            domain_rows.clone(),
             hodor_tenant::testing::FakeResolver::default(),
             clock.clone(),
+        ),
+        hosts: hodor_tenant::testing::in_memory_hosts(
+            units(),
+            domain_rows,
+            tenant_rows.clone(),
+            clock.clone(),
+            hodor_tenant::api::HostOffer::none(),
         ),
         routing: hodor_federation::api::RoutingService::new(hodor_federation::api::RoutingPorts {
             units_of_work: units(),
@@ -490,6 +521,27 @@ async fn world() -> World {
             verified: Arc::new(hodor_federation::testing::InMemoryVerifiedDomains::default()),
             clock: clock.clone(),
         }),
+        branding: hodor_tenant::testing::in_memory_branding(
+            units(),
+            tenant_rows.clone(),
+            hodor_tenant::testing::InMemoryLogos::default(),
+            clock.clone(),
+        ),
+        messages: hodor_notification::api::MessageService::new(
+            hodor_notification::api::MessagePorts {
+                units_of_work: units(),
+                templates: Arc::new(tenant_messages.clone()),
+                senders: Arc::new(tenant_messages.clone()),
+                brand: Arc::new(
+                    hodor_notification::testing::tenant_messages::FixedBrand::default(),
+                ),
+                domains: Arc::new(
+                    hodor_notification::testing::tenant_messages::HeldDomains::default(),
+                ),
+                clock: clock.clone(),
+            },
+            false,
+        ),
         posture: hodor_tenant::testing::in_memory_posture(
             units(),
             hodor_tenant::testing::InMemoryPosture::default(),
@@ -532,7 +584,10 @@ async fn world() -> World {
             globex: globex.clone(),
         }),
         Router::new()
-            .nest("/api/v1/admin", admin_routes(administration.clone()))
+            .nest(
+                "/api/v1/administration",
+                admin_routes(administration.clone()),
+            )
             .nest(
                 "/console/api",
                 console_routes(ConsoleState {
@@ -565,6 +620,7 @@ async fn world() -> World {
         units_of_work,
         acme,
         globex,
+        tenant_messages,
     }
 }
 
@@ -732,7 +788,7 @@ impl World {
         let me = self
             .send(
                 Method::GET,
-                "/t/acme/console/api/me",
+                "/tenants/acme/console/api/me",
                 With {
                     cookie: Some(&cookie),
                     ..With::default()
@@ -812,7 +868,7 @@ fn concrete(path: &str) -> String {
 }
 
 fn console(path: &str) -> String {
-    format!("/t/acme/console/api{path}")
+    format!("/tenants/acme/console/api{path}")
 }
 
 fn new_user() -> Option<serde_json::Value> {
@@ -1085,7 +1141,10 @@ impl World {
             .iter()
             .find(|cookie| cookie.starts_with("__Secure-hodor_signin="))
             .expect("the sign-in cookie of the step-up");
-        assert!(cookie.contains("Path=/t/acme/interaction"), "{cookie}");
+        assert!(
+            cookie.contains("Path=/tenants/acme/interaction"),
+            "{cookie}"
+        );
         let value = cookie
             .split(';')
             .next()
@@ -1459,7 +1518,7 @@ async fn the_administration_interface_does_not_ask_for_a_recent_sign_in() {
     let reply = world
         .send(
             Method::POST,
-            &format!("/t/acme/api/v1/admin/users/{ana}:suspend"),
+            &format!("/tenants/acme/api/v1/administration/users/{ana}:suspend"),
             With {
                 authorization: Some(&bearer),
                 body: Some(serde_json::json!({ "reason": "left" })),
@@ -1669,7 +1728,7 @@ async fn a_session_of_another_tenant_is_not_known_here() {
     let there = world
         .send(
             Method::GET,
-            "/t/globex/console/api/users",
+            "/tenants/globex/console/api/users",
             With {
                 cookie: Some(&cookie),
                 ..With::default()
@@ -1767,7 +1826,7 @@ async fn each_interface_knows_people_in_its_own_way_only() {
     let reply = world
         .send(
             Method::GET,
-            "/t/acme/api/v1/admin/users",
+            "/tenants/acme/api/v1/administration/users",
             With {
                 cookie: Some(&root.cookie),
                 ..With::default()
@@ -1780,8 +1839,8 @@ async fn each_interface_knows_people_in_its_own_way_only() {
     // Who is asking is a question for the console interface alone, and the
     // description for programs is served to programs.
     for path in [
-        "/t/acme/api/v1/admin/me",
-        "/t/acme/console/api/openapi.json",
+        "/tenants/acme/api/v1/administration/me",
+        "/tenants/acme/console/api/openapi.json",
     ] {
         let reply = world
             .send(
@@ -1977,7 +2036,7 @@ async fn the_posture_is_the_same_through_the_console_and_accepting_needs_a_recen
             world
                 .send(
                     Method::GET,
-                    &format!("/t/acme/api/v1/admin{path}"),
+                    &format!("/tenants/acme/api/v1/administration{path}"),
                     With {
                         authorization: Some(&bearer),
                         ..With::default()
@@ -2072,5 +2131,132 @@ async fn the_posture_is_the_same_through_the_console_and_accepting_needs_a_recen
         StatusCode::NO_CONTENT,
         "{}",
         withdrawn.body
+    );
+}
+
+/// A read of the console answered as it is, its headers and its bytes.
+async fn raw_get(
+    world: &World,
+    path: &str,
+    cookie: &str,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(path)
+        .header(header::HOST, "auth.example")
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .expect("request");
+    let response = world
+        .router
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("response");
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.expect("body").to_bytes();
+    (
+        parts.status,
+        parts.headers,
+        String::from_utf8(bytes.to_vec()).expect("text"),
+    )
+}
+
+#[tokio::test]
+async fn the_console_shows_a_preview_from_an_answer_of_its_own_to_the_person_who_asked() {
+    let world = world().await;
+    let root = world
+        .signed_in("root@example.com", &[Role::TenantAdministrator])
+        .await;
+    let version = serde_json::json!({
+        "subject": "Confirm your address at {{tenant_name}}",
+        "body": "Hello,\n\n[Confirm your address]({{link}})\n"
+    });
+    let preview = world
+        .send(
+            Method::POST,
+            &console("/message-templates/email_verification/en:preview"),
+            World::changing(&root, version.clone()),
+        )
+        .await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.body);
+    let address = preview.body["html_address"]
+        .as_str()
+        .expect("the console's preview has an address")
+        .to_owned();
+    assert!(
+        address.starts_with("/tenants/acme/console/api/message-previews/"),
+        "{address}"
+    );
+    assert_eq!(world.tenant_messages.previews_kept(), 1);
+
+    // The HTML, inert, framed only by the console.
+    let (status, headers, html) = raw_get(&world, &address, &root.cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html, preview.body["html"].as_str().expect("html"));
+    let header_of = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(header_of("content-type"), "text/html; charset=utf-8");
+    assert_eq!(
+        header_of("content-security-policy"),
+        hodor_protocol_http::PREVIEW_CONTENT_SECURITY_POLICY
+    );
+    assert_eq!(
+        header_of("content-security-policy"),
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox"
+    );
+    assert_eq!(header_of("x-content-type-options"), "nosniff");
+    assert_eq!(header_of("cache-control"), "no-store");
+    assert_eq!(header_of("cross-origin-resource-policy"), "same-origin");
+    assert_eq!(header_of("x-frame-options"), "SAMEORIGIN");
+
+    // Another administrator of the tenant does not read it.
+    let other = world
+        .signed_in("other@example.com", &[Role::TenantAdministrator])
+        .await;
+    let (status, _, _) = raw_get(&world, &address, &other.cookie).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // An auditor may not preview, and so reads no preview.
+    let auditor = world
+        .signed_in("auditor@example.com", &[Role::TenantAuditor])
+        .await;
+    let (status, _, _) = raw_get(&world, &address, &auditor.cookie).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Nobody reads it in another tenant.
+    let elsewhere = address.replace("/tenants/acme/", "/tenants/globex/");
+    let (status, _, _) = raw_get(&world, &elsewhere, &root.cookie).await;
+    assert_ne!(status, StatusCode::OK);
+    // Without a session, nothing.
+    let (status, _, _) = raw_get(&world, &address, "").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Five minutes later it is gone.
+    world
+        .clock
+        .advance(Duration::minutes(5) + Duration::seconds(1));
+    let (status, _, _) = raw_get(&world, &address, &root.cookie).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A tenant's sender is refused while the installation does not allow
+    // it.
+    let refused = world
+        .send(
+            Method::PUT,
+            &console("/message-sender"),
+            World::changing(
+                &root,
+                serde_json::json!({ "display_name": "Acme", "address": "no-reply@acme.example" }),
+            ),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused.body["code"],
+        "notification.tenant_senders_not_allowed"
     );
 }

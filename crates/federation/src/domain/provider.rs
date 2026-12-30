@@ -1,7 +1,11 @@
 //! Identity providers: who a tenant trusts to vouch for people.
 
+use crate::domain::lifecycle::{
+    DisablePolicy, GroupMapping, PolicyRun, Precedences, check_group_mappings, check_precedence,
+};
+use crate::domain::routing::RoutedDomain;
 use hodor_identity::api::{ClaimField, StandardClaims, is_attribute_name};
-use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp};
+use hodor_kernel::{DomainError, PublicKey, SealedSecret, Timestamp, UserId};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -19,6 +23,8 @@ hodor_kernel::define_id!(
 /// The most identity providers a tenant may have.
 pub(crate) const MAX_PROVIDERS: usize = 20;
 const MAX_SCOPES: usize = 16;
+/// Most domains a provider links accounts of by itself.
+pub const MAX_AUTOMATIC_LINKING_DOMAINS: usize = 20;
 
 /// The name of a provider in addresses. It never changes: it is part of
 /// the address registered at the provider.
@@ -75,6 +81,12 @@ pub enum ProviderKind {
     /// Microsoft accounts of several organizations: OpenID Connect, with
     /// an issuer for each organization.
     Microsoft,
+    /// Facebook Login, which issues no ID token to a site: its Graph
+    /// interface is asked who a person is. It vouches for no address.
+    Facebook,
+    /// Sign In with LinkedIn using OpenID Connect, with LinkedIn's quirks:
+    /// the secret in the body, no PKCE, and no nonce in the token.
+    LinkedIn,
 }
 
 impl ProviderKind {
@@ -88,6 +100,8 @@ impl ProviderKind {
             Self::Saml => "saml",
             Self::Apple => "apple",
             Self::Microsoft => "microsoft",
+            Self::Facebook => "facebook",
+            Self::LinkedIn => "linkedin",
         }
     }
 
@@ -104,6 +118,8 @@ impl ProviderKind {
             "saml" => Ok(Self::Saml),
             "apple" => Ok(Self::Apple),
             "microsoft" => Ok(Self::Microsoft),
+            "facebook" => Ok(Self::Facebook),
+            "linkedin" => Ok(Self::LinkedIn),
             _ => Err(stored_data_invalid()),
         }
     }
@@ -216,6 +232,12 @@ fn check_custom_attributes(
         return Err(invalid(
             "a custom attribute's name is a lowercase letter, then at most 63 lowercase \
              letters, digits and underscores",
+        ));
+    }
+    if kind == ProviderKind::Facebook && !custom.values().all(|field| is_graph_field(field)) {
+        return Err(facebook_invalid(
+            "a Facebook provider's custom attribute names a field of the Graph interface: a \
+             lowercase letter, then at most 63 lowercase letters, digits and underscores",
         ));
     }
     for given in custom.values() {
@@ -358,15 +380,54 @@ impl DirectorySettings {
     }
 }
 
+/// Read up to four independent signing pins. An empty set is allowed only
+/// for clients accepting unsigned requests.
+///
+/// # Errors
+/// Refuses malformed, duplicate or excessive pins.
+pub fn signing_keys<'a>(
+    certificates: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<hodor_saml::IdentityProviderKey>, DomainError> {
+    let mut keys = Vec::new();
+    for certificate in certificates {
+        if keys.len() >= 4 || certificate.len() > 16 * 1024 {
+            return Err(DomainError::invalid(
+                "federation.saml_invalid",
+                "at most four signing certificates of up to 16 kibibytes each",
+            ));
+        }
+        let key =
+            hodor_saml::IdentityProviderKey::from_certificate(certificate).map_err(|error| {
+                DomainError::invalid(
+                    "federation.saml_invalid",
+                    format!("the certificate cannot be used: {}", error.reason()),
+                )
+                .with_detail(error.reason())
+            })?;
+        if keys.contains(&key) {
+            return Err(DomainError::invalid(
+                "federation.saml_invalid",
+                "signing keys must be distinct",
+            ));
+        }
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
 /// What only a SAML identity provider has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SamlSettings {
     /// Where the person is sent with the request: the identity provider's
     /// single sign-on address for the HTTP-Redirect binding.
     pub single_sign_on_address: String,
+    /// Optional HTTP-Redirect endpoint for this provider.
+    pub single_logout_address: Option<String>,
     /// The identity provider's signing certificate, in PEM or as the
     /// base64 its metadata carries.
     pub certificate: String,
+    /// Other explicitly trusted signing keys during certificate rotation.
+    pub additional_certificates: Vec<String>,
     /// The attribute that carries the person's address.
     pub email_attribute: String,
     /// The attribute that carries the person's name.
@@ -383,28 +444,21 @@ impl SamlSettings {
     pub fn new(single_sign_on_address: &str, certificate: &str) -> Self {
         Self {
             single_sign_on_address: single_sign_on_address.to_owned(),
+            single_logout_address: None,
             certificate: certificate.to_owned(),
+            additional_certificates: Vec::new(),
             email_attribute: "email".to_owned(),
             name_attribute: "name".to_owned(),
             claim_attributes: ClaimAttributes::new(),
         }
     }
 
-    /// The key every response of this identity provider is checked with.
+    /// Read the configured signing pins in registration order.
     ///
     /// # Errors
-    ///
-    /// Returns `federation.saml_invalid` if the certificate cannot be used.
-    pub fn key(&self) -> Result<hodor_saml::IdentityProviderKey, DomainError> {
-        hodor_saml::IdentityProviderKey::from_certificate(&self.certificate).map_err(|error| {
-            // The reason is in the message as well, which is what an
-            // administrator reads.
-            DomainError::invalid(
-                "federation.saml_invalid",
-                format!("the certificate cannot be used: {}", error.reason()),
-            )
-            .with_detail(error.reason())
-        })
+    /// Refuses an invalid, repeated or excessive pin.
+    pub fn keys(&self) -> Result<Vec<hodor_saml::IdentityProviderKey>, DomainError> {
+        signing_keys(std::iter::once(&self.certificate).chain(&self.additional_certificates))
     }
 
     fn checked(mut self, development_hosts: &[String]) -> Result<Self, DomainError> {
@@ -416,10 +470,19 @@ impl SamlSettings {
         check_address(&self.single_sign_on_address, development_hosts).map_err(|_| {
             invalid("a single sign-on address is an HTTPS address without a fragment, at most 512 characters")
         })?;
-        if self.certificate.len() > 16 * 1024 {
-            return Err(invalid("a certificate is at most 16 kibibytes"));
+        if let Some(address) = &self.single_logout_address
+            && (address.contains('?')
+                || !address.starts_with("https://")
+                || check_address(address, &[]).is_err())
+        {
+            return Err(invalid(
+                "the single logout address must be HTTPS without a query or fragment",
+            ));
         }
-        self.key()?;
+        for certificate in &mut self.additional_certificates {
+            *certificate = certificate.trim().to_owned();
+        }
+        self.keys()?;
         if let Err(claim) = claim_fields(&self.claim_attributes) {
             return Err(DomainError::invalid(
                 "federation.saml_invalid",
@@ -689,6 +752,11 @@ pub struct ProviderSettings {
     /// Whether every address the provider gives is taken as vouched for,
     /// even when the provider does not say so.
     pub trusts_email: bool,
+    /// The domains for which the provider links an identity to an
+    /// existing account of the same address by itself, written as the
+    /// names of verified domains are. See `docs/architecture/contexts/
+    /// federation.md`, "Automatic linking".
+    pub automatic_linking_domains: Vec<String>,
     /// What only a directory has. There for the kind `ldap` and for no
     /// other.
     pub directory: Option<DirectorySettings>,
@@ -704,7 +772,37 @@ pub struct ProviderSettings {
     /// Which of the provider's claims or attributes gives which of the
     /// tenant's custom attributes, for a provider of any kind.
     pub custom_attributes: CustomAttributes,
+    /// For each field of a person the provider gives, whether a later
+    /// sign-in brings it up to date. See `docs/architecture/contexts/
+    /// federation.md`, "Keeping a person up to date".
+    pub precedence: Precedences,
+    /// Which exact value of which claim makes a person a member of which
+    /// group of the tenant. See "Groups from a provider".
+    pub group_mappings: Vec<GroupMapping>,
+    /// What happens to the people linked to it when it is disabled. See
+    /// "Disabling a provider".
+    pub on_disable: DisablePolicy,
 }
+
+/// The names of a provider's settings, as `federation.provider_changed`
+/// names those that changed.
+pub const SETTING_NAMES: [&str; 15] = [
+    "display_name",
+    "issuer",
+    "client_id",
+    "scopes",
+    "creates_users",
+    "trusts_email",
+    "automatic_linking_domains",
+    "directory",
+    "saml",
+    "apple",
+    "microsoft",
+    "custom_attributes",
+    "precedence",
+    "group_mappings",
+    "on_disable",
+];
 
 impl ProviderSettings {
     /// The scopes asked of an OpenID Connect provider unless said
@@ -718,10 +816,11 @@ impl ProviderSettings {
     #[must_use]
     pub fn default_scopes_for(kind: ProviderKind) -> Vec<String> {
         match kind {
-            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 ["openid", "email", "profile"].map(str::to_owned).to_vec()
             }
             ProviderKind::GitHub => ["read:user", "user:email"].map(str::to_owned).to_vec(),
+            ProviderKind::Facebook => ["public_profile", "email"].map(str::to_owned).to_vec(),
             ProviderKind::Apple => ["name", "email"].map(str::to_owned).to_vec(),
             ProviderKind::Ldap | ProviderKind::Saml => Vec::new(),
         }
@@ -736,7 +835,17 @@ impl ProviderSettings {
             ProviderKind::GitHub => Some("https://github.com"),
             ProviderKind::Apple => Some("https://appleid.apple.com"),
             ProviderKind::Microsoft => Some("https://login.microsoftonline.com/organizations/v2.0"),
+            ProviderKind::Facebook => Some(FACEBOOK),
+            ProviderKind::LinkedIn => Some("https://www.linkedin.com/oauth"),
         }
+    }
+
+    /// Whether a provider of this kind creates a person nobody knows yet
+    /// unless said otherwise: yes, but for Facebook, which vouches for no
+    /// address and so creates nobody.
+    #[must_use]
+    pub const fn creates_users_by_default(kind: ProviderKind) -> bool {
+        !matches!(kind, ProviderKind::Facebook)
     }
 
     /// Checks every setting against its rule and tidies what may be
@@ -841,7 +950,10 @@ impl ProviderSettings {
         }
         // An OpenID Connect provider issues no ID token unless asked for
         // `openid`; other kinds have no scope that must be there.
-        let needs_openid = matches!(kind, ProviderKind::OpenIdConnect | ProviderKind::Microsoft);
+        let needs_openid = matches!(
+            kind,
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn
+        );
         // A directory and a SAML identity provider are asked for nothing
         // by scope; Apple for its two scopes or none; every other kind is
         // asked for something.
@@ -903,9 +1015,154 @@ impl ProviderSettings {
                 ));
             }
         };
+        // Facebook vouches for no address, and anybody registers any
+        // address at Facebook and LinkedIn: no setting says otherwise, and
+        // neither is authoritative for a domain to link by itself.
+        if kind == ProviderKind::Facebook && (self.creates_users || self.trusts_email) {
+            return Err(facebook_invalid(
+                "a Facebook provider creates nobody and trusts no address: Facebook vouches for none",
+            ));
+        }
+        if kind == ProviderKind::Facebook && !self.automatic_linking_domains.is_empty() {
+            return Err(facebook_invalid(
+                "a Facebook provider links nobody by itself: Facebook vouches for no address",
+            ));
+        }
+        if kind == ProviderKind::LinkedIn && self.trusts_email {
+            return Err(DomainError::invalid(
+                "federation.linkedin_invalid",
+                "a LinkedIn provider trusts no address LinkedIn does not vouch for",
+            ));
+        }
+        if kind == ProviderKind::LinkedIn && !self.automatic_linking_domains.is_empty() {
+            return Err(DomainError::invalid(
+                "federation.linkedin_invalid",
+                "a LinkedIn provider links nobody by itself: anybody registers any address there",
+            ));
+        }
         check_custom_attributes(kind, &self.custom_attributes)?;
+        let lets_in_any_organization = self
+            .microsoft
+            .as_ref()
+            .is_some_and(|microsoft| microsoft.any_tenant);
+        self.automatic_linking_domains =
+            checked_linking_domains(&self.automatic_linking_domains, lets_in_any_organization)?;
+        let claim_attributes = self
+            .directory
+            .as_ref()
+            .map(|directory| &directory.claim_attributes)
+            .or_else(|| self.saml.as_ref().map(|saml| &saml.claim_attributes));
+        check_precedence(
+            kind,
+            &self.precedence,
+            claim_attributes,
+            &self.custom_attributes,
+        )?;
+        check_group_mappings(
+            kind,
+            lets_in_any_organization,
+            &self.group_mappings,
+            is_directory_attribute,
+        )?;
         Ok(self)
     }
+
+    /// The names of the settings that differ between these and `other`,
+    /// in the order of [`SETTING_NAMES`].
+    #[must_use]
+    pub fn differences(&self, other: &Self) -> Vec<&'static str> {
+        let differs = [
+            self.display_name != other.display_name,
+            self.issuer != other.issuer,
+            self.client_id != other.client_id,
+            self.scopes != other.scopes,
+            self.creates_users != other.creates_users,
+            self.trusts_email != other.trusts_email,
+            self.automatic_linking_domains != other.automatic_linking_domains,
+            self.directory != other.directory,
+            self.saml != other.saml,
+            self.apple != other.apple,
+            self.microsoft != other.microsoft,
+            self.custom_attributes != other.custom_attributes,
+            self.precedence != other.precedence,
+            self.group_mappings != other.group_mappings,
+            self.on_disable != other.on_disable,
+        ];
+        SETTING_NAMES
+            .into_iter()
+            .zip(differs)
+            .filter_map(|(name, differs)| differs.then_some(name))
+            .collect()
+    }
+
+    /// Whether this provider links the accounts of `domain`, written as
+    /// verified domains are, by itself.
+    #[must_use]
+    pub fn links_automatically_for(&self, domain: &str) -> bool {
+        self.automatic_linking_domains
+            .iter()
+            .any(|named| named == domain)
+    }
+}
+
+fn automatic_linking_invalid(message: String) -> DomainError {
+    DomainError::invalid("federation.automatic_linking_invalid", message)
+}
+
+/// The automatic linking domains as they are kept: each written as the
+/// names of verified domains are, each once, at most 20, and none for a
+/// Microsoft provider that lets in any organization, whose organizations
+/// give their people any address.
+fn checked_linking_domains(
+    given: &[String],
+    lets_in_any_organization: bool,
+) -> Result<Vec<String>, DomainError> {
+    if given.len() > MAX_AUTOMATIC_LINKING_DOMAINS {
+        return Err(automatic_linking_invalid(
+            "a provider names at most 20 automatic linking domains".to_owned(),
+        ));
+    }
+    if lets_in_any_organization && !given.is_empty() {
+        return Err(automatic_linking_invalid(
+            "a Microsoft provider that lets in any organization links nobody by itself".to_owned(),
+        ));
+    }
+    let mut domains: Vec<String> = Vec::with_capacity(given.len());
+    for name in given {
+        let Some(domain) = RoutedDomain::parse(name) else {
+            return Err(automatic_linking_invalid(format!(
+                "`{name}` is not a domain name as DNS writes it"
+            )));
+        };
+        let domain = domain.as_str().to_owned();
+        if domains.contains(&domain) {
+            return Err(automatic_linking_invalid(format!(
+                "`{domain}` is named twice"
+            )));
+        }
+        domains.push(domain);
+    }
+    Ok(domains)
+}
+
+/// Facebook's issuer: where its login dialog is.
+pub(crate) const FACEBOOK: &str = "https://www.facebook.com";
+
+fn facebook_invalid(message: &'static str) -> DomainError {
+    DomainError::invalid("federation.facebook_invalid", message)
+}
+
+/// Whether `field` is the name of a field of the Graph interface's user,
+/// such as `birthday`: a lowercase letter, then at most 63 lowercase
+/// letters, digits and underscores.
+#[must_use]
+pub(crate) fn is_graph_field(field: &str) -> bool {
+    let bytes = field.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
 fn scopes_invalid() -> DomainError {
@@ -993,6 +1250,9 @@ pub struct ProviderSnapshot {
     pub held_key: Option<HeldKey>,
     /// Whether it signs people in.
     pub status: ProviderStatus,
+    /// The run of a disable policy in progress, while the provider is
+    /// disabled and the worker applies it.
+    pub policy_run: Option<PolicyRun>,
     /// When it was added.
     pub created_at: Timestamp,
     /// When it was last changed.
@@ -1032,6 +1292,7 @@ impl IdentityProvider {
                 client_secret,
                 held_key: None,
                 status: ProviderStatus::Enabled,
+                policy_run: None,
                 created_at: now,
                 updated_at: now,
                 version: 0,
@@ -1069,7 +1330,8 @@ impl IdentityProvider {
         self.state.status == ProviderStatus::Enabled
     }
 
-    /// Replaces the settings. Returns whether anything changed.
+    /// Replaces the settings. Returns the names of those that changed,
+    /// none when nothing did.
     ///
     /// # Errors
     ///
@@ -1080,7 +1342,7 @@ impl IdentityProvider {
         settings: ProviderSettings,
         development_hosts: &[String],
         now: Timestamp,
-    ) -> Result<bool, DomainError> {
+    ) -> Result<Vec<&'static str>, DomainError> {
         let settings = settings.checked_for(self.state.kind, development_hosts)?;
         let key_of =
             |settings: &ProviderSettings| settings.apple.as_ref().map(|apple| apple.key_id.clone());
@@ -1089,12 +1351,13 @@ impl IdentityProvider {
                 "Apple's key identifier changes only with its key, by changing the secret",
             ));
         }
-        if settings == self.state.settings {
-            return Ok(false);
+        let changed = settings.differences(&self.state.settings);
+        if changed.is_empty() {
+            return Ok(changed);
         }
         self.state.settings = settings;
         self.state.updated_at = now;
-        Ok(true)
+        Ok(changed)
     }
 
     /// Replaces the sealed client secret.
@@ -1132,14 +1395,59 @@ impl IdentityProvider {
         Ok(())
     }
 
-    /// Sets the status. Returns whether anything changed.
+    /// Sets the status. Returns whether anything changed. Enabling stops
+    /// a run of a policy in progress, as [`IdentityProvider::enable`] does.
     pub fn set_status(&mut self, status: ProviderStatus, now: Timestamp) -> bool {
-        if self.state.status == status {
+        match status {
+            ProviderStatus::Enabled => self.enable(now).is_some(),
+            ProviderStatus::Disabled => self.disable(DisablePolicy::Keep, now),
+        }
+    }
+
+    /// Disables the provider with `policy`, the policy of this time: a run
+    /// starts for `end_sessions` and `unlink`. A disabled provider is
+    /// disabled again only to start a run of another policy than the one
+    /// in progress; `keep` then changes nothing. Returns whether anything
+    /// changed.
+    pub fn disable(&mut self, policy: DisablePolicy, now: Timestamp) -> bool {
+        let was_enabled = self.state.status == ProviderStatus::Enabled;
+        let starts_a_run =
+            policy.runs() && self.state.policy_run.is_none_or(|run| run.policy != policy);
+        if !was_enabled && !starts_a_run {
             return false;
         }
-        self.state.status = status;
+        self.state.status = ProviderStatus::Disabled;
+        if starts_a_run {
+            self.state.policy_run = Some(PolicyRun::start(policy, now));
+        }
         self.state.updated_at = now;
         true
+    }
+
+    /// Enables the provider, and stops a run of a policy in progress.
+    /// Returns `None` when it was enabled already, and otherwise the run
+    /// it stopped, if any.
+    pub fn enable(&mut self, now: Timestamp) -> Option<Option<PolicyRun>> {
+        if self.state.status == ProviderStatus::Enabled {
+            return None;
+        }
+        self.state.status = ProviderStatus::Enabled;
+        self.state.updated_at = now;
+        Some(self.state.policy_run.take())
+    }
+
+    /// Moves the run of the policy past `people`, the batch just done, by
+    /// identifier, last of all `last`.
+    pub fn advance_run(&mut self, last: UserId, people: u32) {
+        if let Some(run) = self.state.policy_run.as_mut() {
+            run.after = Some(last);
+            run.people = run.people.saturating_add(people);
+        }
+    }
+
+    /// Removes the run of the policy, once nobody is left, and answers it.
+    pub fn finish_run(&mut self) -> Option<PolicyRun> {
+        self.state.policy_run.take()
     }
 }
 
@@ -1242,11 +1550,15 @@ mod tests {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: None,
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         }
     }
 
@@ -1281,6 +1593,133 @@ mod tests {
 
     fn code(result: Result<ProviderSettings, DomainError>) -> String {
         result.map_or_else(|error| error.code().to_owned(), |_| "ok".to_owned())
+    }
+
+    fn facebook_settings() -> ProviderSettings {
+        ProviderSettings {
+            issuer: ProviderSettings::default_issuer_for(ProviderKind::Facebook)
+                .expect("Facebook's issuer")
+                .to_owned(),
+            client_id: "1234567890123456".to_owned(),
+            scopes: ProviderSettings::default_scopes_for(ProviderKind::Facebook),
+            creates_users: ProviderSettings::creates_users_by_default(ProviderKind::Facebook),
+            ..settings()
+        }
+    }
+
+    #[test]
+    fn a_facebook_provider_creates_nobody_and_trusts_no_address() {
+        assert_eq!(
+            code(facebook_settings().checked_for(ProviderKind::Facebook, &[])),
+            "ok"
+        );
+        assert_eq!(
+            facebook_settings().scopes,
+            ["public_profile", "email"],
+            "Facebook's own names of permissions, without openid"
+        );
+        assert!(!ProviderSettings::creates_users_by_default(
+            ProviderKind::Facebook
+        ));
+        assert!(ProviderSettings::creates_users_by_default(
+            ProviderKind::LinkedIn
+        ));
+        let mut creating = facebook_settings();
+        creating.creates_users = true;
+        assert_eq!(
+            code(creating.checked_for(ProviderKind::Facebook, &[])),
+            "federation.facebook_invalid"
+        );
+        let mut trusting = facebook_settings();
+        trusting.trusts_email = true;
+        assert_eq!(
+            code(trusting.checked_for(ProviderKind::Facebook, &[])),
+            "federation.facebook_invalid"
+        );
+        let mut linking = facebook_settings();
+        linking.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(
+            code(linking.checked_for(ProviderKind::Facebook, &[])),
+            "federation.facebook_invalid",
+            "no domain is Facebook's to vouch for"
+        );
+        let mut empty = facebook_settings();
+        empty.scopes = Vec::new();
+        assert_eq!(
+            code(empty.checked_for(ProviderKind::Facebook, &[])),
+            "federation.scopes_invalid"
+        );
+    }
+
+    #[test]
+    fn a_facebook_provider_names_fields_of_the_graph_interface_for_custom_attributes() {
+        let named = |given: &str| {
+            let mut settings = facebook_settings();
+            settings.custom_attributes = [("birthday".to_owned(), given.to_owned())]
+                .into_iter()
+                .collect();
+            code(settings.checked_for(ProviderKind::Facebook, &[]))
+        };
+        assert_eq!(named("birthday"), "ok");
+        assert_eq!(named("age_range"), "ok");
+        for wrong in ["Birthday", "1st", "a,b", "name{first}", &"x".repeat(65)] {
+            assert_eq!(named(wrong), "federation.facebook_invalid", "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_linkedin_provider_asks_for_openid_and_trusts_no_address() {
+        let linkedin = ProviderSettings {
+            issuer: ProviderSettings::default_issuer_for(ProviderKind::LinkedIn)
+                .expect("LinkedIn's issuer")
+                .to_owned(),
+            scopes: ProviderSettings::default_scopes_for(ProviderKind::LinkedIn),
+            ..settings()
+        };
+        assert_eq!(linkedin.issuer, "https://www.linkedin.com/oauth");
+        assert_eq!(
+            code(linkedin.clone().checked_for(ProviderKind::LinkedIn, &[])),
+            "ok"
+        );
+        let mut without_openid = linkedin.clone();
+        without_openid.scopes = vec!["profile".to_owned(), "email".to_owned()];
+        assert_eq!(
+            code(without_openid.checked_for(ProviderKind::LinkedIn, &[])),
+            "federation.scopes_invalid"
+        );
+        let mut linking = linkedin.clone();
+        linking.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(
+            code(linking.checked_for(ProviderKind::LinkedIn, &[])),
+            "federation.linkedin_invalid",
+            "no domain is LinkedIn's to vouch for"
+        );
+        let mut trusting = linkedin;
+        trusting.trusts_email = true;
+        assert_eq!(
+            code(trusting.checked_for(ProviderKind::LinkedIn, &[])),
+            "federation.linkedin_invalid"
+        );
+    }
+
+    #[test]
+    fn every_kind_is_stored_by_its_own_name() {
+        for kind in [
+            ProviderKind::OpenIdConnect,
+            ProviderKind::GitHub,
+            ProviderKind::Ldap,
+            ProviderKind::Saml,
+            ProviderKind::Apple,
+            ProviderKind::Microsoft,
+            ProviderKind::Facebook,
+            ProviderKind::LinkedIn,
+        ] {
+            assert_eq!(
+                ProviderKind::from_stored(kind.as_str()).expect("a kind"),
+                kind
+            );
+        }
+        assert!(ProviderKind::from_stored("gitlab").is_err());
     }
 
     #[test]
@@ -1355,10 +1794,11 @@ mod tests {
             team_id: "Z9Y8X7W6V5".to_owned(),
             key_id: "KEY1234567".to_owned(),
         });
-        assert!(
+        assert_eq!(
             provider
                 .change(other_team, &[], Timestamp::UNIX_EPOCH)
-                .expect("the team changes")
+                .expect("the team changes"),
+            ["apple"]
         );
         let key = HeldKey {
             id: HeldKeyId::generate(),
@@ -1515,6 +1955,68 @@ mod tests {
             let error = Alias::parse(invalid).expect_err(invalid);
             assert_eq!(error.code(), "federation.alias_invalid");
         }
+    }
+
+    #[test]
+    fn automatic_linking_domains_are_domain_names_each_once_and_never_for_any_organization() {
+        let with = |domains: &[&str]| ProviderSettings {
+            automatic_linking_domains: domains.iter().map(|&name| name.to_owned()).collect(),
+            ..settings()
+        };
+        let checked = with(&["Example.COM.", "staff.example.org"])
+            .checked_for(ProviderKind::OpenIdConnect, &[])
+            .expect("valid");
+        assert_eq!(
+            checked.automatic_linking_domains,
+            ["example.com", "staff.example.org"],
+            "written as verified domains are"
+        );
+        assert!(checked.links_automatically_for("example.com"));
+        assert!(!checked.links_automatically_for("other.example.com"));
+        assert!(
+            !settings().links_automatically_for("example.com"),
+            "none unless named"
+        );
+
+        for broken in [
+            &["example.com", "EXAMPLE.com"][..],
+            &["localhost"],
+            &["not a domain"],
+            &["ana@example.com"],
+            &[""],
+        ] {
+            assert_eq!(
+                code(with(broken).checked_for(ProviderKind::OpenIdConnect, &[])),
+                "federation.automatic_linking_invalid",
+                "{broken:?}"
+            );
+        }
+        let many: Vec<String> = (0..=MAX_AUTOMATIC_LINKING_DOMAINS)
+            .map(|index| format!("domain{index}.example.com"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            code(with(&many).checked_for(ProviderKind::OpenIdConnect, &[])),
+            "federation.automatic_linking_invalid"
+        );
+        assert_eq!(
+            code(
+                with(&many[..MAX_AUTOMATIC_LINKING_DOMAINS])
+                    .checked_for(ProviderKind::OpenIdConnect, &[])
+            ),
+            "ok"
+        );
+
+        // Any organization at Microsoft gives its people any address.
+        let mut any = microsoft_settings(COMMON_ISSUER, &[], true);
+        any.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(
+            code(any.checked_for(ProviderKind::Microsoft, &[])),
+            "federation.automatic_linking_invalid"
+        );
+        let mut one = microsoft_settings(ORGANIZATIONS_ISSUER, &[CONTOSO], false);
+        one.automatic_linking_domains = vec!["example.com".to_owned()];
+        assert_eq!(code(one.checked_for(ProviderKind::Microsoft, &[])), "ok");
     }
 
     #[test]
@@ -1683,11 +2185,15 @@ mod tests {
             scopes: Vec::new(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: Some(directory),
             saml: None,
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         }
         .checked_for(ProviderKind::Ldap, &["ldap.dev:389".to_owned()])
     }
@@ -1773,6 +2279,7 @@ mod tests {
             scopes: Vec::new(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             saml: Some(SamlSettings::new(
                 "https://idp.example.com/sso",
@@ -1781,6 +2288,9 @@ mod tests {
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         }
         .checked_for(ProviderKind::Saml, &[])
     }
@@ -1927,15 +2437,19 @@ mod tests {
         assert!(provider.is_enabled());
 
         assert!(
-            !provider
+            provider
                 .change(settings(), &[], later)
                 .expect("same settings")
+                .is_empty()
         );
         assert_eq!(provider.snapshot().updated_at, now);
 
         let mut renamed = settings();
         renamed.display_name = "Another name".to_owned();
-        assert!(provider.change(renamed, &[], later).expect("change"));
+        assert_eq!(
+            provider.change(renamed, &[], later).expect("change"),
+            ["display_name"]
+        );
         assert_eq!(provider.snapshot().updated_at, later);
 
         let mut broken = settings();
@@ -1946,5 +2460,107 @@ mod tests {
         assert!(provider.set_status(ProviderStatus::Disabled, later));
         assert!(!provider.set_status(ProviderStatus::Disabled, later));
         assert!(!provider.is_enabled());
+    }
+
+    #[test]
+    fn disabling_starts_the_run_of_its_policy_and_enabling_stops_it() {
+        let now = Timestamp::UNIX_EPOCH;
+        let later = now + std::time::Duration::from_secs(60);
+        let mut provider = IdentityProvider::create(
+            Alias::parse("corporate").expect("alias"),
+            ProviderKind::OpenIdConnect,
+            settings(),
+            SealedSecret::from_stored(vec![1]),
+            &[],
+            now,
+        )
+        .expect("provider");
+
+        // Keep: disabled, and no run; again with keep, nothing.
+        assert!(provider.disable(DisablePolicy::Keep, now));
+        assert!(!provider.is_enabled());
+        assert_eq!(provider.snapshot().policy_run, None);
+        assert!(!provider.disable(DisablePolicy::Keep, later));
+
+        // Disabled again with a stronger policy: its run starts.
+        assert!(provider.disable(DisablePolicy::EndSessions, later));
+        assert_eq!(
+            provider.snapshot().policy_run,
+            Some(PolicyRun::start(DisablePolicy::EndSessions, later))
+        );
+        // The policy of the run in progress, or keep, changes nothing.
+        assert!(!provider.disable(DisablePolicy::EndSessions, later));
+        assert!(!provider.disable(DisablePolicy::Keep, later));
+
+        // The run moves past each batch; another policy replaces it from
+        // its first person.
+        let last = UserId::generate();
+        provider.advance_run(last, 100);
+        let run = provider.snapshot().policy_run.expect("a run");
+        assert_eq!((run.after, run.people), (Some(last), 100));
+        assert!(provider.disable(DisablePolicy::Unlink, later));
+        let run = provider.snapshot().policy_run.expect("a run");
+        assert_eq!(
+            (run.policy, run.after, run.people),
+            (DisablePolicy::Unlink, None, 0)
+        );
+
+        // Enabling stops it and answers how far it went.
+        provider.advance_run(last, 3);
+        let stopped = provider.enable(later).expect("it was disabled");
+        assert_eq!(stopped.map(|run| run.people), Some(3));
+        assert!(provider.is_enabled());
+        assert_eq!(provider.snapshot().policy_run, None);
+        assert_eq!(provider.enable(later), None);
+
+        // A run finished is removed.
+        assert!(provider.disable(DisablePolicy::Unlink, later));
+        assert_eq!(
+            provider.finish_run().map(|run| run.policy),
+            Some(DisablePolicy::Unlink)
+        );
+        assert_eq!(provider.snapshot().policy_run, None);
+        assert!(!provider.is_enabled());
+    }
+
+    #[test]
+    fn the_settings_that_changed_are_named_and_the_lifecycle_s_are_checked_with_the_rest() {
+        let mut changed = settings();
+        changed.on_disable = DisablePolicy::Unlink;
+        changed.custom_attributes = [("department".to_owned(), "dept".to_owned())].into();
+        changed.precedence = [(
+            "custom_attributes.department".to_owned(),
+            crate::domain::lifecycle::Precedence::Provider,
+        )]
+        .into();
+        assert_eq!(
+            changed.differences(&settings()),
+            ["custom_attributes", "precedence", "on_disable"]
+        );
+        assert!(changed.clone().checked().is_ok());
+
+        // Removing the custom attribute leaves the precedence naming one
+        // the provider does not give.
+        let mut broken = changed;
+        broken.custom_attributes.clear();
+        assert_eq!(
+            broken.checked().map_err(|error| error.code().to_owned()),
+            Err("federation.precedence_invalid".to_owned())
+        );
+
+        let mut github = settings();
+        github.group_mappings = vec![GroupMapping {
+            claim: "company".to_owned(),
+            value: "Example".to_owned(),
+            group_id: hodor_kernel::GroupId::generate(),
+        }];
+        github.scopes = ProviderSettings::default_scopes_for(ProviderKind::GitHub);
+        github.issuer = "https://github.com".to_owned();
+        assert_eq!(
+            github
+                .checked_for(ProviderKind::GitHub, &[])
+                .map_err(|error| error.code().to_owned()),
+            Err("federation.group_mappings_invalid".to_owned())
+        );
     }
 }

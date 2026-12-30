@@ -94,7 +94,7 @@ The theme prints a notice that it reaches its end of life in May 2027. [Decision
 The versions are chosen by resolving `site/requirements.in` as the package index stood on a given date, so that the same command gives the same answer later. With [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv pip compile site/requirements.in --universal --python-version 3.13 --exclude-newer 2026-11-07 --generate-hashes --no-header -o site/requirements.txt
+uv pip compile site/requirements.in --universal --python-version 3.13 --exclude-newer 2026-12-13 --generate-hashes --no-header -o site/requirements.txt
 ```
 
 Move the date forward to take newer versions, and keep it at least two weeks behind the day of the change, so that a release that is withdrawn soon after it appears is not taken. Build the site with `--strict` before committing.

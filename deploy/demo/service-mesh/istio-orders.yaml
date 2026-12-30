@@ -1,4 +1,4 @@
-# Orders protected by Istio, as the service mesh guide writes it: its sidecar asks hodor-ext-authz about
+# The chart installs both workload policies. The Orders sidecar asks hodor-ext-authz about
 # every request and checks the tenant's tokens. A sidecar asks before it checks, and hodor-ext-authz checks the
 # token's signature itself; the ingress gateway checks the token first as well, and forwards it. The
 # demonstration fills in the tenant's issuer, which changes with each run; istiod reads its key set from Hodor.
@@ -18,34 +18,3 @@ spec:
     - issuer: ${issuer}
       jwksUri: ${issuer}/oauth2/jwks
       forwardOriginalToken: true
----
-apiVersion: security.istio.io/v1
-kind: RequestAuthentication
-metadata:
-  name: orders
-  namespace: shop
-spec:
-  selector:
-    matchLabels:
-      app: orders
-  jwtRules:
-    - issuer: ${issuer}
-      jwksUri: ${issuer}/oauth2/jwks
-      audiences:
-        - https://orders.example.com
-      forwardOriginalToken: true
----
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata:
-  name: orders-through-hodor
-  namespace: shop
-spec:
-  selector:
-    matchLabels:
-      app: orders
-  action: CUSTOM
-  provider:
-    name: hodor
-  rules:
-    - {}

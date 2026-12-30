@@ -136,6 +136,9 @@ nav:
           - guide/applications/rotate-a-client-secret.md
           - guide/applications/configure-a-client.md
           - guide/applications/add-claims-to-tokens.md
+          - guide/applications/sign-in-on-a-device.md
+          - guide/applications/trade-an-assertion-for-a-token.md
+          - guide/applications/ask-for-authorization-details.md
           - guide/applications/let-clients-register-themselves.md
           - guide/applications/set-the-oauth-settings.md
           - guide/applications/trust-authorities-for-client-certificates.md
@@ -153,6 +156,9 @@ nav:
           - guide/tenants/README.md
           - guide/tenants/verify-a-domain.md
           - guide/tenants/route-people-to-their-provider.md
+          - guide/tenants/brand-a-tenant.md
+          - guide/tenants/serve-a-tenant-on-its-own-host.md
+          - guide/tenants/write-a-tenants-messages.md
           - guide/tenants/delete-a-tenant.md
       - People:
           - guide/people/README.md
@@ -161,7 +167,9 @@ nav:
           - guide/people/change-an-email-address.md
           - guide/people/give-a-temporary-password.md
           - guide/people/set-the-policies-for-people.md
+          - guide/people/edit-the-sign-in-flow.md
           - guide/people/give-people-custom-attributes.md
+          - guide/people/offer-codes-by-text-message-and-hotp-tokens.md
           - guide/people/answer-a-request-about-a-persons-data.md
           - guide/people/manage-your-own-account.md
           - guide/people/security.md
@@ -170,6 +178,12 @@ nav:
           - guide/identity-providers/README.md
           - guide/identity-providers/add-sign-in-with-apple.md
           - guide/identity-providers/add-microsoft-accounts.md
+          - guide/identity-providers/add-facebook.md
+          - guide/identity-providers/add-gitlab.md
+          - guide/identity-providers/add-linkedin.md
+          - guide/identity-providers/link-existing-accounts.md
+          - guide/identity-providers/keep-people-up-to-date.md
+          - guide/identity-providers/disable-a-provider.md
       - The audit log:
           - guide/audit/README.md
           - guide/audit/how-it-works.md
@@ -196,6 +210,8 @@ nav:
       - Test environments: development/test-environments.md
       - Install with Docker: operations/install-with-docker.md
       - Install on Kubernetes: operations/install-on-kubernetes.md
+      - Migrate tenant endpoints: operations/tenant-endpoints.md
+      - MCP access: operations/mcp.md
       - Service meshes: operations/service-mesh.md
       - Envoy's external authorization: operations/hodor-ext-authz.md
       - Deployment: operations/deployment.md
@@ -250,6 +266,7 @@ nav:
       - security/outbound-http.md
       - security/secrets-at-rest.md
       - security/saml-attack-corpus.md
+      - security/saml-review.md
       - security/supply-chain.md
   - Product:
       - Documentation map: README.md
@@ -380,6 +397,17 @@ nav:
       - decisions/0123-verified-domains.md
       - decisions/0124-apple-and-microsoft-accounts-of-any-organization.md
       - decisions/0125-routing-and-home-realm-discovery.md
+      - decisions/0126-facebook-linkedin-and-gitlab.md
+      - decisions/0127-linking-with-proof-of-control.md
+      - decisions/0128-the-device-authorization-grant.md
+      - decisions/0129-a-tenants-brand.md
+      - decisions/0130-providers-lifecycle-and-what-they-say.md
+      - decisions/0131-a-tenants-own-host.md
+      - decisions/0132-a-tenants-messages.md
+      - decisions/0133-the-jwt-bearer-grant.md
+      - decisions/0134-hotp-text-messages-and-phone-numbers.md
+      - decisions/0135-editing-sign-in-flows.md
+      - decisions/0136-rich-authorization-requests.md
   - Contributing:
       - development/conventions.md
       - development/documentation-site.md

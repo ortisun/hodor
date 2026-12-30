@@ -1,6 +1,8 @@
 //! What the tenant context needs from storage.
 
 use crate::domain::domains::{DomainName, TenantDomain, TenantDomainId, TxtAnswer};
+use crate::domain::host::{TenantHost, TenantHostId};
+use crate::domain::logo::{Logo, LogoOwner};
 use crate::domain::posture::{PostureAcceptance, PostureAcceptanceId, PostureCheck, PostureDay};
 use crate::domain::purge::{AuditChainEnd, TenantPurge};
 use crate::domain::slug::Slug;
@@ -465,6 +467,76 @@ pub trait DomainStore: Send + Sync {
     ) -> Result<Option<TenantDomain>, DomainError>;
 }
 
+/// Stores the tenant's host: one at most. Every method works inside the
+/// tenant the unit of work is bound to.
+#[async_trait::async_trait]
+pub trait HostStore: Send + Sync {
+    /// The tenant's host, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn find(&self, uow: &mut dyn UnitOfWork) -> Result<Option<TenantHost>, DomainError>;
+
+    /// The tenant's host, if it has one, held until the unit of work ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn lock(&self, uow: &mut dyn UnitOfWork) -> Result<Option<TenantHost>, DomainError>;
+
+    /// Stores a new host. The tenant has none when it is called.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` with `tenant.host_changed` when the tenant has a host,
+    /// and with `tenant.host_domain_not_verified` when its domain is not
+    /// held.
+    async fn insert(&self, uow: &mut dyn UnitOfWork, host: &TenantHost) -> Result<(), DomainError>;
+
+    /// Removes the host `id` of the version `version`. Answers whether it
+    /// was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: TenantHostId,
+        version: u32,
+    ) -> Result<bool, DomainError>;
+}
+
+/// A host of the installation, as the web server in front asks about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedHost {
+    /// The host's name.
+    pub name: DomainName,
+    /// Its tenant, with the tenant's slug and status.
+    pub tenant: DirectoryEntry,
+}
+
+/// Finds the tenant of a host, across tenants: the read that resolves a
+/// request by its host, before any tenant is known. A host counts only
+/// while its tenant still holds its domain.
+#[async_trait::async_trait]
+pub trait HostDirectory: Send + Sync {
+    /// The tenant whose host `name` is, while it holds the domain.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the lookup fails.
+    async fn tenant_of(&self, name: &str) -> Result<Option<DirectoryEntry>, DomainError>;
+
+    /// Every host whose tenant holds its domain, ordered by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the lookup fails.
+    async fn list(&self) -> Result<Vec<ListedHost>, DomainError>;
+}
+
 /// Says which tenant holds a name: the one whose domain of that name is
 /// verified or failing. Across tenants, since a name is held once in the
 /// installation.
@@ -502,4 +574,52 @@ pub trait DomainResolver: Send + Sync {
     /// dot. Fails as [`TxtAnswer::Failed`], never as an error, within
     /// [`crate::api::LOOKUP_TIME_LIMIT`].
     async fn txt(&self, name: &str) -> TxtAnswer;
+}
+
+/// Stores the logos of a tenant and of its organizations: one at most for
+/// each owner. Every method works inside the tenant the unit of work is
+/// bound to.
+#[async_trait::async_trait]
+pub trait LogoStore: Send + Sync {
+    /// Stores a logo, replacing its owner's logo if it had one.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` with `identity.organization_not_found` when the owner is
+    /// an organization the tenant does not have.
+    async fn put(&self, uow: &mut dyn UnitOfWork, logo: &Logo) -> Result<(), DomainError>;
+
+    /// The logo of an owner, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        owner: LogoOwner,
+    ) -> Result<Option<Logo>, DomainError>;
+
+    /// A logo of the tenant or of one of its organizations, by the SHA-256
+    /// of its PNG.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails or holds data that cannot be read.
+    async fn find_by_sha256(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        sha256: &str,
+    ) -> Result<Option<Logo>, DomainError>;
+
+    /// Removes the logo of an owner, and returns it, if it had one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        owner: LogoOwner,
+    ) -> Result<Option<Logo>, DomainError>;
 }

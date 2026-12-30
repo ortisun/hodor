@@ -21,10 +21,11 @@ pub mod api {
     pub use crate::domain::settings::{
         ACR_MULTI_FACTOR, ACR_SINGLE_FACTOR, AdministratorSessionPolicy, AssuranceLevel,
         AssuranceLevels, AssuranceRequirement, AuthenticationPolicy,
-        BackchannelAuthenticationPolicy, BreachedUnreachable, Deprovisioning, DpopPolicy,
-        EmailSignInPolicy, GroupPolicy, LockoutPolicy, PasswordPolicy, ProvisioningPolicy,
-        PushedRequestPolicy, RegistrationPolicy, RetentionPolicy, SecondFactorPolicy,
-        SessionManagementPolicy, SessionPolicy, TenantSettings,
+        BackchannelAuthenticationPolicy, BreachedUnreachable, COUNTRY_CALLING_CODES,
+        Deprovisioning, DpopPolicy, EmailSignInPolicy, GroupPolicy, LockoutPolicy, MAX_COUNTRIES,
+        PasswordPolicy, ProvisioningPolicy, PushedRequestPolicy, RegistrationPolicy,
+        RetentionPolicy, SecondFactorPolicy, SessionLimitPolicy, SessionManagementPolicy,
+        SessionPolicy, TenantSettings, TextMessagePolicy, WhenReached, country_calling_code,
     };
     pub use crate::domain::slug::Slug;
 
@@ -56,6 +57,19 @@ pub mod api {
         posture_acceptance_not_found, posture_score,
     };
 
+    /// A tenant's brand: `docs/architecture/contexts/tenant.md`, "The
+    /// brand".
+    pub use crate::application::branding::{BrandingRead, BrandingService, TenantDescription};
+    pub use crate::application::ports::LogoStore;
+    pub use crate::domain::branding::{
+        Branding, CONTROL_CONTRAST, Color, DARK_BACKGROUNDS, LIGHT_BACKGROUNDS,
+        LONGEST_SIGN_IN_MESSAGE, Language, TEXT_CONTRAST, Theme, ThemeColors, contrast,
+    };
+    pub use crate::domain::logo::{
+        LARGEST_LOGO_BYTES, LONGEST_LOGO_SIDE, Logo, LogoId, LogoImage, LogoOwner, LogoSummary,
+        is_logo_name, logo_not_found, logo_too_large,
+    };
+
     /// Verified domains: `docs/architecture/contexts/tenant.md`,
     /// "Verified domains".
     pub use crate::application::domains::{
@@ -70,6 +84,16 @@ pub mod api {
         TOKEN_BYTES, TOKEN_LENGTH, TenantDomain, TenantDomainEvent, TenantDomainId,
         TenantDomainSnapshot, TxtAnswer, VerificationToken, domain_already_claimed, domain_changed,
         domain_name_invalid, domain_not_found, domain_taken, too_many_domains,
+    };
+
+    /// A tenant's host: `docs/architecture/contexts/tenant.md`, "A
+    /// tenant's host".
+    pub use crate::application::host::{HostPorts, HostRead, HostService};
+    pub use crate::application::ports::{HostDirectory, HostStore, ListedHost};
+    pub use crate::domain::host::{
+        HTTPS_PORT, HostOffer, HostRemoval, TenantHost, TenantHostEvent, TenantHostId,
+        TenantHostSnapshot, host_changed, host_domain_not_verified, host_not_found, host_reserved,
+        hosts_not_offered, origin_of,
     };
 
     /// Deleting a tenant: `docs/architecture/contexts/tenant.md`,
@@ -103,6 +127,6 @@ pub mod api {
     };
     pub use crate::domain::limits::{
         Bound, LONGEST_COUNTED_CLIENT_ID, LimitedEndpoint, MOST_PER_MINUTE, RequestLimit,
-        RequestLimitCeilings, RequestLimitPolicy, WINDOW_SECONDS, Window,
+        RequestLimitCeilings, RequestLimitPolicy, WINDOW_SECONDS, Window, counted_address,
     };
 }

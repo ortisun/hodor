@@ -13,6 +13,8 @@ import { ptBRTenant, ptBRTenantInvalid } from "./pt-BR-tenant";
 import { ptBRProviders, ptBRProvidersInvalid } from "./pt-BR-providers";
 import { ptBRAlerts, ptBRAlertsInvalid } from "./pt-BR-alerts";
 import { ptBRRouting, ptBRRoutingInvalid } from "./pt-BR-routing";
+import { ptBRFlow, ptBRFlowInvalid } from "./pt-BR-flow";
+import { ptBRMessages, ptBRMessagesInvalid } from "./pt-BR-messages";
 
 export const ptBR: Messages = {
   ...ptBRClients,
@@ -26,13 +28,34 @@ export const ptBR: Messages = {
   ...ptBRProviders,
   ...ptBRAlerts,
   ...ptBRRouting,
+  ...ptBRFlow,
+  ...ptBRMessages,
   locale: "pt-BR",
 
   product: "Hodor",
   console: "Console de administração",
   loading: "Carregando…",
+  skipContent: "Pular para o conteúdo",
+  accountSecurityLink: "Segurança da conta",
+  userMenu: "Menu da conta",
+  toggleMenu: "Menu de navegação",
+  filterUsers: "Buscar entre os usuários carregados",
+  userQuery: "Nome, e-mail ou identificador",
+  allStatuses: "Todas as situações",
+  clearFilters: "Limpar filtros",
+  noMatch: "Nenhum usuário encontrado",
+  noMatchHint: "Tente outro nome, identificador ou situação.",
+  dateTime: "Data e hora (UTC)",
+  selectDate: "Escolher data",
+  clearDate: "Limpar data",
+  applyDate: "Usar data",
+  timeUtc: "Hora (UTC)",
+  dayToday: "Hoje (UTC)",
+  pastDay: "Últimas 24 horas",
+  pastWeek: "Últimos 7 dias",
+  matchedUsers: (count, total) => `${count} de ${total} carregados`,
   scope: "Escopo",
-  navigation: "Principal",
+  navigation: "Navegação lateral",
   tenant: "Tenant",
 
   noAccessTitle: "Esta conta não tem acesso ao console",
@@ -99,7 +122,7 @@ export const ptBR: Messages = {
   sessionUntil: (time) => `Sessão do console até ${time}`,
   sessionUntilHint: (minutes) =>
     `A sessão do console termina 12 horas depois de começar, ou depois de ${minutes} minutos sem uso; então você prova quem é de novo.`,
-  searchOrRun: "Buscar ou executar um comando",
+  searchOrRun: "Buscar comandos",
   paletteHint: "Vá para uma tela ou cole o identificador de um usuário",
   goTo: (screen) => `Ir para ${screen}`,
   openUser: (id) => `Abrir o usuário ${id}`,
@@ -169,7 +192,7 @@ export const ptBR: Messages = {
   tryAgain: "Tentar de novo",
   loadMore: "Carregar mais",
 
-  usersLead: "As pessoas e os programas deste tenant, dos mais antigos aos mais novos.",
+  usersLead: "Gerencie pessoas e contas de serviço deste tenant.",
   createUser: "Criar usuário",
   noUsers: "Ainda não há usuários",
   noUsersHint: "As pessoas aparecem aqui quando se registram ou quando alguém da administração as cria.",
@@ -237,6 +260,16 @@ export const ptBR: Messages = {
   copyIdentifier: "Copiar o identificador",
   copied: "Copiado",
   identifiers: "Identificadores",
+  knownBrowsers: "Navegadores reconhecidos",
+  noBrowsers: "Nenhum navegador reconhecido.",
+  browserTrustExpiry: "A confiança expira em",
+  forgetBrowser: "Esquecer navegador",
+  forgetBrowserHelp: "Remover o reconhecimento e a confiança neste navegador? As sessões ativas permanecem abertas.",
+  recentSignIns: "Acessos recentes",
+  historySignedIn: "Entrada concluída",
+  historySteppedUp: "Verificação adicional",
+  historyRefused: "Limite de sessões atingido",
+  noRecentSignIns: "Nenhum acesso recente",
   sessions: "Sessões ativas",
   noSessions: "Nenhuma sessão ativa",
   noSessionsHint: "Este usuário não está conectado em lugar nenhum.",
@@ -297,14 +330,26 @@ export const ptBR: Messages = {
   removeConsequenceSessions: "Sessões ativas",
   removeConsequenceSessionsValue: "Não são encerradas",
   factorRemoved: "Removido.",
+  phoneNumber: "Número de telefone",
+  phoneOnlyThePerson:
+    "Só a própria pessoa adiciona um número de telefone, na página de segurança dela, digitando o código enviado a ele por mensagem de texto. Nenhum administrador adiciona um ou o marca como verificado.",
+  removePhoneNumber: "Remover o número de telefone",
+  phoneCountsAsSecondFactor: "Conta como segundo fator",
+  phoneSignsInOnly: "Não é segundo fator",
+  hotpToken: "Token HOTP",
+  noHotpOffered: "Esta instalação não oferece token HOTP.",
+  removeHotp: "Remover o token HOTP",
+  removeConsequenceIdentifier: "Pode entrar com o número, ou receber códigos nele",
+  removeConsequenceAddsAgain: "Um número de novo",
+  removeConsequenceAddsAgainValue: "Só a própria pessoa adiciona",
 
   level: (level) => `Nível ${level}`,
   levelFriction: ["sem confirmação", "confirme a consequência", "digite para confirmar"],
   typeToConfirm: (name) => `Digite ${name} para confirmar`,
 
-  auditLead: "Tudo o que aconteceu neste tenant, como foi registrado: filtre e leia dos mais antigos ou dos mais novos primeiro.",
-  noRecords: "Ainda não há registros de auditoria",
-  noRecordsHint: "Os registros aparecem um instante depois de algo acontecer.",
+  auditLead: "Localize eventos por responsável, ação, origem ou período.",
+  noRecords: "Nenhum registro encontrado",
+  noRecordsHint: "Confira os filtros ou aguarde o registro de novos eventos.",
   columnSequence: "Número",
   columnAction: "Ação",
   columnActor: "Autor",
@@ -320,7 +365,7 @@ export const ptBR: Messages = {
   hash: "Hash deste registro",
   close: "Fechar",
 
-  providersLead: "Os serviços com que as pessoas deste tenant podem entrar, além da senha. Em ordem de alias.",
+  providersLead: "Defina quais provedores de identidade podem ser usados para entrar.",
   addProvider: "Incluir provedor",
   noProviders: "Ainda não há provedores de identidade",
   noProvidersHint:
@@ -376,7 +421,7 @@ export const ptBR: Messages = {
   disableConsequenceOfferedValue: "Não mais",
   disableConsequenceSignIn: "As pessoas podem entrar por ele",
   disableConsequenceSignInValue: "Não, até ser ativado",
-  disableConsequenceAccounts: "Contas e vínculos de quem entrou por ele",
+  disableConsequenceAccounts: "Contas de quem entrou por ele",
   disableConsequenceAccountsValue: "Mantidos",
   enableProvider: "Ativar provedor",
   enableProviderTitle: (name) => `Ativar ${name}`,
@@ -394,7 +439,7 @@ export const ptBR: Messages = {
   modifiedConcurrently: "Outra pessoa mudou este provedor há um instante. Abra-o de novo para ver a mudança.",
 
   // Applications
-  applicationsLead: "O que pergunta ao Hodor quem é alguém: sites, aplicativos, serviços. Os mais antigos primeiro.",
+  applicationsLead: "Gerencie sites, aplicativos e serviços que usam o Hodor para autenticação.",
   addApplication: "Registrar aplicação",
   noApplications: "Nenhuma aplicação ainda",
   noApplicationsHint: "Uma aplicação tem clientes, que pedem tokens, e pode expor um servidor de recursos.",
@@ -446,8 +491,7 @@ export const ptBR: Messages = {
     client_secret_basic: "Um segredo que o Hodor lhe dá, enviado no cabeçalho Authorization.",
     client_secret_post: "Um segredo que o Hodor lhe dá, enviado no formulário da requisição.",
     private_key_jwt: "Uma asserção assinada com sua própria chave privada, cuja chave pública é adicionada aqui.",
-    self_signed_tls_client_auth:
-      "Um certificado próprio, repassado pelo proxy na frente do Hodor, cuja chave pública é adicionada aqui.",
+    self_signed_tls_client_auth: "O proxy encaminha um certificado com o SPIFFE ID da conta ou agente ou com o titular cadastrado para a aplicação.",
     spiffe_jwt:
       "O JWT-SVID que a malha de serviços ou o SPIRE dá à carga de trabalho, conferido com o bundle de um domínio de confiança deste tenant.",
     spiffe_x509:
@@ -462,7 +506,11 @@ export const ptBR: Messages = {
     client_credentials: "Credenciais do cliente: age por si",
     "urn:ietf:params:oauth:grant-type:token-exchange": "Troca de tokens: age por outra pessoa",
     "urn:openid:params:grant-type:ciba": "Autenticação pelo canal de retorno: a pessoa aprova no próprio dispositivo",
+    "urn:ietf:params:oauth:grant-type:device_code": "Autorização de dispositivo: a pessoa digita um código mostrado no aparelho",
+    "urn:ietf:params:oauth:grant-type:jwt-bearer": "Portador de JWT: troca a asserção de um emissor confiável",
   },
+  jwtBearerGrantHint:
+    "Apresenta apenas as asserções dos emissores de asserções que o listam. A interface de administração e o hodor-cli assertion-issuer os cadastram.",
 
   // Resource servers
   resourceServer: "Servidor de recursos",
@@ -543,8 +591,8 @@ export const ptBR: Messages = {
   enableClientLead: "Ele volta a receber tokens.",
   clientDisabled: (name) => `${name} desativado.`,
   clientEnabled: (name) => `${name} ativado.`,
-  workloadMethodLead:
-    "Um cliente que prova quem é com a identidade da sua carga de trabalho age como uma conta de serviço ou um agente, pede credenciais do cliente ou, para um agente, troca de tokens, e não tem segredo.",
+  workloadSpiffeRequired: "Autenticação bloqueada. Edite o cliente e informe o SPIFFE ID emitido para a conta ou o agente.",
+  workloadMethodLead: "Use o SPIFFE ID emitido para a conta de serviço ou o agente. Só agentes podem trocar tokens em nome de uma pessoa.",
   principalServiceAccountLabel: "Age como",
   principalServiceAccountHint: "O identificador da conta de serviço ou do agente. Copie-o da página dele.",
   principalNotAnIdentifier: "Isto não é o identificador de uma conta de serviço ou de um agente. Copie-o da página dele.",
@@ -779,10 +827,8 @@ export const ptBR: Messages = {
   workloadsTitle: { service_account: "Contas de serviço", agent: "Agentes" },
   workloadTitle: { service_account: "Conta de serviço", agent: "Agente" },
   workloadsLead: {
-    service_account:
-      "Programas deste tenant que agem por conta própria, com clientes, chaves de API e papéis, e nunca entram. Os mais antigos primeiro.",
-    agent:
-      "Programas que agem em nome de pessoas, com clientes, chaves de API e papéis, e nunca entram. Os mais antigos primeiro.",
+    service_account: "Serviços, contêineres e máquinas virtuais usam SPIFFE para acessar recursos com seus próprios papéis.",
+    agent: "Agentes se autenticam com SPIFFE. As regras de delegação definem quando podem agir em nome de uma pessoa.",
   },
   createWorkload: { service_account: "Criar conta de serviço", agent: "Criar agente" },
   createWorkloadTitle: { service_account: "Criar uma conta de serviço", agent: "Criar um agente" },
@@ -801,8 +847,7 @@ export const ptBR: Messages = {
     `Os clientes, as chaves de API e os papéis de ${name} continuam como estão: o identificador não muda.`,
   workloadCreated: (name: string) => `${name} criado.`,
   workloadChanged: (name: string) => `${name} mudado.`,
-  workloadClients:
-    "Um cliente da concessão de credenciais do cliente age como ele quando é criado com o identificador dele como principal, pela interface de administração ou por hodor-cli client add --principal.",
+  workloadClients: "Para usar esta identidade, configure um cliente confidencial com o identificador acima e o SPIFFE ID correspondente.",
   disableWorkload: "Desabilitar",
   disableWorkloadTitle: (name: string) => `Desabilitar ${name}`,
   workloadTokens: "Seus clientes e tokens",
@@ -824,12 +869,11 @@ export const ptBR: Messages = {
 
   // Chaves de API
   apiKeysTitle: "Chaves de API",
-  apiKeysLead:
-    "Cada chave faz o que seus escopos e os papéis de quem a detém permitem, na interface de administração ou na API de autorização. As mais novas primeiro.",
+  apiKeysLead: "As chaves de API foram desativadas. Use um cliente SPIFFE nas próximas solicitações. Você ainda pode consultar e revogar chaves antigas.",
   createApiKey: "Criar chave de API",
   createApiKeyTitle: (name: string) => `Criar uma chave de API para ${name}`,
   noApiKeys: "Nenhuma chave de API",
-  noApiKeysHint: "Uma chave deixa um programa agir como esta identidade sem pedir um token.",
+  noApiKeysHint: "Esta identidade não tem chaves de API antigas.",
   apiKeyHint: (hint: string) => `hodor_ak_${hint}`,
   columnScopes: "Escopos",
   neverUsed: "Nunca",
@@ -1033,7 +1077,7 @@ export const ptBR: Messages = {
   trustDomainNotFound: "Este domínio de confiança não existe neste tenant.",
   trustDomainNameTaken: "Este tenant já tem um domínio de confiança com este nome.",
   tooManyTrustDomains: "Este tenant já tem 50 domínios de confiança, o máximo que pode ter.",
-  spiffeIdTaken: "Um cliente de outra conta de serviço deste tenant já está vinculado a este identificador SPIFFE.",
+  spiffeIdTaken: "Este SPIFFE ID já pertence a outra conta de serviço ou agente deste tenant.",
   linkerdIdentityTaken: "Um cliente de outra conta de serviço deste tenant já está vinculado a esta identidade do Linkerd.",
 
   valueInvalid: {
@@ -1050,10 +1094,8 @@ export const ptBR: Messages = {
     "oauth.resource_server_name_invalid": "O nome deve ter de 1 a 100 caracteres, sem caracteres de controle.",
     "oauth.client_authentication_method_invalid":
       "Um cliente confidencial prova quem é com um segredo, sua própria chave ou a identidade da sua carga de trabalho; um cliente público, com nada.",
-    "oauth.client_principal_invalid":
-      "O principal deve ser uma conta de serviço ou um agente deste tenant que não foi removido; um cliente que prova a identidade da sua carga de trabalho age como uma conta de serviço.",
-    "oauth.client_spiffe_id_invalid":
-      "Um identificador SPIFFE é spiffe://, o nome de um domínio de confiança e um caminho, escrito exatamente, sem /* no fim. Um JWT-SVID ou um X509-SVID precisa de um; um certificado repassado precisa dele ou de uma identidade do Linkerd, não dos dois.",
+    "oauth.client_principal_invalid": "Selecione uma conta de serviço ou agente deste tenant. Para trocar tokens, selecione um agente.",
+    "oauth.client_spiffe_id_invalid": "Use um método SPIFFE e o ID exato, como spiffe://cluster.local/ns/shop/sa/orders. Não use curingas.",
     "oauth.client_linkerd_identity_invalid":
       "Uma identidade do Linkerd é escrita como o proxy do Linkerd a repassa, e só um cliente de uma identidade do Linkerd ou de um certificado repassado tem uma.",
     "oauth.client_certificate_bound_access_tokens_invalid":
@@ -1135,5 +1177,7 @@ export const ptBR: Messages = {
     ...ptBRProvidersInvalid,
     ...ptBRAlertsInvalid,
     ...ptBRRoutingInvalid,
+    ...ptBRFlowInvalid,
+    ...ptBRMessagesInvalid,
   },
 };

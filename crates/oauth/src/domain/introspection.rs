@@ -6,6 +6,7 @@
 
 use crate::domain::authorization::GrantId;
 use crate::domain::client::ClientId;
+use crate::domain::jwt_bearer::AssertionIssuerId;
 use crate::domain::openid::ReadAccessToken;
 use crate::domain::refresh::RefreshFamilyId;
 use crate::domain::token::{BasicCredentials, PresentedClient, TokenError, presented_client};
@@ -182,6 +183,10 @@ pub struct AccessTokenRecord {
     /// The `jti` of the token it was exchanged from; none unless it was
     /// made by exchange.
     pub parent_token_id: Option<String>,
+    /// The issuer of the assertion it was issued for, by the JWT bearer
+    /// grant: its principal is then a person or a workload, and the record
+    /// goes with the issuer. None otherwise.
+    pub assertion_issuer_id: Option<AssertionIssuerId>,
     /// When it expires.
     pub expires_at: Timestamp,
     /// When it was revoked.
@@ -207,6 +212,7 @@ impl AccessTokenRecord {
             family_id,
             principal_id: None,
             parent_token_id: None,
+            assertion_issuer_id: None,
             expires_at,
             revoked_at: None,
             revocation_reason: None,
@@ -217,6 +223,13 @@ impl AccessTokenRecord {
     #[must_use]
     pub const fn for_principal(mut self, principal: Option<UserId>) -> Self {
         self.principal_id = principal;
+        self
+    }
+
+    /// The same record, for a token issued for an assertion of `issuer`.
+    #[must_use]
+    pub const fn for_assertion_of(mut self, issuer: AssertionIssuerId) -> Self {
+        self.assertion_issuer_id = Some(issuer);
         self
     }
 
@@ -260,6 +273,10 @@ pub fn active_access_token(issuer: &str, token: &ReadAccessToken) -> Value {
     if let Some(confirmation) = &token.confirmation {
         answer["cnf"] = confirmation.clone();
     }
+    // Those the caller may learn about, which the service kept.
+    if let Some(details) = token.authorization_details.to_optional_value() {
+        answer[crate::domain::authorization_details::AUTHORIZATION_DETAILS] = details;
+    }
     answer
 }
 
@@ -277,12 +294,14 @@ pub struct ActiveRefreshToken<'a> {
     pub expires_at: Timestamp,
     /// When it was issued.
     pub issued_at: Timestamp,
+    /// The authorization details of its grant.
+    pub authorization_details: &'a crate::domain::authorization_details::AuthorizationDetails,
 }
 
 /// The answer about an active refresh token.
 #[must_use]
 pub fn active_refresh_token(issuer: &str, token: &ActiveRefreshToken<'_>) -> Value {
-    json!({
+    let mut answer = json!({
         "active": true,
         "scope": token.scopes.join(" "),
         "client_id": token.client_id.to_string(),
@@ -292,7 +311,11 @@ pub fn active_refresh_token(issuer: &str, token: &ActiveRefreshToken<'_>) -> Val
         "exp": token.expires_at.unix_timestamp(),
         "iat": token.issued_at.unix_timestamp(),
         "token_type": "refresh_token",
-    })
+    });
+    if let Some(details) = token.authorization_details.to_optional_value() {
+        answer[crate::domain::authorization_details::AUTHORIZATION_DETAILS] = details;
+    }
+    answer
 }
 
 #[cfg(test)]
@@ -377,11 +400,13 @@ mod tests {
             amr: None,
             organization: None,
             confirmation: Some(thumbprint.confirmation()),
+            authorization_details: crate::domain::authorization_details::AuthorizationDetails::none(
+            ),
         };
-        let answer = active_access_token("https://hodor.example.com/t/acme", &token);
+        let answer = active_access_token("https://hodor.example.com/tenants/acme", &token);
         assert_eq!(answer["cnf"], json!({ "x5t#S256": thumbprint.as_x5t() }));
         token.confirmation = None;
-        let answer = active_access_token("https://hodor.example.com/t/acme", &token);
+        let answer = active_access_token("https://hodor.example.com/tenants/acme", &token);
         assert!(answer.get("cnf").is_none());
     }
 
@@ -422,32 +447,34 @@ mod tests {
         let issued_at = Timestamp::from_unix_timestamp(1_700_000_000).expect("a time");
         let claims = signed_introspection_claims(
             inactive(),
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             "a-client",
             issued_at,
         );
         assert_eq!(
             claims,
             json!({
-                "iss": "https://hodor.example.com/t/acme",
+                "iss": "https://hodor.example.com/tenants/acme",
                 "aud": "a-client",
                 "iat": 1_700_000_000,
                 "token_introspection": {"active": false},
             })
         );
         let active = active_refresh_token(
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &ActiveRefreshToken {
                 scopes: &["openid".to_owned()],
                 client_id: ClientId::generate(),
                 subject: "a-person".to_owned(),
                 expires_at: Timestamp::from_unix_timestamp(1_700_000_600).expect("a time"),
                 issued_at,
+                authorization_details:
+                    &crate::domain::authorization_details::AuthorizationDetails::none(),
             },
         );
         let claims = signed_introspection_claims(
             active.clone(),
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             "a-client",
             issued_at,
         );

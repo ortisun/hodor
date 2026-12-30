@@ -43,6 +43,7 @@ All tables below have `tenant_id`, `created_at` and, where they are aggregates, 
 | `tenant` | `id`, `slug` (unique), `display_name`, `status`, `status_reason`, `settings jsonb`, `deletion_scheduled_for`, `version` | `tenant_id = id`. Settings live in this row as validated JSON, not in a separate table |
 | `domain` | `id`, `name` (unique in the tenant), `token`, `status`, `verified_at`, `check_outcome`, `failing_since`, `lost_at`, `next_check_at` | The [verified domains](contexts/tenant.md#verified-domains) |
 | `request_counter` | `tenant_id`, `endpoint`, `bound`, `key`, `window_start` | The counters of limits on requests |
+| `logo` | `id`; `tenant_id`, `organization_id` (null for the tenant's own; one logo for each owner), `sha256`, `png` (the PNG file Hodor wrote, not sealed: it is public), `width`, `height`, `changed_by`, `changed_at` | The [logos](contexts/tenant.md#logos) of the tenant and of its organizations, removed with the organization (migration 0188) |
 | `idempotency_key` | `id`; `tenant_id`, `caller_id`, `key` (unique), `fingerprint`, `sealed_answer`, `claimed_until`, `expires_at` | The keys of the administration interface, kept a day per tenant and caller |
 | `resource_lock` | `tenant_id`, `resource`, `holder`, `expires_at` | The lock of a resource while the administration interface changes it |
 
@@ -88,8 +89,10 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `auth_flow` | `id`, `name`, `kind` (browser, step-up, registration, recovery) | — |
-| `auth_flow_version` | `flow_id`, `version`, `definition jsonb`, `status`, `published_by` | Immutable once published |
+| `flow` | `tenant_id`, `in_force_version`, `report_only_version`, `report_only_until`, `next_version` | One row a tenant: which version of its [sign-in flow](contexts/authentication.md#editing-a-tenants-flow) is in force, null for the built-in one, and which is in report-only (migration 0200, Issue-191) |
+| `flow_version` | `tenant_id`, `number`, `state` (draft, final), `document jsonb`, `digest`, `drafted_by` | A final version is never changed or removed (migration 0200) |
+| `flow_publication` | `tenant_id`, `sequence`, `version`, `previous_version`, `rollback`, `published_by`, `published_at` | The history of what was in force (migration 0200) |
+| `flow_report` | `tenant_id`, `id`, `report_only_version`, `transaction_id`, `user_id`, `asked`, `would_ask`, `comparison` | What a version in report-only would have decided, kept 30 days after its run (migration 0201) |
 | `auth_transaction` | `id`, `flow_id`, `flow_version`, `state jsonb`, `candidate_user_id`, `return_ref`, `expires_at` | Short-lived; unlogged-table candidate |
 | `login_attempt` | `id`, `identifier_hash`, `user_id`, `ip`, `outcome`, `reason`, `occurred_at` | Partitioned by day; drives lockout |
 | `account_lock` | `user_id`, `locked_until`, `failure_count` | — |
@@ -109,22 +112,25 @@ Slug lookup goes through `platform.tenant_directory`, and the tenant that holds 
 | Table | Key columns | Notes |
 |---|---|---|
 | `application` | `id`, `name`, `type`, `branding` | — |
-| `client` | `id`, `application_id`, `client_id` (public identifier, unique per tenant), `client_type`, `auth_method`, `grant_types text[]`, `subject_type`, `sector_identifier`, `token_policy jsonb`, `require_par`, `require_dpop`, `first_party`, `status` | — |
+| `client` | `id`, `application_id`, `client_id` (public identifier, unique per tenant), `client_type`, `auth_method`, `grant_types text[]`, `subject_type`, `sector_identifier`, `token_policy jsonb`, `require_par`, `require_dpop`, `first_party`, `status`, `authorization_details_types text[]` | `authorization_details_types`, the [types it may ask for](contexts/oauth.md#which-types-a-client-may-ask-for), from migration 0202 |
 | `client_redirect_uri` | `client_id`, `uri`, `kind` (redirect, post-logout) | Exact-match lookup |
 | `client_secret` | `id`, `client_id`, `secret_hash`, `expires_at`, `revoked_at` | Several can be valid during rotation |
 | `client_key` | `client_id`, `jwks jsonb` or `jwks_uri` | For `private_key_jwt` |
 | `resource_server` | `id`, `application_id`, `identifier` (audience) | — |
 | `scope` | `id`, `resource_server_id`, `name`, `description`, `consent_required` | — |
+| `authorization_details_type` | `id`, `resource_server_id`, `type` (unique per tenant), `display jsonb`, `schema jsonb` | The [types of authorization details](contexts/oauth.md#types-of-authorization-details) of a resource server (migration 0202) |
 | `claim_mapper` | `id`, `client_id`, `kind`, `config jsonb`, `order` | — |
-| `consent` | `id`, `user_id`, `client_id`, `scopes text[]`, `granted_at`, `expires_at`, `revoked_at` | History kept; one active row per pair |
-| `grant` | `id`, `subject_id`, `client_id`, `session_id`, `scopes`, `audience`, `authorization_details jsonb`, `status`, `revoked_at` | — |
+| `consent` | `id`, `user_id`, `client_id`, `scopes text[]`, `granted_at`, `expires_at`, `revoked_at` | History kept in `consent_history`, which holds the [authorization details](contexts/oauth.md#what-the-person-is-asked) answered from migration 0203; one active row per pair |
+| `grant` | `id`, `subject_id`, `client_id`, `session_id`, `scopes`, `audience`, `authorization_details jsonb`, `status`, `revoked_at` | `authorization_details`, null when there are none, an array otherwise (migration 0203); erasing the person sets it to null |
 | `authorization_code` | `code_hash`, `grant_id`, `redirect_uri`, `code_challenge`, `nonce`, `expires_at`, `consumed_at` | — |
-| `refresh_token_family` | `id`, `grant_id`, `generation`, `absolute_expires_at`, `revoked_at`, `revoke_reason` | — |
+| `refresh_token_family` | `id`, `grant_id`, `generation`, `absolute_expires_at`, `revoked_at`, `revoke_reason`, `moved_authorization_details jsonb` | `moved_authorization_details`, what the last move asked for, for a retry (migration 0203); erasing the person sets it to null |
 | `refresh_token` | `token_hash`, `family_id`, `generation`, `issued_at`, `idle_expires_at`, `consumed_at`, `cnf_jkt` | Lookup by `(tenant_id, token_hash)` |
-| `pushed_request` | Built as rows of `authorization_request` with a `reference_hash` instead of a browser's `secret_hash` ([pushed authorization requests](contexts/oauth.md#pushed-authorization-requests), Decision 0045) | — |
-| `backchannel_authentication_request` | `request_hash`, `client_id`, `user_id`, `scopes`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `grant_id` | The [backchannel authentication requests](contexts/oauth.md#client-initiated-backchannel-authentication); lookup by `(tenant_id, request_hash)`. For a ping or push client, `delivery_mode` and the sealed `client_notification_token` and `auth_req_id` |
+| `pushed_request` | Built as rows of `authorization_request` with a `reference_hash` instead of a browser's `secret_hash` ([pushed authorization requests](contexts/oauth.md#pushed-authorization-requests), Decision 0045) | A request keeps its checked `authorization_details` in its `request`, with every other parameter |
+| `backchannel_authentication_request` | `request_hash`, `client_id`, `user_id`, `scopes`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `grant_id`, `authorization_details jsonb` | The [backchannel authentication requests](contexts/oauth.md#client-initiated-backchannel-authentication); lookup by `(tenant_id, request_hash)`. For a ping or push client, `delivery_mode` and the sealed `client_notification_token` and `auth_req_id` |
 | `backchannel_notification` | `request_id`, `client_id`, `mode`, `status`, `attempts`, `next_attempt_at`, `leased_until` | The [notifications of ping and push](contexts/oauth.md#ping-and-push), one per request; the worker's search by `next_attempt_at` across tenants |
-| `device_code` | `device_code_hash`, `user_code_hash`, `client_id`, `status`, `expires_at` | — |
+| `device_authorization` | `device_code_hash`, `user_code_hash`, `client_id`, `scopes`, `audiences`, `status`, `interval_seconds`, `last_polled_at`, `expires_at`, `user_id`, `grant_id`, `authorization_details jsonb` | The [device authorization requests](contexts/oauth.md#the-device-authorization-grant) (migration 0186); lookup by `(tenant_id, device_code_hash)`, and a pending one by `(tenant_id, user_code_hash)`. Both are SHA-256 hashes, never the codes |
+| `assertion_issuer` | `issuer`, `name`, `keys`, `jwks_uri`, `algorithms`, `scopes`, `max_lifetime_seconds`, `subject_rule`, `identity_provider_id` | The [issuers of assertions](contexts/oauth.md#the-issuers-of-assertions-a-tenant-trusts) a tenant trusts for the JWT bearer grant (migration 0196); unique by `(tenant_id, issuer)`. With `assertion_issuer_client`, the clients each lists, and `assertion_issuer_binding`, the subjects bound to workloads; `access_token.assertion_issuer_id` references it and goes with it |
+| `jwt_bearer_assertion` | `issuer`, `jti`, `expires_at` | The `jti` of assertions seen, so that each is used once (migration 0197); key `(tenant_id, issuer, jti)` |
 | `revoked_jti` | `jti`, `expires_at` | Deny-list for JWT access tokens; mirrored in Redis when present |
 
 ### `keys`

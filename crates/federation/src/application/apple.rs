@@ -25,9 +25,9 @@ const MAX_NAME_PART: usize = 100;
 /// installation at, without a path.
 #[must_use]
 pub fn form_post_address(public_url: &str, tenant_slug: &str, alias: &str) -> String {
-    format!(
-        "{}/t/{tenant_slug}/interaction/sign-in/providers/{alias}/form-post",
-        public_url.trim_end_matches('/')
+    crate::application::address::form_post_address_under(
+        &crate::application::address::installation_root(public_url, tenant_slug),
+        alias,
     )
 }
 
@@ -188,7 +188,7 @@ mod tests {
     fn the_form_post_address_is_the_providers_own() {
         assert_eq!(
             form_post_address("https://auth.example.com/", "acme", "apple"),
-            "https://auth.example.com/t/acme/interaction/sign-in/providers/apple/form-post"
+            "https://auth.example.com/tenants/acme/interaction/sign-in/providers/apple/form-post"
         );
     }
 }

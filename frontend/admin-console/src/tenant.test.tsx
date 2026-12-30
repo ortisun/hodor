@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { en } from "./messages/en";
 import { download } from "./parts/download";
 import { inOrder } from "./screens/SupportGrantsScreen";
-import { hasBound, levelsReady, limitsReady } from "./screens/SettingsScreen";
+import { countriesReady, hasBound, levelsReady, limitsReady } from "./screens/SettingsScreen";
 import { show } from "./showing";
 import { ANA, GRANT, grantBody, json, meBody, problem, SECURITY, tagged } from "./testing";
 
@@ -16,17 +16,30 @@ afterEach(() => {
 
 const OTHER_GRANT = "0193f3a0-0000-7000-8000-000000000091";
 
-/** The eleven documents of the tenant's settings, each read with its tag. */
+/**
+ * The twelve documents of the tenant's settings, each read with its tag.
+ * The second factor policy is read twice: by its own card and by the card
+ * of text messages, whose form warns when the tenant requires one.
+ */
 const settings = (permissions: string[] = SECURITY) => ({
   "GET /console/api/me": [json(200, meBody(permissions))],
   "GET /console/api/password-policy": [tagged(200, { min_length: 12, max_length: 128, history_depth: 5 }, "password-1")],
   "GET /console/api/breached-passwords": [tagged(200, { reject: true, when_unreachable: "allow" }, "breached-1")],
+  "GET /console/api/session-limit": [
+    tagged(200, { maximum: 2, when_reached: "end_oldest" }, "limit-1"),
+  ],
   "GET /console/api/session-policy": [
     tagged(200, { idle_timeout_seconds: 1800, absolute_timeout_seconds: 43200 }, "session-1"),
   ],
-  "GET /console/api/second-factor-policy": [tagged(200, { second_factor: "required" }, "second-1")],
+  "GET /console/api/second-factor-policy": [
+    tagged(200, { second_factor: "required" }, "second-1"),
+    tagged(200, { second_factor: "required" }, "second-1"),
+  ],
   "GET /console/api/registration-policy": [tagged(200, { registration: "closed" }, "registration-1")],
   "GET /console/api/email-sign-in": [tagged(200, { code: false, link: false }, "email-1")],
+  "GET /console/api/text-messages": [
+    tagged(200, { phone_numbers: false, sign_in: false, second_factor: false, countries: [] }, "texts-1"),
+  ],
   "GET /console/api/administrator-sessions": [
     tagged(200, { idle_minutes: 15, phishing_resistant_required: true }, "administrators-1"),
   ],
@@ -56,7 +69,7 @@ const settings = (permissions: string[] = SECURITY) => ({
       "limits-1",
     ),
   ],
-  "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "retention-1")],
+  "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 14 }, "retention-1")],
 });
 
 /** Opens the form of a card by its title. */
@@ -75,16 +88,18 @@ async function replace(user: ReturnType<typeof show>["user"], field: HTMLElement
 
 describe("the tenant's settings", () => {
   it("are under Settings, one card for each document, as the server has them", async () => {
-    show("/t/acme/console/settings", settings());
+    show("/tenants/acme/console/settings", settings());
     const link = await screen.findByRole("link", { name: en.tenantSettings });
-    expect(link.getAttribute("href")).toBe("/t/acme/console/settings");
+    expect(link.getAttribute("href")).toBe("/tenants/acme/console/settings");
     for (const title of [
       en.passwordPolicyTitle,
       en.breachedTitle,
+      en.sessionLimitTitle,
       en.sessionPolicyTitle,
       en.secondFactorTitle,
       en.registrationTitle,
       en.emailSignInTitle,
+      en.textMessagesTitle,
       en.administratorSessionsTitle,
       en.scimTitle,
       en.assuranceTitle,
@@ -102,7 +117,7 @@ describe("the tenant's settings", () => {
   });
 
   it("shows only the cards a person may read, without a way to change them", async () => {
-    const { sent } = show("/t/acme/console/settings", settings(["users:read"]));
+    const { sent } = show("/tenants/acme/console/settings", settings(["users:read"]));
     expect(await screen.findByRole("heading", { name: en.passwordPolicyTitle })).toBeTruthy();
     expect(await screen.findByText(en.characters(12))).toBeTruthy();
     expect(screen.queryByRole("heading", { name: en.assuranceTitle })).toBeNull();
@@ -113,9 +128,9 @@ describe("the tenant's settings", () => {
   });
 
   it("open for a person who reads only the assurance levels, with that card alone", async () => {
-    const { sent } = show("/t/acme/console/settings", settings(["assurance-levels:read"]));
+    const { sent } = show("/tenants/acme/console/settings", settings(["assurance-levels:read"]));
     const link = await screen.findByRole("link", { name: en.tenantSettings });
-    expect(link.getAttribute("href")).toBe("/t/acme/console/settings");
+    expect(link.getAttribute("href")).toBe("/tenants/acme/console/settings");
     expect(await screen.findByText("urn:hodor:acr:mfa")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: en.passwordPolicyTitle })).toBeNull();
     expect(screen.queryByRole("heading", { name: en.limitsTitle })).toBeNull();
@@ -125,7 +140,7 @@ describe("the tenant's settings", () => {
   });
 
   it("open for a person who reads only the audit log, with the retention alone", async () => {
-    const { sent } = show("/t/acme/console/settings", settings(["audit:read"]));
+    const { sent } = show("/tenants/acme/console/settings", settings(["audit:read"]));
     expect(await screen.findByRole("heading", { name: en.retentionTitle })).toBeTruthy();
     expect(await screen.findByText(en.keptForever)).toBeTruthy();
     expect(screen.getByRole("link", { name: en.tenantSettings })).toBeTruthy();
@@ -136,14 +151,14 @@ describe("the tenant's settings", () => {
   });
 
   it("stay closed, and out of the navigation, for a person who reads none of them", async () => {
-    const { sent } = show("/t/acme/console/settings", settings(["groups:read"]));
+    const { sent } = show("/tenants/acme/console/settings", settings(["groups:read"]));
     expect(await screen.findByRole("heading", { name: en.notFoundTitle })).toBeTruthy();
     expect(screen.queryByRole("link", { name: en.tenantSettings })).toBeNull();
     expect(sent.some((request) => request.path.startsWith("/console/api/") && request.path !== "/console/api/me")).toBe(false);
   });
 
   it("changes the password policy at level 2, with the tenant typed, the tag of its read and a warning when weaker", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/password-policy": [tagged(200, { min_length: 10, max_length: 64, history_depth: 5 }, "password-2")],
     });
@@ -164,7 +179,7 @@ describe("the tenant's settings", () => {
   });
 
   it("refuses a password policy outside its bounds before sending it", async () => {
-    const { sent, user } = show("/t/acme/console/settings", settings());
+    const { sent, user } = show("/tenants/acme/console/settings", settings());
     const dialog = await openCard(user, en.passwordPolicyTitle);
     await replace(user, within(dialog).getByLabelText(en.passwordMinLabel), "7");
     await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
@@ -172,8 +187,25 @@ describe("the tenant's settings", () => {
     expect(sent.some((request) => request.method === "PUT")).toBe(false);
   });
 
+  it("changes the maximum using the version of the session limit", async () => {
+    const { sent, user } = show("/tenants/acme/console/settings", {
+      ...settings(),
+      "PUT /console/api/session-limit": [
+        tagged(200, { maximum: 3, when_reached: "end_oldest" }, "limit-2"),
+      ],
+    });
+    const dialog = await openCard(user, en.sessionLimitTitle);
+    await replace(user, within(dialog).getByLabelText(en.sessionLimitMaximum), "3");
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(within(dialog).getByRole("button", { name: en.saveSessionLimit }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const put = sent.find((request) => request.method === "PUT");
+    expect(put?.body).toEqual({ maximum: 3, when_reached: "end_oldest" });
+    expect(put?.ifMatch).toBe('"limit-1"');
+  });
+
   it("asks for a session in minutes and hours, and sends seconds", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/session-policy": [
         tagged(200, { idle_timeout_seconds: 600, absolute_timeout_seconds: 28800 }, "session-2"),
@@ -193,7 +225,7 @@ describe("the tenant's settings", () => {
   });
 
   it("says what turning the second factor off and opening registration let in", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/second-factor-policy": [tagged(200, { second_factor: "not_required" }, "second-2")],
       "PUT /console/api/registration-policy": [tagged(200, { registration: "open" }, "registration-2")],
@@ -220,7 +252,7 @@ describe("the tenant's settings", () => {
   });
 
   it("changes email sign-in and SCIM deprovisioning at level 1, without typing", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/email-sign-in": [tagged(200, { code: true, link: false }, "email-2")],
       "PUT /console/api/scim-deprovisioning": [tagged(200, { deprovisioning: "delete" }, "scim-2")],
@@ -247,7 +279,7 @@ describe("the tenant's settings", () => {
   });
 
   it("says that administrators' sessions apply to the person using the console, and warns when the key rule goes", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/administrator-sessions": [
         tagged(200, { idle_minutes: 5, phishing_resistant_required: false }, "administrators-2"),
@@ -267,7 +299,7 @@ describe("the tenant's settings", () => {
   });
 
   it("adds an assurance level, its requirement one not yet taken, and sends them all", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/assurance-levels": [
         tagged(200, { levels: [{ acr: "urn:hodor:acr:single-factor", requirement: "single_factor" }] }, "levels-2"),
@@ -294,7 +326,7 @@ describe("the tenant's settings", () => {
   });
 
   it("adds a bound on requests at level 1, and shows the bounds in force beside the ceiling", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/request-limits": [
         tagged(
@@ -321,9 +353,9 @@ describe("the tenant's settings", () => {
   });
 
   it("keeps audit records and an account asked to be deleted for a time, at level 2, saying that the worker removes the oldest", async () => {
-    const { sent, user } = show("/t/acme/console/settings", {
+    const { sent, user } = show("/tenants/acme/console/settings", {
       ...settings(),
-      "PUT /console/api/retention": [tagged(200, { audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 7 }, "retention-2")],
+      "PUT /console/api/retention": [tagged(200, { audit_records_days: 365, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 7 }, "retention-2")],
     });
     const dialog = await openCard(user, en.retentionTitle);
     await user.click(within(dialog).getByRole("switch", { name: en.retentionAuditForever }));
@@ -339,12 +371,107 @@ describe("the tenant's settings", () => {
     expect(await screen.findByText(en.days(365))).toBeTruthy();
     expect(await screen.findByText(en.days(7))).toBeTruthy();
     const put = sent.find((request) => request.method === "PUT");
-    expect(put?.body).toEqual({ audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 7 });
+    expect(put?.body).toEqual({ audit_records_days: 365, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 7 });
     expect(put?.ifMatch).toBe('"retention-1"');
   });
 
+  it("changes text messages at level 2: phone numbers first, then their uses, with the countries", async () => {
+    const { sent, user } = show("/tenants/acme/console/settings", {
+      ...settings(),
+      "PUT /console/api/text-messages": [
+        tagged(200, { phone_numbers: true, sign_in: true, second_factor: true, countries: ["55", "351"] }, "texts-2"),
+      ],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    expect(within(dialog).getByText(en.level(2), { exact: false })).toBeTruthy();
+    // The uses stay off while phone numbers are off.
+    const signIn = within(dialog).getByRole("switch", { name: en.textSignInLabel });
+    expect(signIn.getAttribute("aria-disabled") === "true" || signIn.hasAttribute("disabled")).toBe(true);
+    await user.click(within(dialog).getByRole("switch", { name: en.phoneNumbersLabel }));
+    // Phone numbers on with no country is not one the server takes.
+    expect(within(dialog).getByText(en.countriesRule)).toBeTruthy();
+    for (const country of ["55", "351"]) {
+      await user.click(within(dialog).getByRole("button", { name: en.addCountry }));
+      const fields = within(dialog).getAllByLabelText(en.countryLabel);
+      await user.click(fields[fields.length - 1] as HTMLElement);
+      await user.paste(country);
+    }
+    expect(within(dialog).queryByText(en.countriesRule)).toBeNull();
+    await user.click(within(dialog).getByRole("switch", { name: en.textSignInLabel }));
+    expect(within(dialog).getByText(en.textSignInOnWarning)).toBeTruthy();
+    await user.click(within(dialog).getByRole("switch", { name: en.textSecondFactorLabel }));
+    const save = within(dialog).getByRole("button", { name: en.saveTextMessages });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(save);
+    expect(await screen.findByText("+55, +351")).toBeTruthy();
+    const put = sent.find((request) => request.method === "PUT");
+    expect(put?.path).toBe("/console/api/text-messages");
+    expect(put?.body).toEqual({ phone_numbers: true, sign_in: true, second_factor: true, countries: ["55", "351"] });
+    expect(put?.ifMatch).toBe('"texts-1"');
+  });
+
+  it("says what turning the second factor of text messages off does while the tenant requires one, and turns the uses off with phone numbers", async () => {
+    const on = { phone_numbers: true, sign_in: true, second_factor: true, countries: ["55"] };
+    const { sent, user } = show("/tenants/acme/console/settings", {
+      ...settings(),
+      "GET /console/api/text-messages": [tagged(200, on, "texts-1")],
+      "PUT /console/api/text-messages": [
+        tagged(200, { phone_numbers: false, sign_in: false, second_factor: false, countries: ["55"] }, "texts-2"),
+      ],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    expect(within(dialog).queryByText(en.textSignInOnWarning)).toBeNull();
+    await user.click(within(dialog).getByRole("switch", { name: en.textSecondFactorLabel }));
+    expect(within(dialog).getByText(en.textSecondFactorOffWarning)).toBeTruthy();
+    await user.click(within(dialog).getByRole("switch", { name: en.phoneNumbersLabel }));
+    expect(within(dialog).getByRole<HTMLInputElement>("switch", { name: en.textSignInLabel }).checked).toBe(false);
+    expect(within(dialog).getByRole<HTMLInputElement>("switch", { name: en.textSecondFactorLabel }).checked).toBe(false);
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(within(dialog).getByRole("button", { name: en.saveTextMessages }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent.find((request) => request.method === "PUT")?.body).toEqual({
+      phone_numbers: false,
+      sign_in: false,
+      second_factor: false,
+      countries: ["55"],
+    });
+  });
+
+  it("does not warn about the second factor of text messages when the tenant requires none", async () => {
+    const { user } = show("/tenants/acme/console/settings", {
+      ...settings(),
+      "GET /console/api/second-factor-policy": [
+        tagged(200, { second_factor: "not_required" }, "second-1"),
+        tagged(200, { second_factor: "not_required" }, "second-1"),
+      ],
+      "GET /console/api/text-messages": [
+        tagged(200, { phone_numbers: true, sign_in: false, second_factor: true, countries: ["55"] }, "texts-1"),
+      ],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    await user.click(within(dialog).getByRole("switch", { name: en.textSecondFactorLabel }));
+    expect(within(dialog).queryByText(en.textSecondFactorOffWarning)).toBeNull();
+  });
+
+  it("shows the server's refusal of a text message policy in the form", async () => {
+    const { user } = show("/tenants/acme/console/settings", {
+      ...settings(),
+      "GET /console/api/text-messages": [
+        tagged(200, { phone_numbers: true, sign_in: false, second_factor: false, countries: ["55"] }, "texts-1"),
+      ],
+      "PUT /console/api/text-messages": [problem(422, "tenant.settings_invalid")],
+    });
+    const dialog = await openCard(user, en.textMessagesTitle);
+    await user.click(within(dialog).getByRole("switch", { name: en.textSignInLabel }));
+    await user.type(within(dialog).getByLabelText(en.typeToConfirm("acme")), "acme");
+    await user.click(within(dialog).getByRole("button", { name: en.saveTextMessages }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
   it("shows the latest when the document changed since it was read", async () => {
-    const { user } = show("/t/acme/console/settings", {
+    const { user } = show("/tenants/acme/console/settings", {
       ...settings(),
       "PUT /console/api/email-sign-in": [problem(412, "request.precondition_failed")],
     });
@@ -356,11 +483,28 @@ describe("the tenant's settings", () => {
 });
 
 describe("the rules of the settings' forms", () => {
+  it("takes from one to fifty country calling codes, each once, while phone numbers are on", () => {
+    expect(countriesReady([], false)).toBe(true);
+    expect(countriesReady([], true)).toBe(false);
+    expect(countriesReady(["55", "351", "1"], true)).toBe(true);
+    expect(countriesReady([" 55 "], true)).toBe(true);
+    expect(countriesReady(["55", "55"], true)).toBe(false);
+    expect(countriesReady(["+55"], true)).toBe(false);
+    expect(countriesReady(["0"], true)).toBe(false);
+    expect(countriesReady(["1234"], true)).toBe(false);
+    expect(countriesReady([""], false)).toBe(false);
+    expect(countriesReady(Array.from({ length: 50 }, (_, index) => String(index + 1)), true)).toBe(true);
+    expect(countriesReady(Array.from({ length: 51 }, (_, index) => String(index + 1)), true)).toBe(false);
+  });
+
   it("offers no bound per client where an endpoint has none", () => {
     expect(hasBound("token", "client")).toBe(true);
     expect(hasBound("interaction", "client")).toBe(false);
     expect(hasBound("authorization_api", "address")).toBe(true);
     expect(limitsReady([{ endpoint: "identity_provider", bound: "client", count: "5" }])).toBe(false);
+    expect(hasBound("device_authorization", "client")).toBe(true);
+    expect(hasBound("device_verification", "client")).toBe(false);
+    expect(limitsReady([{ endpoint: "device_verification", bound: "address", count: "20" }])).toBe(true);
     expect(
       limitsReady([
         { endpoint: "token", bound: "address", count: "5" },
@@ -404,7 +548,7 @@ describe("support grants", () => {
   });
 
   it("lists the grants that wait first, with who asks, why, each permission in words and the minutes", async () => {
-    show("/t/acme/console/support-grants", grants());
+    show("/tenants/acme/console/support-grants", grants());
     expect(await screen.findByText(en.grantWaiting(1))).toBeTruthy();
     const rows = screen.getAllByRole("row");
     expect(within(rows[1] as HTMLElement).getByText(grantBody().reason)).toBeTruthy();
@@ -418,7 +562,7 @@ describe("support grants", () => {
   });
 
   it("approves a grant read whole, at level 2, with the tenant typed and the tag of its read", async () => {
-    const { sent, user } = show("/t/acme/console/support-grants", {
+    const { sent, user } = show("/tenants/acme/console/support-grants", {
       ...grants(),
       [`GET /console/api/support-grants/${GRANT}`]: [tagged(200, grantBody(), "grant-1")],
       [`POST /console/api/support-grants/${GRANT}:approve`]: [
@@ -446,7 +590,7 @@ describe("support grants", () => {
   });
 
   it("denies a grant that waits, and ends one in force, at level 1", async () => {
-    const { sent, user } = show("/t/acme/console/support-grants", {
+    const { sent, user } = show("/tenants/acme/console/support-grants", {
       ...grants(),
       [`GET /console/api/support-grants/${GRANT}`]: [
         tagged(200, grantBody(), "grant-1"),
@@ -484,7 +628,7 @@ describe("support grants", () => {
   });
 
   it("offers no answer to someone who may only read grants", async () => {
-    const { user } = show("/t/acme/console/support-grants", {
+    const { user } = show("/tenants/acme/console/support-grants", {
       ...grants(),
       "GET /console/api/me": [json(200, meBody(["support-grants:read"]))],
       [`GET /console/api/support-grants/${GRANT}`]: [tagged(200, grantBody(), "grant-1")],
@@ -510,14 +654,14 @@ describe("the audit log's chain and export", () => {
   });
 
   it("shows the head of the chain, its every digit, and where retention last cut it", async () => {
-    show("/t/acme/console/audit", audit());
+    show("/tenants/acme/console/audit", audit());
     expect(await screen.findByText("9007199254740993")).toBeTruthy();
     expect(screen.getByText("9a41")).toBeTruthy();
     expect(screen.getByText("5d1c")).toBeTruthy();
   });
 
   it("says a chain never cut", async () => {
-    show("/t/acme/console/audit", {
+    show("/tenants/acme/console/audit", {
       ...audit(),
       "GET /console/api/audit-chain": [json(200, { head: { sequence: 4, hash: "aa" }, anchor: null })],
     });
@@ -530,7 +674,7 @@ describe("the audit log's chain and export", () => {
       `{"sequence":100,"hash":"aa"}`,
       `{"end":true,"records":1,"last":{"sequence":100,"hash":"aa"},"next":101}`,
     ].join("\n");
-    const { sent, user } = show("/t/acme/console/audit", {
+    const { sent, user } = show("/tenants/acme/console/audit", {
       ...audit(),
       "GET /console/api/audit-records/export?from=100": [
         new Response(lines, {
@@ -562,7 +706,7 @@ describe("the audit log's chain and export", () => {
   });
 
   it("offers the export to whoever may read the audit log, an auditor too", async () => {
-    show("/t/acme/console/audit", audit(["audit:read"]));
+    show("/tenants/acme/console/audit", audit(["audit:read"]));
     expect(await screen.findByText("9a41")).toBeTruthy();
     expect(screen.getByRole("button", { name: en.exportAuditLog })).toBeTruthy();
   });

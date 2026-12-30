@@ -6,15 +6,26 @@
 //! identity is never let into an existing account because of an email
 //! address.
 
+pub(crate) mod logout;
+use crate::application::address::{
+    SignInAddress, callback_address_under, form_post_address_under, installation_root,
+    saml_assertion_consumer_address_under,
+};
 use crate::application::apple::{self, PostedName};
+use crate::application::facebook::FacebookClient;
 use crate::application::github::GitHubClient;
 use crate::application::openid::{OpenIdClient, VerifiedIdentity};
 use crate::application::ports::{
-    DirectoryAnswer, DirectoryClient, DirectoryQuery, LockoutPolicy, PendingAuthorizationStore,
+    DirectoryAnswer, DirectoryClient, DirectoryQuery, HostOrigins, LockoutPolicy,
+    PendingAuthorizationStore, PendingLinkStore, VerifiedDomains,
 };
 use crate::application::saml::{self, SamlClient};
 use crate::application::service::FederationService;
 use crate::domain::event::FederationEvent;
+use crate::domain::lifecycle::{
+    CUSTOM_ATTRIBUTE_FIELD, GroupClaim, GroupClaims, Precedence, Said, attribute_precedence,
+    mapped_claims, synchronized_profile,
+};
 use crate::domain::link::Subject;
 use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
 use crate::domain::provider::{
@@ -47,6 +58,7 @@ const PENDING_LIFETIME: Duration = Duration::minutes(10);
 /// that the provider's one callback page tells it from a sign-in's.
 pub const LINK_MARK: &str = "link-";
 
+mod collision;
 mod link;
 pub use link::{LinkAnswer, ListedLink};
 
@@ -84,18 +96,17 @@ impl Refusal {
 /// installation at, without a path.
 #[must_use]
 pub fn callback_address(public_url: &str, tenant_slug: &str, alias: &str) -> String {
-    format!(
-        "{}/t/{tenant_slug}/account/providers/{alias}/callback",
-        public_url.trim_end_matches('/')
-    )
+    callback_address_under(&installation_root(public_url, tenant_slug), alias)
 }
 
 /// The use cases of signing in through a provider.
 #[derive(Clone)]
 pub struct ExternalSignIn {
+    saml_sessions: Option<Arc<dyn logout::SamlSessionStore>>,
     federation: FederationService,
     openid: OpenIdClient,
     github: GitHubClient,
+    facebook: FacebookClient,
     saml: SamlClient,
     identity: IdentityService,
     pending: Arc<dyn PendingAuthorizationStore>,
@@ -110,6 +121,16 @@ pub struct ExternalSignIn {
     /// The tenant's custom attributes, given to a person a provider
     /// creates; `None` when they are not wired, and nothing is given.
     attributes: Option<AttributeService>,
+    /// Where a link waiting at a sign-in is kept; `None` when it is not
+    /// wired, and nothing waits: a collision is refused alone.
+    pending_links: Option<Arc<dyn PendingLinkStore>>,
+    /// Whether the tenant holds a domain verified, for automatic linking;
+    /// `None` when it is not wired, and no provider links by itself.
+    verified_domains: Option<Arc<dyn VerifiedDomains>>,
+    /// The origin of the tenant's own host, so that the SAML metadata names
+    /// an assertion consumer there too; `None` when it is not wired, and
+    /// the metadata names the installation's address alone.
+    host_origins: Option<Arc<dyn HostOrigins>>,
 }
 
 /// The prefix of a custom attribute's name among the claims a SAML
@@ -139,6 +160,7 @@ impl ExternalSignIn {
         federation: FederationService,
         openid: OpenIdClient,
         github: GitHubClient,
+        facebook: FacebookClient,
         saml: SamlClient,
         identity: IdentityService,
         pending: Arc<dyn PendingAuthorizationStore>,
@@ -152,6 +174,7 @@ impl ExternalSignIn {
             federation,
             openid,
             github,
+            facebook,
             saml,
             identity,
             pending,
@@ -162,7 +185,35 @@ impl ExternalSignIn {
             public_url: public_url.trim_end_matches('/').to_owned(),
             directories: None,
             attributes: None,
+            pending_links: None,
+            verified_domains: None,
+            host_origins: None,
+            saml_sessions: None,
         }
+    }
+
+    /// The same use cases, naming in the SAML metadata an assertion
+    /// consumer at the tenant's own host, which `host_origins` answers.
+    #[must_use]
+    pub fn with_host_origins(mut self, host_origins: Arc<dyn HostOrigins>) -> Self {
+        self.host_origins = Some(host_origins);
+        self
+    }
+
+    /// The same use cases, linking at a sign-in: a collision keeps a
+    /// pending link in `pending_links`, made when the person proves the
+    /// account, and a provider links by itself for its automatic linking
+    /// domains that `verified_domains` says the tenant holds. See
+    /// `docs/architecture/contexts/federation.md`, "Linking at a sign-in".
+    #[must_use]
+    pub fn with_linking(
+        mut self,
+        pending_links: Arc<dyn PendingLinkStore>,
+        verified_domains: Arc<dyn VerifiedDomains>,
+    ) -> Self {
+        self.pending_links = Some(pending_links);
+        self.verified_domains = Some(verified_domains);
+        self
     }
 
     /// The same use cases, giving a person a provider creates the custom
@@ -214,6 +265,33 @@ impl ExternalSignIn {
             .collect())
     }
 
+    /// Whether `user` has an external identity at a provider the tenant
+    /// has enabled: what signing in through a provider takes, as a
+    /// simulation of the tenant's flow reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    pub async fn has_enabled_link(
+        &self,
+        tenant: &TenantContext,
+        user: UserId,
+    ) -> Result<bool, DomainError> {
+        let links = self.federation.links_of(tenant, user).await?;
+        if links.is_empty() {
+            return Ok(false);
+        }
+        let enabled: Vec<_> = self
+            .federation
+            .providers(tenant)
+            .await?
+            .into_iter()
+            .filter(IdentityProvider::is_enabled)
+            .map(|provider| provider.id())
+            .collect();
+        Ok(links.iter().any(|link| enabled.contains(&link.provider_id)))
+    }
+
     /// The page a provider sends people back to: the address to register
     /// at the provider.
     #[must_use]
@@ -251,29 +329,32 @@ impl ExternalSignIn {
     pub async fn begin(
         &self,
         tenant: &TenantContext,
-        tenant_slug: &str,
+        at: SignInAddress<'_>,
         transaction_id: TransactionId,
         alias: &str,
     ) -> Result<String, DomainError> {
-        self.begin_pending(tenant, tenant_slug, transaction_id, alias, None)
+        self.begin_pending(tenant, at, transaction_id, alias, None)
             .await
     }
 
     /// Starts a pending authorization under `key`: a sign-in's, or, with
-    /// `link_user`, a link's, whose state starts with [`LINK_MARK`].
+    /// `link_user`, a link's, whose state starts with [`LINK_MARK`]. The
+    /// provider is given the addresses of `at`, the address the person is
+    /// at, which the pending authorization records.
     async fn begin_pending(
         &self,
         tenant: &TenantContext,
-        tenant_slug: &str,
+        at: SignInAddress<'_>,
         key: TransactionId,
         alias: &str,
         link_user: Option<UserId>,
     ) -> Result<String, DomainError> {
         let provider = self.enabled(tenant, alias).await?;
         let mark = if link_user.is_some() { LINK_MARK } else { "" };
-        let mut redirect_uri = self.callback_address(tenant_slug, provider.alias().as_str());
+        let root = at.root(&self.public_url);
+        let mut redirect_uri = callback_address_under(&root, provider.alias().as_str());
         let request = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 self.openid
                     .begin_marked(&provider, &redirect_uri, mark)
                     .await?
@@ -282,16 +363,13 @@ impl ExternalSignIn {
                 // Apple posts its answer to the form post address, which
                 // is where it is sent back to and what the code is
                 // exchanged with.
-                redirect_uri = apple::form_post_address(
-                    &self.public_url,
-                    tenant_slug,
-                    provider.alias().as_str(),
-                );
+                redirect_uri = form_post_address_under(&root, provider.alias().as_str());
                 self.openid
                     .begin_marked(&provider, &redirect_uri, mark)
                     .await?
             }
             ProviderKind::GitHub => self.github.begin_marked(&provider, &redirect_uri, mark),
+            ProviderKind::Facebook => self.facebook.begin_marked(&provider, &redirect_uri, mark),
             ProviderKind::Saml => {
                 let settings = saml::settings_of(&provider).ok_or_else(|| {
                     DomainError::internal(
@@ -301,12 +379,14 @@ impl ExternalSignIn {
                 })?;
                 // What a SAML provider answers at, and checks the response
                 // against, is the assertion consumer address.
-                redirect_uri = saml::saml_assertion_consumer_address(
+                redirect_uri =
+                    saml_assertion_consumer_address_under(&root, provider.alias().as_str());
+                let service_provider = saml::service_provider_at(
                     &self.public_url,
-                    tenant_slug,
+                    at.slug,
                     provider.alias().as_str(),
+                    &redirect_uri,
                 );
-                let service_provider = saml::service_provider_at(&redirect_uri);
                 self.saml
                     .begin(settings, &service_provider, self.clock.now(), mark)
             }
@@ -328,6 +408,7 @@ impl ExternalSignIn {
             nonce: request.nonce,
             code_verifier: self.secrets.seal(tenant, CODE_VERIFIER, &verifier).await?,
             redirect_uri,
+            host: at.host_name().map(str::to_owned),
             expires_at: self.clock.now() + PENDING_LIFETIME,
             kept_answer: None,
             receipt_hash: None,
@@ -339,7 +420,9 @@ impl ExternalSignIn {
     }
 
     /// Hodor's metadata for a SAML provider of the tenant, to give the
-    /// identity provider.
+    /// identity provider: one entity, the installation's, with an assertion
+    /// consumer at the installation's address and one at the tenant's host
+    /// when it has one.
     ///
     /// # Errors
     ///
@@ -358,11 +441,47 @@ impl ExternalSignIn {
                 "there is no such identity provider",
             ));
         }
-        Ok(hodor_saml::metadata(&saml::saml_service_provider(
-            &self.public_url,
-            tenant_slug,
-            provider.alias().as_str(),
-        )))
+        let alias = provider.alias().as_str();
+        let mut roots = vec![installation_root(&self.public_url, tenant_slug)];
+        if let Some(host_origins) = &self.host_origins
+            && let Some(origin) = host_origins.origin_of(tenant).await?
+        {
+            roots.push(origin);
+        }
+        let consumers: Vec<_> = roots
+            .iter()
+            .map(|root| saml_assertion_consumer_address_under(root, alias))
+            .collect();
+        let logout: Vec<_> = if provider
+            .snapshot()
+            .settings
+            .saml
+            .as_ref()
+            .is_some_and(|settings| settings.single_logout_address.is_some())
+        {
+            roots
+                .iter()
+                .map(|root| format!("{root}/saml/sp/{alias}/slo"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let public = match &self.saml.decryption {
+            Some(keys) => Some(keys.public_key(tenant).await?),
+            None => None,
+        };
+        let encryption = match &public {
+            Some(hodor_kernel::PublicKey::Rsa { modulus, exponent }) => {
+                Some(hodor_saml::RsaKey { modulus, exponent })
+            }
+            _ => None,
+        };
+        Ok(hodor_saml::metadata_with_encryption(
+            &saml::saml_metadata_address(&self.public_url, tenant_slug, alias),
+            &consumers.iter().map(String::as_str).collect::<Vec<_>>(),
+            &logout.iter().map(String::as_str).collect::<Vec<_>>(),
+            encryption,
+        ))
     }
 
     /// Checks the response a SAML identity provider posted, as it arrives,
@@ -379,6 +498,7 @@ impl ExternalSignIn {
     pub async fn keep_saml_response(
         &self,
         tenant: &TenantContext,
+        at: SignInAddress<'_>,
         alias: &str,
         relay_state: &str,
         response: &str,
@@ -417,27 +537,36 @@ impl ExternalSignIn {
             )
             .await?;
         uow.commit().await?;
-        // Nothing is checked for a relay state no sign-in is waiting with.
-        let Some(pending) = pending else {
+        // Nothing is checked for a relay state no sign-in is waiting with,
+        // nor for one that left from the other address.
+        let Some(pending) = pending.filter(|pending| pending.host.as_deref() == at.host_name())
+        else {
             return Ok(receipt);
         };
 
         // Checked now, against the request of that sign-in; only the answer
         // is kept, never the response.
-        let service_provider = saml::service_provider_at(&pending.redirect_uri);
-        let answer = match saml::settings_of(&provider) {
-            None => KeptAnswer::Refused {
-                reason: "another_kind",
-            },
-            Some(settings) => match SamlClient::finish(
+        let service_provider = saml::service_provider_at(
+            &self.public_url,
+            at.slug,
+            provider.alias().as_str(),
+            &pending.redirect_uri,
+        );
+        let answer = match self
+            .saml
+            .finish(
+                tenant,
                 &provider,
-                settings,
                 &service_provider,
                 response,
                 &pending.nonce,
                 self.clock.now(),
-            ) {
-                Ok(identity) => KeptAnswer::Verified {
+            )
+            .await
+        {
+            Ok((identity, logout)) => {
+                let claim = self.pending_logout(tenant, &pending, logout).await?;
+                KeptAnswer::Verified {
                     subject: identity.subject,
                     email: identity.email,
                     // SAML has no way of saying whether an address is
@@ -457,10 +586,12 @@ impl ExternalSignIn {
                                 (format!("{CUSTOM_ATTRIBUTE_CLAIM}{name}"), text.to_owned())
                             })
                         }))
+                        .chain(claim)
                         .collect(),
-                },
-                Err(reason) => KeptAnswer::Refused { reason },
-            },
+                    groups: identity.groups,
+                }
+            }
+            Err(reason) => KeptAnswer::Refused { reason },
         };
         let mut uow = self.units_of_work.begin(tenant).await?;
         self.pending
@@ -490,6 +621,7 @@ impl ExternalSignIn {
     pub async fn keep_form_post(
         &self,
         tenant: &TenantContext,
+        at: SignInAddress<'_>,
         alias: &str,
         state: &str,
         code: &str,
@@ -521,8 +653,10 @@ impl ExternalSignIn {
             )
             .await?;
         uow.commit().await?;
-        // Nothing is asked of Apple for a state no sign-in is waiting with.
-        let Some(pending) = pending else {
+        // Nothing is asked of Apple for a state no sign-in is waiting
+        // with, nor for one that left from the other address.
+        let Some(pending) = pending.filter(|pending| pending.host.as_deref() == at.host_name())
+        else {
             return Ok(receipt);
         };
 
@@ -557,6 +691,8 @@ impl ExternalSignIn {
                     email_verified: identity.email_verified,
                     name: name.display_name(),
                     claims: name.claims(),
+                    // Apple vouches for no group.
+                    groups: GroupClaims::new(),
                 }
             }
             // Only the reason is kept: the refusal is recorded when the
@@ -612,7 +748,17 @@ impl ExternalSignIn {
             return Ok(Err(Refusal::new(Some(pending.provider_id), "a_link")));
         }
         match self.verify(tenant, &pending, input).await? {
-            Ok((provider, identity)) => self.resolve(tenant, &provider, identity).await,
+            Ok((provider, identity)) => {
+                let result = self
+                    .resolve(tenant, &provider, identity, Some(transaction_id))
+                    .await?;
+                if let Ok(user) = &result
+                    && provider.snapshot().kind == ProviderKind::Saml
+                {
+                    self.stage_saml(tenant, &pending, *user).await?;
+                }
+                Ok(result)
+            }
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -670,7 +816,7 @@ impl ExternalSignIn {
             .map_err(|_| hodor_kernel::sealing::unreadable("the code verifier is not text"))?;
         let client_secret = self.federation.client_secret(tenant, &provider).await?;
         let answered = match provider.snapshot().kind {
-            ProviderKind::OpenIdConnect | ProviderKind::Microsoft => {
+            ProviderKind::OpenIdConnect | ProviderKind::Microsoft | ProviderKind::LinkedIn => {
                 self.openid
                     .finish(
                         &provider,
@@ -689,6 +835,16 @@ impl ExternalSignIn {
             }
             ProviderKind::GitHub => {
                 self.github
+                    .finish(
+                        &provider,
+                        &client_secret,
+                        &pending.redirect_uri,
+                        code.expose(),
+                    )
+                    .await
+            }
+            ProviderKind::Facebook => {
+                self.facebook
                     .finish(
                         &provider,
                         &client_secret,
@@ -746,6 +902,7 @@ impl ExternalSignIn {
                 email_verified,
                 name,
                 claims,
+                groups,
             } => {
                 let mut kept = StandardClaims::default();
                 let mut custom = std::collections::BTreeMap::new();
@@ -764,6 +921,7 @@ impl ExternalSignIn {
                     locale: None,
                     claims: kept,
                     custom,
+                    groups: groups.clone(),
                 })
             }
         }
@@ -840,6 +998,13 @@ impl ExternalSignIn {
             .into_iter()
             .chain(directory.claim_attributes.values())
             .chain(state.settings.custom_attributes.values())
+            .chain(
+                state
+                    .settings
+                    .group_mappings
+                    .iter()
+                    .map(|mapping| &mapping.claim),
+            )
             .cloned()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -885,9 +1050,26 @@ impl ExternalSignIn {
                 &provider.snapshot().settings.custom_attributes,
                 |attribute| text(attribute, LONGEST_CLAIM_VALUE).map(serde_json::Value::String),
             ),
+            // Every value of each attribute the mappings name, as the
+            // directory answers it; a value that is not text matches
+            // nothing.
+            groups: mapped_claims(&state.settings.group_mappings)
+                .into_iter()
+                .map(|attribute| {
+                    let values = entry
+                        .values(&attribute)
+                        .into_iter()
+                        .filter_map(|value| std::str::from_utf8(value).ok())
+                        .map(str::to_owned)
+                        .collect();
+                    (attribute, GroupClaim::of_values(values))
+                })
+                .collect(),
         };
 
-        let resolved = self.resolve(tenant, &provider, identity).await?;
+        let resolved = self
+            .resolve(tenant, &provider, identity, Some(transaction.id()))
+            .await?;
         if resolved.is_ok() {
             directories.guard.succeeded(tenant, key).await?;
         }
@@ -895,13 +1077,16 @@ impl ExternalSignIn {
     }
 
     /// Who an external identity is in this tenant: the user it is linked
-    /// to, or a user created for it. Never an existing user it is not
-    /// linked to.
+    /// to, a user created for it, or the user whose address it vouches for
+    /// when the provider links it by itself. Never an existing user on its
+    /// address alone: at such a collision the person proves the account in
+    /// the sign-in `transaction`, and the link waits for it.
     async fn resolve(
         &self,
         tenant: &TenantContext,
         provider: &IdentityProvider,
         identity: VerifiedIdentity,
+        transaction: Option<TransactionId>,
     ) -> Result<Result<UserId, Refusal>, DomainError> {
         let refuse = |reason| Ok(Err(Refusal::new(Some(provider.id()), reason)));
         let mut uow = self.units_of_work.begin(tenant).await?;
@@ -923,19 +1108,36 @@ impl ExternalSignIn {
             self.federation
                 .mark_used(uow.as_mut(), provider.id(), &identity.subject)
                 .await?;
+            self.keep_up_to_date(uow.as_mut(), provider, user_id, &identity)
+                .await?;
             uow.commit().await?;
             return Ok(Ok(user_id));
         }
 
+        // An address counts as vouched for when the provider says so, or
+        // when an administrator said that this provider's addresses are.
+        let vouched = identity.email_verified || provider.snapshot().settings.trusts_email;
+        let vouched_email = identity.email.clone().filter(|_| vouched);
+        // A collision: the address is an account's. The identity joins it
+        // only by the provider's automatic linking, or once the person
+        // proves it; never on the address alone.
+        if let Some(email) = &vouched_email
+            && let Some(user) = self.account_with(uow.as_mut(), email).await?
+        {
+            return match self
+                .collide(tenant, uow, provider, identity, (email, &user), transaction)
+                .await?
+            {
+                collision::Collision::Linked(user_id) => Ok(Ok(user_id)),
+                collision::Collision::Refused => refuse("email_belongs_to_a_user"),
+            };
+        }
         if !provider.snapshot().settings.creates_users {
             return refuse("not_linked");
         }
         // A user needs a login identifier, and an address nobody vouches
         // for is not one.
-        // An address counts as vouched for when the provider says so, or
-        // when an administrator said that this provider's addresses are.
-        let vouched = identity.email_verified || provider.snapshot().settings.trusts_email;
-        let Some(email) = identity.email.filter(|_| vouched) else {
+        let Some(email) = vouched_email else {
             return refuse("no_vouched_email");
         };
         let command = CreateUser {
@@ -1000,8 +1202,92 @@ impl ExternalSignIn {
             }
             Err(error) => return Err(error),
         }
+        // A person the sign-in creates is given the mapped groups its
+        // claims name, in the same unit of work.
+        self.federation
+            .synchronize_groups(uow.as_mut(), provider, user.id(), &identity.groups)
+            .await?;
         uow.commit().await?;
         Ok(Ok(user.id()))
+    }
+
+    /// Brings a person a provider signs in up to date, in the unit of work
+    /// of the sign-in, before the session is answered: each field its
+    /// precedence names, through the identity context's use cases,
+    /// leniently, and its mapped groups. See
+    /// `docs/architecture/contexts/federation.md`, "Keeping a person up to
+    /// date". Records `federation.profile_synchronized` when a field
+    /// changed or a value was left out.
+    pub(super) async fn keep_up_to_date(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        provider: &IdentityProvider,
+        user_id: UserId,
+        identity: &VerifiedIdentity,
+    ) -> Result<(), DomainError> {
+        let precedence = &provider.snapshot().settings.precedence;
+        let caller = Caller::system();
+        let (mut changed, mut left_out) = (0, 0);
+        if precedence.iter().any(|(field, wins)| {
+            *wins != Precedence::Once && !field.starts_with(CUSTOM_ATTRIBUTE_FIELD)
+        }) {
+            let now = self.clock.now();
+            let said = Said {
+                name: identity.name.as_deref(),
+                locale: identity.locale.as_deref(),
+                claims: &identity.claims,
+            };
+            let mut counted = (0, 0);
+            self.identity
+                .change_in(uow, user_id, caller, |user| {
+                    let state = user.snapshot();
+                    let synchronized =
+                        synchronized_profile(precedence, &state.profile, &state.claims, said, now);
+                    counted = (synchronized.changed, synchronized.left_out);
+                    let profile_changed = synchronized.profile != state.profile;
+                    let mut event = user.change_claims(synchronized.claims, now)?;
+                    if profile_changed {
+                        let changed = user.change_profile(synchronized.profile, now)?;
+                        event.get_or_insert(changed);
+                    }
+                    Ok(event.into_iter().collect())
+                })
+                .await?;
+            changed += counted.0;
+            left_out += counted.1;
+        }
+        let (provider_wins, person_wins) = attribute_precedence(precedence);
+        if let Some(attributes) = &self.attributes
+            && !(provider_wins.is_empty() && person_wins.is_empty())
+        {
+            let synchronized = attributes
+                .synchronize_from_provider_in(
+                    uow,
+                    user_id,
+                    &identity.custom,
+                    (&provider_wins, &person_wins),
+                    caller,
+                )
+                .await?;
+            changed += synchronized.changed;
+            left_out += synchronized.left_out;
+        }
+        // Recorded when a field changed, with the values left out beside.
+        if changed > 0 {
+            self.federation.record(
+                uow,
+                caller,
+                &FederationEvent::ProfileSynchronized {
+                    provider_id: provider.id(),
+                    user_id,
+                    changed,
+                    left_out,
+                },
+            )?;
+        }
+        self.federation
+            .synchronize_groups(uow, provider, user_id, &identity.groups)
+            .await
     }
 
     /// Records why a sign-in was refused, for whoever reads the audit log.
@@ -1057,6 +1343,30 @@ impl Authenticator for ExternalIdentityAuthenticator {
             factor: Some(Factor::Knowledge),
             second_factor: None,
             method: Some(EXTERNAL_STEP),
+        }
+    }
+
+    /// Offered while the tenant has a provider enabled.
+    async fn offered(&self, tenant: &TenantContext) -> Result<bool, DomainError> {
+        Ok(!self.sign_in.offered(tenant).await?.is_empty())
+    }
+
+    /// An answer of a provider is checked here even when the tenant has no
+    /// provider enabled any more, and rejected with the reason recorded.
+    fn rejects_when_not_offered(&self) -> bool {
+        true
+    }
+
+    /// Anyone not yet known may try a provider; a person of the tenant has
+    /// the means once linked to a provider the tenant has enabled.
+    async fn has_means(
+        &self,
+        tenant: &TenantContext,
+        transaction: &AuthTransaction,
+    ) -> Result<bool, DomainError> {
+        match transaction.candidate() {
+            Some(user) => self.sign_in.has_enabled_link(tenant, user).await,
+            None => Ok(true),
         }
     }
 

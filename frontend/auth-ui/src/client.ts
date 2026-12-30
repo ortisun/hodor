@@ -29,9 +29,18 @@ export type SignInStatus = "pending" | "rejected" | "failed" | "completed";
 /** Where a sign-in stands. */
 export interface SignInAnswer {
   status: SignInStatus;
-  /** The step to ask for next, when the sign-in goes on. */
+  /**
+   * The step to ask for next, when the sign-in goes on: an authenticator's
+   * kind, or the name the tenant gave a step that is a choice.
+   */
   step: string | null;
   attemptsLeft: number | null;
+  /**
+   * The kinds the person may answer, in the flow's order, when the step is
+   * a choice (Issue-191). Each is answered at its own route, as when the
+   * step is that kind. Absent when the step is not a choice.
+   */
+  options?: string[];
   /**
    * Where to go once the sign-in completed, when an application's request
    * waits for it: an address of Hodor's own authorization endpoint of this
@@ -43,6 +52,17 @@ export interface SignInAnswer {
    * during the sign-in, shown once before the page goes on.
    */
   recoveryCodes?: string[];
+  /**
+   * The provider whose identity waits to be linked once the person signs
+   * in to the account that has the address it vouched for.
+   */
+  link?: WaitingLink;
+}
+
+/** A provider whose identity waits for the person to prove their account. */
+export interface WaitingLink {
+  provider: string;
+  displayName: string;
 }
 
 /** What a person may set up at the enrollment step of a sign-in. */
@@ -129,11 +149,31 @@ export interface InvitationDescription {
 export interface Factors {
   /** `null` when the installation offers no authenticator application. */
   authenticatorApplication: { inUse: boolean } | null;
+  /** `null` when the installation offers no HOTP token. */
+  hotp: { inUse: boolean } | null;
+  /**
+   * The end of the person's verified phone number, as the server writes it,
+   * such as `••78`, and whether it counts as a second factor; `null` when
+   * they have none or the tenant has not turned phone numbers on.
+   */
+  phoneNumber: { hint: string; secondFactor: boolean } | null;
+  /**
+   * Whether the tenant turned phone numbers on, when the server says;
+   * `null` when it does not, and the page then learns it from a refusal.
+   */
+  phoneNumbersOffered: boolean | null;
   keys: Key[];
   recoveryCodesRemaining: number;
   secondFactorRequired: boolean;
   /** Until when changes are allowed without signing in again; `null` when they are not now. */
   recentSignInUntil: string | null;
+}
+
+/** A phone number just added: as stored, whether it counts as a second factor, and the recovery codes made with it. */
+export interface AddedPhoneNumber {
+  phoneNumber: string;
+  secondFactor: boolean;
+  recoveryCodes: string[] | null;
 }
 
 /** An authenticator application being set up: its secret, shown once. */
@@ -168,15 +208,79 @@ export interface SelfDescription {
   tosUri: string | null;
 }
 
+/**
+ * The organization an application's request signs a person in for: its
+ * name, and the path of its logo on this host when it has one.
+ */
+export interface ConsentOrganization {
+  name: string;
+  logo: string | null;
+}
+
+/**
+ * What the pages show of the tenant before anything else: its brand and
+ * whether it accepts registrations. See docs/api/interaction-api.md, "The
+ * tenant's description".
+ */
+export interface TenantDescription {
+  /** The tenant's name, shown in place of its slug. */
+  name: string;
+  /** Whether the pages offer to register. */
+  registrationOpen: boolean;
+  /** The language of the pages for a person whose browser asks for none of theirs. */
+  defaultLanguage: string;
+  /** The message under the sign-in heading, by language. */
+  signInMessage: Record<string, string>;
+  /** The path of the tenant's logo on this host, or `null`. */
+  logo: string | null;
+  /** The path of the style sheet of the tenant's theme on this host, or `null`. */
+  theme: string | null;
+}
+
+/** One value the application sent: a scalar, or a list of scalars. */
+export type DetailValue = string | number | boolean | null | (string | number | boolean | null)[];
+
+/**
+ * A part of the summary of a detail: the tenant administrator's words, a
+ * value the application sent, or the place of a value it did not send.
+ */
+export type SummaryPart = { kind: "text"; text: string } | { kind: "value"; value: DetailValue } | { kind: "missing" };
+
+/** What a type of authorization details says of itself in one language. */
+export interface DetailDisplay {
+  name: string;
+  summary: SummaryPart[];
+}
+
+/**
+ * One detail of a rich authorization request, as the pages show it. The
+ * names and the words of each summary are the tenant administrator's; every
+ * value is the application's. See docs/api/interaction-api.md,
+ * "Authorization details".
+ */
+export interface AskedDetail {
+  type: string;
+  /** The name of the resource server whose type it is. */
+  resourceServer: string;
+  /** By language tag; English always. */
+  display: Record<string, DetailDisplay>;
+  /** Every value the application sent, by its JSON pointer. */
+  members: { pointer: string; value: DetailValue }[];
+}
+
 /** What an application's request asks the person to agree to. */
 export interface ConsentQuestion {
   /** The application's name; for one that registered itself, the name it gave itself. */
   application: string;
   scopes: AskedScope[];
+  /** The details of a rich authorization request; empty when it has none. */
+  authorizationDetails: AskedDetail[];
   /** Whether it asks to keep access when the person is not there. */
   offlineAccess: boolean;
   /** For an application that registered itself, what it says of itself. */
   registered: SelfDescription | null;
+  /** The organization the request signs the person in for, when it names one. */
+  organization: ConsentOrganization | null;
 }
 
 /** An address the server gave, only when it is HTTPS: nothing else is loaded or linked to. */
@@ -193,6 +297,8 @@ export interface BackchannelRequest {
   /** The application's name; for one that registered itself, the name it gave itself. */
   application: string;
   scopes: AskedScope[];
+  /** The details of a rich authorization request; empty when it has none. */
+  authorizationDetails: AskedDetail[];
   /** Whether it asks to keep access when the person is not there. */
   offlineAccess: boolean;
   /** The words the application asked to show with its request, to match those it shows itself. */
@@ -207,6 +313,92 @@ export interface BackchannelRequest {
 export type BackchannelAnswer =
   | { status: "approved" | "denied" }
   | { status: "step_up"; continueTo: string };
+
+/** What a device's code is for, as the device page shows it. */
+export interface WaitingDevice {
+  /** The code as the device shows it: `WDJB-MJHT`. */
+  userCode: string;
+  /** The application's name. */
+  application: string;
+  scopes: AskedScope[];
+  /** The details of a rich authorization request; empty when it has none. */
+  authorizationDetails: AskedDetail[];
+  /** Whether it asks to keep access when the person is not there. */
+  offlineAccess: boolean;
+  expiresAt: string;
+}
+
+/** A value as the application sent it, when it is one the pages show: a scalar, or a list of scalars. */
+function detailValueOf(value: unknown): DetailValue | undefined {
+  const scalar = (each: unknown): each is string | number | boolean | null =>
+    each === null || typeof each === "string" || typeof each === "number" || typeof each === "boolean";
+  if (scalar(value)) {
+    return value;
+  }
+  if (Array.isArray(value) && value.every(scalar)) {
+    return value;
+  }
+  return undefined;
+}
+
+function summaryOf(listed: unknown): SummaryPart[] {
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.flatMap((entry: unknown): SummaryPart[] => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    if (typeof fields["text"] === "string") {
+      return [{ kind: "text", text: fields["text"] }];
+    }
+    if (fields["missing"] === true) {
+      return [{ kind: "missing" }];
+    }
+    if (!("value" in fields)) {
+      return [];
+    }
+    const value = detailValueOf(fields["value"]);
+    return value === undefined ? [] : [{ kind: "value", value }];
+  });
+}
+
+/**
+ * The details of a request as the server describes them for a person: a
+ * detail without a type, a resource server or an English name is left out,
+ * as is a part of a summary the pages cannot show as text.
+ */
+function askedDetailsOf(listed: unknown): AskedDetail[] {
+  if (!Array.isArray(listed)) {
+    return [];
+  }
+  return listed.flatMap((entry: unknown): AskedDetail[] => {
+    const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    const type = text(fields["type"]);
+    const resourceServer = text(fields["resource_server"]);
+    const described =
+      typeof fields["display"] === "object" && fields["display"] !== null
+        ? (fields["display"] as Record<string, unknown>)
+        : {};
+    const display: Record<string, DetailDisplay> = {};
+    for (const [language, words] of Object.entries(described)) {
+      const named = typeof words === "object" && words !== null ? (words as Record<string, unknown>) : {};
+      const name = text(named["name"]);
+      if (name !== null) {
+        display[language] = { name, summary: summaryOf(named["summary"]) };
+      }
+    }
+    const members = (Array.isArray(fields["members"]) ? (fields["members"] as unknown[]) : []).flatMap(
+      (member: unknown): AskedDetail["members"] => {
+        const pair = typeof member === "object" && member !== null ? (member as Record<string, unknown>) : {};
+        const pointer = typeof pair["pointer"] === "string" ? pair["pointer"] : null;
+        const value = detailValueOf(pair["value"]);
+        return pointer === null || value === undefined ? [] : [{ pointer, value }];
+      },
+    );
+    return type === null || resourceServer === null || display["en"] === undefined
+      ? []
+      : [{ type, resourceServer, display, members }];
+  });
+}
 
 /** The scopes of a request as the server words them for a person. */
 function askedScopesOf(listed: unknown[]): AskedScope[] {
@@ -251,8 +443,26 @@ export interface SignedInApplication {
   application: string;
 }
 
+export interface KnownDevice {
+  id: string;
+  current: boolean;
+  lastSeen: string;
+  trustedUntil: string | null;
+  description: string | null;
+}
+
+export interface SignInRecord {
+  location: string | null;
+  recordedAt: string;
+  outcome: "signed_in" | "stepped_up" | "refused_by_limit";
+  address: string | null;
+  description: string | null;
+  host: string | null;
+}
+
 /** One of the person's sessions, as they see it in their own list. */
 export interface ListedSession {
+  location: string | null;
   sessionId: string;
   /** The session of this browser. */
   current: boolean;
@@ -262,6 +472,8 @@ export interface ListedSession {
   address: string | null;
   /** The browser's description seen when it started; the page reads a device from it. */
   description: string | null;
+  /** The tenant's own host the session was made at, `null` for the installation's address. */
+  host: string | null;
   applications: SignedInApplication[];
 }
 
@@ -426,6 +638,13 @@ function profileOf(body: Record<string, unknown>): Profile {
 
 type Fetch = typeof globalThis.fetch;
 
+function locationOf(value: unknown): string | null {
+  const place = fieldsOf(value);
+  const country = text(place["country"]);
+  const region = text(place["region"]);
+  return country === null ? null : [region, country].filter(Boolean).join(", ");
+}
+
 function fieldsOf(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 }
@@ -457,6 +676,8 @@ function listedSessionOf(value: unknown): ListedSession[] {
       lastActivityAt,
       address: text(fields["address"]),
       description: text(fields["description"]),
+      host: text(fields["host"]),
+      location: locationOf(fields["location"]),
       applications,
     },
   ];
@@ -517,6 +738,22 @@ function codesOf(body: Record<string, unknown>): string[] | null {
   return Array.isArray(codes) ? codes.filter((code): code is string => typeof code === "string") : null;
 }
 
+/** The kinds a choice offers, in their order; none when the answer carries no list. */
+function optionsOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((kind): kind is string => typeof kind === "string") : [];
+}
+
+/** The provider a sign-in answer says waits to be linked, when it says one in full. */
+function waitingLinkOf(value: unknown): WaitingLink | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const fields = value as Record<string, unknown>;
+  const provider = text(fields["provider"]);
+  const displayName = text(fields["display_name"]);
+  return provider !== null && displayName !== null ? { provider, displayName } : null;
+}
+
 interface Reply {
   status: number;
   body: Record<string, unknown>;
@@ -551,13 +788,64 @@ export class Client {
   readonly #continues: string;
   /** The only address an answer to a backchannel request may send the person to. */
   readonly #stepUp: string;
+  /** Where this tenant's logos and theme are served: nothing else is loaded from a description. */
+  readonly #branding: string;
   readonly #fetch: Fetch;
 
-  constructor(tenant: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
-    this.#base = `/t/${tenant}/interaction`;
-    this.#continues = `/t/${tenant}/oauth2/`;
-    this.#stepUp = `/t/${tenant}/account/sign-in?continue=account`;
+  /**
+   * The client of the tenant whose paths start with `base`: `/tenants/{slug}` on
+   * the installation's address, nothing on the tenant's own host.
+   */
+  constructor(base: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
+    this.#base = `${base}/interaction`;
+    this.#continues = `${base}/oauth2/`;
+    this.#stepUp = `${base}/account/sign-in?continue=account`;
+    this.#branding = `${base}/branding/`;
     this.#fetch = fetch;
+  }
+
+  /**
+   * `path` when it is an address where Hodor serves this tenant's logos or
+   * theme, on this origin; `null` for anything else.
+   */
+  #brandingAddress(value: unknown): string | null {
+    const path = text(value);
+    return path !== null &&
+      path.startsWith(this.#branding) &&
+      /^[A-Za-z0-9/._-]+$/.test(path) &&
+      !path.includes("//") &&
+      !path.includes("..")
+      ? path
+      : null;
+  }
+
+  /**
+   * The tenant's description: its brand and whether it accepts
+   * registrations. A member that cannot be read is left as the pages
+   * would show it without a brand.
+   */
+  async tenantDescription(): Promise<TenantDescription> {
+    const reply = await this.#send("GET", "/tenant");
+    const name = text(reply.body["name"]);
+    if (name === null || name.trim() === "") {
+      throw new Failure(null, reply.status);
+    }
+    const messages = fieldsOf(reply.body["sign_in_message"]);
+    const signInMessage: Record<string, string> = {};
+    for (const [language, message] of Object.entries(messages)) {
+      if (typeof message === "string" && message !== "") {
+        signInMessage[language] = message;
+      }
+    }
+    return {
+      name,
+      // Only a tenant that says it is closed hides registration; the server refuses one anyway.
+      registrationOpen: reply.body["registration"] !== "closed",
+      defaultLanguage: text(reply.body["default_language"]) ?? "en",
+      signInMessage,
+      logo: this.#brandingAddress(reply.body["logo"]),
+      theme: this.#brandingAddress(reply.body["theme"]),
+    };
   }
 
   async #send(method: string, path: string, body?: unknown): Promise<Reply> {
@@ -620,6 +908,14 @@ export class Client {
     const codes = codesOf(reply.body);
     if (codes !== null && codes.length > 0) {
       answer.recoveryCodes = codes;
+    }
+    const options = optionsOf(reply.body["options"]);
+    if (options.length > 0 && (status === "pending" || status === "rejected")) {
+      answer.options = options;
+    }
+    const link = waitingLinkOf(reply.body["link"]);
+    if (link !== null && (status === "pending" || status === "rejected")) {
+      answer.link = link;
     }
     return answer;
   }
@@ -759,6 +1055,44 @@ export class Client {
   /** Sends a code of the person's authenticator application. */
   async submitTotp(code: string): Promise<SignInAnswer> {
     return this.#signIn(await this.#send("POST", "/sign-in/steps/totp", { code }));
+  }
+
+  /**
+   * Sends a code of the person's HOTP token; with `nextCode`, the code the
+   * token showed after it, to resynchronize the token.
+   */
+  async submitHotp(code: string, nextCode?: string): Promise<SignInAnswer> {
+    const body = nextCode === undefined ? { code } : { code, next_code: nextCode };
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/hotp", body));
+  }
+
+  /**
+   * Asks for a code by text message to the person's own number, at the
+   * `text_message` step. Answers the end of the number it went to, as the
+   * server writes it, or `null` when it said none.
+   */
+  async askTextMessage(): Promise<string | null> {
+    const reply = await this.#send("POST", "/sign-in/steps/text_message/send");
+    return text(reply.body["number_hint"]);
+  }
+
+  /** Sends the code texted at the `text_message` step. */
+  async submitTextMessage(code: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/text_message", { code }));
+  }
+
+  /**
+   * Asks for a code by text message to a number, in place of the
+   * identifier and the password. The answer is the same whoever the number
+   * belongs to.
+   */
+  async askTextMessageCode(phoneNumber: string, locale: string): Promise<void> {
+    await this.#send("POST", "/sign-in/steps/text_message_code/send", { phone_number: phoneNumber, locale });
+  }
+
+  /** Sends the code texted in place of the identifier and the password. */
+  async submitTextMessageCode(code: string): Promise<SignInAnswer> {
+    return this.#signIn(await this.#send("POST", "/sign-in/steps/text_message_code", { code }));
   }
 
   /** The challenge of the WebAuthn step, in the options the interface gives. */
@@ -907,7 +1241,20 @@ export class Client {
             tosUri: httpsAddress(reply.body["tos_uri"]),
           }
         : null;
-    return { application, scopes, offlineAccess: reply.body["offline_access"] === true, registered };
+    const named = fieldsOf(reply.body["organization"]);
+    const organizationName = text(named["name"]);
+    const organization: ConsentOrganization | null =
+      organizationName === null
+        ? null
+        : { name: organizationName, logo: this.#brandingAddress(named["logo"]) };
+    return {
+      application,
+      scopes,
+      authorizationDetails: askedDetailsOf(reply.body["authorization_details"]),
+      offlineAccess: reply.body["offline_access"] === true,
+      registered,
+      organization,
+    };
   }
 
   /**
@@ -1018,6 +1365,7 @@ export class Client {
               id,
               application,
               scopes,
+              authorizationDetails: askedDetailsOf(fields["authorization_details"]),
               offlineAccess: fields["offline_access"] === true,
               bindingMessage: text(fields["binding_message"]),
               expiresAt,
@@ -1040,6 +1388,40 @@ export class Client {
     const next = text(reply.body["continue"]);
     if (status === "step_up" && next === this.#stepUp) {
       return { status, continueTo: next };
+    }
+    throw new Failure(null, reply.status);
+  }
+
+  /**
+   * What the code a person typed is for. Needs `session()` to have
+   * answered first. A code that names nothing waiting fails with `404`
+   * `oauth.user_code_unknown`.
+   */
+  async lookUpDevice(userCode: string): Promise<WaitingDevice> {
+    const reply = await this.#send("POST", "/device", { user_code: userCode });
+    const shown = text(reply.body["user_code"]);
+    const application = text(reply.body["application"]);
+    const expiresAt = text(reply.body["expires_at"]);
+    if (shown === null || application === null || expiresAt === null) {
+      throw new Failure(null, reply.status);
+    }
+    const listed = reply.body["scopes"];
+    return {
+      userCode: shown,
+      application,
+      scopes: Array.isArray(listed) ? askedScopesOf(listed) : [],
+      authorizationDetails: askedDetailsOf(reply.body["authorization_details"]),
+      offlineAccess: reply.body["offline_access"] === true,
+      expiresAt,
+    };
+  }
+
+  /** Allows or denies the device of a code. Needs `session()` to have answered first. */
+  async answerDevice(userCode: string, decision: "allow" | "deny"): Promise<"approved" | "denied"> {
+    const reply = await this.#send("POST", "/device/answer", { user_code: userCode, decision });
+    const status = reply.body["status"];
+    if (status === "approved" || status === "denied") {
+      return status;
     }
     throw new Failure(null, reply.status);
   }
@@ -1131,6 +1513,45 @@ export class Client {
    */
   async resetPassword(token: string, password: string): Promise<SignInAnswer> {
     return this.#signIn(await this.#send("POST", "/recovery/complete", { token, password }));
+  }
+
+  async devices(): Promise<KnownDevice[]> {
+    const reply = await this.#send("GET", "/devices");
+    const items = Array.isArray(reply.body["items"]) ? (reply.body["items"] as unknown[]).map(fieldsOf) : [];
+    return items.flatMap((row): KnownDevice[] => {
+      const id = text(row["id"]);
+      const lastSeen = text(row["last_seen"]);
+      if (!id || !lastSeen || !Number.isFinite(Date.parse(lastSeen))) return [];
+      return [{ id, lastSeen, current: row["current"] === true,
+        trustedUntil: text(row["trusted_until"]), description: text(row["description"]) }];
+    });
+  }
+
+  async trustDevice(): Promise<void> {
+    await this.#send("PUT", "/devices/current/trust");
+  }
+
+  async forgetDevice(id: string): Promise<void> {
+    await this.#send("DELETE", `/devices/${encodeURIComponent(id)}`);
+  }
+
+  async signIns(): Promise<SignInRecord[]> {
+    const reply = await this.#send("GET", "/sign-ins");
+    const items = Array.isArray(reply.body["items"]) ? (reply.body["items"] as unknown[]).map(fieldsOf) : [];
+    return items.flatMap((row): SignInRecord[] => {
+      const recordedAt = text(row["recorded_at"]);
+      const outcome = text(row["outcome"]);
+      if (recordedAt === null || !Number.isFinite(Date.parse(recordedAt)) ||
+          (outcome !== "signed_in" && outcome !== "stepped_up" && outcome !== "refused_by_limit")) return [];
+      return [{
+        recordedAt,
+        outcome,
+        address: text(row["address"]),
+        description: text(row["description"]),
+        host: text(row["host"]),
+        location: locationOf(row["location"]),
+      }];
+    });
   }
 
   /** The person's active sessions, newest first. */
@@ -1270,6 +1691,11 @@ export class Client {
   async factors(): Promise<Factors> {
     const reply = await this.#send("GET", "/factors");
     const application = reply.body["authenticator_application"];
+    const hotp = reply.body["hotp"];
+    const phone = reply.body["phone_number"];
+    const phoneFields = typeof phone === "object" && phone !== null ? (phone as Record<string, unknown>) : null;
+    const hint = phoneFields === null ? null : text(phoneFields["hint"]);
+    const offered = reply.body["phone_numbers"];
     const codes = reply.body["recovery_codes"];
     const remaining =
       typeof codes === "object" && codes !== null ? (codes as Record<string, unknown>)["remaining"] : null;
@@ -1279,6 +1705,11 @@ export class Client {
         typeof application === "object" && application !== null
           ? { inUse: (application as Record<string, unknown>)["in_use"] === true }
           : null,
+      hotp:
+        typeof hotp === "object" && hotp !== null ? { inUse: (hotp as Record<string, unknown>)["in_use"] === true } : null,
+      phoneNumber:
+        phoneFields !== null && hint !== null ? { hint, secondFactor: phoneFields["second_factor"] === true } : null,
+      phoneNumbersOffered: typeof offered === "boolean" ? offered : null,
       keys: keys.flatMap((key: unknown) => keyOf(key) ?? []),
       recoveryCodesRemaining: typeof remaining === "number" ? remaining : 0,
       secondFactorRequired: reply.body["second_factor_required"] === true,
@@ -1305,6 +1736,56 @@ export class Client {
 
   async removeAuthenticatorApplication(): Promise<void> {
     await this.#send("DELETE", "/factors/authenticator-application");
+  }
+
+  /** Begins setting up an HOTP token. The secret is given once. */
+  async beginHotp(): Promise<Enrollment> {
+    const reply = await this.#send("POST", "/factors/hotp");
+    const secret = text(reply.body["secret"]);
+    const uri = text(reply.body["uri"]);
+    if (secret === null || uri === null) {
+      throw new Failure(null, reply.status);
+    }
+    return { secret, uri };
+  }
+
+  /** Puts the token in use with the first code it shows. Answers new recovery codes, when it is the first factor. */
+  async confirmHotp(code: string): Promise<string[] | null> {
+    const reply = await this.#send("POST", "/factors/hotp/confirmation", { code });
+    return codesOf(reply.body);
+  }
+
+  /** Brings back a token pressed too often away from Hodor, with two codes it showed one after the other. */
+  async resynchronizeHotp(code: string, nextCode: string): Promise<void> {
+    await this.#send("POST", "/factors/hotp/resynchronization", { code, next_code: nextCode });
+  }
+
+  async removeHotp(): Promise<void> {
+    await this.#send("DELETE", "/factors/hotp");
+  }
+
+  /** Texts a code to a number the person wants to add. The answer is the same whoever holds the number. */
+  async askToAddPhoneNumber(phoneNumber: string, locale: string): Promise<void> {
+    await this.#send("POST", "/phone-number", { phone_number: phoneNumber, locale });
+  }
+
+  /** Makes the number the person's, with the code texted to it. */
+  async confirmPhoneNumber(code: string): Promise<AddedPhoneNumber> {
+    const reply = await this.#send("POST", "/phone-number/confirmation", { code });
+    const phoneNumber = text(reply.body["phone_number"]);
+    if (phoneNumber === null) {
+      throw new Failure(null, reply.status);
+    }
+    const codes = codesOf(reply.body);
+    return {
+      phoneNumber,
+      secondFactor: reply.body["second_factor"] === true,
+      recoveryCodes: codes !== null && codes.length > 0 ? codes : null,
+    };
+  }
+
+  async removePhoneNumber(): Promise<void> {
+    await this.#send("DELETE", "/phone-number");
   }
 
   /** Begins registering a security key, or a passkey. */

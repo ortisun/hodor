@@ -97,6 +97,25 @@ impl PairwiseSubjects {
         ))
     }
 
+    /// Name a person to a SAML application in a namespace distinct from DNS sectors.
+    ///
+    /// # Errors
+    /// Refuses if the tenant secret is unavailable.
+    pub async fn saml_subject(
+        &self,
+        tenant: &TenantContext,
+        application: crate::api::ApplicationId,
+        user: UserId,
+    ) -> Result<String, DomainError> {
+        let secret = self.secret(tenant).await?;
+        Ok(secret.subject(
+            self.ports.mac.as_ref(),
+            tenant.tenant_id(),
+            &format!("saml:{application}"),
+            user.as_uuid().as_bytes(),
+        ))
+    }
+
     /// The `sid` by which `client` knows the session `session`.
     ///
     /// # Errors

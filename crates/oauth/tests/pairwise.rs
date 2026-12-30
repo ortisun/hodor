@@ -3,6 +3,8 @@
 //! naming a person as each client knows them, the tenant's pairwise secret,
 //! and the sector identifier address fetched when it is set.
 
+#[path = "support/workload.rs"]
+mod workload;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hodor_kernel::clock::testing::FixedClock;
@@ -35,10 +37,11 @@ use hodor_session::api::SessionId;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
+use workload::Workload;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const INTROSPECTION: &str = "https://hodor.example.com/t/acme/oauth2/introspect";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const INTROSPECTION: &str = "https://hodor.example.com/tenants/acme/oauth2/introspect";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 const LEDGER: &str = "urn:example:ledger";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -75,6 +78,7 @@ impl SignatureVerifier for BothFakes {
 }
 
 struct World {
+    domains: hodor_keys::api::TrustDomainService,
     units: InMemoryUnitOfWorkFactory,
     standing: StandingOf,
     clock: Arc<FixedClock>,
@@ -103,6 +107,7 @@ fn world() -> World {
     let clock = Arc::new(FixedClock::at(
         Timestamp::UNIX_EPOCH + Duration::days(20_000),
     ));
+    let domains = workload::domains(Arc::new(units.clone()), clock.clone());
     let codes = AuthorizationCodeService::new(AuthorizationCodePorts {
         units_of_work: Arc::new(units.clone()),
         applications: Arc::new(stores.applications.clone()),
@@ -151,7 +156,8 @@ fn world() -> World {
         digest: Arc::new(FakeDigest),
         random: Arc::new(DistinctRandom),
         clock: clock.clone(),
-    });
+    })
+    .with_trust_domains(domains.clone());
     let tokens = without_pairwise
         .clone()
         .with_pairwise_subjects(pairwise.clone());
@@ -168,6 +174,7 @@ fn world() -> World {
     .with_destinations(Arc::new(FakeDestinations))
     .with_sector_documents(Arc::new(documents.clone()));
     World {
+        domains,
         units,
         standing,
         clock,
@@ -194,6 +201,7 @@ struct Tenant {
 
 async fn tenant(world: &World) -> Tenant {
     let context = TenantContext::assume(TenantId::generate());
+    workload::trust(&world.domains, &context).await;
     world
         .keys
         .rotate_now(
@@ -253,6 +261,7 @@ async fn tenant(world: &World) -> Tenant {
 /// How a client proves who it is, and where it takes its codes.
 #[derive(Clone)]
 struct Credentials {
+    workload: Option<Workload>,
     id: ClientId,
     secret: String,
     redirect: String,
@@ -260,6 +269,9 @@ struct Credentials {
 
 impl Credentials {
     fn basic(&self) -> Option<BasicCredentials> {
+        if self.workload.is_some() {
+            return None;
+        }
         Some(BasicCredentials {
             client_id: self.id.to_string(),
             secret: self.secret.clone().into(),
@@ -303,6 +315,7 @@ async fn create(
         )
         .await?;
     Ok(Credentials {
+        workload: None,
         id: client.id(),
         secret: secret.expect("a secret").expose().to_owned(),
         redirect,
@@ -362,7 +375,7 @@ async fn signed_in(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -411,6 +424,10 @@ async fn ask(
     client: &Credentials,
     pairs: Vec<(String, String)>,
 ) -> Result<IssuedTokens, TokenError> {
+    let mut pairs = pairs;
+    if let Some(workload) = &client.workload {
+        pairs.extend(workload.fields(client.id, ISSUER));
+    }
     let request = TokenRequest::parse(client.basic(), pairs)?;
     world
         .tokens
@@ -438,7 +455,10 @@ async fn introspect(
     client: &Credentials,
     token: &str,
 ) -> Value {
-    let form = vec![("token".to_owned(), token.to_owned())];
+    let mut form = vec![("token".to_owned(), token.to_owned())];
+    if let Some(workload) = &client.workload {
+        form.extend(workload.fields(client.id, ISSUER));
+    }
     world
         .tokens
         .introspect(
@@ -570,6 +590,7 @@ async fn a_refresh_and_introspection_name_the_person_as_the_id_token_does() {
         .await
         .expect("client");
     let server = Credentials {
+        workload: None,
         id: server.id(),
         secret: secret.expect("secret").expose().to_owned(),
         redirect: String::new(),
@@ -598,7 +619,7 @@ async fn an_exchange_finds_the_person_through_the_record_and_keeps_the_sub() {
     );
     settings.authentication_method = AuthenticationMethod::ClientSecretBasic;
     settings.allowed_scopes = vec!["read".to_owned()];
-    settings.principal = Some(agent);
+    let proof = Workload::bind(&mut settings, agent, world.clock.clone());
     settings.exchange_rules = vec![ExchangeRule {
         subject_audience: AUDIENCE.to_owned(),
         audience: LEDGER.to_owned(),
@@ -618,8 +639,9 @@ async fn an_exchange_finds_the_person_through_the_record_and_keeps_the_sub() {
         .await
         .expect("client");
     let assistant = Credentials {
+        workload: Some(proof),
         id: assistant.id(),
-        secret: secret.expect("secret").expose().to_owned(),
+        secret: secret.map_or_else(String::new, |s| s.expose().to_owned()),
         redirect: String::new(),
     };
     let own = ask(
@@ -1081,7 +1103,7 @@ async fn asking_for_sub(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )

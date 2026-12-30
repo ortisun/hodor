@@ -1,6 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "./Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -28,7 +29,7 @@ interface ShownOnceProps {
 export function ShownOnce({ secret, onClose, text, title, lead, label }: ShownOnceProps) {
   const { copy, isCopied } = useClipboard();
   return (
-    <Dialog isOpen onOpenChange={onClose} width={560} purpose="form">
+    <Dialog onOpenChange={onClose} width={560} purpose="form">
       <DialogHeader title={title ?? text.shownOnceTitle} />
       <VStack gap={4} padding={4}>
         <Banner status="warning" title={lead ?? text.shownOnceLead} />

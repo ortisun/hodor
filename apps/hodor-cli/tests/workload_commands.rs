@@ -135,6 +135,8 @@ async fn service_accounts_and_agents_are_managed_from_the_command_line() {
             "client_credentials",
             "--principal",
             &export,
+            "--spiffe-id",
+            "spiffe://workloads.test/export",
         ],
     );
     said(&client);
@@ -231,7 +233,7 @@ async fn service_accounts_and_agents_are_managed_from_the_command_line() {
 }
 
 #[tokio::test]
-async fn a_workloads_api_keys_and_roles_are_managed_from_the_command_line() {
+async fn a_workload_can_hold_roles_but_cannot_create_api_keys() {
     let database = TestDatabase::start().await;
     said(&run(
         &database,
@@ -265,36 +267,6 @@ async fn a_workloads_api_keys_and_roles_are_managed_from_the_command_line() {
         1,
     );
 
-    let made = said(&run(
-        &database,
-        &[
-            "agent",
-            "key",
-            "create",
-            "--tenant",
-            "acme",
-            "--id",
-            &agent,
-            "--name",
-            "Reports",
-            "--scope",
-            "users:read",
-        ],
-    ));
-    let lines: Vec<&str> = made.lines().collect();
-    let key_id = lines[0].strip_prefix("key ").expect("the key's identifier");
-    let key = lines[1].strip_prefix("api-key ").expect("the key, once");
-    assert!(key.starts_with("hodor_ak_") && key.len() == 73, "{made}");
-    assert!(lines[2].starts_with("expires "));
-    let listed = said(&run(
-        &database,
-        &["agent", "key", "list", "--tenant", "acme", "--id", &agent],
-    ));
-    assert_eq!(
-        listed,
-        format!("{key_id} active {} Reports", &key[key.len() - 4..])
-    );
-    assert!(!listed.contains(&key[9..]), "never shown again");
     refused(
         &run(
             &database,
@@ -307,47 +279,18 @@ async fn a_workloads_api_keys_and_roles_are_managed_from_the_command_line() {
                 "--id",
                 &agent,
                 "--name",
-                "x",
+                "Reports",
                 "--scope",
-                "users:delete",
+                "users:read",
             ],
         ),
-        "authorization.scope_unknown",
+        "credential.workload_spiffe_required",
     );
-
-    let rotated = said(&run(
+    let listed = said(&run(
         &database,
-        &[
-            "agent",
-            "key",
-            "rotate",
-            "--tenant",
-            "acme",
-            "--id",
-            &agent,
-            "--key",
-            key_id,
-            "--keep-previous-days",
-            "0",
-        ],
+        &["agent", "key", "list", "--tenant", "acme", "--id", &agent],
     ));
-    assert!(rotated.contains("api-key hodor_ak_"), "{rotated}");
-    let new_id = rotated
-        .lines()
-        .next()
-        .and_then(|line| line.strip_prefix("key "))
-        .expect("the new key")
-        .to_owned();
-    assert_eq!(
-        said(&run(
-            &database,
-            &[
-                "agent", "key", "revoke", "--tenant", "acme", "--id", &agent, "--key", &new_id,
-            ],
-        )),
-        format!("revoked {new_id}")
-    );
-
+    assert!(listed.is_empty());
     // A built-in role is given to the agent, and taken away.
     assert_eq!(
         said(&run(
@@ -489,6 +432,8 @@ async fn an_agents_client_is_given_exchange_rules_from_the_command_line() {
                 "urn:ietf:params:oauth:grant-type:token-exchange",
                 "--principal",
                 principal,
+                "--spiffe-id",
+                "spiffe://workloads.test/agent",
                 "--exchange-rule",
                 "urn:example:assistant=>https://api.example.com",
             ],
@@ -604,20 +549,22 @@ async fn a_service_accounts_clients_are_bound_to_its_workload_identities() {
     };
 
     // One client by its JWT-SVIDs, one by the certificate its sidecar
-    // presents with bound tokens, one by its Linkerd identity: none has a
-    // secret.
+    // presents with bound tokens. Neither gets a secret.
     let by_svid = said(&client("spiffe_jwt", &["--spiffe-id", PAYROLL], &payroll));
     let by_certificate = said(&client(
         "spiffe_x509",
         &["--spiffe-id", MESH, "--bound-tokens"],
         &payroll,
     ));
-    let by_linkerd = said(&client(
-        "linkerd_identity",
-        &["--linkerd-identity", LINKERD],
-        &payroll,
-    ));
-    for output in [&by_svid, &by_certificate, &by_linkerd] {
+    refused(
+        &client(
+            "linkerd_identity",
+            &["--linkerd-identity", LINKERD],
+            &payroll,
+        ),
+        "oauth.client_spiffe_id_invalid",
+    );
+    for output in [&by_svid, &by_certificate] {
         assert!(
             output.starts_with("client ") && !output.contains("secret"),
             "{output}"
@@ -641,12 +588,6 @@ async fn a_service_accounts_clients_are_bound_to_its_workload_identities() {
                 false
             ),
             ("spiffe_x509".to_owned(), Some(MESH.to_owned()), None, true),
-            (
-                "linkerd_identity".to_owned(),
-                None,
-                Some(LINKERD.to_owned()),
-                false
-            ),
         ]
     );
     let listed = said(&run(
@@ -726,7 +667,7 @@ async fn a_service_accounts_clients_are_bound_to_its_workload_identities() {
             &["--linkerd-identity", LINKERD],
             &ledger,
         ),
-        "oauth.client_linkerd_identity_taken",
+        "oauth.client_spiffe_id_invalid",
     );
     refused(
         &client(
@@ -746,7 +687,7 @@ async fn a_service_accounts_clients_are_bound_to_its_workload_identities() {
             ],
             &payroll,
         ),
-        "oauth.client_certificate_bound_access_tokens_invalid",
+        "oauth.client_spiffe_id_invalid",
     );
     refused(
         &client(
@@ -761,15 +702,11 @@ async fn a_service_accounts_clients_are_bound_to_its_workload_identities() {
         ),
         "oauth.client_spiffe_id_invalid",
     );
-    // Only a service account proves who it is with its identity.
-    refused(
-        &client(
-            "spiffe_x509",
-            &["--spiffe-id", "spiffe://cluster.local/ns/shop/sa/web"],
-            &assistant,
-        ),
-        "oauth.client_principal_invalid",
-    );
+    said(&client(
+        "spiffe_x509",
+        &["--spiffe-id", "spiffe://cluster.local/ns/shop/sa/web"],
+        &assistant,
+    ));
     refused(
         &client(
             "spiffe_x509",

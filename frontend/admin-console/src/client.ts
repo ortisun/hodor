@@ -87,7 +87,13 @@ export type Permission =
   | "support-grants:read"
   | "support-grants:write"
   | "domains:read"
-  | "domains:write";
+  | "domains:write"
+  | "branding:read"
+  | "branding:write"
+  | "flows:read"
+  | "flows:write"
+  | "messages:read"
+  | "messages:write";
 
 /** A permission a role holds, with its condition when it has one. */
 export interface HeldPermission {
@@ -265,6 +271,14 @@ export interface PersonKey {
 export interface PersonFactors {
   /** `null` when the installation offers no authenticator application. */
   authenticatorApplication: { inUse: boolean } | null;
+  /** `null` when the installation offers no HOTP token. */
+  hotp: { inUse: boolean } | null;
+  /**
+   * The end of the person's verified number, such as `••78`, and whether it
+   * counts as a second factor; `null` when they have none or the tenant has
+   * not turned phone numbers on.
+   */
+  phoneNumber: { hint: string; secondFactor: boolean } | null;
   keys: PersonKey[];
   recoveryCodesRemaining: number;
   secondFactorRequired: boolean;
@@ -363,6 +377,22 @@ export interface StepUpAnswer {
   attemptsLeft: number | null;
 }
 
+export interface KnownBrowser {
+  id: string;
+  lastSeen: string;
+  trustedUntil: string | null;
+  description: string | null;
+}
+
+export interface SignInRecord {
+  location: string | null;
+  recordedAt: string;
+  outcome: "signed_in" | "stepped_up" | "refused_by_limit";
+  address: string | null;
+  description: string | null;
+  host: string | null;
+}
+
 /**
  * Called when a request needs the person to prove who they are again;
  * answers whether they did. The console shows its step-up dialog.
@@ -396,6 +426,7 @@ function stepUpAnswer(body: Fields): StepUpAnswer {
 }
 
 export interface Session {
+  location: string | null;
   sessionId: string;
   startedAt: string;
   lastActivityAt: string;
@@ -547,11 +578,47 @@ export interface Provider {
   metadataAddress: string | null;
   /** Which claim or attribute of the provider gives which of the tenant's custom attributes. */
   customAttributes: Record<string, string>;
+  /** The domains for which the provider links an existing account by itself. */
+  automaticLinkingDomains: string[];
+  /** Who wins each field of a person at the sign-ins after the first; a field it does not name is `once`. */
+  precedence: Record<string, Precedence>;
+  /** Which exact value of which claim makes a person a member of which group of the tenant. */
+  groupMappings: GroupMapping[];
+  /** What disabling the provider does to the people linked to it, unless said otherwise. */
+  onDisable: DisablePolicy;
+  /** While a disable policy is being applied: which, since when, and how many people it reached. */
+  policyRun: PolicyRun | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export const PROVIDER_KINDS = ["openid_connect", "github", "apple", "microsoft", "ldap", "saml"] as const;
+/**
+ * Who wins a field of a person at a later sign-in: set at the first one
+ * only, the person's value kept, or the provider's value written. See
+ * docs/architecture/contexts/federation.md, "Keeping a person up to date".
+ */
+export const PRECEDENCES = ["once", "person", "provider"] as const;
+export type Precedence = (typeof PRECEDENCES)[number];
+
+/** What disabling a provider does to the people linked to it. */
+export const DISABLE_POLICIES = ["keep", "end_sessions", "unlink"] as const;
+export type DisablePolicy = (typeof DISABLE_POLICIES)[number];
+
+/** A person whose claim or attribute holds the value, exactly, is a member of the group. */
+export interface GroupMapping {
+  claim: string;
+  value: string;
+  groupId: string;
+}
+
+/** A disable policy being applied: the policy, when it started, and how many people it reached. */
+export interface PolicyRun {
+  policy: DisablePolicy;
+  startedAt: string;
+  people: number;
+}
+
+export const PROVIDER_KINDS = ["openid_connect", "github", "apple", "microsoft", "ldap", "saml", "facebook", "linkedin"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** How a directory is searched, and which attribute gives the subject, the address, the name and each standard claim. */
@@ -606,6 +673,11 @@ export interface NewProvider {
   apple?: ProviderApple;
   microsoft?: ProviderMicrosoft;
   customAttributes?: Record<string, string>;
+  automaticLinkingDomains?: string[];
+  precedence?: Record<string, Precedence>;
+  /** Sent only by someone who may change groups: `groups:write`. */
+  groupMappings?: GroupMapping[];
+  onDisable?: DisablePolicy;
 }
 
 /** What an administrator may change of a provider; what is left out stays as it is. */
@@ -623,6 +695,12 @@ export interface ProviderChange {
   /** Replaced whole. */
   microsoft?: ProviderMicrosoft;
   customAttributes?: Record<string, string>;
+  /** Each of these is replaced whole. */
+  automaticLinkingDomains?: string[];
+  precedence?: Record<string, Precedence>;
+  /** Sent only by someone who may change groups: `groups:write`. */
+  groupMappings?: GroupMapping[];
+  onDisable?: DisablePolicy;
 }
 
 /** An application registered in the tenant. */
@@ -844,6 +922,8 @@ export interface ApplicationClient {
   /** The origins a program running in a browser calls the token endpoint, revocation and UserInfo from. */
   allowedOrigins: string[];
   allowedScopes: string[];
+  /** The types of authorization details it may ask for. */
+  authorizationDetailsTypes: string[];
   requirePkce: boolean;
   tokenPolicy: TokenPolicy;
   secrets: { id: string; createdAt: string; expiresAt: string }[];
@@ -1006,6 +1086,12 @@ export interface ClientSettings {
   allowedOrigins: string[];
   allowedScopes: string[];
   /**
+   * The types of authorization details it may ask for, the list replacing
+   * the client's; `null` to send none, which leaves a changed client's as
+   * they are and gives a new one none.
+   */
+  authorizationDetailsTypes: string[] | null;
+  /**
    * The service account or agent the client acts as; `null` to send none,
    * which leaves a changed client's principal as it is, and empty to remove it.
    */
@@ -1069,6 +1155,65 @@ export interface ResourceServer {
   updatedAt: string;
 }
 
+/** The languages the words of a type of authorization details are written in; English always. */
+export const DETAIL_LANGUAGES = ["en", "pt-BR"] as const;
+export type DetailLanguage = (typeof DETAIL_LANGUAGES)[number];
+
+/** What a type of authorization details says on the consent page in one language. */
+export interface DetailWords {
+  name: string;
+  /** The summary, with `{/pointer}` for each value of a detail. */
+  summary: string;
+}
+
+/**
+ * A type a detail of `authorization_details` may have at a resource
+ * server: its schema and its words for the consent page. See
+ * docs/api/admin-api.md, "Authorization details types".
+ */
+export interface DetailsType {
+  id: string;
+  resourceServerId: string;
+  /** What a detail's `type` holds. It never changes. */
+  type: string;
+  /** By language; English always. */
+  display: Partial<Record<DetailLanguage, DetailWords>>;
+  /** The JSON Schema, as the server keeps it. */
+  schema: unknown;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What an administrator decides about a type: its type only when it is registered. */
+export interface DetailsTypeSettings {
+  display: Partial<Record<DetailLanguage, DetailWords>>;
+  schema: unknown;
+}
+
+/** A value of a detail, as the server gives it back in a summary. */
+export type DetailValue = string | number | boolean | null | (string | number | boolean | null)[];
+
+/** A part of a summary: the administrator's words, a value of the detail, or a value it does not hold. */
+export type SummaryPart = { kind: "text"; text: string } | { kind: "value"; value: DetailValue } | { kind: "missing" };
+
+/**
+ * What a check of a sample detail answered: the summary as the consent
+ * page would show it, in each language of the type, or the first failure,
+ * with its place and never the value.
+ */
+export type DetailCheck =
+  | { valid: true; summaries: Partial<Record<string, SummaryPart[]>> }
+  | { valid: false; pointer: string; reason: string };
+
+/** A type of the tenant, as the form of a client offers it. */
+export interface DetailsTypeChoice {
+  type: string;
+  /** Its name in English. */
+  name: string;
+  /** The name of its resource server. */
+  resourceServer: string;
+}
+
 export interface Page<T> {
   items: T[];
   /** What to ask for next; `null` on the last page. */
@@ -1086,6 +1231,25 @@ export interface Named {
 
 export type Group = Named;
 export type Organization = Named;
+
+/**
+ * A logo of the tenant or of one of its organizations, as Hodor wrote it
+ * again from the PNG file it was given (Decision 0129).
+ */
+export interface Logo {
+  /** The SHA-256 digest of the file Hodor wrote, which names it. */
+  sha256: string;
+  width: number;
+  height: number;
+  /** Where Hodor serves it: a path of this host. */
+  address: string;
+  changedAt: string;
+}
+
+/** An organization as its own read answers it: with its logo, or `null`. */
+export interface OrganizationRead extends Organization {
+  logo: Logo | null;
+}
 
 /** What an administrator gives to create or change a group or an organization. */
 export interface NamedSettings {
@@ -1505,6 +1669,11 @@ export interface PasswordPolicy {
   historyDepth: number;
 }
 
+export interface SessionLimit {
+  maximum: number | null;
+  refuseNew: boolean;
+}
+
 export interface SessionPolicy {
   idleSeconds: number;
   absoluteSeconds: number;
@@ -1513,6 +1682,18 @@ export interface SessionPolicy {
 export interface EmailSignIn {
   code: boolean;
   link: boolean;
+}
+
+/** The tenant's text message policy (Issue-190). */
+export interface TextMessages {
+  /** Whether a person may add a phone number. */
+  phoneNumbers: boolean;
+  /** Whether a person may sign in with a code texted to their number. */
+  signIn: boolean;
+  /** Whether a code texted to a person's number counts as a second factor. */
+  secondFactor: boolean;
+  /** The country calling codes a number may have, such as `55`. */
+  countries: string[];
 }
 
 export interface AdministratorSessions {
@@ -1537,6 +1718,7 @@ export const LIMITED_ENDPOINTS = [
   "token",
   "pushed_request",
   "backchannel_authentication",
+  "device_authorization",
   "revocation",
   "introspection",
   "authorization",
@@ -1544,6 +1726,7 @@ export const LIMITED_ENDPOINTS = [
   "authorization_api",
   "interaction",
   "identity_provider",
+  "device_verification",
 ] as const;
 export const BOUNDS = ["tenant", "client", "address"] as const;
 
@@ -1565,8 +1748,96 @@ export interface Retention {
   auditRecordsDays: number | null;
   /** `null`: as the installation keeps them. */
   sessionsDays: number | null;
+  signInHistoryDays: number | null;
   /** Days an account is kept after its person asked for its deletion, 0 to 30. */
   accountDeletionGraceDays: number;
+}
+
+/** The languages of the hosted pages, which a tenant's brand writes in. */
+export const BRAND_LANGUAGES = ["en", "pt-BR"] as const;
+
+/** The three colors of one appearance of a theme, each written `#rrggbb`. */
+export interface ThemeColors {
+  /** The primary buttons and the focus ring. */
+  accent: string;
+  /** The text on the primary buttons. */
+  textOnAccent: string;
+  /** The links. */
+  accentText: string;
+}
+
+/** A tenant's theme: its colors in the light and the dark appearance. */
+export interface Theme {
+  light: ThemeColors;
+  dark: ThemeColors;
+}
+
+/**
+ * A tenant's brand: its name, the language its pages fall back to, its
+ * message on the sign-in page by language, its theme or `null` for
+ * Hodor's colors, and its logo. See docs/api/admin-api.md, "The brand".
+ */
+export interface Branding {
+  name: string;
+  defaultLanguage: string;
+  /** Only the languages the tenant wrote a message in. */
+  signInMessage: Record<string, string>;
+  theme: Theme | null;
+  logo: Logo | null;
+}
+
+/**
+ * A message template, as `GET /message-templates` lists it: the variables
+ * a version may name, the one it must use, and the languages written by
+ * the tenant and by Hodor. See docs/api/admin-api.md, "Messages".
+ */
+export interface MessageTemplate {
+  /** Its name, such as `email_verification`. */
+  template: string;
+  variables: string[];
+  /** The variable a version must use: none, or one. */
+  required: string[];
+  /** The languages of the tenant's versions. */
+  languages: string[];
+  /** The languages of Hodor's own: `en` and `pt-BR`. */
+  builtInLanguages: string[];
+}
+
+/** A version of a template in a language: the tenant's, or Hodor's own when the tenant has none. */
+export interface MessageTemplateVersion {
+  template: string;
+  /** The tag, written as the server keeps it, such as `pt-BR`. */
+  language: string;
+  source: "tenant" | "built_in";
+  subject: string;
+  /** The template language: a small part of Markdown with placeholders. */
+  body: string;
+  /** When the tenant saved it; `null` for Hodor's own. */
+  changedAt: string | null;
+}
+
+/** What a version that is not saved would send, written with sample values. */
+export interface MessagePreview {
+  subject: string;
+  text: string;
+  html: string;
+  /**
+   * Where the console interface serves the HTML for five minutes, to the
+   * person who asked, for a sandboxed frame: a path of this origin, or
+   * `null` when the answer gave none the console may frame.
+   */
+  htmlAddress: string | null;
+}
+
+/** The tenant's sender, and whether messages go from it now. */
+export interface MessageSender {
+  displayName: string;
+  address: string;
+  domain: string;
+  inUse: boolean;
+  /** `domain_not_verified` or `not_allowed` while it is not in use; `null` while it is. */
+  notInUseBecause: string | null;
+  changedAt: string;
 }
 
 /** One alert: what raises it, how severe it is, and whether the tenant keeps it on. */
@@ -1680,6 +1951,233 @@ export interface Domain {
   nextCheckAt: string | null;
 }
 
+/** The tenant's own host: one of its verified domains, where it is its own issuer. */
+export interface TenantHost {
+  id: string;
+  name: string;
+  domainId: string;
+  issuer: string;
+  discovery: string;
+  madeAt: string;
+}
+
+/** The tenant's host, `null` without one, and the name a host is pointed at, `null` when none is offered. */
+export interface HostRead {
+  host: TenantHost | null;
+  target: string | null;
+}
+
+// ---- Issue-191: the tenant's sign-in flow ----
+
+/** What every sign-in of a version must reach, the weakest first. */
+export const FLOW_ASSURANCES = ["single_factor", "multi_factor", "phishing_resistant"] as const;
+export type FlowAssurance = (typeof FLOW_ASSURANCES)[number];
+
+/** How a step is required. */
+export const FLOW_REQUIREMENTS = ["required", "optional", "conditional"] as const;
+export type FlowRequirement = (typeof FLOW_REQUIREMENTS)[number];
+
+/** The members that combine conditions, as a flow's document writes them. */
+export const FLOW_COMBINERS = ["all", "any", "not"] as const;
+
+/** The members that hold a list of the tenant's applications, ranges of addresses or groups. */
+export const FLOW_LISTS = ["application_in", "address_in", "member_of"] as const;
+export type FlowList = (typeof FLOW_LISTS)[number];
+
+/**
+ * The condition of a conditional step, as the editor holds it: a fact, a
+ * list of applications, ranges or groups, or a combination of conditions.
+ * The client writes it as the document does, `{ "fact": … }`,
+ * `{ "application_in": [ … ] }`, `{ "all": [ … ] }`, `{ "not": … }`.
+ */
+export type FlowCondition =
+  | { kind: "fact"; fact: string }
+  | { kind: FlowList; values: string[] }
+  | { kind: "all" | "any"; parts: FlowCondition[] }
+  | { kind: "not"; part: FlowCondition };
+
+/** One step of a version: one authenticator, keyed by its kind, or a choice under the name the tenant gives it. */
+export interface FlowStep {
+  /** The authenticator that performs it; `null` for a choice. */
+  authenticator: string | null;
+  /** The name the tenant gives a choice; `null` for a step of one authenticator. */
+  key: string | null;
+  /** The options of a choice, in the order they are offered; empty for a step of one authenticator. */
+  choice: string[];
+  requirement: FlowRequirement;
+  /** Only a conditional step has one. */
+  condition: FlowCondition | null;
+  substitutes: string[];
+}
+
+/** The document of a version of the sign-in flow (docs/architecture/contexts/authentication.md, "Editing a tenant's flow"). */
+export interface FlowDocument {
+  description: string;
+  minimumAssurance: FlowAssurance;
+  steps: FlowStep[];
+  /** The authenticator of each alternative, which is also its key. */
+  alternatives: string[];
+}
+
+/** A version of the flow: `built-in`, or the number of one of the tenant's versions. */
+export type FlowVersionName = number | "built-in";
+
+/** One publication, a rollback among them. */
+export interface FlowPublication {
+  sequence: number;
+  version: FlowVersionName;
+  /** What was in force before it; `null` when the server names nothing. */
+  previousVersion: FlowVersionName | null;
+  rollback: boolean;
+  /** Who published it; `null` for the system, such as `hodor-cli`. */
+  publishedBy: string | null;
+  publishedAt: string;
+}
+
+/** What is in force, what runs in report-only, and the latest publication. */
+export interface Flow {
+  inForce: FlowVersionName;
+  reportOnly: { version: number; startedAt: string; until: string } | null;
+  latestPublication: FlowPublication | null;
+}
+
+/** What one authenticator is, and where a version may name it. */
+export interface FlowAuthenticator {
+  kind: string;
+  /** Whether it establishes who is signing in. */
+  identifies: boolean;
+  /** The kind of factor it proves, `knowledge`, `possession` or the like; `null` for none. */
+  proves: string | null;
+  resistsPhishing: boolean;
+  /** Where a version may name it: `step`, `option`, `substitute`, `alternative`. */
+  usedAs: string[];
+  /** Whether the installation and the tenant offer it now. */
+  offered: boolean;
+  /** Why it is not offered, such as `turned_off_by_the_tenant`; `null` when it is. */
+  whyNot: string | null;
+}
+
+/** What a version may name: the authenticators, the facts of conditions and the members that build them. */
+export interface FlowAuthenticators {
+  authenticators: FlowAuthenticator[];
+  facts: string[];
+  members: string[];
+}
+
+/** A version of the tenant's flow. The list gives no document. */
+export interface FlowVersion {
+  number: number;
+  /** `draft` or `final`. */
+  state: string;
+  inForce: boolean;
+  inReportOnly: boolean;
+  digest: string;
+  /** What it was drafted from; `null` when it was written whole. */
+  draftedFrom: FlowVersionName | null;
+  draftedBy: string | null;
+  draftedAt: string;
+  changedAt: string;
+  document: FlowDocument | null;
+}
+
+/** One problem a check of a version found. */
+export interface FlowProblem {
+  severity: "error" | "warning";
+  code: string;
+  /** The key of the step or alternative it concerns; `null` for the whole version. */
+  step: string | null;
+  /** In English, as the server writes it. */
+  message: string;
+  /** The people it names, such as the administrators who could not sign in. */
+  people: string[];
+}
+
+/** The report of a version, checked at the moment it was asked for. */
+export interface FlowReport {
+  number: number;
+  digest: string;
+  valid: boolean;
+  problems: FlowProblem[];
+}
+
+/** The means a person described in a simulation may have. */
+export const SIMULATED_MEANS = [
+  "password",
+  "totp",
+  "hotp",
+  "text_message",
+  "webauthn",
+  "passkey",
+  "recovery_code",
+  "external",
+] as const;
+
+/** One case of a simulation: a person, by identifier or described, and the context of their sign-in. */
+export interface FlowCase {
+  person: { userId: string } | { means: string[]; groups: string[] };
+  context: {
+    applicationId: string | null;
+    address: string | null;
+    acrValues: string | null;
+    stepUp: boolean;
+  };
+}
+
+/** What one flow decided for a case. */
+export interface FlowDecision {
+  steps: { key: string; decision: string; because: string | null; options: string[] }[];
+  alternatives: string[];
+  /** `completes` or `cannot_complete`. */
+  outcome: string;
+  /** Why it cannot complete: `assurance_not_reachable` or `may_not_sign_in`. */
+  because: string | null;
+  methods: string[];
+  assurance: string | null;
+  acr: string | null;
+}
+
+/** For each case, what the version and the flow in force would decide. */
+export interface FlowSimulationResult {
+  case: number;
+  version: FlowDecision;
+  inForce: FlowDecision;
+  differs: boolean;
+}
+
+/** How a sign-in recorded in report-only compares with what the flow in force asked. */
+export const FLOW_COMPARISONS = ["same", "asks_more", "asks_less", "asks_otherwise", "cannot_complete"] as const;
+
+/** One sign-in recorded in report-only. */
+export interface FlowReportOnlyRecord {
+  recordedAt: string;
+  transactionId: string;
+  userId: string | null;
+  applicationId: string | null;
+  stepUp: boolean;
+  ended: string;
+  asked: string[];
+  wouldAsk: string[];
+  wouldComplete: boolean;
+  comparison: string;
+}
+
+/** The records of a run in report-only, a page at a time, with the counts of the whole run. */
+export interface FlowReportOnlyResults {
+  /** The version that ran in report-only; `null` when no run is kept. */
+  version: number | null;
+  inForce: FlowVersionName | null;
+  /** How many sign-ins compared each way, by comparison. */
+  summary: Record<string, number>;
+  items: FlowReportOnlyRecord[];
+  nextCursor: string | null;
+}
+
+/** What narrows the records of report-only; `null` for any. */
+export interface FlowReportOnlyFilter {
+  comparison: string | null;
+  applicationId: string | null;
+}
+
 type Fetch = typeof globalThis.fetch;
 type Fields = Record<string, unknown>;
 
@@ -1693,6 +2191,13 @@ interface Answer {
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function locationOf(value: unknown): string | null {
+  const place = fields(value);
+  const country = text(place["country"]);
+  const region = text(place["region"]);
+  return country === null ? null : [region, country].filter(Boolean).join(", ");
 }
 
 function fields(value: unknown): Fields {
@@ -1748,14 +2253,30 @@ function claimsOf(value: unknown): Pick<User, "claims" | "phoneNumberVerified"> 
   return { claims, phoneNumberVerified: given["phone_number_verified"] === true };
 }
 
+function textMessages(body: Fields): TextMessages {
+  return {
+    phoneNumbers: body["phone_numbers"] === true,
+    signIn: body["sign_in"] === true,
+    secondFactor: body["second_factor"] === true,
+    countries: Array.isArray(body["countries"])
+      ? body["countries"].filter((country): country is string => typeof country === "string")
+      : [],
+  };
+}
+
 function personFactors(body: Fields): PersonFactors {
   const application = body["authenticator_application"];
+  const hotp = body["hotp"];
+  const phone = body["phone_number"];
+  const hint = typeof phone === "object" && phone !== null ? text(fields(phone)["hint"]) : null;
   const remaining = fields(body["recovery_codes"])["remaining"];
   return {
     authenticatorApplication:
       typeof application === "object" && application !== null
         ? { inUse: fields(application)["in_use"] === true }
         : null,
+    hotp: typeof hotp === "object" && hotp !== null ? { inUse: fields(hotp)["in_use"] === true } : null,
+    phoneNumber: hint === null ? null : { hint, secondFactor: fields(phone)["second_factor"] === true },
     keys: list(body["keys"]).map((key) => ({
       id: required(key["id"]),
       name: required(key["name"]),
@@ -1771,6 +2292,7 @@ function personFactors(body: Fields): PersonFactors {
 function session(body: Fields): Session {
   return {
     sessionId: required(body["session_id"]),
+    location: locationOf(body["location"]),
     startedAt: required(body["started_at"]),
     lastActivityAt: required(body["last_activity_at"]),
     expiresAt: required(body["expires_at"]),
@@ -1922,6 +2444,43 @@ function samlBody(saml: Partial<ProviderSaml>): Fields {
   return body;
 }
 
+function precedenceOf(value: unknown): Record<string, Precedence> {
+  const found: Record<string, Precedence> = {};
+  for (const [field, given] of Object.entries(fields(value))) {
+    const known = PRECEDENCES.find((precedence) => precedence === given);
+    if (known !== undefined) {
+      found[field] = known;
+    }
+  }
+  return found;
+}
+
+function disablePolicyOf(value: unknown): DisablePolicy {
+  return DISABLE_POLICIES.find((policy) => policy === value) ?? "keep";
+}
+
+function policyRunOf(value: unknown): PolicyRun | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const found = fields(value);
+  return { policy: disablePolicyOf(found["policy"]), startedAt: required(found["started_at"]), people: whole(found["people"]) };
+}
+
+function groupMappingsBody(mappings: GroupMapping[]): Fields[] {
+  return mappings.map((mapping) => ({ claim: mapping.claim.trim(), value: mapping.value, group_id: mapping.groupId }));
+}
+
+/** The lifecycle of a provider, as a request gives it: only what is given. */
+function lifecycleBody(given: Pick<NewProvider, "automaticLinkingDomains" | "precedence" | "groupMappings" | "onDisable">): Fields {
+  const body: Fields = {};
+  if (given.automaticLinkingDomains !== undefined) body["automatic_linking_domains"] = given.automaticLinkingDomains;
+  if (given.precedence !== undefined) body["precedence"] = given.precedence;
+  if (given.groupMappings !== undefined) body["group_mappings"] = groupMappingsBody(given.groupMappings);
+  if (given.onDisable !== undefined) body["on_disable"] = given.onDisable;
+  return body;
+}
+
 function provider(body: Fields): Provider {
   return {
     id: required(body["id"]),
@@ -1941,6 +2500,15 @@ function provider(body: Fields): Provider {
     microsoft: microsoftOf(body["microsoft"]),
     metadataAddress: text(body["metadata_address"]),
     customAttributes: pairsOf(body["custom_attributes"]),
+    automaticLinkingDomains: strings(body["automatic_linking_domains"]),
+    precedence: precedenceOf(body["precedence"]),
+    groupMappings: list(body["group_mappings"]).map((mapping) => ({
+      claim: required(mapping["claim"]),
+      value: required(mapping["value"]),
+      groupId: required(mapping["group_id"]),
+    })),
+    onDisable: disablePolicyOf(body["on_disable"]),
+    policyRun: policyRunOf(body["policy_run"]),
     createdAt: required(body["created_at"]),
     updatedAt: required(body["updated_at"]),
   };
@@ -1976,6 +2544,7 @@ function applicationClient(body: Fields): ApplicationClient {
     frontchannelLogoutSessionRequired: body["frontchannel_logout_session_required"] === true,
     allowedOrigins: strings(body["allowed_origins"]),
     allowedScopes: strings(body["allowed_scopes"]),
+    authorizationDetailsTypes: strings(body["authorization_details_types"]),
     requirePkce: body["require_pkce"] === true,
     tokenPolicy: {
       accessTokenSeconds: seconds(policy["access_token_seconds"]),
@@ -2085,6 +2654,86 @@ function resourceServer(body: Fields): ResourceServer {
   };
 }
 
+function detailsTypesPath(resourceServerId: string): string {
+  return `/resource-servers/${encodeURIComponent(resourceServerId)}/authorization-details-types`;
+}
+
+function detailsTypePath(resourceServerId: string, id: string): string {
+  return `${detailsTypesPath(resourceServerId)}/${encodeURIComponent(id)}`;
+}
+
+function detailWords(value: unknown): DetailWords | undefined {
+  const words = fields(value);
+  const name = text(words["name"]);
+  return name === null ? undefined : { name, summary: text(words["summary"]) ?? "" };
+}
+
+function detailsType(body: Fields): DetailsType {
+  const display = fields(body["display"]);
+  const words: Partial<Record<DetailLanguage, DetailWords>> = {};
+  for (const language of DETAIL_LANGUAGES) {
+    const found = detailWords(display[language]);
+    if (found !== undefined) {
+      words[language] = found;
+    }
+  }
+  return {
+    id: required(body["id"]),
+    resourceServerId: required(body["resource_server_id"]),
+    type: required(body["type"]),
+    display: words,
+    schema: body["schema"] ?? {},
+    createdAt: required(body["created_at"]),
+    updatedAt: required(body["updated_at"]),
+  };
+}
+
+/** The display and the schema, each language with a name; a language left empty is not sent. */
+function detailsTypeBody(settings: DetailsTypeSettings): Fields {
+  const display: Fields = {};
+  for (const language of DETAIL_LANGUAGES) {
+    const words = settings.display[language];
+    if (words !== undefined) {
+      display[language] = { name: words.name.trim(), summary: words.summary.trim() };
+    }
+  }
+  return { display, schema: settings.schema };
+}
+
+function detailValue(value: unknown): DetailValue | undefined {
+  const scalar = (each: unknown): each is string | number | boolean | null =>
+    each === null || typeof each === "string" || typeof each === "number" || typeof each === "boolean";
+  if (scalar(value) || (Array.isArray(value) && value.every(scalar))) {
+    return value;
+  }
+  return undefined;
+}
+
+function summaryParts(value: unknown): SummaryPart[] {
+  return list(value).flatMap((part): SummaryPart[] => {
+    if (typeof part["text"] === "string") {
+      return [{ kind: "text", text: part["text"] }];
+    }
+    if (part["missing"] === true) {
+      return [{ kind: "missing" }];
+    }
+    const found = detailValue(part["value"]);
+    return found === undefined ? [] : [{ kind: "value", value: found }];
+  });
+}
+
+function detailCheck(body: Fields): DetailCheck {
+  if (body["valid"] === true) {
+    const summaries: Partial<Record<string, SummaryPart[]>> = {};
+    for (const [language, parts] of Object.entries(fields(body["summaries"]))) {
+      summaries[language] = summaryParts(parts);
+    }
+    return { valid: true, summaries };
+  }
+  const error = fields(body["error"]);
+  return { valid: false, pointer: text(error["pointer"]) ?? "", reason: required(error["reason"]) };
+}
+
 function named(body: Fields): Named {
   return {
     id: required(body["id"]),
@@ -2150,6 +2799,9 @@ function clientBody(settings: ClientSettings): Fields {
       settings.frontchannelLogoutUri !== null && settings.frontchannelLogoutSessionRequired,
     allowed_origins: settings.allowedOrigins,
     allowed_scopes: settings.allowedScopes,
+    ...(settings.authorizationDetailsTypes === null
+      ? {}
+      : { authorization_details_types: settings.authorizationDetailsTypes }),
     ...(settings.principal === null
       ? {}
       : { principal: settings.principal.trim() === "" ? null : settings.principal.trim() }),
@@ -2489,11 +3141,12 @@ export class Client {
   readonly #activityListeners = new Set<(at: number) => void>();
   /** The tag of each read, by its path, as the server last answered it. */
   readonly #tags = new Map<string, string>();
-  readonly #tenant: string;
+  /** What every path of the tenant starts with: `/tenants/{slug}`, or nothing on its own host. */
+  readonly #base: string;
   readonly #fetch: Fetch;
 
-  constructor(tenant: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
-    this.#tenant = tenant;
+  constructor(base: string, fetch: Fetch = (...input) => globalThis.fetch(...input)) {
+    this.#base = base;
     this.#fetch = fetch;
   }
 
@@ -2583,18 +3236,21 @@ export class Client {
     extra: Record<string, string> = {},
   ): Promise<Answer> {
     const headers: Record<string, string> = { Accept: "application/json", ...extra };
+    // The bytes of a file are a logo, the one file the console sends: a PNG file, as it is.
+    // The console's own files are made from an `ArrayBuffer`, never a shared one.
+    const file = body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : null;
     if (body !== undefined) {
-      headers["Content-Type"] = "application/json";
+      headers["Content-Type"] = file === null ? "application/json" : "image/png";
     }
     if (csrfToken !== null && method !== "GET") {
       headers["X-CSRF-Token"] = csrfToken;
     }
     let response: Response;
     try {
-      response = await this.#fetch(`/t/${this.#tenant}/${base}${path}`, {
+      response = await this.#fetch(`${this.#base}/${base}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
@@ -2740,6 +3396,39 @@ export class Client {
     return user(await this.#send("POST", `/users/${encodeURIComponent(id)}:suspend`, { reason: reason.trim() }));
   }
 
+  async devices(userId: string): Promise<KnownBrowser[]> {
+    const reply = await this.#send("GET", `/users/${encodeURIComponent(userId)}/devices`);
+    return list(reply["items"]).flatMap((row): KnownBrowser[] => {
+      const id = text(row["id"]);
+      const lastSeen = text(row["last_seen"]);
+      if (!id || !lastSeen || !Number.isFinite(Date.parse(lastSeen))) return [];
+      return [{ id, lastSeen, trustedUntil: text(row["trusted_until"]), description: text(row["description"]) }];
+    });
+  }
+
+  async forgetBrowser(userId: string, deviceId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(deviceId)}`);
+  }
+
+  async signIns(userId: string): Promise<SignInRecord[]> {
+    const reply = await this.#send("GET", `/users/${encodeURIComponent(userId)}/sign-ins`);
+    const items = list(reply["items"]);
+    return items.flatMap((row): SignInRecord[] => {
+      const recordedAt = text(row["recorded_at"]);
+      const outcome = text(row["outcome"]);
+      if (recordedAt === null || !Number.isFinite(Date.parse(recordedAt)) ||
+          (outcome !== "signed_in" && outcome !== "stepped_up" && outcome !== "refused_by_limit")) return [];
+      return [{
+        recordedAt,
+        outcome,
+        address: text(row["address"]),
+        description: text(row["description"]),
+        host: text(row["host"]),
+        location: locationOf(row["location"]),
+      }];
+    });
+  }
+
   async listSessions(userId: string): Promise<Session[]> {
     const body = await this.#send("GET", `/users/${encodeURIComponent(userId)}/sessions`);
     return list(body["items"]).map(session);
@@ -2755,6 +3444,14 @@ export class Client {
 
   async removeAuthenticatorApplication(userId: string): Promise<void> {
     await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/factors/authenticator-application`);
+  }
+
+  async removeHotp(userId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/factors/hotp`);
+  }
+
+  async removePhoneNumber(userId: string): Promise<void> {
+    await this.#send("DELETE", `/users/${encodeURIComponent(userId)}/phone-number`);
   }
 
   async removePersonKey(userId: string, keyId: string): Promise<void> {
@@ -2786,8 +3483,8 @@ export class Client {
       scopes: added.scopes,
       creates_users: added.createsUsers,
     };
-    // GitHub, Apple and Microsoft have an issuer of their own when none is given.
-    if (!["github", "apple", "microsoft"].includes(kind) || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
+    // GitHub, Apple, Microsoft, Facebook and LinkedIn have an issuer of their own when none is given.
+    if (!["github", "apple", "microsoft", "facebook", "linkedin"].includes(kind) || added.issuer.trim() !== "") body["issuer"] = added.issuer.trim();
     if (kind !== "saml") {
       body["client_id"] = added.clientId.trim();
       body["client_secret"] = added.clientSecret;
@@ -2799,6 +3496,7 @@ export class Client {
       body["apple"] = { team_id: added.apple.teamId.trim(), key_id: added.apple.keyId.trim() };
     if (kind === "microsoft" && added.microsoft !== undefined) body["microsoft"] = microsoftBody(added.microsoft);
     if (added.customAttributes !== undefined) body["custom_attributes"] = added.customAttributes;
+    Object.assign(body, lifecycleBody(added));
     return provider(await this.#send("POST", "/identity-providers", body));
   }
 
@@ -2815,6 +3513,7 @@ export class Client {
     if (change.apple !== undefined) body["apple"] = { team_id: change.apple.teamId.trim() };
     if (change.microsoft !== undefined) body["microsoft"] = microsoftBody(change.microsoft);
     if (change.customAttributes !== undefined) body["custom_attributes"] = change.customAttributes;
+    Object.assign(body, lifecycleBody(change));
     return provider(await this.#send("PATCH", `/identity-providers/${encodeURIComponent(id)}`, body));
   }
 
@@ -2829,8 +3528,15 @@ export class Client {
     });
   }
 
-  async disableProvider(id: string): Promise<Provider> {
-    return provider(await this.#send("POST", `/identity-providers/${encodeURIComponent(id)}:disable`));
+  /** Disables a provider; with a policy, that policy this time, and the provider's own without one. */
+  async disableProvider(id: string, policy?: DisablePolicy): Promise<Provider> {
+    return provider(
+      await this.#send(
+        "POST",
+        `/identity-providers/${encodeURIComponent(id)}:disable`,
+        policy === undefined ? undefined : { policy },
+      ),
+    );
   }
 
   async enableProvider(id: string): Promise<Provider> {
@@ -3353,6 +4059,48 @@ export class Client {
     );
   }
 
+  async listDetailsTypes(resourceServerId: string): Promise<DetailsType[]> {
+    return list((await this.#send("GET", detailsTypesPath(resourceServerId)))["items"]).map(detailsType);
+  }
+
+  /** Every type of the tenant, gathered from the lists of its resource servers, ordered by type. */
+  async allDetailsTypes(): Promise<DetailsTypeChoice[]> {
+    const servers = await this.listResourceServers();
+    const lists = await Promise.all(
+      servers.map(async (server) =>
+        (await this.listDetailsTypes(server.id)).map((each) => ({
+          type: each.type,
+          name: each.display.en?.name ?? each.type,
+          resourceServer: server.name,
+        })),
+      ),
+    );
+    return lists.flat().sort((one, other) => (one.type < other.type ? -1 : one.type > other.type ? 1 : 0));
+  }
+
+  async getDetailsType(resourceServerId: string, id: string): Promise<DetailsType> {
+    return detailsType(await this.#send("GET", detailsTypePath(resourceServerId, id)));
+  }
+
+  async registerDetailsType(resourceServerId: string, type: string, settings: DetailsTypeSettings): Promise<DetailsType> {
+    return detailsType(
+      await this.#send("POST", detailsTypesPath(resourceServerId), { type: type.trim(), ...detailsTypeBody(settings) }),
+    );
+  }
+
+  async changeDetailsType(resourceServerId: string, id: string, settings: DetailsTypeSettings): Promise<DetailsType> {
+    return detailsType(await this.#send("PUT", detailsTypePath(resourceServerId, id), detailsTypeBody(settings)));
+  }
+
+  async removeDetailsType(resourceServerId: string, id: string): Promise<void> {
+    await this.#send("DELETE", detailsTypePath(resourceServerId, id));
+  }
+
+  /** Checks a sample detail against a type, changing nothing. */
+  async checkDetail(resourceServerId: string, id: string, detail: unknown): Promise<DetailCheck> {
+    return detailCheck(await this.#send("POST", `${detailsTypePath(resourceServerId, id)}:check`, { detail }));
+  }
+
   async listGroups(cursor: string | null = null): Promise<Page<Group>> {
     return page(await this.#send("GET", `/groups${query(cursor)}`), named);
   }
@@ -3399,8 +4147,18 @@ export class Client {
     return page(await this.#send("GET", `/organizations${query(cursor)}`), named);
   }
 
-  async getOrganization(id: string): Promise<Organization> {
-    return named(await this.#send("GET", `/organizations/${encodeURIComponent(id)}`));
+  async getOrganization(id: string): Promise<OrganizationRead> {
+    const body = await this.#send("GET", `/organizations/${encodeURIComponent(id)}`);
+    return { ...named(body), logo: logoOrNull(body["logo"]) };
+  }
+
+  /** Sets the organization's logo from the bytes of a PNG file; answers the logo Hodor wrote. */
+  async setOrganizationLogo(id: string, png: Uint8Array<ArrayBuffer>): Promise<Logo> {
+    return logo(await this.#send("PUT", `/organizations/${encodeURIComponent(id)}/logo`, png));
+  }
+
+  async removeOrganizationLogo(id: string): Promise<void> {
+    await this.#send("DELETE", `/organizations/${encodeURIComponent(id)}/logo`);
   }
 
   async createOrganization(settings: NamedSettings): Promise<Organization> {
@@ -4026,6 +4784,17 @@ export class Client {
     );
   }
 
+  async getSessionLimit(): Promise<SessionLimit> {
+    return sessionLimit(await this.#send("GET", "/session-limit"));
+  }
+
+  async changeSessionLimit(policy: SessionLimit): Promise<SessionLimit> {
+    return sessionLimit(await this.#send("PUT", "/session-limit", {
+      maximum: policy.maximum,
+      when_reached: policy.refuseNew ? "refuse_new" : "end_oldest",
+    }));
+  }
+
   async getSessionPolicy(): Promise<SessionPolicy> {
     return sessionPolicy(await this.#send("GET", "/session-policy"));
   }
@@ -4069,6 +4838,21 @@ export class Client {
   async changeEmailSignIn(policy: EmailSignIn): Promise<EmailSignIn> {
     const body = await this.#send("PUT", "/email-sign-in", { code: policy.code, link: policy.link });
     return { code: body["code"] === true, link: body["link"] === true };
+  }
+
+  async getTextMessages(): Promise<TextMessages> {
+    return textMessages(await this.#send("GET", "/text-messages"));
+  }
+
+  async changeTextMessages(policy: TextMessages): Promise<TextMessages> {
+    return textMessages(
+      await this.#send("PUT", "/text-messages", {
+        phone_numbers: policy.phoneNumbers,
+        sign_in: policy.signIn,
+        second_factor: policy.secondFactor,
+        countries: policy.countries,
+      }),
+    );
   }
 
   async getAdministratorSessions(): Promise<AdministratorSessions> {
@@ -4132,6 +4916,36 @@ export class Client {
     );
   }
 
+  async getBranding(): Promise<Branding> {
+    return branding(await this.#send("GET", "/branding"));
+  }
+
+  /** Replaces the brand whole: every member is sent, `theme` as `null` for Hodor's colors. The logo is kept. */
+  async changeBranding(brand: Branding): Promise<Branding> {
+    const colors = (one: ThemeColors) => ({
+      accent: one.accent,
+      text_on_accent: one.textOnAccent,
+      accent_text: one.accentText,
+    });
+    return branding(
+      await this.#send("PUT", "/branding", {
+        name: brand.name,
+        default_language: brand.defaultLanguage,
+        sign_in_message: brand.signInMessage,
+        theme: brand.theme === null ? null : { light: colors(brand.theme.light), dark: colors(brand.theme.dark) },
+      }),
+    );
+  }
+
+  /** Sets the tenant's logo from the bytes of a PNG file; answers the logo Hodor wrote. */
+  async setLogo(png: Uint8Array<ArrayBuffer>): Promise<Logo> {
+    return logo(await this.#send("PUT", "/branding/logo", png));
+  }
+
+  async removeLogo(): Promise<void> {
+    await this.#send("DELETE", "/branding/logo");
+  }
+
   async getRetention(): Promise<Retention> {
     return retention(await this.#send("GET", "/retention"));
   }
@@ -4141,6 +4955,7 @@ export class Client {
       await this.#send("PUT", "/retention", {
         audit_records_days: policy.auditRecordsDays,
         sessions_days: policy.sessionsDays,
+        sign_in_history_days: policy.signInHistoryDays,
         account_deletion_grace_days: policy.accountDeletionGraceDays,
       }),
     );
@@ -4285,6 +5100,240 @@ export class Client {
   async releaseDomain(id: string): Promise<void> {
     await this.#send("DELETE", `/domains/${encodeURIComponent(id)}`);
   }
+
+  /** The tenant's host, if it has one, and the name a host is pointed at. */
+  async getHost(): Promise<HostRead> {
+    return hostRead(await this.#send("GET", "/host"));
+  }
+
+  /** Makes the verified domain `domainId` the tenant's host, replacing the host it had. */
+  async makeHost(domainId: string): Promise<HostRead> {
+    return hostRead(await this.#send("PUT", "/host", { domain_id: domainId }));
+  }
+
+  /** Removes the tenant's host: its issuer stops answering at once. */
+  async removeHost(): Promise<void> {
+    await this.#send("DELETE", "/host");
+  }
+
+  // ---- Issue-191: the tenant's sign-in flow ----
+
+  /** What is in force, what runs in report-only and the latest publication, with the tag publishing requires. */
+  async getFlow(): Promise<Flow> {
+    return flow(await this.#send("GET", "/flow"));
+  }
+
+  /** The built-in flow of this installation, as a document to read or start from. */
+  async getBuiltInFlow(): Promise<FlowDocument> {
+    return flowDocument(await this.#send("GET", "/flow/built-in"));
+  }
+
+  /** What a version may name, and where. */
+  async flowAuthenticators(): Promise<FlowAuthenticators> {
+    const body = await this.#send("GET", "/flow/authenticators");
+    return {
+      authenticators: list(body["authenticators"]).map((found) => ({
+        kind: required(found["kind"]),
+        identifies: found["identifies"] === true,
+        proves: text(found["proves"]),
+        resistsPhishing: found["resists_phishing"] === true,
+        usedAs: strings(found["used_as"]),
+        offered: found["offered"] === true,
+        whyNot: text(found["why_not"]),
+      })),
+      facts: strings(body["facts"]),
+      members: strings(body["members"]),
+    };
+  }
+
+  /** Every publication, newest first, a page at a time. */
+  async listFlowPublications(cursor: string | null = null): Promise<Page<FlowPublication>> {
+    return page(await this.#send("GET", `/flow/publications${query(cursor)}`), flowPublication);
+  }
+
+  /** The versions, newest first, a page at a time, without their document. */
+  async listFlowVersions(cursor: string | null = null): Promise<Page<FlowVersion>> {
+    return page(await this.#send("GET", `/flow/versions${query(cursor)}`), flowVersion);
+  }
+
+  async getFlowVersion(number: number | string): Promise<FlowVersion> {
+    return flowVersion(await this.#send("GET", `/flow/versions/${number}`));
+  }
+
+  /** The report of a version, checked now against the installation and the tenant. */
+  async getFlowReport(number: number | string): Promise<FlowReport> {
+    const body = await this.#send("GET", `/flow/versions/${number}/report`);
+    return {
+      number: whole(body["number"]),
+      digest: text(body["digest"]) ?? "",
+      valid: body["valid"] === true,
+      problems: list(body["problems"]).map(flowProblem),
+    };
+  }
+
+  /** Drafts the tenant's next version from a document, from the built-in flow, or from one of its versions. */
+  async draftFlowVersion(from: { document: FlowDocument } | { from: FlowVersionName }): Promise<FlowVersion> {
+    return flowVersion(
+      await this.#send("POST", "/flow/versions", "document" in from ? { document: flowDocumentBody(from.document) } : from),
+    );
+  }
+
+  /** Replaces a draft's document, with the tag of the version's read. */
+  async changeFlowVersion(number: number | string, document: FlowDocument): Promise<FlowVersion> {
+    return flowVersion(await this.#send("PUT", `/flow/versions/${number}`, { document: flowDocumentBody(document) }));
+  }
+
+  /** Removes a draft. */
+  async removeFlowVersion(number: number | string): Promise<void> {
+    await this.#send("DELETE", `/flow/versions/${number}`);
+  }
+
+  /** What the version and the flow in force would decide for each case; nothing is kept or sent. */
+  async simulateFlowVersion(number: number | string, cases: FlowCase[]): Promise<FlowSimulationResult[]> {
+    const body = await this.#send("POST", `/flow/versions/${number}/simulations`, { cases: cases.map(flowCaseBody) });
+    return list(body["results"]).map((result) => ({
+      case: whole(result["case"]),
+      version: flowDecision(fields(result["version"])),
+      inForce: flowDecision(fields(result["in_force"])),
+      differs: result["differs"] === true,
+    }));
+  }
+
+  /** Publishes the version whose digest was read, with the tag of the flow. */
+  async publishFlowVersion(number: number | string, digest: string): Promise<Flow> {
+    return flow(await this.#send("POST", `/flow/versions/${number}:publish`, { digest }));
+  }
+
+  /** Puts back the version in force before the current publication, or the one named, with the tag of the flow. */
+  async rollBackFlow(version: FlowVersionName | null = null): Promise<Flow> {
+    return flow(await this.#send("POST", "/flow:rollback", version === null ? {} : { version }));
+  }
+
+  /** Runs a version in report-only for 1 to 30 days, with the tag of the flow. */
+  async startFlowReportOnly(version: number, days: number): Promise<Flow> {
+    return flow(await this.#send("PUT", "/flow/report-only", { version, days }));
+  }
+
+  /** Ends report-only, with the tag of the flow. */
+  async endFlowReportOnly(): Promise<void> {
+    await this.#send("DELETE", "/flow/report-only");
+  }
+
+  /** The records of the run in report-only, or of the latest one kept, newest first, with the counts of the run. */
+  async flowReportOnlyResults(filter: FlowReportOnlyFilter, cursor: string | null = null): Promise<FlowReportOnlyResults> {
+    const parts = [
+      filter.comparison === null ? "" : `&${encodeURIComponent("filter[comparison]")}=${encodeURIComponent(filter.comparison)}`,
+      filter.applicationId === null
+        ? ""
+        : `&${encodeURIComponent("filter[application_id]")}=${encodeURIComponent(filter.applicationId)}`,
+    ].join("");
+    const body = await this.#send("GET", `/flow/report-only/results${query(cursor)}${parts}`);
+    const summary: Record<string, number> = {};
+    for (const [comparison, counted] of Object.entries(fields(body["summary"]))) {
+      if (typeof counted === "number") {
+        summary[comparison] = counted;
+      }
+    }
+    return {
+      version: numberOrNull(body["version"]),
+      inForce: body["in_force"] === undefined || body["in_force"] === null ? null : flowVersionName(body["in_force"]),
+      summary,
+      items: list(body["items"]).map((item) => ({
+        recordedAt: required(item["recorded_at"]),
+        transactionId: text(item["transaction_id"]) ?? "",
+        userId: text(item["user_id"]),
+        applicationId: text(item["application_id"]),
+        stepUp: item["step_up"] === true,
+        ended: text(item["ended"]) ?? "",
+        asked: strings(item["asked"]),
+        wouldAsk: strings(item["would_ask"]),
+        wouldComplete: item["would_complete"] === true,
+        comparison: text(item["comparison"]) ?? "",
+      })),
+      nextCursor: text(body["next_cursor"]),
+    };
+  }
+  /** Every message template, with its variables and the languages written. */
+  async listMessageTemplates(): Promise<MessageTemplate[]> {
+    return list((await this.#send("GET", "/message-templates"))["items"]).map(messageTemplate);
+  }
+
+  /** The tenant's version of a template in a language, or Hodor's own when the tenant has none. */
+  async getMessageTemplate(template: string, language: string): Promise<MessageTemplateVersion> {
+    return messageTemplateVersion(await this.#send("GET", messageTemplatePath(template, language)));
+  }
+
+  /** Saves the tenant's version, replacing the one before. */
+  async saveMessageTemplate(template: string, language: string, written: { subject: string; body: string }): Promise<MessageTemplateVersion> {
+    return messageTemplateVersion(
+      await this.#send("PUT", messageTemplatePath(template, language), { subject: written.subject, body: written.body }),
+    );
+  }
+
+  /** Removes the tenant's version: the template is sent in that language as Hodor writes it. */
+  async removeMessageTemplate(template: string, language: string): Promise<void> {
+    await this.#send("DELETE", messageTemplatePath(template, language));
+  }
+
+  /** Writes a version that is not saved with sample values; nothing is saved. */
+  async previewMessageTemplate(template: string, language: string, written: { subject: string; body: string }): Promise<MessagePreview> {
+    const body = await this.#send("POST", `${messageTemplatePath(template, language)}:preview`, {
+      subject: written.subject,
+      body: written.body,
+    });
+    const address = text(body["html_address"]);
+    return {
+      subject: required(body["subject"]),
+      text: required(body["text"]),
+      html: required(body["html"]),
+      // Only a path of this tenant's console interface is framed: never another origin.
+      htmlAddress: address !== null && address.startsWith(`${this.#base}/console/api/message-previews/`) ? address : null,
+    };
+  }
+
+  /** The tenant's sender; `null` when it names none. */
+  async getMessageSender(): Promise<MessageSender | null> {
+    try {
+      return messageSender(await this.#send("GET", "/message-sender"));
+    } catch (failure) {
+      if (failure instanceof Failure && failure.code === "notification.sender_not_found") {
+        return null;
+      }
+      throw failure;
+    }
+  }
+
+  /** Sets the tenant's sender, on a domain the tenant holds verified. */
+  async setMessageSender(displayName: string, address: string): Promise<MessageSender> {
+    return messageSender(
+      await this.#send("PUT", "/message-sender", { display_name: displayName.trim(), address: address.trim() }),
+    );
+  }
+
+  /** Removes the tenant's sender: messages come from the installation's address. */
+  async removeMessageSender(): Promise<void> {
+    await this.#send("DELETE", "/message-sender");
+  }
+}
+
+/** The tenant's host as the server answers it. */
+function hostRead(body: Fields): HostRead {
+  const host = body["host"];
+  const made = typeof host === "object" && host !== null ? fields(host) : null;
+  return {
+    host:
+      made === null
+        ? null
+        : {
+            id: required(made["id"]),
+            name: required(made["name"]),
+            domainId: required(made["domain_id"]),
+            issuer: required(made["issuer"]),
+            discovery: required(made["discovery"]),
+            madeAt: required(made["made_at"]),
+          },
+    target: text(body["target"]),
+  };
 }
 
 function rolePath(resourceServerId: string, name: string): string {
@@ -4747,6 +5796,13 @@ function passwordPolicy(body: Fields): PasswordPolicy {
   };
 }
 
+function sessionLimit(body: Fields): SessionLimit {
+  return {
+    maximum: body["maximum"] === null ? null : number(body["maximum"]),
+    refuseNew: body["when_reached"] === "refuse_new",
+  };
+}
+
 function sessionPolicy(body: Fields): SessionPolicy {
   return {
     idleSeconds: number(body["idle_timeout_seconds"]),
@@ -4789,7 +5845,50 @@ function retention(body: Fields): Retention {
   return {
     auditRecordsDays: numberOrNull(body["audit_records_days"]),
     sessionsDays: numberOrNull(body["sessions_days"]),
+    signInHistoryDays: numberOrNull(body["sign_in_history_days"]),
     accountDeletionGraceDays: number(body["account_deletion_grace_days"]),
+  };
+}
+
+function logo(body: Fields): Logo {
+  return {
+    sha256: required(body["sha256"]),
+    width: whole(body["width"]),
+    height: whole(body["height"]),
+    address: required(body["address"]),
+    changedAt: required(body["changed_at"]),
+  };
+}
+
+function logoOrNull(value: unknown): Logo | null {
+  return typeof value === "object" && value !== null ? logo(fields(value)) : null;
+}
+
+function themeColors(body: Fields): ThemeColors {
+  return {
+    accent: required(body["accent"]),
+    textOnAccent: required(body["text_on_accent"]),
+    accentText: required(body["accent_text"]),
+  };
+}
+
+function branding(body: Fields): Branding {
+  const theme = body["theme"];
+  const signInMessage: Record<string, string> = {};
+  for (const [language, message] of Object.entries(fields(body["sign_in_message"]))) {
+    if (typeof message === "string") {
+      signInMessage[language] = message;
+    }
+  }
+  return {
+    name: required(body["name"]),
+    defaultLanguage: required(body["default_language"]),
+    signInMessage,
+    theme:
+      typeof theme === "object" && theme !== null
+        ? { light: themeColors(fields(fields(theme)["light"])), dark: themeColors(fields(fields(theme)["dark"])) }
+        : null,
+    logo: logoOrNull(body["logo"]),
   };
 }
 
@@ -4835,4 +5934,219 @@ function signedAuditStream(body: Fields): SignedAuditStream {
 
 function auditStreamPath(id: string): string {
   return `/audit-streams/${encodeURIComponent(id)}`;
+}
+
+// ---- Issue-191: what the answers of the sign-in flow hold ----
+
+/** `built-in`, or the number of a version. */
+function flowVersionName(value: unknown): FlowVersionName {
+  return typeof value === "number" ? value : "built-in";
+}
+
+function flowVersionNameOrNull(value: unknown): FlowVersionName | null {
+  return value === null || value === undefined ? null : flowVersionName(value);
+}
+
+function flowPublication(body: Fields): FlowPublication {
+  return {
+    sequence: whole(body["sequence"]),
+    version: flowVersionName(body["version"]),
+    previousVersion: flowVersionNameOrNull(body["previous_version"]),
+    rollback: body["rollback"] === true,
+    publishedBy: text(body["published_by"]),
+    publishedAt: required(body["published_at"]),
+  };
+}
+
+function flow(body: Fields): Flow {
+  const reportOnly = body["report_only"];
+  const running = typeof reportOnly === "object" && reportOnly !== null ? fields(reportOnly) : null;
+  const latest = body["latest_publication"];
+  return {
+    inForce: flowVersionName(body["in_force"]),
+    reportOnly:
+      running === null
+        ? null
+        : { version: whole(running["version"]), startedAt: required(running["started_at"]), until: required(running["until"]) },
+    latestPublication: typeof latest === "object" && latest !== null ? flowPublication(fields(latest)) : null,
+  };
+}
+
+/** A condition as the document writes it; `null` when it is none the console knows. */
+function flowCondition(value: unknown): FlowCondition | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const body = fields(value);
+  if (typeof body["fact"] === "string") {
+    return { kind: "fact", fact: body["fact"] };
+  }
+  for (const kind of FLOW_LISTS) {
+    if (Array.isArray(body[kind])) {
+      return { kind, values: strings(body[kind]) };
+    }
+  }
+  for (const kind of ["all", "any"] as const) {
+    if (Array.isArray(body[kind])) {
+      return {
+        kind,
+        parts: (body[kind] as unknown[]).map(flowCondition).filter((part): part is FlowCondition => part !== null),
+      };
+    }
+  }
+  if ("not" in body) {
+    const part = flowCondition(body["not"]);
+    return part === null ? null : { kind: "not", part };
+  }
+  return null;
+}
+
+function flowConditionBody(condition: FlowCondition): Fields {
+  switch (condition.kind) {
+    case "fact":
+      return { fact: condition.fact };
+    case "all":
+    case "any":
+      return { [condition.kind]: condition.parts.map(flowConditionBody) };
+    case "not":
+      return { not: flowConditionBody(condition.part) };
+    default:
+      return { [condition.kind]: condition.values };
+  }
+}
+
+function flowRequirement(value: unknown): FlowRequirement {
+  return (FLOW_REQUIREMENTS as readonly unknown[]).includes(value) ? (value as FlowRequirement) : "required";
+}
+
+function flowDocument(body: Fields): FlowDocument {
+  return {
+    description: text(body["description"]) ?? "",
+    minimumAssurance: (FLOW_ASSURANCES as readonly unknown[]).includes(body["minimum_assurance"])
+      ? (body["minimum_assurance"] as FlowAssurance)
+      : "single_factor",
+    steps: list(body["steps"]).map((step) => {
+      const choice = Array.isArray(step["choice"]);
+      return {
+        authenticator: choice ? null : (text(step["authenticator"]) ?? ""),
+        key: choice ? (text(step["key"]) ?? "") : null,
+        choice: choice ? strings(step["choice"]) : [],
+        requirement: flowRequirement(step["requirement"]),
+        condition: flowCondition(step["condition"]),
+        substitutes: strings(step["substitutes"]),
+      };
+    }),
+    alternatives: list(body["alternatives"]).map((alternative) => text(alternative["authenticator"]) ?? ""),
+  };
+}
+
+/**
+ * The document as the interface takes it: a step names its authenticator,
+ * or its key and its choice; a condition only on a conditional step, and
+ * substitutes only when it has some.
+ */
+export function flowDocumentBody(document: FlowDocument): Fields {
+  return {
+    description: document.description,
+    minimum_assurance: document.minimumAssurance,
+    steps: document.steps.map((step) => ({
+      ...(step.authenticator === null ? { key: step.key ?? "", choice: step.choice } : { authenticator: step.authenticator }),
+      requirement: step.requirement,
+      ...(step.requirement === "conditional" && step.condition !== null ? { condition: flowConditionBody(step.condition) } : {}),
+      ...(step.substitutes.length === 0 ? {} : { substitutes: step.substitutes }),
+    })),
+    alternatives: document.alternatives.map((authenticator) => ({ authenticator })),
+  };
+}
+
+function flowVersion(body: Fields): FlowVersion {
+  const document = body["document"];
+  return {
+    number: whole(body["number"]),
+    state: text(body["state"]) ?? "draft",
+    inForce: body["in_force"] === true,
+    inReportOnly: body["in_report_only"] === true,
+    digest: text(body["digest"]) ?? "",
+    draftedFrom: flowVersionNameOrNull(body["drafted_from"]),
+    draftedBy: text(body["drafted_by"]),
+    draftedAt: required(body["drafted_at"]),
+    changedAt: text(body["changed_at"]) ?? required(body["drafted_at"]),
+    document: typeof document === "object" && document !== null ? flowDocument(fields(document)) : null,
+  };
+}
+
+function flowProblem(body: Fields): FlowProblem {
+  return {
+    severity: body["severity"] === "warning" ? "warning" : "error",
+    code: required(body["code"]),
+    step: text(body["step"]),
+    message: text(body["message"]) ?? "",
+    people: strings(body["people"]),
+  };
+}
+
+function flowCaseBody(given: FlowCase): Fields {
+  const { context } = given;
+  return {
+    person: "userId" in given.person ? { user_id: given.person.userId } : { means: given.person.means, groups: given.person.groups },
+    context: {
+      ...(context.applicationId === null ? {} : { application_id: context.applicationId }),
+      ...(context.address === null ? {} : { address: context.address }),
+      ...(context.acrValues === null ? {} : { acr_values: context.acrValues }),
+      ...(context.stepUp ? { step_up: true } : {}),
+    },
+  };
+}
+
+function flowDecision(body: Fields): FlowDecision {
+  return {
+    steps: list(body["steps"]).map((step) => ({
+      key: required(step["key"]),
+      decision: text(step["decision"]) ?? "",
+      because: text(step["because"]),
+      options: strings(step["options"]),
+    })),
+    alternatives: strings(body["alternatives"]),
+    outcome: text(body["outcome"]) ?? "",
+    because: text(body["because"]),
+    methods: strings(body["methods"]),
+    assurance: text(body["assurance"]),
+    acr: text(body["acr"]),
+  };
+}
+
+function messageTemplatePath(template: string, language: string): string {
+  return `/message-templates/${encodeURIComponent(template)}/${encodeURIComponent(language)}`;
+}
+
+function messageTemplate(body: Fields): MessageTemplate {
+  return {
+    template: required(body["template"]),
+    variables: strings(body["variables"]),
+    required: strings(body["required"]),
+    languages: strings(body["languages"]),
+    builtInLanguages: strings(body["built_in_languages"]),
+  };
+}
+
+function messageTemplateVersion(body: Fields): MessageTemplateVersion {
+  return {
+    template: required(body["template"]),
+    language: required(body["language"]),
+    source: body["source"] === "tenant" ? "tenant" : "built_in",
+    subject: required(body["subject"]),
+    body: required(body["body"]),
+    changedAt: text(body["changed_at"]),
+  };
+}
+
+function messageSender(body: Fields): MessageSender {
+  return {
+    displayName: required(body["display_name"]),
+    address: required(body["address"]),
+    domain: required(body["domain"]),
+    inUse: body["in_use"] === true,
+    notInUseBecause: text(body["not_in_use_because"]),
+    changedAt: required(body["changed_at"]),
+  };
 }

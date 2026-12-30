@@ -13,7 +13,7 @@ pub const SELF_SERVICE_CONTEXTS: [&str; 2] = ["authentication", "session"];
 /// The actions outside those contexts that a sign-in, a token or a
 /// person's own account writes. A new event a person writes about
 /// themself is added here with the event.
-pub const SELF_SERVICE_ACTIONS: [&str; 25] = [
+pub const SELF_SERVICE_ACTIONS: [&str; 30] = [
     "oauth.authorization_code_issued",
     "oauth.access_token_issued",
     "oauth.id_token_issued",
@@ -30,6 +30,11 @@ pub const SELF_SERVICE_ACTIONS: [&str; 25] = [
     "oauth.backchannel_authentication_requested",
     "oauth.backchannel_authentication_approved",
     "oauth.backchannel_authentication_denied",
+    "oauth.device_authorization_requested",
+    "oauth.device_authorization_approved",
+    "oauth.device_authorization_denied",
+    "oauth.jwt_bearer_token_issued",
+    "oauth.jwt_bearer_assertion_refused",
     "credential.password_changed",
     "credential.totp_enrolled",
     "credential.webauthn_registered",
@@ -193,6 +198,7 @@ mod tests {
             "session.administrator_session_started",
             "oauth.access_token_issued",
             "oauth.consent_given",
+            "oauth.jwt_bearer_token_issued",
             "credential.password_changed",
             "identity.break_glass_account_used",
             "tenant.support_grant_used",
@@ -202,6 +208,9 @@ mod tests {
         for action in [
             "identity.user_suspended",
             "oauth.client_created",
+            "oauth.assertion_issuer_added",
+            "oauth.authorization_details_type_created",
+            "oauth.authorization_details_type_removed",
             "oauth.consent_withdrawn",
             "credential.totp_removed",
             "tenant.posture_finding_accepted",
@@ -210,7 +219,7 @@ mod tests {
         ] {
             assert!(!is_self_service(action), "{action}");
         }
-        assert_eq!(self_service_actions().len(), 28);
+        assert_eq!(self_service_actions().len(), 33);
     }
 
     #[test]

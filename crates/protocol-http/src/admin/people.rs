@@ -33,6 +33,10 @@ pub(super) fn routes() -> Router<Shared> {
             get(read_password_policy).put(set_password_policy),
         )
         .route(
+            "/session-limit",
+            get(read_session_limit).put(set_session_limit),
+        )
+        .route(
             "/session-policy",
             get(read_session_policy).put(set_session_policy),
         )
@@ -410,6 +414,41 @@ async fn set_password_policy(
                 settings.password.max_length = asked.max_length;
                 settings.password.history_depth = asked.history_depth;
             },
+        )
+        .await,
+    )
+}
+
+async fn read_session_limit(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+) -> Response {
+    respond(
+        read_policy::<hodor_tenant::api::SessionLimitPolicy>(
+            &state,
+            &tenant,
+            &headers,
+            "/session-limit",
+        )
+        .await,
+    )
+}
+
+async fn set_session_limit(
+    State(state): State<Shared>,
+    Extension(tenant): Extension<TenantContext>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
+    respond(
+        set_policy(
+            &state,
+            &tenant,
+            &headers,
+            "/session-limit",
+            &bytes,
+            |asked: hodor_tenant::api::SessionLimitPolicy, settings| settings.session_limit = asked,
         )
         .await,
     )

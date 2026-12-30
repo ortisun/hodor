@@ -12,6 +12,7 @@
 //! `docs/operations/deployment.md`, "The worker".
 
 mod audit_anchor;
+mod provider_lifecycle;
 // What the OAuth context asks of a person, over the session and identity
 // contexts: the server's own code, so that a pushed token says what a
 // polled one does.
@@ -26,6 +27,7 @@ use hodor_adapters_dns::{DnsResolver, Transport, parse_resolvers};
 use hodor_adapters_http::{GuardedHttpClient, OutboundPolicy, ServiceHttpClient, TlsSyslogSender};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_policy_check::{OpaProcessChecker, RunLimits};
+use hodor_adapters_postgres::PgAuthorizationDetailsTypeStore;
 use hodor_adapters_postgres::{
     AccessTokenCleanup, AuditChainHeads, AuditRetention, CleanupReport, Database,
     DecisionLogMaintenance, ExpiredKind, ExpiredRowCleanup, KeyRotationJob, OutboxDispatcher,
@@ -53,10 +55,16 @@ use hodor_adapters_postgres::{
     PgAlertMailbox, PgAlertSettingsStore, PgAuditStreamStore, PgDueAuditStreams, PgStreamRecords,
 };
 use hodor_adapters_postgres::{PgDomainHolders, PgDomainStore, PgDueDomainChecks};
+use hodor_adapters_postgres::{
+    PgGroupPolicy, PgLinkStore, PgMappedMembershipStore, PgMessageBrand, PgMessageSenders,
+    PgMessageTemplates, PgProviderStore, PgSenderDomains, ProviderLifecycleWork,
+};
+use hodor_adapters_sms::{GatewaySettings, text_message_sender};
 use hodor_adapters_smtp::SmtpSender;
 use hodor_audit::api::{AuditHandler, AuditService};
 use hodor_authorization_opa::api::{BundleService, PolicyService};
-use hodor_identity::api::{IdentityService, PersonAccess};
+use hodor_federation::api::{FederationService, PersonSessions};
+use hodor_identity::api::{GroupService, IdentityService, PersonAccess};
 use hodor_kernel::{
     Clock as _, DomainError, HttpClient, Secret, SystemClock, TenantContext, Timestamp,
 };
@@ -64,7 +72,7 @@ use hodor_keys::api::{
     BundleRefresher, KeyProvider, KeyService, MAX_BUNDLE_BYTES, RotationPolicy, TenantSecretBox,
     TrustDomainPorts, TrustDomainService,
 };
-use hodor_notification::api::DeliveryService;
+use hodor_notification::api::{DeliveryService, TenantMessagePorts};
 use hodor_oauth::api::{
     AuthorizationCodePorts, AuthorizationCodeService, BackChannelLogoutFanOut,
     BackChannelLogoutSender, BackchannelNotificationFanOut, BackchannelNotificationSender,
@@ -142,6 +150,17 @@ struct Config {
     /// `Hodor <no-reply@example.com>`. Required with the mail server.
     #[arg(long, env = "HODOR_MAIL_FROM", requires = "smtp_url")]
     mail_from: Option<String>,
+
+    /// `on` sends a tenant's messages from its own sender while it holds
+    /// the sender's domain verified; `off`, the default, sends every
+    /// message from `HODOR_MAIL_FROM`. Set the server's the same.
+    #[arg(
+        long,
+        env = "HODOR_MAIL_TENANT_SENDERS",
+        default_value = "off",
+        value_parser = ["on", "off"]
+    )]
+    mail_tenant_senders: String,
 
     /// Most messages handled per pass.
     #[arg(long, env = "HODOR_MAIL_BATCH_SIZE", default_value_t = 50)]
@@ -299,6 +318,12 @@ struct Config {
     #[arg(long, env = "HODOR_PUBLIC_URL")]
     public_url: Option<String>,
 
+    /// The port the web server in front answers tenants' own hosts at: the
+    /// issuer of a logout token or a notification for something made at a
+    /// host names it when it is not 443.
+    #[arg(long, env = "HODOR_TENANT_HOST_PORT", default_value_t = 443)]
+    tenant_host_port: u16,
+
     /// Attempts before a logout delivery is set aside, 1 to 20.
     #[arg(
         long,
@@ -442,6 +467,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         .filter(|host| !host.is_empty())
         .collect();
     let mail_sender = mail_sender(config.smtp_url, config.mail_from.as_deref())?;
+    // The text message gateway, from HODOR_SMS_*: a provider named with a
+    // setting missing or malformed stops the worker here, naming it.
+    let gateway = GatewaySettings::from_lookup(|name| std::env::var(name).ok())?;
     let rotation_policy = RotationPolicy::new(
         time::Duration::days(config.key_rotation_days),
         time::Duration::hours(config.key_publication_hours),
@@ -479,17 +507,48 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         }),
     ]);
 
-    let delivery = mail_sender.map(|sender| {
-        DeliveryService::new(
+    let texts = text_message_sender(&gateway, text_message_client(development_hosts.clone())?);
+    let delivery = match (mail_sender, texts) {
+        (Some(sender), texts) => {
+            let delivery = DeliveryService::new(
+                Arc::new(database.clone()),
+                Arc::new(PgMessageQueue),
+                Arc::new(PgPendingMessages::new(platform.clone())),
+                Arc::new(sender),
+                Arc::new(SystemClock),
+            );
+            Some(match texts {
+                Some(texts) => delivery.with_text_messages(texts),
+                None => delivery,
+            })
+        }
+        (None, Some(texts)) => Some(DeliveryService::for_text_messages_only(
             Arc::new(database.clone()),
             Arc::new(PgMessageQueue),
             Arc::new(PgPendingMessages::new(platform.clone())),
-            Arc::new(sender),
+            texts,
             Arc::new(SystemClock),
-        )
+        )),
+        (None, None) => None,
+    };
+    // A tenant's versions, brand and sender (Decision 0132).
+    let delivery = delivery.map(|delivery| {
+        delivery.with_tenant_messages(TenantMessagePorts {
+            templates: Arc::new(PgMessageTemplates),
+            senders: Arc::new(PgMessageSenders),
+            brand: Arc::new(PgMessageBrand),
+            domains: Arc::new(PgSenderDomains),
+            senders_allowed: config.mail_tenant_senders == "on",
+        })
     });
-    if delivery.is_none() {
+    if mail_sender_missing(delivery.as_ref()) {
         tracing::warn!("HODOR_SMTP_URL is not set: no mail is delivered and messages wait");
+    }
+    match gateway.provider() {
+        Some(provider) => tracing::info!(provider, "text messages go through the gateway"),
+        None => tracing::warn!(
+            "HODOR_SMS_PROVIDER is not set: no text message is sent, and the codes wait and expire"
+        ),
     }
 
     // Every event becomes an audit record, in the transaction that marks
@@ -587,7 +646,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             &database,
             &platform,
             root,
-            public_url,
+            Arc::new(tenant_issuers(
+                &database,
+                public_url,
+                config.tenant_host_port,
+            )),
             logout_settings,
         )?)),
         _ => {
@@ -604,7 +667,11 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             &database,
             &platform,
             root,
-            public_url,
+            Arc::new(tenant_issuers(
+                &database,
+                public_url,
+                config.tenant_host_port,
+            )),
             logout_settings,
         )?)),
         _ => {
@@ -614,6 +681,31 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
             None
         }
     };
+    // The jobs of providers' lifecycle: without root keys there are no
+    // providers.
+    let lifecycle = root_keys
+        .as_ref()
+        .map(|root| provider_lifecycle::ProviderLifecycle {
+            work: ProviderLifecycleWork::new(platform.clone()),
+            federation: FederationService::new(
+                Arc::new(database.clone()),
+                Arc::new(PgProviderStore),
+                Arc::new(PgLinkStore),
+                Arc::new(secret_box(&database, root)),
+                Arc::new(SystemClock),
+            )
+            .with_mapped_groups(
+                Arc::new(PgMappedMembershipStore),
+                GroupService::new(
+                    Arc::new(database.clone()),
+                    Arc::new(PgGroupRepository),
+                    Arc::new(PgUserRepository),
+                    Arc::new(PgGroupPolicy),
+                    Arc::new(SystemClock),
+                ),
+            )
+            .with_person_sessions(Arc::new(WorkerPersonAccess::new(&database))),
+        });
     let (rotation, purge) = match root_keys {
         Some(root) => {
             let keys = KeyService::new(
@@ -829,8 +921,9 @@ async fn run(config: Config) -> Result<(), Box<dyn Error>> {
         policy_check_loop(
             policy_checks.as_ref(),
             Duration::from_millis(config.policy_check_interval_ms),
-            stopped,
+            stopped.clone(),
         ),
+        provider_lifecycle::lifecycle_loop(lifecycle.as_ref(), stopped),
     );
 
     ops_server.await??;
@@ -922,29 +1015,7 @@ impl AccountDeletions {
     fn new(platform: &PgPool, database: &Database) -> Self {
         let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
         let clock = Arc::new(SystemClock);
-        let access = WorkerPersonAccess {
-            sessions: SessionService::new(
-                units(),
-                Arc::new(PgSessionStore),
-                Arc::new(Sha256Digest),
-                Arc::new(OsRandom),
-                clock.clone(),
-            ),
-            grants: AuthorizationCodeService::new(AuthorizationCodePorts {
-                units_of_work: units(),
-                applications: Arc::new(PgApplicationStore),
-                clients: Arc::new(PgClientStore),
-                resource_servers: Arc::new(PgResourceServerStore),
-                requests: Arc::new(PgAuthorizationRequestStore),
-                grants: Arc::new(PgGrantStore),
-                memberships: Arc::new(ServerMemberships::over(database, clock.clone())),
-                codes: Arc::new(PgAuthorizationCodeStore),
-                verifier: Arc::new(AwsLcVerifier),
-                digest: Arc::new(Sha256Digest),
-                random: Arc::new(OsRandom),
-                clock: clock.clone(),
-            }),
-        };
+        let access = WorkerPersonAccess::new(database);
         Self {
             due: DueAccountDeletions::new(platform.clone()),
             identity: IdentityService::new(units(), Arc::new(PgUserRepository), clock)
@@ -973,11 +1044,55 @@ impl AccountDeletions {
 }
 
 /// Ends a person's sessions and grants when the worker removes them, as
-/// the server's revoker does for an administrator's removal.
+/// the server's revoker does for an administrator's removal, and when a
+/// provider's disable policy reaches them.
 #[derive(Clone)]
 struct WorkerPersonAccess {
     sessions: SessionService,
     grants: AuthorizationCodeService,
+}
+
+impl WorkerPersonAccess {
+    fn new(database: &Database) -> Self {
+        let units = || -> Arc<dyn hodor_kernel::UnitOfWorkFactory> { Arc::new(database.clone()) };
+        let clock = Arc::new(SystemClock);
+        Self {
+            sessions: SessionService::new(
+                units(),
+                Arc::new(PgSessionStore),
+                Arc::new(Sha256Digest),
+                Arc::new(OsRandom),
+                clock.clone(),
+            ),
+            grants: AuthorizationCodeService::new(AuthorizationCodePorts {
+                units_of_work: units(),
+                applications: Arc::new(PgApplicationStore),
+                clients: Arc::new(PgClientStore),
+                resource_servers: Arc::new(PgResourceServerStore),
+                requests: Arc::new(PgAuthorizationRequestStore),
+                grants: Arc::new(PgGrantStore),
+                memberships: Arc::new(ServerMemberships::over(database, clock.clone())),
+                codes: Arc::new(PgAuthorizationCodeStore),
+                verifier: Arc::new(AwsLcVerifier),
+                digest: Arc::new(Sha256Digest),
+                random: Arc::new(OsRandom),
+                clock,
+            }),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl PersonSessions for WorkerPersonAccess {
+    async fn end(
+        &self,
+        uow: &mut dyn hodor_kernel::UnitOfWork,
+        person: hodor_kernel::UserId,
+        reason: &'static str,
+        caller: hodor_kernel::Caller,
+    ) -> Result<(), DomainError> {
+        PersonAccess::revoke_access(self, uow, person, reason, caller).await
+    }
 }
 
 #[async_trait::async_trait]
@@ -1532,6 +1647,7 @@ fn domain_checker(
         units_of_work: Arc::new(database.clone()),
         store: Arc::new(PgDomainStore),
         holders: Arc::new(PgDomainHolders::new(database.clone())),
+        hosts: Arc::new(hodor_adapters_postgres::PgHostStore),
         resolver: Arc::new(resolver),
         random: Arc::new(OsRandom),
         clock: Arc::new(SystemClock),
@@ -1837,14 +1953,21 @@ fn backchannel_logout_settings(config: &Config) -> Result<LogoutDeliverySettings
 struct TenantIssuers {
     tenants: TenantService,
     public_url: String,
+    /// The port tenants' hosts are answered at, `HODOR_TENANT_HOST_PORT`.
+    host_port: u16,
 }
 
 #[async_trait::async_trait]
 impl TenantIssuer for TenantIssuers {
     async fn issuer(&self, tenant: &TenantContext) -> Result<String, DomainError> {
+        // A delivery for a session, or a notification for a request, made
+        // at the tenant's host names the host's issuer.
+        if let Some(host) = tenant.host() {
+            return Ok(hodor_tenant::api::origin_of(host, self.host_port));
+        }
         let found = self.tenants.get(tenant).await?;
         Ok(format!(
-            "{}/t/{}",
+            "{}/tenants/{}",
             self.public_url.trim_end_matches('/'),
             found.snapshot().slug.as_str()
         ))
@@ -1859,7 +1982,7 @@ fn logout_sender(
     database: &Database,
     platform: &PgPool,
     root: &Arc<SecretKeys>,
-    public_url: &str,
+    issuers: Arc<TenantIssuers>,
     settings: LogoutDeliverySettings,
 ) -> Result<BackChannelLogoutSender, Box<dyn Error>> {
     let http = GuardedHttpClient::new(OutboundPolicy {
@@ -1880,7 +2003,7 @@ fn logout_sender(
             clients: Arc::new(PgClientStore),
             deliveries: Arc::new(PgLogoutDeliveryStore),
             due: Arc::new(PgDueLogoutDeliveries::new(platform.clone())),
-            issuers: Arc::new(tenant_issuers(database, public_url)),
+            issuers: issuers.clone(),
             keys,
             http: Arc::new(http),
             random: Arc::new(OsRandom),
@@ -1894,8 +2017,9 @@ fn logout_sender(
     .with_pairwise_subjects(pairwise_subjects(database, root)))
 }
 
-/// The issuers of the tenants, under `public_url`.
-fn tenant_issuers(database: &Database, public_url: &str) -> TenantIssuers {
+/// The issuers of the tenants, under `public_url`, and at their hosts,
+/// answered at `host_port`.
+fn tenant_issuers(database: &Database, public_url: &str, host_port: u16) -> TenantIssuers {
     TenantIssuers {
         tenants: TenantService::new(
             Arc::new(database.clone()),
@@ -1904,6 +2028,7 @@ fn tenant_issuers(database: &Database, public_url: &str) -> TenantIssuers {
             Arc::new(SystemClock),
         ),
         public_url: public_url.to_owned(),
+        host_port,
     }
 }
 
@@ -1968,7 +2093,8 @@ fn push_tokens(database: &Database, keys: KeyService, root: &Arc<SecretKeys>) ->
         digest: Arc::new(Sha256Digest),
         random: Arc::new(OsRandom),
         clock: clock.clone(),
-    });
+    })
+    .with_authorization_details_types(Arc::new(PgAuthorizationDetailsTypeStore));
     TokenService::new(TokenPorts {
         units_of_work: units(),
         applications: Arc::new(PgApplicationStore),
@@ -1995,6 +2121,9 @@ fn push_tokens(database: &Database, keys: KeyService, root: &Arc<SecretKeys>) ->
         clock,
     })
     .with_pairwise_subjects(pairwise_subjects(database, root))
+    // A token delivered to a client carries only the details of its
+    // audiences.
+    .with_authorization_details_types(Arc::new(PgAuthorizationDetailsTypeStore))
     .with_backchannel_authentication(BackchannelPorts {
         requests: Arc::new(PgBackchannelRequestStore),
         persons: Arc::new(standing),
@@ -2012,7 +2141,7 @@ fn notification_sender(
     database: &Database,
     platform: &PgPool,
     root: &Arc<SecretKeys>,
-    public_url: &str,
+    issuers: Arc<TenantIssuers>,
     settings: LogoutDeliverySettings,
 ) -> Result<BackchannelNotificationSender, Box<dyn Error>> {
     let http = GuardedHttpClient::new(OutboundPolicy {
@@ -2035,7 +2164,7 @@ fn notification_sender(
             requests: Arc::new(PgBackchannelRequestStore),
             notifications: Arc::new(PgBackchannelNotificationStore),
             due: Arc::new(PgDueBackchannelNotifications::new(platform.clone())),
-            issuers: Arc::new(tenant_issuers(database, public_url)),
+            issuers: issuers.clone(),
             secrets: Arc::new(secret_box(database, root)),
             pushed: Arc::new(push_tokens(database, keys, root)),
             http: Arc::new(http),
@@ -2043,6 +2172,24 @@ fn notification_sender(
         },
         settings,
     ))
+}
+
+/// Whether the worker delivers no email: it has no delivery, or delivers
+/// texts only.
+fn mail_sender_missing(delivery: Option<&DeliveryService>) -> bool {
+    delivery.is_none_or(|delivery| !delivery.delivers_email())
+}
+
+/// What hands texts to the gateway: the guarded outbound client, with its
+/// usual time limits and a small limit on answers.
+fn text_message_client(
+    development_hosts: Vec<String>,
+) -> Result<Arc<dyn HttpClient>, Box<dyn Error>> {
+    Ok(Arc::new(GuardedHttpClient::new(OutboundPolicy {
+        max_response_bytes: 64 * 1024,
+        development_hosts,
+        ..OutboundPolicy::default()
+    })?))
 }
 
 /// Sets up the mail server, if one is configured.
@@ -2077,6 +2224,12 @@ async fn delivery_loop(
         .u64_counter("hodor.notification.messages")
         .with_description("Messages handled, by outcome")
         .build();
+    // Every text costs money: no tenant, number or template is a label.
+    let texts: Counter<u64> = meter
+        .u64_counter("hodor.notification.text_messages")
+        .with_description("Text messages handled, by outcome and provider")
+        .build();
+    let provider = delivery.text_message_provider();
     let passes: Counter<u64> = meter
         .u64_counter("hodor.notification.passes")
         .with_description("Message delivery passes, by outcome")
@@ -2093,6 +2246,22 @@ async fn delivery_loop(
                     ("expired", report.expired),
                 ] {
                     messages.add(count as u64, &[KeyValue::new("outcome", outcome)]);
+                }
+                if let Some(provider) = provider {
+                    let counts = report.text_messages;
+                    for (outcome, count) in [
+                        ("sent", counts.sent),
+                        ("failed", counts.failed),
+                        ("expired", counts.expired),
+                    ] {
+                        texts.add(
+                            count as u64,
+                            &[
+                                KeyValue::new("outcome", outcome),
+                                KeyValue::new("provider", provider),
+                            ],
+                        );
+                    }
                 }
                 if report.retrying + report.failed > 0 {
                     tracing::warn!(

@@ -30,6 +30,7 @@
 
     "web-application":        { "glyph": "app-window",        "category": "application" },
     "mobile-application":     { "glyph": "smartphone",        "category": "application" },
+    "device":                 { "glyph": "tv",                "category": "application" },
     "browser":                { "glyph": "globe",             "category": "application" },
     "single-page-application":{ "glyph": "monitor-smartphone","category": "application" },
     "backend-service":        { "glyph": "server",            "category": "application" },
@@ -51,6 +52,7 @@
 
     "webhook":                { "glyph": "webhook",           "category": "integration" },
     "email":                  { "glyph": "mail",              "category": "integration" },
+    "text-message":           { "glyph": "message-square-text", "category": "integration" },
     "notification":           { "glyph": "bell",              "category": "integration" },
     "event":                  { "glyph": "radio-tower",       "category": "integration" },
     "scim-client":            { "glyph": "refresh-cw",        "category": "integration" },

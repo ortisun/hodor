@@ -4,7 +4,7 @@
 //! See `docs/architecture/contexts/oauth.md`, "Ping and push".
 
 use crate::uow::{connection, database_error};
-use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork};
+use hodor_kernel::{DomainError, TenantContext, TenantId, Timestamp, UnitOfWork};
 use hodor_oauth::api::{
     BackchannelDeliveryMode, BackchannelNotification, BackchannelNotificationId,
     BackchannelNotificationSnapshot, BackchannelNotificationStore, BackchannelRequestId, ClientId,
@@ -133,8 +133,12 @@ impl BackchannelNotificationStore for PgBackchannelNotificationStore {
             "INSERT INTO oauth.backchannel_notification
                  (tenant_id, id, request_id, client_id, mode, status, attempts,
                   next_attempt_at, leased_until, last_response_status, last_error, created_at,
-                  finished_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                  finished_at, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+                     -- The host of the request, whose issuer the client was
+                     -- given.
+                     (SELECT host FROM oauth.backchannel_authentication_request
+                      WHERE tenant_id = $1 AND id = $3))
              ON CONFLICT ON CONSTRAINT backchannel_notification_once_per_request DO NOTHING",
         )
         .bind(tenant.as_uuid())
@@ -305,9 +309,9 @@ impl DueBackchannelNotifications for PgDueBackchannelNotifications {
         &self,
         now: Timestamp,
         limit: u32,
-    ) -> Result<Vec<(TenantId, BackchannelNotificationId)>, DomainError> {
-        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT tenant_id, id
+    ) -> Result<Vec<(TenantContext, BackchannelNotificationId)>, DomainError> {
+        let rows: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT tenant_id, id, host
              FROM oauth.backchannel_notification
              WHERE status = 'pending' AND next_attempt_at <= $1
                AND (leased_until IS NULL OR leased_until <= $1)
@@ -321,9 +325,9 @@ impl DueBackchannelNotifications for PgDueBackchannelNotifications {
         .map_err(|e| database_error(&e))?;
         Ok(rows
             .into_iter()
-            .map(|(tenant, id)| {
+            .map(|(tenant, id, host)| {
                 (
-                    TenantId::from_uuid(tenant),
+                    TenantContext::assume(TenantId::from_uuid(tenant)).at_host(host),
                     BackchannelNotificationId::from_uuid(id),
                 )
             })

@@ -2,7 +2,7 @@
 
 The console interface is what the [admin console](../architecture/admin-console.md) calls. It is the backend-for-frontend of [Decision 0011](../decisions/0011-frontends-bff.md), in the form [Decision 0020](../decisions/0020-console-on-the-hodor-session.md) gives it until Hodor issues tokens. It is for that one application: programs use the [administration interface](admin-api.md).
 
-All paths are relative to the tenant: `https://{host}/t/{slug}/console/api`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents. Its operations follow [the conventions of the administration interface](admin-conventions.md) as well: `ETag`, `If-Match`, `If-None-Match` and `Idempotency-Key`, with the same answers.
+All paths are relative to the tenant: `https://{host}/tenants/{slug}/console/api`. Requests and responses are JSON and follow the [conventions for the JSON APIs](api-spec.md#conventions-for-the-json-apis). Errors are problem documents. Its operations follow [the conventions of the administration interface](admin-conventions.md) as well: `ETag`, `If-Match`, `If-None-Match` and `Idempotency-Key`, with the same answers.
 
 ## Who may call it
 
@@ -68,7 +68,7 @@ A person with no role gets an empty `roles` and `permissions`; the console tells
 { "status": "pending", "step": "password", "csrf_token": "5b1e…" }
 ```
 
-and sets the sign-in cookie of the step-up, whose `Path` is `/t/{slug}/interaction`. `csrf_token` is the token of the step-up, to send with its steps. The console then submits each step to the [sign-in routes](interaction-api.md#signing-in) of the interaction interface, as the sign-in page does, until the answer is `completed`. The completed step-up raises the person's session: its cookie carries a new token, so the console asks `GET /me` again for the new CSRF token, and its sign-in is now.
+and sets the sign-in cookie of the step-up, whose `Path` is `/tenants/{slug}/interaction`. `csrf_token` is the token of the step-up, to send with its steps. The console then submits each step to the [sign-in routes](interaction-api.md#signing-in) of the interaction interface, as the sign-in page does, until the answer is `completed`. The completed step-up raises the person's session: its cookie carries a new token, so the console asks `GET /me` again for the new CSRF token, and its sign-in is now.
 
 | Situation | Status | Code or answer |
 |---|---|---|
@@ -90,17 +90,20 @@ These operations are refused with `console.step_up_required` unless the person p
 | `POST /applications/{application_id}:disable`, `POST /clients/{client_id}:disable`, `POST /clients/{client_id}/secrets`, `DELETE /clients/{client_id}/secrets/{secret_id}`, `DELETE /client-certificate-authorities/{authority_id}` | Cut an application or a client off |
 | `POST /role-assignments`, `POST /role-assignments:revoke`, `DELETE /resource-servers/{resource_server_id}/binding`, `DELETE /resource-servers/{resource_server_id}/roles/{role}`, `DELETE /resource-servers/{resource_server_id}/permissions/{permission}` | Give or take a role, remove a role or a permission people hold, or deny every decision about a resource server |
 | `PUT /client-registration`, `PUT /pushed-authorization-requests`, `PUT /dpop`, `PUT /backchannel-authentication` | Let clients register themselves, or weaken what the tenant asks of its clients' requests |
+| `POST /assertion-issuers`, `PUT /assertion-issuers/{issuer_id}` | Let an issuer outside Hodor speak for the tenant's people and workloads, with [the JWT bearer grant](../architecture/contexts/oauth.md#the-jwt-bearer-grant) |
 | `PUT /decision-log` | Change what the record of decisions keeps |
 | `DELETE /groups/{group_id}`, `DELETE /organizations/{organization_id}`, `DELETE /organizations/{organization_id}/units/{unit_id}` | Delete a group, an organization or a unit |
 | `POST /service-accounts/{service_account_id}:disable`, `DELETE /service-accounts/{service_account_id}`, `DELETE /service-accounts/{service_account_id}/api-keys/{api_key_id}`, and the same three of `/agents/{agent_id}` | Stop a workload or one of its keys |
 | `POST /webhook-endpoints/{endpoint_id}:rotate-secret`, `DELETE /webhook-endpoints/{endpoint_id}` | Change or remove what signs a tenant's events |
 | `PUT /alerts`, `POST /audit-streams`, `DELETE /audit-streams/{audit_stream_id}`, `POST /audit-streams/{audit_stream_id}:rotate-secret` | Silence an [alert](admin-api.md#alerts), copy the audit log out of Hodor, stop a copy, or change what signs it |
 | `DELETE /trust-domains/{trust_domain_id}`, `POST /keys/{key_set}:rotate`, `POST /keys/{key_set}/versions/{version_id}:revoke`, `POST /certificate-authority:install`, `DELETE /certificate-authority`, `POST /certificate-authority/intermediates/{intermediate_id}:withdraw` | Change what the tenant's tokens and workloads are trusted by |
-| `PUT /password-policy`, `PUT /session-policy`, `PUT /second-factor-policy`, `PUT /registration-policy`, `PUT /breached-passwords`, `PUT /assurance-levels`, `PUT /administrator-sessions`, `PUT /retention` | Weaken or change the tenant's security policies, or what its audit log keeps |
+| `PUT /password-policy`, `PUT /session-policy`, `PUT /session-limit`, `PUT /second-factor-policy`, `PUT /registration-policy`, `PUT /breached-passwords`, `PUT /assurance-levels`, `PUT /administrator-sessions`, `PUT /retention` | Weaken or change the tenant's security policies, or what its audit log keeps |
 | `GET /audit-records/export` | Export the audit log |
 | `GET /users/{user_id}/export` | Export everything Hodor keeps about a person ([a person's data](../architecture/contexts/identity.md#a-persons-data)) |
 | `DELETE /domains/{domain_id}` | Release a [domain](admin-api.md#domains), which stops routing and a host on it at once |
+| `PUT /host`, `DELETE /host` | Make, replace or remove the tenant's [host](admin-api.md#the-host), which changes the issuer of every application that uses it |
 | `DELETE /routing-rules/{rule_id}` | Remove a [routing rule](admin-api.md#routing-rules), which may let the people it kept to their organization's provider sign in with a password |
+| `POST /flow/versions/{number}:publish`, `POST /flow:rollback` | Change how every person of the tenant signs in, by publishing a version of [the sign-in flow](admin-api.md#the-sign-in-flow) or rolling back (Issue-191) |
 | `DELETE /tenants/{slug}` | Delete a tenant, from the system tenant |
 
 ### Everything else
@@ -113,8 +116,11 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /users` | `users:read` |
 | `GET /users/{user_id}` | `users:read` |
 | `POST /users/{user_id}:suspend` | `users:write` |
+| `GET /users/{user_id}/devices` | `sessions:read` |
+| `GET /users/{user_id}/sign-ins` | `sessions:read` |
 | `GET /users/{user_id}/sessions` | `sessions:read` |
 | `GET /users/{user_id}/export` | `users:export` |
+| `DELETE /users/{user_id}/devices/{device_id}` | `sessions:revoke` |
 | `DELETE /sessions/{session_id}` | `sessions:revoke` |
 | `GET /audit-records` | `audit:read` |
 | `GET /posture` | `audit:read` |
@@ -156,6 +162,12 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `POST /resource-servers` | `applications:write` |
 | `GET /resource-servers/{resource_server_id}` | `applications:read` |
 | `PATCH /resource-servers/{resource_server_id}` | `applications:write` |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types` | `applications:read` |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types` | `applications:write` |
+| `GET /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:read` |
+| `PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` |
+| `DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}` | `applications:write` |
+| `POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check` | `applications:read` |
 | `GET /groups` | `groups:read` |
 | `POST /groups` | `groups:write` |
 | `GET /groups/{group_id}` | `groups:read` |
@@ -170,6 +182,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /organizations/{organization_id}` | `organizations:read` |
 | `PATCH /organizations/{organization_id}` | `organizations:write` |
 | `DELETE /organizations/{organization_id}` | `organizations:write` |
+| `PUT /organizations/{organization_id}/logo` | `organizations:write` |
+| `DELETE /organizations/{organization_id}/logo` | `organizations:write` |
 | `GET /organizations/{organization_id}/units` | `organizations:read` |
 | `POST /organizations/{organization_id}/units` | `organizations:write` |
 | `PUT /organizations/{organization_id}/units/{unit_id}` | `organizations:write` |
@@ -243,6 +257,38 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `GET /domains/{domain_id}` | `domains:read` |
 | `POST /domains/{domain_id}:verify` | `domains:write` |
 | `DELETE /domains/{domain_id}` | `domains:write` |
+| `GET /host` | `domains:read` |
+| `PUT /host` | `domains:write` |
+| `DELETE /host` | `domains:write` |
+| `GET /branding` | `branding:read` |
+| `PUT /branding` | `branding:write` |
+| `PUT /branding/logo` | `branding:write` |
+| `DELETE /branding/logo` | `branding:write` |
+| `GET /flow` | `flows:read` |
+| `GET /flow/built-in` | `flows:read` |
+| `GET /flow/authenticators` | `flows:read` |
+| `GET /flow/publications` | `flows:read` |
+| `GET /flow/versions` | `flows:read` |
+| `POST /flow/versions` | `flows:write` |
+| `GET /flow/versions/{number}` | `flows:read` |
+| `GET /flow/versions/{number}/report` | `flows:read` |
+| `PUT /flow/versions/{number}` | `flows:write` |
+| `DELETE /flow/versions/{number}` | `flows:write` |
+| `POST /flow/versions/{number}/simulations` | `flows:write` |
+| `POST /flow/versions/{number}:publish` | `flows:write` |
+| `POST /flow:rollback` | `flows:write` |
+| `PUT /flow/report-only` | `flows:write` |
+| `DELETE /flow/report-only` | `flows:write` |
+| `GET /flow/report-only/results` | `flows:read` |
+| `GET /message-templates` | `messages:read` |
+| `GET /message-templates/{template}/{language}` | `messages:read` |
+| `PUT /message-templates/{template}/{language}` | `messages:write` |
+| `DELETE /message-templates/{template}/{language}` | `messages:write` |
+| `POST /message-templates/{template}/{language}:preview` | `messages:write`. Also answers `html_address`, the preview below |
+| `GET /message-previews/{preview_id}` | `messages:write`, and only the person who asked for the preview. Answers its HTML as `text/html`, for five minutes, with a policy of its own ([the preview](../architecture/contexts/notification.md#the-preview)) |
+| `GET /message-sender` | `messages:read` |
+| `PUT /message-sender` | `messages:write` |
+| `DELETE /message-sender` | `messages:write` |
 | `GET /routing-rules` | `identity-providers:read` |
 | `POST /routing-rules` | `identity-providers:write` |
 | `GET /routing-rules/{rule_id}` | `identity-providers:read` |
@@ -282,6 +328,8 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `POST /keys/{key_set}/versions/{version_id}:revoke` | `keys:write` |
 | `GET /password-policy` | `users:read` |
 | `PUT /password-policy` | `users:write` |
+| `GET /session-limit` | `users:read` |
+| `PUT /session-limit` | `users:write` |
 | `GET /session-policy` | `users:read` |
 | `PUT /session-policy` | `users:write` |
 | `GET /second-factor-policy` | `users:read` |
@@ -351,6 +399,11 @@ Every route of the [administration interface](admin-api.md#routes) exists here a
 | `POST /client-certificate-authorities` | `applications:write` |
 | `GET /client-certificate-authorities/{authority_id}` | `applications:read` |
 | `DELETE /client-certificate-authorities/{authority_id}` | `applications:write` |
+| `GET /assertion-issuers` | `applications:read` |
+| `POST /assertion-issuers` | `applications:write` |
+| `GET /assertion-issuers/{issuer_id}` | `applications:read` |
+| `PUT /assertion-issuers/{issuer_id}` | `applications:write` |
+| `DELETE /assertion-issuers/{issuer_id}` | `applications:write` |
 
 The two interfaces are answered by the same handlers and the same table of permissions; a route added to one is added to the other. The one difference is [reading through a support grant](admin-api.md#reading-through-a-support-grant): the console interface recognizes only the sessions of its own tenant, and ignores `Hodor-Support-Grant`. The OpenAPI document is not served here: this interface has one client, which ships with the server.
 

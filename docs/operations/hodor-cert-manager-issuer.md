@@ -9,8 +9,8 @@ It is a binary of its own, in an image of its own, written with the Kubernetes c
 1. A `Certificate` is due: cert-manager makes a new key and a `CertificateRequest`.
 2. An approver marks the `CertificateRequest` approved.
 3. `hodor-cert-manager-issuer` reads the `CertificateRequest` and checks it: its kind, approved, not denied, and asking for an authority.
-4. The issuer calls `POST /t/acme/oauth2/token` with client credentials, proving who it is with its key or its mesh identity, and gets an access token for `urn:hodor:certificate-authority`.
-5. The issuer calls `POST /t/acme/api/v1/admin/certificate-authority/intermediates`. Hodor answers with the intermediate and the chain, or with a refusal and its code.
+4. The issuer calls `POST /tenants/acme/oauth2/token` with client credentials, proving who it is with its SPIFFE identity, and gets an access token for `urn:hodor:certificate-authority`.
+5. The issuer calls `POST /tenants/acme/api/v1/administration/certificate-authority/intermediates`. Hodor answers with the intermediate and the chain, or with a refusal and its code.
 6. The issuer writes `status.certificate` and `status.ca` into the `CertificateRequest` and marks it `Ready`; or marks it `Ready` `False` with Hodor's reason.
 7. cert-manager writes `tls.crt`, `tls.key` and `ca.crt` into the `Secret`.
 
@@ -82,7 +82,7 @@ Whatever is approved, Hodor signs only within the tenant's trust domains and for
 The issuer asks the tenant's token endpoint for an access token with the client credentials grant:
 
 ```http
-POST /t/acme/oauth2/token
+POST /tenants/acme/oauth2/token
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&client_id=…&resource=urn%3Ahodor%3Acertificate-authority&scope=certificate-authority%3Asign
@@ -92,21 +92,10 @@ and keeps it until 30 seconds before it expires, or until the signing operation 
 
 | `authentication.method` | The client uses | What the issuer holds |
 |---|---|---|
-| `forwarded` | `spiffe_x509`, `tls_client_auth` or `linkerd_identity`, bound to the identity of the issuer's pod in its mesh: `spiffe://cluster.local/ns/cert-manager/sa/hodor-cert-manager-issuer` in Istio, `hodor-cert-manager-issuer.cert-manager.serviceaccount.identity.linkerd.cluster.local` in Linkerd | Nothing. It sends `client_id` alone; its sidecar presents its certificate to Hodor's, and Hodor reads [the identity the proxy in front of it forwards](../api/api-spec.md#the-callers-identity-from-a-proxy). Hodor must run behind a proxy of the same mesh, with `HODOR_CLIENT_IDENTITY_HEADER` |
-| `private_key_jwt` | `private_key_jwt`, with the public part of the issuer's key among its keys | An ECDSA P-256 key, in PEM (PKCS#8), mounted from a Secret. Each request carries an assertion signed with it: `iss` and `sub` the client, `aud` the tenant's issuer, a lifetime of one minute and a fresh `jti` |
+| `forwarded` | `spiffe_x509` or `tls_client_auth` with the exact SPIFFE ID | Its mesh presents the certificate through a trusted proxy |
+| `spiffe_jwt` | `spiffe_jwt` with the exact SPIFFE ID | A projected JWT-SVID for the tenant's issuer URL |
 
-`spiffe_jwt` is not offered: a JWT-SVID is used once, and Hodor refuses one seen before ([checking a JWT-SVID](../architecture/contexts/oauth.md#checking-a-jwt-svid)).
-
-To make a key and the JSON Web Key Hodor keeps for it:
-
-```bash
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out issuer-key.pem
-docker run --rm --volume "$PWD:/keys:ro" ghcr.io/ortisun/hodor-cert-manager-issuer:0.7.0 \
-  jwk --key /keys/issuer-key.pem --key-id issuer-2026
-kubectl create secret generic hodor-cert-manager-issuer-key --namespace cert-manager --from-file=key.pem=issuer-key.pem
-```
-
-`jwk` prints the public part alone, `{"kty":"EC","crv":"P-256","x":"…","y":"…","kid":"issuer-2026","use":"sig","alg":"ES256"}`, which is what `POST /clients/{client_id}/keys` takes.
+The issuer reads `svid_file` on each token request. Provide a fresh JWT-SVID before each renewal or retry. Hodor [rejects reuse](../architecture/contexts/oauth.md#checking-a-jwt-svid). With Helm set `certManagerIssuer.authentication.method=spiffe_jwt` and `certManagerIssuer.authentication.jwtSvidSecretName` to a Secret whose `svid` key is rotated by your workload provider. A standalone signing key cannot authenticate an existing service account.
 
 ### Setting it up in Hodor
 
@@ -114,7 +103,7 @@ For a tenant `acme` whose certificate authority is active for the trust domain `
 
 1. **Open the audience**, once per tenant: an application, for example "Certificate authority", with a resource server whose audience is `urn:hodor:certificate-authority` and whose one scope is `certificate-authority:sign`.
 2. **A service account for the issuer**, `POST /service-accounts`, given the built-in role `certificate_signer`, which holds nothing but signing: `hodor-cli admin grant --tenant acme --user <its identifier> --role certificate_signer`.
-3. **Its client**, in that application: a confidential client with the grant `client_credentials`, the service account as `principal`, `certificate-authority:sign` as its one scope, and either the method `spiffe_x509` (or `tls_client_auth`, or `linkerd_identity`) with the issuer's mesh identity, or the method `private_key_jwt` with the issuer's public key added afterwards.
+3. **Its client** uses `client_credentials` with the service account as `principal`, its exact `spiffe_id`, one of the methods above and only the scope `certificate-authority:sign`.
 4. **The issuer's configuration**, with the client's `client_id`.
 
 ## Configuration
@@ -136,15 +125,14 @@ The file:
   "hodor": {
     "url": "https://login.example.com",
     "tenant": "acme",
-    "issuer": "https://login.example.com/t/acme",
+    "issuer": "https://login.example.com/tenants/acme",
     "timeout_milliseconds": 10000
   },
   "client": {
     "client_id": "0193f3c0-2d4e-7b1a-9c55-6b1f2c9d4e01",
     "authentication": {
-      "method": "private_key_jwt",
-      "key_file": "/etc/hodor-cert-manager-issuer/key/key.pem",
-      "key_id": "issuer-2026"
+      "method": "spiffe_jwt",
+      "svid_file": "/var/run/hodor-spiffe/svid"
     }
   }
 }
@@ -154,12 +142,11 @@ The file:
 |---|---|
 | `hodor.url` | Where the issuer reaches Hodor, `http` or `https`, with no path. Inside a mesh, the plain address of Hodor's Service: the sidecar adds mutual TLS |
 | `hodor.tenant` | The tenant's slug |
-| `hodor.issuer` | The tenant's issuer, as tokens name it: Hodor's public address followed by `/t/<slug>`. An assertion names it as its audience. Default: `hodor.url` followed by `/t/<slug>`, right only when the two addresses are the same |
+| `hodor.issuer` | The tenant's issuer, as tokens name it: Hodor's public address followed by `/tenants/<slug>`. An assertion names it as its audience. Default: `hodor.url` followed by `/tenants/<slug>`, right only when the two addresses are the same |
 | `hodor.timeout_milliseconds` | How long one call to Hodor may take, from 1 to 60000, default 10000 |
 | `client.client_id` | The client of [setting it up in Hodor](#setting-it-up-in-hodor) |
-| `client.authentication.method` | `forwarded` or `private_key_jwt` |
-| `client.authentication.key_file` | For `private_key_jwt`: the file holding the key, in PEM |
-| `client.authentication.key_id` | For `private_key_jwt`, if wished: the `kid` of the key among the client's keys. Needed when the client has more than one |
+| `client.authentication.method` | `forwarded` or `spiffe_jwt` |
+| `client.authentication.svid_file` | Required for `spiffe_jwt`. Read the rotated JWT-SVID from this file. |
 
 The file is read once when the process starts, and so is the key. A file that does not read, or breaks a rule above, or a key that does not read, stops the process with a message saying why. A change takes a restart.
 
@@ -185,14 +172,14 @@ It reads no Secret, and cannot create, change or approve a request. Each change 
 The image is `ghcr.io/ortisun/hodor-cert-manager-issuer:<version>`, published and signed with each release beside Hodor's own ([what a release publishes](../security/supply-chain.md#what-a-release-publishes)). It holds the one binary, distroless, as a user that is not root. To build it:
 
 ```bash
-docker build --file deploy/docker/cert-manager-issuer.Dockerfile --tag registry.example.com/hodor-cert-manager-issuer:0.7.0 .
+docker build --file deploy/docker/cert-manager-issuer.Dockerfile --tag registry.example.com/hodor-cert-manager-issuer:0.8.0 .
 ```
 
 The chart installs it with `certManagerIssuer.enabled`, beside Hodor, or alone with `certManagerIssuer.only` in a cluster where Hodor does not run: the two kinds, a Deployment, its own Kubernetes service account, the ClusterRole above and its binding, and a ConfigMap with the configuration file written from the values. cert-manager must be installed first, with the feature gate of [what it signs](#what-it-signs). [Installing on Kubernetes](install-on-kubernetes.md#cert-managers-issuer) lists the values.
 
 ## For Linkerd and Istio
 
-These follow Linkerd's and Istio's documentation on cert-manager, and [the demonstration of Milestone 12](quick-start.md#the-demonstration-of-milestone-12) runs them on kind, with Linkerd edge-26.10.2 and Istio 1.30.8.
+These follow Linkerd's and Istio's documentation on cert-manager, and [the demonstration of Milestone 12](quick-start.md#the-demonstration-of-milestone-12) runs them on kind, with Linkerd edge-26.10.2 and Istio 1.32.2.
 
 Linkerd's identity issuer, for 2 days and renewed 25 hours before it expires, with the trust anchor in `ca.crt`, which Linkerd reads with `identity.externalCA`:
 
@@ -258,6 +245,5 @@ What else each mesh needs:
 
 | Missing | Until then |
 |---|---|
-| A JWT-SVID as its credential | It proves who it is with its mesh identity or its key |
 | More than one replica, with a leader | One pod, replaced with `Recreate` |
 | Hodor's address, tenant or client per issuer resource | One installation of the issuer per tenant |

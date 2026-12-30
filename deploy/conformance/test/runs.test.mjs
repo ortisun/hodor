@@ -207,6 +207,7 @@ test("a pull request into main runs every plan, and adding the label to it runs 
 
 test("the night runs every plan, and a push the core set", () => {
   assert.deepEqual(choose("schedule", {}, PLANS).plans, EVERY);
+  assert.deepEqual(choose("workflow_dispatch", {}, PLANS).plans, EVERY);
   assert.deepEqual(choose("push", { ref: "refs/heads/develop" }, PLANS).plans, CORE);
 });
 
@@ -219,7 +220,7 @@ test("a plan that waits runs with no set, and every set names it", () => {
 });
 
 test("an event nobody chose a set for is refused", () => {
-  assert.throws(() => choose("workflow_dispatch", {}, PLANS), /no set of plans is chosen for the event workflow_dispatch/);
+  assert.throws(() => choose("other", {}, PLANS), /no set of plans is chosen for the event other/);
 });
 
 test("choose prints the set and the plans for GITHUB_OUTPUT", () => {
@@ -317,4 +318,16 @@ test("whatFailed names each failed condition of a test's log, and nothing else",
   assert.match(lines[2], /^the test: Test was interrupted \{"error":"(boom)+/);
   assert.ok(lines[2].length <= 600, lines[2].length);
   assert.deepEqual(whatFailed(null), []);
+});
+
+test("the non-alias exception is restricted to verified single endpoints and named plans", () => {
+  const expected = readExpected(readPlans().map((plan) => plan.name));
+  const name = "fapi2-security-profile-final-ensure-holder-of-key-required-at-non-alias-token-endpoint";
+  for (const plan of expected[name].SKIPPED.singleEndpointPlans) {
+    assert.deepEqual(allowedResults(expected, name, plan), ["PASSED"]);
+    assert.deepEqual(allowedResults(expected, name, plan, true), ["PASSED", "SKIPPED"]);
+  }
+  assert.deepEqual(allowedResults(expected, name, "basic", true), ["PASSED"]);
+  assert.deepEqual(allowedResults(expected, name.replace("-at-non-alias-token-endpoint", ""), "fapi2-mtls-dpop", true), ["PASSED"]);
+  assert.ok(checkExpected({ other: expected[name] }, readPlans().map((plan) => plan.name)).length > 0);
 });

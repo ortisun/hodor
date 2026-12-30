@@ -14,6 +14,8 @@ import {
   type AdministratorSessions,
   type AssuranceLevel,
   BOUNDS,
+  BRAND_LANGUAGES,
+  type Branding,
   type BreachedPasswords,
   type Client,
   type EmailSignIn,
@@ -24,10 +26,15 @@ import {
   type RequestLimits,
   REQUIREMENTS,
   type Retention,
+  type SessionLimit,
   type SessionPolicy,
+  type TextMessages,
+  type Theme,
+  type ThemeColors,
 } from "../client";
 import { lifetime, named, type Messages } from "../messages";
 import { useLoaded } from "../parts/Loaded";
+import { ChooseLogo, LogoShown, RemoveLogo, Swatch, WRITTEN_COLOR } from "../parts/Logo";
 import { SettingsForm, wholeIn } from "../parts/SettingsForm";
 import { SettingCard, within, yesOrNo } from "./OAuthSettingsScreen";
 import { Page, type ScreenProps } from "./shared";
@@ -36,10 +43,21 @@ import { Page, type ScreenProps } from "./shared";
  * The permissions that read a card of the screen: any one of them opens
  * it, and it shows the cards the person may read.
  */
-export const SETTINGS_READS: readonly Permission[] = ["users:read", "assurance-levels:read", "applications:read", "audit:read"];
+export const SETTINGS_READS: readonly Permission[] = [
+  "users:read",
+  "assurance-levels:read",
+  "applications:read",
+  "audit:read",
+  "branding:read",
+];
 
 /** The limited endpoints that have no bound per client. */
-const WITHOUT_CLIENT_BOUND = new Set(["authorization_api", "interaction", "identity_provider"]);
+const WITHOUT_CLIENT_BOUND = new Set([
+  "authorization_api",
+  "interaction",
+  "identity_provider",
+  "device_verification",
+]);
 
 /** Whether a limited endpoint has the bound. */
 export function hasBound(endpoint: string, bound: string): boolean {
@@ -118,6 +136,8 @@ const readPassword = (client: Client) => client.getPasswordPolicy();
 const savePassword = (client: Client, value: PasswordPolicy) => client.changePasswordPolicy(value);
 const readBreached = (client: Client) => client.getBreachedPasswords();
 const saveBreached = (client: Client, value: BreachedPasswords) => client.changeBreachedPasswords(value);
+const readSessionLimit = (client: Client) => client.getSessionLimit();
+const saveSessionLimit = (client: Client, value: SessionLimit) => client.changeSessionLimit(value);
 const readSession = (client: Client) => client.getSessionPolicy();
 const saveSession = (client: Client, value: SessionPolicy) => client.changeSessionPolicy(value);
 const readSecondFactor = (client: Client) => client.getSecondFactorRequired();
@@ -126,6 +146,16 @@ const readRegistration = (client: Client) => client.getRegistrationOpen();
 const saveRegistration = (client: Client, value: boolean) => client.changeRegistrationOpen(value);
 const readEmail = (client: Client) => client.getEmailSignIn();
 const saveEmail = (client: Client, value: EmailSignIn) => client.changeEmailSignIn(value);
+/** The text message policy, with whether the tenant requires a second factor, which its form warns about. */
+type TextMessagesCard = { policy: TextMessages; secondFactorRequired: boolean };
+const readTexts = async (client: Client): Promise<TextMessagesCard> => {
+  const [policy, secondFactorRequired] = await Promise.all([client.getTextMessages(), client.getSecondFactorRequired()]);
+  return { policy, secondFactorRequired };
+};
+const saveTexts = async (client: Client, value: TextMessagesCard): Promise<TextMessagesCard> => ({
+  policy: await client.changeTextMessages(value.policy),
+  secondFactorRequired: value.secondFactorRequired,
+});
 const readAdministrators = (client: Client) => client.getAdministratorSessions();
 const saveAdministrators = (client: Client, value: AdministratorSessions) => client.changeAdministratorSessions(value);
 const readLevels = (client: Client) => client.getAssuranceLevels();
@@ -182,6 +212,27 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               </MetadataList>
             )}
             Form={BreachedForm}
+          />
+          <Setting<SessionLimit>
+            {...common}
+            title={text.sessionLimitTitle}
+            lead={text.sessionLimitLead}
+            read={readSessionLimit}
+            save={saveSessionLimit}
+            action="changeSessionLimit"
+            shown={(value) => (
+              <MetadataList>
+                <MetadataListItem label={text.sessionLimitMaximum}>
+                  {value.maximum ?? text.sessionUnlimited}
+                </MetadataListItem>
+                {value.maximum !== null ? (
+                  <MetadataListItem label={text.sessionLimitAction}>
+                    {value.refuseNew ? text.refuseNewSession : text.endOldestSession}
+                  </MetadataListItem>
+                ) : null}
+              </MetadataList>
+            )}
+            Form={SessionLimitForm}
           />
           <Setting<SessionPolicy>
             {...common}
@@ -242,6 +293,25 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               </MetadataList>
             )}
             Form={EmailForm}
+          />
+          <Setting<TextMessagesCard>
+            {...common}
+            title={text.textMessagesTitle}
+            lead={text.textMessagesLead}
+            read={readTexts}
+            save={saveTexts}
+            action="changeTextMessages"
+            shown={({ policy }) => (
+              <MetadataList>
+                <MetadataListItem label={text.phoneNumbersLabel}>{yesOrNo(policy.phoneNumbers, text)}</MetadataListItem>
+                <MetadataListItem label={text.textSignInLabel}>{yesOrNo(policy.signIn, text)}</MetadataListItem>
+                <MetadataListItem label={text.textSecondFactorLabel}>{yesOrNo(policy.secondFactor, text)}</MetadataListItem>
+                <MetadataListItem label={text.countriesLabel}>
+                  {policy.countries.length === 0 ? text.noCountries : policy.countries.map((country) => `+${country}`).join(", ")}
+                </MetadataListItem>
+              </MetadataList>
+            )}
+            Form={TextMessagesForm}
           />
           <Setting<AdministratorSessions>
             {...common}
@@ -308,6 +378,7 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
           Form={LimitsForm}
         />
       ) : null}
+      {holds("branding:read") ? <BrandSetting {...common} /> : null}
       {holds("audit:read") ? (
         <Setting<Retention>
           {...common}
@@ -323,6 +394,9 @@ export function SettingsScreen({ client, tenant, me, text, say }: ScreenProps) {
               </MetadataListItem>
               <MetadataListItem label={text.retentionSessionsLabel}>
                 {value.sessionsDays === null ? text.keptAsInstallation : text.days(value.sessionsDays)}
+              </MetadataListItem>
+              <MetadataListItem label={text.retentionHistoryLabel}>
+                {value.signInHistoryDays === null ? text.keptAsInstallation : text.days(value.signInHistoryDays)}
               </MetadataListItem>
               <MetadataListItem label={text.retentionGraceLabel}>{text.days(value.accountDeletionGraceDays)}</MetadataListItem>
             </MetadataList>
@@ -412,6 +486,35 @@ function BreachedForm({ current, tenant, submit, onLatest, onClose, text }: Form
 /** Thirty days, the longest a session may last, in hours. */
 const LONGEST_SESSION_HOURS = 720;
 
+function SessionLimitForm({ current, tenant, submit, onLatest, onClose, text }: FormProps<SessionLimit>) {
+  const [limited, setLimited] = useState(current.maximum !== null);
+  const [count, setCount] = useState(String(current.maximum ?? 1));
+  const [refuse, setRefuse] = useState(current.refuseNew);
+  return (
+    <SettingsForm
+      action="changeSessionLimit"
+      title={text.sessionLimitTitle}
+      submitLabel={text.saveSessionLimit}
+      typed={tenant}
+      ready={!limited || within(count, 1, 100)}
+      onSubmit={() => submit({ maximum: limited ? wholeIn(count) : null, refuseNew: refuse })}
+      onLatest={onLatest}
+      onClose={onClose}
+      text={text}
+    >
+      <Switch label={text.sessionLimitEnabled} value={limited} onChange={setLimited} />
+      {limited ? (
+        <>
+          <WholeField label={text.sessionLimitMaximum} value={count} onChange={setCount}
+            description={text.oauthBetween(1, 100)} />
+          <Switch label={text.refuseNewSession} value={refuse} onChange={setRefuse} />
+          <Banner status="warning" title={refuse ? text.refusalWarning : text.endOldestSession} />
+        </>
+      ) : null}
+    </SettingsForm>
+  );
+}
+
 function SessionForm({ current, tenant, submit, onLatest, onClose, text }: FormProps<SessionPolicy>) {
   const [idle, setIdle] = useState(String(Math.max(1, Math.round(current.idleSeconds / 60))));
   const [absolute, setAbsolute] = useState(String(Math.max(1, Math.round(current.absoluteSeconds / 3600))));
@@ -498,6 +601,107 @@ function EmailForm({ current, submit, onLatest, onClose, text }: FormProps<Email
     >
       <Switch label={text.emailCodeLabel} value={code} onChange={setCode} />
       <Switch label={text.emailLinkLabel} value={link} onChange={setLink} />
+    </SettingsForm>
+  );
+}
+
+/** The most country calling codes a tenant lists. */
+const MOST_COUNTRIES = 50;
+
+/**
+ * Whether the countries are ones the server takes: each a country calling
+ * code of one to three digits, given once, at most fifty, and at least one
+ * while phone numbers are on.
+ */
+export function countriesReady(countries: readonly string[], phoneNumbers: boolean): boolean {
+  const codes = countries.map((country) => country.trim());
+  return (
+    codes.length <= MOST_COUNTRIES &&
+    (!phoneNumbers || codes.length >= 1) &&
+    codes.every((code) => /^[1-9][0-9]{0,2}$/.test(code)) &&
+    new Set(codes).size === codes.length
+  );
+}
+
+function TextMessagesForm({ current, tenant, submit, onLatest, onClose, text }: FormProps<TextMessagesCard>) {
+  const before = current.policy;
+  const [phoneNumbers, setPhoneNumbers] = useState(before.phoneNumbers);
+  const [signIn, setSignIn] = useState(before.signIn && before.phoneNumbers);
+  const [secondFactor, setSecondFactor] = useState(before.secondFactor && before.phoneNumbers);
+  const [countries, setCountries] = useState<string[]>(before.countries);
+  const ready = countriesReady(countries, phoneNumbers);
+  // Turning phone numbers off turns both uses off: the server refuses a use without them.
+  const choosePhoneNumbers = (on: boolean) => {
+    setPhoneNumbers(on);
+    if (!on) {
+      setSignIn(false);
+      setSecondFactor(false);
+    }
+  };
+  return (
+    <SettingsForm
+      action="changeTextMessages"
+      title={text.textMessagesTitle}
+      submitLabel={text.saveTextMessages}
+      typed={tenant}
+      ready={ready}
+      onSubmit={() =>
+        submit({
+          policy: { phoneNumbers, signIn, secondFactor, countries: countries.map((country) => country.trim()) },
+          secondFactorRequired: current.secondFactorRequired,
+        })
+      }
+      onLatest={onLatest}
+      onClose={onClose}
+      text={text}
+      width={640}
+    >
+      <Switch label={text.phoneNumbersLabel} value={phoneNumbers} onChange={choosePhoneNumbers} />
+      <Switch
+        label={text.textSignInLabel}
+        value={signIn}
+        onChange={setSignIn}
+        isDisabled={!phoneNumbers}
+        disabledMessage={text.usesNeedPhoneNumbers}
+      />
+      <Switch
+        label={text.textSecondFactorLabel}
+        value={secondFactor}
+        onChange={setSecondFactor}
+        isDisabled={!phoneNumbers}
+        disabledMessage={text.usesNeedPhoneNumbers}
+      />
+      {countries.map((country, index) => (
+        <HStack key={index} gap={2} vAlign="end" wrap="wrap">
+          <TextInput
+            label={text.countryLabel}
+            description={text.countryHint}
+            value={country}
+            onChange={(typed) => setCountries((all) => all.map((one, at) => (at === index ? typed : one)))}
+            autoComplete="off"
+            inputMode="numeric"
+          />
+          <Button
+            variant="ghost"
+            label={text.removeCountry}
+            onClick={() => setCountries((all) => all.filter((_, at) => at !== index))}
+          />
+        </HStack>
+      ))}
+      {countries.length < MOST_COUNTRIES ? (
+        <HStack>
+          <Button label={text.addCountry} onClick={() => setCountries((all) => [...all, ""])} />
+        </HStack>
+      ) : null}
+      {ready ? null : (
+        <Text type="supporting" color="secondary">
+          {text.countriesRule}
+        </Text>
+      )}
+      {!before.signIn && signIn ? <Banner status="warning" title={text.textSignInOnWarning} /> : null}
+      {current.secondFactorRequired && before.secondFactor && !secondFactor ? (
+        <Banner status="warning" title={text.textSecondFactorOffWarning} />
+      ) : null}
     </SettingsForm>
   );
 }
@@ -767,6 +971,9 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
   const [auditDays, setAuditDays] = useState(current.auditRecordsDays === null ? "365" : String(current.auditRecordsDays));
   const [installation, setInstallation] = useState(current.sessionsDays === null);
   const [sessionDays, setSessionDays] = useState(current.sessionsDays === null ? "30" : String(current.sessionsDays));
+  const [historyDefault, setHistoryDefault] = useState(current.signInHistoryDays === null);
+  const [historyDays, setHistoryDays] = useState(String(current.signInHistoryDays ?? 90));
+  const signInHistoryDays = historyDefault ? null : wholeIn(historyDays);
   const [graceDays, setGraceDays] = useState(String(current.accountDeletionGraceDays));
   const auditRecordsDays = forever ? null : wholeIn(auditDays);
   const sessionsDays = installation ? null : wholeIn(sessionDays);
@@ -774,9 +981,11 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
   const ready =
     (forever || within(auditDays, 30, 3650)) &&
     (installation || within(sessionDays, 0, 3650)) &&
+    (historyDefault || within(historyDays, 1, 3650)) &&
     within(graceDays, 0, 30);
   const cuts =
-    ready && (shorter(auditRecordsDays, current.auditRecordsDays) || shorter(sessionsDays, current.sessionsDays));
+    ready && (shorter(auditRecordsDays, current.auditRecordsDays) || shorter(sessionsDays, current.sessionsDays) ||
+      shorter(signInHistoryDays, current.signInHistoryDays));
   return (
     <SettingsForm
       action="changeRetention"
@@ -784,7 +993,7 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
       submitLabel={text.saveRetention}
       typed={tenant}
       ready={ready}
-      onSubmit={() => submit({ auditRecordsDays, sessionsDays, accountDeletionGraceDays: accountDeletionGraceDays ?? 0 })}
+      onSubmit={() => submit({ auditRecordsDays, sessionsDays, signInHistoryDays, accountDeletionGraceDays: accountDeletionGraceDays ?? 0 })}
       onLatest={onLatest}
       onClose={onClose}
       text={text}
@@ -807,6 +1016,15 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
           description={text.oauthBetween(0, 3650)}
         />
       )}
+      <Switch label={text.retentionHistoryInstallation} value={historyDefault} onChange={setHistoryDefault} />
+      {historyDefault ? null : (
+        <WholeField
+          label={text.retentionHistoryLabel}
+          value={historyDays}
+          onChange={setHistoryDays}
+          description={text.oauthBetween(1, 3650)}
+        />
+      )}
       <WholeField
         label={text.retentionGraceLabel}
         value={graceDays}
@@ -814,6 +1032,292 @@ function RetentionForm({ current, tenant, submit, onLatest, onClose, text }: For
         description={text.oauthBetween(0, 30)}
       />
       {cuts ? <Banner status="warning" title={text.retentionShorterWarning} /> : null}
+    </SettingsForm>
+  );
+}
+
+/** The colors of the Hodor theme, which a tenant's own colors start from (`../hodor-theme`). */
+const HODOR_THEME: Theme = {
+  light: { accent: "#007b92", textOnAccent: "#ffffff", accentText: "#005f71" },
+  dark: { accent: "#007b92", textOnAccent: "#ffffff", accentText: "#6fc8df" },
+};
+
+/** The longest message of the sign-in page, in characters. */
+const LONGEST_MESSAGE = 300;
+
+/** Whether a message is one the server takes: at most 300 characters, on one line; empty for none. */
+function messageReady(message: string): boolean {
+  return [...message.trim()].length <= LONGEST_MESSAGE && !/[\n\r]/.test(message);
+}
+
+/** Whether every color of a theme is written `#rrggbb`. */
+export function themeWritten(theme: Theme): boolean {
+  return [theme.light, theme.dark].every((colors) =>
+    [colors.accent, colors.textOnAccent, colors.accentText].every((color) => WRITTEN_COLOR.test(color.trim())),
+  );
+}
+
+/** A theme as typed, each color without the spaces around it and in lowercase. */
+function themeAsTyped(theme: Theme): Theme {
+  const clean = (colors: ThemeColors): ThemeColors => ({
+    accent: colors.accent.trim().toLowerCase(),
+    textOnAccent: colors.textOnAccent.trim().toLowerCase(),
+    accentText: colors.accentText.trim().toLowerCase(),
+  });
+  return { light: clean(theme.light), dark: clean(theme.dark) };
+}
+
+/** The six colors of a theme, each beside its sample. */
+function ThemeShown({ theme, text }: { theme: Theme; text: Messages }) {
+  return (
+    <MetadataList>
+      {(["light", "dark"] as const).map((appearance) =>
+        (
+          [
+            ["accent", text.brandAccentLabel],
+            ["textOnAccent", text.brandTextOnAccentLabel],
+            ["accentText", text.brandAccentTextLabel],
+          ] as const
+        ).map(([key, label]) => (
+          <MetadataListItem
+            key={`${appearance}/${key}`}
+            label={`${appearance === "light" ? text.brandLight : text.brandDark} · ${label}`}
+          >
+            <HStack gap={2} vAlign="center">
+              <Swatch color={theme[appearance][key]} />
+              <span className="console-mono">{theme[appearance][key]}</span>
+            </HStack>
+          </MetadataListItem>
+        )),
+      )}
+    </MetadataList>
+  );
+}
+
+type BrandOpen = "change" | "chooseLogo" | "removeLogo" | null;
+
+/**
+ * The tenant's brand: its card, read with its tag, the form that replaces
+ * it whole, and the logo, chosen and removed from the card (Decision 0129).
+ */
+function BrandSetting({ client, me, tenant, text, say }: Omit<SettingProps<Branding>, "title" | "lead" | "read" | "save" | "action" | "shown" | "Form">) {
+  const [loading, again, replace] = useLoaded<Branding>(useCallback(() => client.getBranding(), [client]));
+  const [open, setOpen] = useState<BrandOpen>(null);
+  const close = () => setOpen(null);
+  return (
+    <>
+      <SettingCard
+        title={text.brandTitle}
+        lead={text.brandLead}
+        loading={loading}
+        again={again}
+        onChange={may(me.permissions, "changeBranding") ? () => setOpen("change") : undefined}
+        shown={(brand) => (
+          <VStack gap={3}>
+            <MetadataList>
+              <MetadataListItem label={text.brandNameLabel}>{brand.name}</MetadataListItem>
+              <MetadataListItem label={text.brandLanguageLabel}>
+                {named(text.brandLanguages, brand.defaultLanguage)}
+              </MetadataListItem>
+              {BRAND_LANGUAGES.map((language) => (
+                <MetadataListItem key={language} label={text.brandMessageLabel(named(text.brandLanguages, language))}>
+                  {brand.signInMessage[language] ?? text.brandNoMessage}
+                </MetadataListItem>
+              ))}
+              <MetadataListItem label={text.brandColorsLabel}>
+                {brand.theme === null ? text.brandHodorColors : text.brandOwnColors}
+              </MetadataListItem>
+              <MetadataListItem label={text.logoLabel}>
+                <LogoShown logo={brand.logo} owner={brand.name} text={text} />
+              </MetadataListItem>
+            </MetadataList>
+            {brand.theme === null ? null : <ThemeShown theme={brand.theme} text={text} />}
+            {may(me.permissions, "setLogo") ? (
+              <HStack gap={2} wrap="wrap">
+                <Button label={text.chooseLogo} onClick={() => setOpen("chooseLogo")} />
+                {brand.logo !== null && may(me.permissions, "removeLogo") ? (
+                  <Button label={text.removeLogo} onClick={() => setOpen("removeLogo")} />
+                ) : null}
+              </HStack>
+            ) : null}
+          </VStack>
+        )}
+        text={text}
+      />
+      {open === "change" && loading.state === "loaded" ? (
+        <BrandForm
+          current={loading.value}
+          tenant={tenant}
+          submit={async (value) => {
+            replace(await client.changeBranding(value));
+            close();
+            say(text.brandSaved);
+          }}
+          onLatest={() => {
+            again();
+            close();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+      {open === "chooseLogo" ? (
+        <ChooseLogo
+          action="setLogo"
+          title={text.chooseLogoTitle}
+          send={async (png) => {
+            await client.setLogo(png);
+            close();
+            say(text.logoSet);
+            again();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+      {open === "removeLogo" ? (
+        <RemoveLogo
+          action="removeLogo"
+          title={text.removeLogoTitle}
+          remove={async () => {
+            await client.removeLogo();
+            close();
+            say(text.logoRemoved);
+            again();
+          }}
+          onClose={close}
+          text={text}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** One appearance's three colors, each a field beside its sample. */
+function ColorFields({
+  title,
+  colors,
+  onChange,
+  text,
+}: {
+  title: string;
+  colors: ThemeColors;
+  onChange: (colors: ThemeColors) => void;
+  text: Messages;
+}) {
+  const fields = [
+    ["accent", text.brandAccentLabel],
+    ["textOnAccent", text.brandTextOnAccentLabel],
+    ["accentText", text.brandAccentTextLabel],
+  ] as const;
+  return (
+    <VStack gap={2}>
+      <Text type="label">{title}</Text>
+      {fields.map(([key, label]) => (
+        <HStack key={key} gap={2} vAlign="end">
+          <TextInput
+            label={label}
+            value={colors[key]}
+            onChange={(value) => onChange({ ...colors, [key]: value })}
+            autoComplete="off"
+            autoCapitalize="none"
+            hasSpellCheck={false}
+            width="50%"
+          />
+          <Swatch color={colors[key].trim()} />
+        </HStack>
+      ))}
+    </VStack>
+  );
+}
+
+function BrandForm({ current, submit, onLatest, onClose, text }: FormProps<Branding>) {
+  const [name, setName] = useState(current.name);
+  const [defaultLanguage, setDefaultLanguage] = useState(current.defaultLanguage);
+  const [messages, setMessages] = useState<Record<string, string>>(() =>
+    Object.fromEntries(BRAND_LANGUAGES.map((language) => [language, current.signInMessage[language] ?? ""])),
+  );
+  const [own, setOwn] = useState(current.theme !== null);
+  const [theme, setTheme] = useState<Theme>(current.theme ?? HODOR_THEME);
+  const nameLength = [...name.trim()].length;
+  const messagesReady = Object.values(messages).every(messageReady);
+  const colorsReady = !own || themeWritten(theme);
+  const ready = nameLength >= 1 && nameLength <= 100 && messagesReady && colorsReady;
+  return (
+    <SettingsForm
+      action="changeBranding"
+      title={text.brandTitle}
+      lead={text.brandNextPage}
+      submitLabel={text.saveBrand}
+      ready={ready}
+      onSubmit={() =>
+        submit({
+          name: name.trim(),
+          defaultLanguage,
+          signInMessage: Object.fromEntries(
+            Object.entries(messages)
+              .map(([language, message]) => [language, message.trim()] as const)
+              .filter(([, message]) => message !== ""),
+          ),
+          theme: own ? themeAsTyped(theme) : null,
+          logo: current.logo,
+        })
+      }
+      onLatest={onLatest}
+      onClose={onClose}
+      text={text}
+      width={720}
+    >
+      <TextInput label={text.brandNameLabel} description={text.brandNameHint} value={name} onChange={setName} width="100%" />
+      <Selector
+        label={text.brandLanguageLabel}
+        description={text.brandLanguageHint}
+        value={defaultLanguage}
+        onChange={setDefaultLanguage}
+        options={BRAND_LANGUAGES.map((value) => ({ value, label: named(text.brandLanguages, value) }))}
+      />
+      {BRAND_LANGUAGES.map((language) => (
+        <TextInput
+          key={language}
+          label={text.brandMessageLabel(named(text.brandLanguages, language))}
+          description={text.brandMessageHint}
+          value={messages[language] ?? ""}
+          onChange={(message) => setMessages((all) => ({ ...all, [language]: message }))}
+          width="100%"
+        />
+      ))}
+      {messagesReady ? null : (
+        <Text type="supporting" color="secondary">
+          {text.brandMessageTooLong}
+        </Text>
+      )}
+      <Switch label={text.brandUseOwnColors} value={own} onChange={setOwn} />
+      {own ? (
+        <>
+          <Text type="supporting" color="secondary">
+            {text.brandColorsHint}
+          </Text>
+          <HStack gap={4} wrap="wrap" vAlign="start">
+            <ColorFields
+              title={text.brandLight}
+              colors={theme.light}
+              onChange={(light) => setTheme((all) => ({ ...all, light }))}
+              text={text}
+            />
+            <ColorFields
+              title={text.brandDark}
+              colors={theme.dark}
+              onChange={(dark) => setTheme((all) => ({ ...all, dark }))}
+              text={text}
+            />
+          </HStack>
+          {colorsReady ? null : (
+            <Text type="supporting" color="secondary">
+              {text.brandColorsWritten}
+            </Text>
+          )}
+        </>
+      ) : null}
     </SettingsForm>
   );
 }

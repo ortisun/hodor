@@ -3,15 +3,21 @@
 //! applications, recovery codes and checking the audit log.
 
 mod applications;
+mod assertion_issuers;
 mod attributes;
 mod authority;
+mod branding;
 mod client_certificate_authorities;
 mod decisions;
+mod details_types;
 mod domains;
+mod flows;
 mod held_keys;
+mod hosts;
 mod lists;
 mod memberships;
 mod mesh;
+mod messages;
 mod policies;
 mod registration;
 mod roles;
@@ -29,10 +35,11 @@ use hodor_adapters_crypto::{
 use hodor_adapters_http::{OutboundPolicy, ServiceHttpClient};
 use hodor_adapters_kms::KeyProviderSettings;
 use hodor_adapters_postgres::{
-    Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupRepository,
-    PgInstanceStatusStore, PgInstanceStore, PgKeyStore, PgLinkStore, PgOrganizationRepository,
-    PgPool, PgProviderStore, PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore,
-    PgSupportGrantStore, PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
+    Database, KeyReportSigner, PgAccessTokenStore, PgAuditLog, PgBundleStore, PgGroupPolicy,
+    PgGroupRepository, PgHotpStore, PgInstanceStatusStore, PgInstanceStore, PgKeyStore,
+    PgLinkStore, PgMappedMembershipStore, PgOrganizationRepository, PgPool, PgProviderStore,
+    PgRecoveryCodeStore, PgRoleAssignmentStore, PgSealingStateStore, PgSupportGrantStore,
+    PgTenantDirectory, PgTenantPurgeStore, PgTenantRepository, PgTotpStore,
     PgUploadedDecisionStore, PgUserRepository, reseal_tenant,
 };
 use hodor_audit::api::{
@@ -40,19 +47,23 @@ use hodor_audit::api::{
 };
 use hodor_authorization::api::{AuthorizationService, Namespace, Role};
 use hodor_authorization_opa::api::{BundleFile, BundleService, bundle_name, decision_path};
-use hodor_credential::api::{AccessTokenService, RecoveryCodeService, RecoveryCodes, TotpService};
+use hodor_credential::api::{
+    AccessTokenService, HotpDigits, HotpService, RecoveryCodeService, RecoveryCodes, TotpService,
+    hotp_not_found, read_token_secret,
+};
 use hodor_federation::api::{
-    AppleSettings, CreateProvider, DirectorySettings, FederationService, IdentityProvider,
-    MicrosoftSettings, ProviderKind, ProviderSettings, ProviderStatus, SamlSettings,
-    callback_address, form_post_address, saml_metadata_address,
+    AppleSettings, ChangeProvider, CreateProvider, DirectorySettings, DisablePolicy,
+    FederationService, GroupMapping, IdentityProvider, MicrosoftSettings, Precedences,
+    ProviderKind, ProviderSettings, ProviderStatus, SamlSettings, callback_address,
+    form_post_address, precedences_from, saml_metadata_address,
 };
 use hodor_identity::api::{
-    BreakGlassUse, CreateUser, IdentifierKind, IdentityService, NormalizedIdentifier, Profile,
-    UserKind,
+    BreakGlassUse, CreateUser, GroupName, GroupService, IdentifierKind, IdentityService,
+    NormalizedIdentifier, Profile, UserKind,
 };
 use hodor_kernel::{
-    Actor, Clock as _, CorrelationId, DomainError, HttpClient, Secret, SecretBox, SystemClock,
-    TenantContext,
+    Actor, Clock as _, CorrelationId, DomainError, GroupId, HttpClient, PageRequest, Secret,
+    SecretBox, SystemClock, TenantContext,
 };
 use hodor_keys::api::{
     ImportedKeys, KeyAlgorithm, KeyProvider, KeyProviders, KeyService, KeyState, KeyUse,
@@ -80,12 +91,28 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Subcommand)]
+enum GeolocationCommand {
+    /// Validate an operator-supplied local database, optionally looking up one address.
+    Check {
+        #[arg(long, env = "HODOR_GEOLOCATION_DATABASE")]
+        file: std::path::PathBuf,
+        #[arg(long)]
+        address: Option<std::net::IpAddr>,
+    },
+}
+
 #[allow(
     clippy::large_enum_variant,
     reason = "parsed once when the tool starts; its size does not matter"
 )]
 #[derive(Subcommand)]
 enum Command {
+    /// Check a local geolocation database without contacting Hodor.
+    Geolocation {
+        #[command(subcommand)]
+        command: GeolocationCommand,
+    },
     /// Apply pending database migrations.
     ///
     /// Connects as the role that owns the schema. The server and worker use
@@ -359,6 +386,40 @@ enum Command {
         command: registration::RegistrationCommand,
     },
 
+    /// Name, list and remove the issuers of assertions a tenant trusts for
+    /// the JWT bearer grant.
+    AssertionIssuer {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        /// The address people reach this installation at, without a path:
+        /// the tenant's own issuer is formed from it.
+        #[arg(
+            long,
+            env = "HODOR_PUBLIC_URL",
+            default_value = "http://localhost:8080",
+            global = true
+        )]
+        public_url: String,
+        /// Hosts with their ports that an issuer's key set address may
+        /// name over plain HTTP, separated by commas, as the server has
+        /// them. For a development stack; never set it anywhere real.
+        #[arg(
+            long,
+            env = "HODOR_OUTBOUND_DEVELOPMENT_HOSTS",
+            value_delimiter = ',',
+            global = true
+        )]
+        development_hosts: Vec<String>,
+        #[command(subcommand)]
+        command: assertion_issuers::AssertionIssuerCommand,
+    },
+
     /// Manage the authorities whose certificates may authenticate a
     /// tenant's clients of `tls_client_auth` with a subject value.
     ClientCertificateAuthority {
@@ -432,6 +493,29 @@ enum Command {
         command: webhooks::WebhookCommand,
     },
 
+    /// Manage a tenant's sign-in flow: its versions, simulations,
+    /// report-only, publishing and rolling back.
+    Flow {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        /// The keys the server seals secrets with: with them, authenticator
+        /// applications and identity providers are in the flow, as the
+        /// server has them.
+        #[arg(long, env = "HODOR_SECRET_KEYS", hide_env_values = true, global = true)]
+        secret_keys: Option<String>,
+        /// The address the server answers at, as the server has it.
+        #[arg(long, env = "HODOR_PUBLIC_URL", global = true)]
+        public_url: Option<String>,
+        #[command(subcommand)]
+        command: flows::FlowCommand,
+    },
+
     /// Manage a tenant's routing rules, which send each person to the
     /// right way in.
     Routing {
@@ -470,6 +554,25 @@ enum Command {
         development_hosts: Vec<String>,
         #[command(subcommand)]
         command: trust_domains::TrustDomainCommand,
+    },
+
+    /// Import a hardware HOTP token for a person, or remove one. A token's
+    /// secret is read from a file, never from an argument.
+    Hotp {
+        /// Connection URL of the application role.
+        #[arg(
+            long,
+            env = "HODOR_DATABASE_URL",
+            hide_env_values = true,
+            global = true
+        )]
+        database_url: Option<String>,
+        /// The keys that keep secrets encrypted at rest, as the server
+        /// has them.
+        #[arg(long, env = "HODOR_SECRET_KEYS", hide_env_values = true, global = true)]
+        secret_keys: Option<String>,
+        #[command(subcommand)]
+        command: HotpCommand,
     },
 
     /// Manage people's authenticator applications, until people can do it
@@ -712,6 +815,8 @@ enum ProviderKindArg {
     Saml,
     Apple,
     Microsoft,
+    Facebook,
+    Linkedin,
 }
 
 #[allow(
@@ -741,7 +846,8 @@ enum ProviderCommand {
         #[arg(long, value_enum, default_value = "openid-connect")]
         kind: ProviderKindArg,
         /// The address that identifies the provider. May be left out for
-        /// GitHub. For a SAML provider, its entity identifier.
+        /// GitHub, Apple, Microsoft, Facebook and LinkedIn. For a SAML
+        /// provider, its entity identifier.
         #[arg(long)]
         issuer: Option<String>,
         /// Who Hodor is to the provider. None for a SAML provider.
@@ -751,7 +857,8 @@ enum ProviderCommand {
         /// `openid email profile` unless given.
         #[arg(long = "scope")]
         scopes: Vec<String>,
-        /// Do not create a person nobody knows yet on first sign-in.
+        /// Do not create a person nobody knows yet on first sign-in. A
+        /// Facebook provider creates nobody in any case.
         #[arg(long)]
         no_create_users: bool,
         /// For a directory: where people are searched for.
@@ -786,6 +893,12 @@ enum ProviderCommand {
         /// addresses the organization itself hands out.
         #[arg(long)]
         trust_email: bool,
+        /// A domain whose people's existing accounts this provider links by
+        /// itself, such as `example.com`: one the tenant verified, whose
+        /// addresses this provider is authoritative for. May be given once
+        /// per domain, at most 20 times.
+        #[arg(long = "automatic-linking-domain")]
+        automatic_linking_domains: Vec<String>,
         /// For a directory or a SAML provider: the attribute that gives a
         /// standard claim of a person it creates, as `claim=attribute`,
         /// such as `given_name=givenName` or `address.locality=l`. May be
@@ -814,6 +927,70 @@ enum ProviderCommand {
         /// of `--allowed-tenant`.
         #[arg(long)]
         any_tenant: bool,
+        /// What happens to the people of the provider when it is disabled:
+        /// `keep`, `end_sessions` or `unlink`.
+        #[arg(long)]
+        on_disable: Option<String>,
+        /// Who wins a field of a person at the sign-ins after the first, as
+        /// `field=provider`, `field=person` or `field=once`, such as
+        /// `given_name=provider` or `custom_attributes.department=person`.
+        /// May be given once per field.
+        #[arg(long = "precedence")]
+        precedence: Vec<String>,
+        /// A claim's value that gives a group, as three arguments: the
+        /// claim or attribute, the value compared exactly, and the group by
+        /// its identifier or its name. May be given once per mapping.
+        #[arg(
+            long = "group-mapping",
+            num_args = 3,
+            value_names = ["CLAIM", "VALUE", "GROUP"],
+            allow_hyphen_values = true
+        )]
+        group_mappings: Vec<String>,
+    },
+    /// Change the automatic linking domains, the disable policy, the
+    /// precedence or the group mappings of a provider: each option given
+    /// replaces its list or its value whole, and nothing else changes.
+    Change {
+        /// The tenant's slug.
+        #[arg(long)]
+        tenant: String,
+        /// The provider's alias.
+        #[arg(long)]
+        alias: String,
+        /// The domains whose people's existing accounts this provider links
+        /// by itself, replacing those it had. May be given once per domain.
+        #[arg(long = "automatic-linking-domain")]
+        automatic_linking_domains: Vec<String>,
+        /// Link no account by its domain any more.
+        #[arg(long, conflicts_with = "automatic_linking_domains")]
+        no_automatic_linking_domains: bool,
+        /// Keep no field of a person up to date any more.
+        #[arg(long, conflicts_with = "precedence")]
+        no_precedence: bool,
+        /// Give no group any more.
+        #[arg(long, conflicts_with = "group_mappings")]
+        no_group_mappings: bool,
+        /// What happens to the people of the provider when it is disabled:
+        /// `keep`, `end_sessions` or `unlink`.
+        #[arg(long)]
+        on_disable: Option<String>,
+        /// Who wins a field of a person at the sign-ins after the first, as
+        /// `field=provider`, `field=person` or `field=once`, such as
+        /// `given_name=provider` or `custom_attributes.department=person`.
+        /// May be given once per field.
+        #[arg(long = "precedence")]
+        precedence: Vec<String>,
+        /// A claim's value that gives a group, as three arguments: the
+        /// claim or attribute, the value compared exactly, and the group by
+        /// its identifier or its name. May be given once per mapping.
+        #[arg(
+            long = "group-mapping",
+            num_args = 3,
+            value_names = ["CLAIM", "VALUE", "GROUP"],
+            allow_hyphen_values = true
+        )]
+        group_mappings: Vec<String>,
     },
     /// List a tenant's providers that the options read.
     List {
@@ -831,6 +1008,10 @@ enum ProviderCommand {
         /// The provider's alias.
         #[arg(long)]
         alias: String,
+        /// What happens to its people this time: `keep`, `end_sessions`
+        /// or `unlink`. The provider's own disable policy unless given.
+        #[arg(long)]
+        policy: Option<String>,
     },
     /// Let a provider sign people in again.
     Enable {
@@ -1005,6 +1186,38 @@ enum TotpCommand {
 }
 
 #[derive(Subcommand)]
+enum HotpCommand {
+    /// Put a hardware token in use for a person, in place of the one in
+    /// use before, with the secret its maker gave.
+    Import {
+        /// The tenant's slug.
+        #[arg(long)]
+        tenant: String,
+        /// The person's identifier or login identifier.
+        #[arg(long)]
+        user: String,
+        /// A file holding the token's secret, in Base32 or in hexadecimal.
+        #[arg(long)]
+        secret_file: std::path::PathBuf,
+        /// How many digits the token shows: 6 or 8.
+        #[arg(long, default_value_t = 6)]
+        digits: u8,
+        /// The token's counter now: how many times it was pressed.
+        #[arg(long, default_value_t = 0)]
+        counter: u64,
+    },
+    /// Remove a person's HOTP token.
+    Remove {
+        /// The tenant's slug.
+        #[arg(long)]
+        tenant: String,
+        /// The person's identifier or login identifier.
+        #[arg(long)]
+        user: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum RecoveryCodeCommand {
     /// Make a new set of ten recovery codes for a person, in place of any
     /// earlier set, and print it once.
@@ -1168,7 +1381,7 @@ enum DeprovisioningArg {
 enum TenantCommand {
     /// Create and activate a tenant.
     Create {
-        /// The name used in addresses: `/t/<slug>`.
+        /// The name used in addresses: `/tenants/<slug>`.
         #[arg(long)]
         slug: String,
         /// A human-readable name.
@@ -1269,6 +1482,149 @@ enum TenantCommand {
         #[arg(long)]
         domain: String,
     },
+    /// Make a tenant's own host on one of its verified domains, replacing
+    /// the host it had, remove it, or, with neither, print it.
+    Host {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The verified domain to make the host.
+        #[arg(long, conflicts_with = "remove")]
+        domain: Option<String>,
+        /// Remove the host.
+        #[arg(long)]
+        remove: bool,
+        /// The name tenants point their host at; empty when the
+        /// installation offers no hosts.
+        #[arg(long, env = "HODOR_TENANT_HOST_TARGET", default_value = "")]
+        target: String,
+        /// The port the web server in front answers hosts at.
+        #[arg(long, env = "HODOR_TENANT_HOST_PORT", default_value_t = 443)]
+        port: u16,
+        /// The installation's address, whose host no tenant may take.
+        #[arg(long, env = "HODOR_PUBLIC_URL", default_value = "")]
+        public_url: String,
+        /// The installation's address for mutual TLS, whose host no
+        /// tenant may take either.
+        #[arg(long, env = "HODOR_MTLS_PUBLIC_URL", default_value = "")]
+        mtls_public_url: String,
+    },
+    /// List every host of the installation whose domain is held, ordered
+    /// by name, for the web server in front.
+    Hosts,
+    /// Change a tenant's brand: its name, the language its pages fall back
+    /// to, its messages on the sign-in page and its theme, keeping what is
+    /// not given. Without an option, print it.
+    Branding {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The tenant's name, 1 to 100 characters, shown on its pages.
+        #[arg(long)]
+        name: Option<String>,
+        /// The language of the pages for a person whose browser asks for
+        /// none of theirs: `en` or `pt-BR`.
+        #[arg(long)]
+        default_language: Option<String>,
+        /// A message under the sign-in heading, as `<language>=<text>`, at
+        /// most 300 characters; once per language. The messages given
+        /// replace every other.
+        #[arg(long = "sign-in-message")]
+        sign_in_messages: Vec<String>,
+        /// Remove every message of the sign-in page.
+        #[arg(long, conflicts_with = "sign_in_messages")]
+        no_sign_in_message: bool,
+        /// A JSON file holding the theme, as `PUT /branding` takes it:
+        /// `{ "light": { "accent", "text_on_accent", "accent_text" },
+        /// "dark": { ... } }`, each color `#rrggbb`. Refused, naming the
+        /// pair, when a pair of colors is below level AA.
+        #[arg(long)]
+        theme: Option<String>,
+        /// Go back to Hodor's colors.
+        #[arg(long, conflicts_with = "theme")]
+        no_theme: bool,
+    },
+    /// Set a tenant's logo, or one of its organizations', from a PNG file
+    /// of at most 256 kibibytes and 1024 pixels on each side, which Hodor
+    /// decodes and writes again; or remove it.
+    Logo {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The organization whose logo it is; the tenant's own without it.
+        #[arg(long)]
+        organization: Option<String>,
+        /// The PNG file.
+        #[arg(long, required_unless_present = "remove", conflicts_with = "remove")]
+        png: Option<std::path::PathBuf>,
+        /// Remove the logo instead.
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Print a tenant's version of a message template, Hodor's own when it
+    /// has none; save one from a file of the template language, or write
+    /// its preview in a folder; or remove it (Decision 0132).
+    MessageTemplate {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The template's name, such as `email_verification`.
+        #[arg(long)]
+        template: String,
+        /// The language's tag, such as `en` or `pt-BR`.
+        #[arg(long)]
+        language: String,
+        /// The subject, 1 to 200 characters, with placeholders such as
+        /// `{{tenant_name}}`.
+        #[arg(long, requires = "body", conflicts_with = "remove")]
+        subject: Option<String>,
+        /// The file holding the body, 1 to 10,000 characters of the
+        /// template language.
+        #[arg(long, requires = "subject", conflicts_with = "remove")]
+        body: Option<std::path::PathBuf>,
+        /// Save nothing: write `subject.txt`, `message.html` and
+        /// `message.txt` of what would be sent in this folder.
+        #[arg(long, requires = "body")]
+        preview: Option<std::path::PathBuf>,
+        /// Remove the tenant's version: the template is sent as Hodor
+        /// writes it.
+        #[arg(long)]
+        remove: bool,
+        /// The address people reach this installation at, for the links
+        /// of a preview.
+        #[arg(
+            long,
+            env = "HODOR_PUBLIC_URL",
+            default_value = "http://localhost:8080"
+        )]
+        public_url: String,
+    },
+    /// Print a tenant's sender, set it on a domain the tenant holds
+    /// verified, or remove it (Decision 0132).
+    MessageSender {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// The name shown before the address, 1 to 100 characters.
+        #[arg(long, requires = "address", conflicts_with = "remove")]
+        display_name: Option<String>,
+        /// The address, such as `no-reply@acme.example`.
+        #[arg(long, requires = "display_name", conflicts_with = "remove")]
+        address: Option<String>,
+        /// Remove the sender: messages come from the installation's
+        /// address.
+        #[arg(long)]
+        remove: bool,
+        /// `on` lets a tenant name a sender; `off`, the default, refuses
+        /// it.
+        #[arg(
+            long,
+            env = "HODOR_MAIL_TENANT_SENDERS",
+            default_value = "off",
+            value_parser = ["on", "off"]
+        )]
+        mail_tenant_senders: String,
+    },
     /// Print the report of a deleted tenant's purge and check its
     /// signature.
     PurgeReport {
@@ -1304,6 +1660,18 @@ enum TenantCommand {
         /// How many earlier passwords cannot be chosen again, from 0 to 24.
         #[arg(long)]
         history_depth: Option<u8>,
+    },
+    /// Read or set the concurrent session limit for each person.
+    SessionLimit {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// A number from 1 to 100, or none to remove the limit.
+        #[arg(long)]
+        maximum: Option<String>,
+        /// End enough existing sessions or refuse the new sign-in.
+        #[arg(long,value_parser=["end-oldest","refuse-new"])]
+        when_reached: Option<String>,
     },
     /// Set how long a session lasts without activity and how long it lasts
     /// at most. What is not given stays as it was.
@@ -1380,6 +1748,31 @@ enum TenantCommand {
         /// Signing in with a link by email.
         #[arg(long, value_enum)]
         link: Option<OnOffArg>,
+    },
+    /// Say whether people of the tenant may add a phone number, sign in
+    /// with a code texted to it and use it as a second factor, and which
+    /// country calling codes a number may have. What is not given stays as
+    /// it was.
+    TextMessages {
+        /// The tenant's slug.
+        #[arg(long)]
+        slug: String,
+        /// Adding a phone number, and being found by it.
+        #[arg(long, value_enum)]
+        phone_numbers: Option<OnOffArg>,
+        /// Signing in with a code by text message.
+        #[arg(long, value_enum)]
+        sign_in: Option<OnOffArg>,
+        /// A code by text message as a second factor.
+        #[arg(long, value_enum)]
+        second_factor: Option<OnOffArg>,
+        /// A country calling code a number may have, such as `55`; given
+        /// again for each, in place of those listed.
+        #[arg(long = "country", conflicts_with = "no_countries")]
+        countries: Vec<String>,
+        /// Lists no country.
+        #[arg(long)]
+        no_countries: bool,
     },
     /// Set how long a request a client pushes waits for its browser, and
     /// whether every client must push its requests. What is not given
@@ -1494,6 +1887,9 @@ enum TenantCommand {
         /// Days ended sessions are kept, 0 to 3650, or `installation`.
         #[arg(long)]
         sessions: Option<String>,
+        /// How long to keep sign-in history, in days (1 to 3650), or installation.
+        #[arg(long)]
+        sign_in_history: Option<String>,
         /// Days an account waits for the deletion its person asked for,
         /// 0 to 30.
         #[arg(long)]
@@ -1556,14 +1952,160 @@ fn support_grant_line(grant: &SupportGrant, now: hodor_kernel::Timestamp) -> Str
     )
 }
 
+/// What a tenant makes its own: its brand, its host and its messages.
+struct OwnServices<'a> {
+    brand: &'a hodor_tenant::api::BrandingService,
+    hosts: &'a hodor_tenant::api::HostService,
+    messages: &'a hodor_notification::api::MessageService,
+}
+
 async fn run_tenant(
     service: &TenantService,
     purge: &TenantPurgeService,
     grants: &SupportGrantService,
     domains: &DomainService,
+    own: OwnServices<'_>,
     command: TenantCommand,
 ) -> Result<String, DomainError> {
+    let OwnServices {
+        brand,
+        hosts,
+        messages,
+    } = own;
     match command {
+        TenantCommand::Host {
+            slug,
+            domain,
+            remove,
+            ..
+        } => {
+            let entry = existing(service, &slug).await?;
+            let asked = match (&domain, remove) {
+                (Some(name), _) => hosts::Asked::Make(name),
+                (None, true) => hosts::Asked::Remove,
+                (None, false) => hosts::Asked::Read,
+            };
+            hosts::host(
+                hosts,
+                domains,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                asked,
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::MessageTemplate {
+            slug,
+            template,
+            language,
+            subject,
+            body,
+            preview,
+            remove,
+            public_url,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let change = match (subject, body) {
+                _ if remove => messages::TemplateChange::Remove,
+                (Some(subject), Some(body)) => messages::TemplateChange::Write {
+                    subject,
+                    body,
+                    preview,
+                    public_url,
+                },
+                _ => messages::TemplateChange::Read,
+            };
+            messages::template(
+                messages,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                &template,
+                &language,
+                change,
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::MessageSender {
+            slug,
+            display_name,
+            address,
+            remove,
+            mail_tenant_senders: _,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let change = match (display_name, address) {
+                _ if remove => messages::SenderChange::Remove,
+                (Some(display_name), Some(address)) => messages::SenderChange::Set {
+                    display_name,
+                    address,
+                },
+                _ => messages::SenderChange::Read,
+            };
+            messages::sender(
+                messages,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                change,
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::Hosts => Ok(hosts::lines(&hosts.list().await?)),
+        TenantCommand::Branding {
+            slug,
+            name,
+            default_language,
+            sign_in_messages,
+            no_sign_in_message,
+            theme,
+            no_theme,
+        } => {
+            let entry = existing(service, &slug).await?;
+            branding::branding(
+                brand,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                branding::BrandingChange {
+                    name,
+                    default_language,
+                    sign_in_messages,
+                    no_sign_in_message,
+                    theme,
+                    no_theme,
+                },
+                caller(),
+            )
+            .await
+        }
+        TenantCommand::Logo {
+            slug,
+            organization,
+            png,
+            remove: _,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let organization = organization
+                .map(|given| {
+                    given.parse::<hodor_kernel::OrganizationId>().map_err(|_| {
+                        DomainError::not_found(
+                            "identity.organization_not_found",
+                            format!("`{given}` is not an organization's identifier"),
+                        )
+                    })
+                })
+                .transpose()?;
+            branding::logo(
+                brand,
+                &TenantContext::assume(entry.tenant_id),
+                entry.slug.as_str(),
+                organization,
+                png.as_deref(),
+                caller(),
+            )
+            .await
+        }
         TenantCommand::Domains { slug } => {
             let entry = existing(service, &slug).await?;
             let listed = domains
@@ -1786,6 +2328,57 @@ async fn run_tenant(
                 entry.slug, policy.min_length, policy.max_length, policy.history_depth
             ))
         }
+        TenantCommand::SessionLimit {
+            slug,
+            maximum,
+            when_reached,
+        } => {
+            use hodor_tenant::api::WhenReached;
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let change = maximum.is_some() || when_reached.is_some();
+            if let Some(value) = maximum {
+                settings.session_limit.maximum = if value == "none" {
+                    None
+                } else {
+                    Some(value.parse::<u8>().map_err(|_| {
+                        DomainError::invalid(
+                            "tenant.settings_invalid",
+                            "maximum must be none or 1 to 100",
+                        )
+                    })?)
+                };
+            }
+            if let Some(action) = when_reached {
+                settings.session_limit.when_reached = if action == "end-oldest" {
+                    WhenReached::EndOldest
+                } else {
+                    WhenReached::RefuseNew
+                };
+            }
+            let policy = if change {
+                service
+                    .change_settings(&tenant, settings, caller())
+                    .await?
+                    .snapshot()
+                    .settings
+                    .session_limit
+            } else {
+                settings.session_limit
+            };
+            let count = policy
+                .maximum
+                .map_or_else(|| "none".to_owned(), |n| n.to_string());
+            let action = match policy.when_reached {
+                WhenReached::EndOldest => "end-oldest",
+                WhenReached::RefuseNew => "refuse-new",
+            };
+            Ok(format!(
+                "{} session-limit maximum {count} when-reached {action}",
+                entry.slug
+            ))
+        }
         TenantCommand::SessionPolicy {
             slug,
             idle_seconds,
@@ -1915,6 +2508,57 @@ async fn run_tenant(
                 entry.slug,
                 on_off(policy.code),
                 on_off(policy.link)
+            ))
+        }
+        TenantCommand::TextMessages {
+            slug,
+            phone_numbers,
+            sign_in,
+            second_factor,
+            countries,
+            no_countries,
+        } => {
+            let entry = existing(service, &slug).await?;
+            let tenant = TenantContext::assume(entry.tenant_id);
+            let changed = phone_numbers.is_some()
+                || sign_in.is_some()
+                || second_factor.is_some()
+                || !countries.is_empty()
+                || no_countries;
+            let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
+            let policy = &mut settings.authentication.text_messages;
+            if let Some(value) = phone_numbers {
+                policy.phone_numbers = value.is_on();
+            }
+            if let Some(value) = sign_in {
+                policy.sign_in = value.is_on();
+            }
+            if let Some(value) = second_factor {
+                policy.second_factor = value.is_on();
+            }
+            if no_countries {
+                policy.countries.clear();
+            } else if !countries.is_empty() {
+                policy.countries = countries;
+            }
+            let now = if changed {
+                service.change_settings(&tenant, settings, caller()).await?
+            } else {
+                service.get(&tenant).await?
+            };
+            let policy = &now.snapshot().settings.authentication.text_messages;
+            let listed = if policy.countries.is_empty() {
+                "none".to_owned()
+            } else {
+                policy.countries.join(",")
+            };
+            Ok(format!(
+                "{} text-messages phone-numbers {} sign-in {} second-factor {} countries {}",
+                entry.slug,
+                on_off(policy.phone_numbers),
+                on_off(policy.sign_in),
+                on_off(policy.second_factor),
+                listed
             ))
         }
         TenantCommand::PushedRequests {
@@ -2133,21 +2777,31 @@ async fn run_tenant(
             slug,
             audit_records,
             sessions,
+            sign_in_history,
             account_deletion_grace,
         } => {
             let entry = existing(service, &slug).await?;
             let tenant = TenantContext::assume(entry.tenant_id);
             let mut settings = service.get(&tenant).await?.snapshot().settings.clone();
-            if audit_records.is_some() || sessions.is_some() || account_deletion_grace.is_some() {
+            if audit_records.is_some()
+                || sign_in_history.is_some()
+                || sessions.is_some()
+                || account_deletion_grace.is_some()
+            {
                 let RetentionPolicy {
                     audit_records_days,
                     sessions_days,
+                    sign_in_history_days,
                     account_deletion_grace_days,
                 } = settings.retention;
                 settings.retention = RetentionPolicy {
                     audit_records_days: match audit_records {
                         Some(given) => days_or(&given, "forever")?,
                         None => audit_records_days,
+                    },
+                    sign_in_history_days: match sign_in_history {
+                        Some(given) => days_or(&given, "installation")?,
+                        None => sign_in_history_days,
                     },
                     sessions_days: match sessions {
                         Some(given) => days_or(&given, "installation")?,
@@ -2165,7 +2819,7 @@ async fn run_tenant(
             }
             let retention = settings.retention;
             Ok(format!(
-                "{} retention audit-records {} sessions {} account-deletion-grace {}",
+                "{} retention audit-records {} sessions {} account-deletion-grace {} sign-in-history {}",
                 entry.slug,
                 retention
                     .audit_records_days
@@ -2174,6 +2828,9 @@ async fn run_tenant(
                     .sessions_days
                     .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
                 retention.account_deletion_grace_days,
+                retention
+                    .sign_in_history_days
+                    .map_or_else(|| "installation".to_owned(), |days| days.to_string()),
             ))
         }
     }
@@ -2259,6 +2916,106 @@ async fn run_totp(
             "nothing to remove".to_owned()
         }),
     }
+}
+
+/// Runs a command about HOTP tokens against a person of a tenant, both
+/// named by the operator.
+async fn run_hotp(
+    database: &Database,
+    secret_keys: Option<String>,
+    command: HotpCommand,
+) -> Result<String, DomainError> {
+    let setting = secret_keys.ok_or_else(|| {
+        DomainError::invalid(
+            "secret.keys_missing",
+            "HODOR_SECRET_KEYS or --secret-keys is required: the secrets of HOTP tokens are kept encrypted",
+        )
+    })?;
+    let units = || Arc::new(database.clone());
+    let clock = Arc::new(SystemClock);
+    let tenants = TenantService::new(
+        units(),
+        Arc::new(PgTenantRepository),
+        Arc::new(PgTenantDirectory::new(database.clone())),
+        clock.clone(),
+    );
+    let hotp = HotpService::new(
+        units(),
+        Arc::new(PgHotpStore),
+        secret_box(database, setting)?,
+        Arc::new(AwsLcHmacSha1),
+        Arc::new(OsRandom),
+        clock,
+    );
+    let (slug, named) = match &command {
+        HotpCommand::Import { tenant, user, .. } | HotpCommand::Remove { tenant, user } => {
+            (tenant.clone(), user.clone())
+        }
+    };
+    let (tenant, user) = person_by_identifier(database, &tenants, &slug, &named).await?;
+
+    match command {
+        HotpCommand::Import {
+            secret_file,
+            digits,
+            counter,
+            ..
+        } => {
+            let digits = HotpDigits::from_count(digits)?;
+            let text = std::fs::read_to_string(&secret_file).map_err(|_| {
+                DomainError::invalid(
+                    "credential.hotp_secret_invalid",
+                    "the file of the secret cannot be read as text",
+                )
+            })?;
+            let secret = Secret::from(read_token_secret(&text)?);
+            hotp.import(&tenant, user, &secret, digits, counter, caller())
+                .await?;
+            let mut output = format!(
+                "hotp {user} in-use digits {} counter {counter}",
+                digits.count()
+            );
+            // A first second factor comes with recovery codes, shown once;
+            // a person who still has unused codes keeps them.
+            if let Some(codes) = recovery_code_service(database)
+                .generate_if_none(&tenant, user, caller())
+                .await?
+            {
+                output.push('\n');
+                output.push_str(&code_lines(&codes));
+            }
+            Ok(output)
+        }
+        HotpCommand::Remove { .. } => {
+            if hotp.remove(&tenant, user, caller()).await? {
+                Ok(format!("hotp {user} removed"))
+            } else {
+                Err(hotp_not_found())
+            }
+        }
+    }
+}
+
+/// The tenant a slug names and the person of that tenant an identifier,
+/// or else a login identifier, names.
+async fn person_by_identifier(
+    database: &Database,
+    tenants: &TenantService,
+    slug: &str,
+    named: &str,
+) -> Result<(TenantContext, hodor_kernel::UserId), DomainError> {
+    let Ok(id) = named.parse::<hodor_kernel::UserId>() else {
+        return person(database, tenants, slug, named).await;
+    };
+    let entry = existing(tenants, slug).await?;
+    let tenant = TenantContext::assume(entry.tenant_id);
+    let identity = IdentityService::new(
+        Arc::new(database.clone()),
+        Arc::new(PgUserRepository),
+        Arc::new(SystemClock),
+    );
+    let user = identity.get(&tenant, id).await?.id();
+    Ok((tenant, user))
 }
 
 /// The tenant a slug names and the person of that tenant a login
@@ -2360,9 +3117,11 @@ fn provider_line(provider: &IdentityProvider, public_url: &str, slug: &str) -> S
         ProviderKind::Saml => saml_metadata_address(public_url, slug, state.alias.as_str()),
         // Apple posts its answer to an address of its own.
         ProviderKind::Apple => form_post_address(public_url, slug, state.alias.as_str()),
-        ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
-            callback_address(public_url, slug, state.alias.as_str())
-        }
+        ProviderKind::OpenIdConnect
+        | ProviderKind::GitHub
+        | ProviderKind::Microsoft
+        | ProviderKind::Facebook
+        | ProviderKind::LinkedIn => callback_address(public_url, slug, state.alias.as_str()),
     };
     format!(
         "{} {} {} {back}",
@@ -2370,6 +3129,117 @@ fn provider_line(provider: &IdentityProvider, public_url: &str, slug: &str) -> S
         state.status.as_str(),
         state.settings.issuer,
     )
+}
+
+/// The lines of a provider's lifecycle under its line in `provider list`:
+/// its disable policy, its precedence, how many group mappings it has,
+/// and the run of a policy being applied.
+fn lifecycle_lines(provider: &IdentityProvider) -> String {
+    let state = provider.snapshot();
+    let precedence = if state.settings.precedence.is_empty() {
+        "-".to_owned()
+    } else {
+        state
+            .settings
+            .precedence
+            .iter()
+            .map(|(field, precedence)| format!("{field}={}", precedence.as_str()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut lines = format!(
+        "  on-disable {}\n  precedence {precedence}\n  group-mappings {}",
+        state.settings.on_disable.as_str(),
+        state.settings.group_mappings.len()
+    );
+    if let Some(run) = &state.policy_run {
+        lines.push_str(&format!(
+            "\n  policy-run {} {} since {}",
+            run.policy.as_str(),
+            run.people,
+            written(run.started_at)
+        ));
+    }
+    lines
+}
+
+/// The precedence written as `field=precedence`, once per field.
+fn precedence_of(given: Vec<String>) -> Result<Precedences, DomainError> {
+    let mut written = std::collections::BTreeMap::new();
+    for pair in given {
+        let Some((field, precedence)) = pair.split_once('=') else {
+            return Err(DomainError::invalid(
+                "federation.precedence_invalid",
+                "a precedence is written field=provider, field=person or field=once",
+            )
+            .with_detail(pair));
+        };
+        written.insert(field.trim().to_owned(), precedence.trim().to_owned());
+    }
+    precedences_from(&written)
+}
+
+/// The group mappings given as claim, value and group, three arguments
+/// each, the group by its identifier or its name.
+async fn group_mappings_of(
+    groups: &GroupService,
+    tenant: &TenantContext,
+    given: Vec<String>,
+) -> Result<Vec<GroupMapping>, DomainError> {
+    let mut mappings = Vec::new();
+    for (place, chunk) in given.chunks(3).enumerate() {
+        let [claim, value, group] = chunk else {
+            return Err(DomainError::invalid(
+                "federation.group_mappings_invalid",
+                "a group mapping is given as a claim, a value and a group",
+            ));
+        };
+        let group_id = match group.parse::<GroupId>() {
+            Ok(id) => id,
+            Err(_) => group_named(groups, tenant, group).await?.ok_or_else(|| {
+                DomainError::invalid(
+                    "federation.group_mappings_invalid",
+                    format!(
+                        "group mapping {}: the tenant has no group {group}",
+                        place + 1
+                    ),
+                )
+                .with_detail((place + 1).to_string())
+            })?,
+        };
+        mappings.push(GroupMapping {
+            claim: claim.clone(),
+            value: value.clone(),
+            group_id,
+        });
+    }
+    Ok(mappings)
+}
+
+/// The tenant's group with this name, compared as group names are.
+async fn group_named(
+    groups: &GroupService,
+    tenant: &TenantContext,
+    name: &str,
+) -> Result<Option<GroupId>, DomainError> {
+    let Ok(wanted) = GroupName::parse(name) else {
+        return Ok(None);
+    };
+    let mut page = PageRequest::new(Some(100), None);
+    loop {
+        let found = groups.list(tenant, &page).await?;
+        if let Some(group) = found
+            .items
+            .iter()
+            .find(|group| group.name().normalized() == wanted.normalized())
+        {
+            return Ok(Some(group.id()));
+        }
+        match found.next_cursor {
+            Some(cursor) => page = PageRequest::new(Some(100), Some(cursor)),
+            None => return Ok(None),
+        }
+    }
 }
 
 /// Runs a provider command against a tenant named by its slug.
@@ -2395,6 +3265,13 @@ async fn run_provider(
         Arc::new(PgTenantDirectory::new(database.clone())),
         clock.clone(),
     );
+    let groups = GroupService::new(
+        units(),
+        Arc::new(PgGroupRepository),
+        Arc::new(PgUserRepository),
+        Arc::new(PgGroupPolicy),
+        clock.clone(),
+    );
     let federation = FederationService::new(
         units(),
         Arc::new(PgProviderStore),
@@ -2402,6 +3279,7 @@ async fn run_provider(
         secret_box(database, setting.clone())?,
         clock,
     )
+    .with_mapped_groups(Arc::new(PgMappedMembershipStore), groups.clone())
     .allowing_development_hosts(development_hosts)
     .allowing_directory_hosts(directory_hosts)
     .with_held_keys(Arc::new(held_keys::CliHeldKeys(ImportedKeys::new(
@@ -2409,6 +3287,7 @@ async fn run_provider(
     ))));
     let slug = match &command {
         ProviderCommand::Add { tenant, .. }
+        | ProviderCommand::Change { tenant, .. }
         | ProviderCommand::List { tenant, .. }
         | ProviderCommand::Disable { tenant, .. }
         | ProviderCommand::Enable { tenant, .. } => tenant.clone(),
@@ -2428,6 +3307,7 @@ async fn run_provider(
             scopes,
             no_create_users,
             trust_email,
+            automatic_linking_domains,
             base,
             filter,
             subject_attribute,
@@ -2441,8 +3321,18 @@ async fn run_provider(
             key_id,
             allowed_tenants,
             any_tenant,
+            on_disable,
+            precedence,
+            group_mappings,
             ..
         } => {
+            let on_disable = on_disable
+                .as_deref()
+                .map(DisablePolicy::parse)
+                .transpose()?
+                .unwrap_or_default();
+            let precedence = precedence_of(precedence)?;
+            let group_mappings = group_mappings_of(&groups, &tenant, group_mappings).await?;
             let mut custom = hodor_federation::api::CustomAttributes::new();
             for pair in custom_attributes {
                 let Some((name, claim)) = pair.split_once('=') else {
@@ -2470,6 +3360,8 @@ async fn run_provider(
                 ProviderKindArg::Saml => ProviderKind::Saml,
                 ProviderKindArg::Apple => ProviderKind::Apple,
                 ProviderKindArg::Microsoft => ProviderKind::Microsoft,
+                ProviderKindArg::Facebook => ProviderKind::Facebook,
+                ProviderKindArg::Linkedin => ProviderKind::LinkedIn,
             };
             // Apple's and Microsoft's settings, given for their kinds; any
             // other kind that is given them is refused by the federation
@@ -2554,12 +3446,17 @@ async fn run_provider(
                             } else {
                                 scopes
                             },
-                            creates_users: !no_create_users,
+                            creates_users: !no_create_users
+                                && ProviderSettings::creates_users_by_default(kind),
                             trusts_email: trust_email,
+                            automatic_linking_domains,
                             directory,
                             apple,
                             microsoft,
                             custom_attributes: custom,
+                            precedence,
+                            group_mappings,
+                            on_disable,
                         },
                         client_secret: Secret::from(client_secret),
                     },
@@ -2578,12 +3475,14 @@ async fn run_provider(
                     "{created}\nregister this address at the provider: {}",
                     form_post_address(public_url, &slug, alias)
                 ),
-                ProviderKind::OpenIdConnect | ProviderKind::GitHub | ProviderKind::Microsoft => {
-                    format!(
-                        "{created}\nregister this address at the provider: {}",
-                        callback_address(public_url, &slug, alias)
-                    )
-                }
+                ProviderKind::OpenIdConnect
+                | ProviderKind::GitHub
+                | ProviderKind::Microsoft
+                | ProviderKind::Facebook
+                | ProviderKind::LinkedIn => format!(
+                    "{created}\nregister this address at the provider: {}",
+                    callback_address(public_url, &slug, alias)
+                ),
             })
         }
         ProviderCommand::List { list, .. } => Ok(lists::every(
@@ -2595,15 +3494,68 @@ async fn run_provider(
         )
         .await?
         .iter()
-        .map(|provider| provider_line(provider, public_url, &slug))
+        .map(|provider| {
+            format!(
+                "{}\n{}",
+                provider_line(provider, public_url, &slug),
+                lifecycle_lines(provider)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")),
-        ProviderCommand::Disable { alias, .. } => {
+        ProviderCommand::Change {
+            alias,
+            automatic_linking_domains,
+            no_automatic_linking_domains,
+            on_disable,
+            precedence,
+            no_precedence,
+            group_mappings,
+            no_group_mappings,
+            ..
+        } => {
+            let provider = federation.provider_by_alias(&tenant, &alias).await?;
+            let mut settings = provider.snapshot().settings.clone();
+            if no_automatic_linking_domains || !automatic_linking_domains.is_empty() {
+                settings.automatic_linking_domains = automatic_linking_domains;
+            }
+            if let Some(policy) = on_disable {
+                settings.on_disable = DisablePolicy::parse(&policy)?;
+            }
+            if no_precedence || !precedence.is_empty() {
+                settings.precedence = precedence_of(precedence)?;
+            }
+            if no_group_mappings || !group_mappings.is_empty() {
+                settings.group_mappings =
+                    group_mappings_of(&groups, &tenant, group_mappings).await?;
+            }
+            let provider = federation
+                .change_provider(
+                    &tenant,
+                    ChangeProvider {
+                        id: provider.id(),
+                        settings,
+                    },
+                    caller(),
+                )
+                .await?;
+            Ok(format!(
+                "{}\n{}",
+                provider_line(&provider, public_url, &slug),
+                lifecycle_lines(&provider)
+            ))
+        }
+        ProviderCommand::Disable { alias, policy, .. } => {
+            let policy = policy.as_deref().map(DisablePolicy::parse).transpose()?;
             let provider = federation.provider_by_alias(&tenant, &alias).await?;
             let provider = federation
-                .set_provider_status(&tenant, provider.id(), ProviderStatus::Disabled, caller())
+                .disable_provider(&tenant, provider.id(), policy, caller())
                 .await?;
-            Ok(provider_line(&provider, public_url, &slug))
+            Ok(format!(
+                "{}\n{}",
+                provider_line(&provider, public_url, &slug),
+                lifecycle_lines(&provider)
+            ))
         }
         ProviderCommand::Enable { alias, .. } => {
             let provider = federation.provider_by_alias(&tenant, &alias).await?;
@@ -3302,6 +4254,24 @@ fn print(result: Result<String, DomainError>) -> Result<(), Box<dyn Error>> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     match Cli::parse().command {
+        Command::Geolocation {
+            command: GeolocationCommand::Check { file, address },
+        } => {
+            use hodor_session::api::Geolocation as _;
+            let db = hodor_adapters_geolocation::Database::open(&file)?;
+            let output = match address {
+                None => "database valid".to_owned(),
+                Some(ip) => db.locate(ip).map_or_else(
+                    || "unknown".to_owned(),
+                    |place| {
+                        format!("{} {}", place.country, place.region.unwrap_or_default())
+                            .trim()
+                            .to_owned()
+                    },
+                ),
+            };
+            writeln!(std::io::stdout(), "{output}")?;
+        }
         Command::Migrate { database_url } => {
             let pool = PgPool::connect(&database_url).await?;
             hodor_adapters_postgres::migrate(&pool).await?;
@@ -3342,7 +4312,34 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 _ => None,
             };
             let domains = domains::service(&database, resolvers)?;
-            match run_tenant(&service, &purge, &grants, &domains, command).await {
+            let brand = branding::service(&database);
+            let offer = match &command {
+                TenantCommand::Host {
+                    target,
+                    port,
+                    public_url,
+                    mtls_public_url,
+                    ..
+                } => hodor_tenant::api::HostOffer::configured(
+                    target,
+                    *port,
+                    &[public_url, mtls_public_url],
+                )
+                .map_err(|error| format!("{}: {}", error.code(), error.message()))?,
+                _ => hodor_tenant::api::HostOffer::none(),
+            };
+            let hosts = hosts::service(&database, offer);
+            let senders_allowed = matches!(
+                &command,
+                TenantCommand::MessageSender { mail_tenant_senders, .. } if mail_tenant_senders == "on"
+            );
+            let messages = messages::service(&database, senders_allowed);
+            let own = OwnServices {
+                brand: &brand,
+                hosts: &hosts,
+                messages: &messages,
+            };
+            match run_tenant(&service, &purge, &grants, &domains, own, command).await {
                 Ok(output) if output.is_empty() => {}
                 Ok(output) => writeln!(std::io::stdout(), "{output}")?,
                 Err(error) if error.code() == domains::NOT_VERIFIED => {
@@ -3515,6 +4512,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let database = connect(database_url).await?;
             print(registration::run(&database, command, &development_hosts).await)?;
         }
+        Command::AssertionIssuer {
+            database_url,
+            public_url,
+            development_hosts,
+            command,
+        } => {
+            let database = connect(database_url).await?;
+            print(
+                assertion_issuers::run(&database, command, &public_url, &development_hosts).await,
+            )?;
+        }
         Command::ClientCertificateAuthority {
             database_url,
             command,
@@ -3527,7 +4535,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             command,
         } => {
             let database = connect(database_url).await?;
-            print(applications::run_resource_server(&database, command).await)?;
+            let failed = |error: DomainError| format!("{}: {}", error.code(), error.message());
+            let output = applications::run_resource_server(&database, command)
+                .await
+                .map_err(failed)??;
+            print(Ok(output))?;
         }
         Command::Mesh {
             database_url,
@@ -3555,6 +4567,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .await,
             )?;
         }
+        Command::Flow {
+            database_url,
+            secret_keys,
+            public_url,
+            command,
+        } => {
+            let public_url = public_url.ok_or("HODOR_PUBLIC_URL or --public-url is required")?;
+            let database = connect(database_url).await?;
+            let installation = flows::Installation {
+                secret_keys,
+                public_url: &public_url,
+            };
+            print(flows::run(&database, &installation, command).await)?;
+        }
         Command::Routing {
             database_url,
             command,
@@ -3569,6 +4595,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         } => {
             let database = connect(database_url).await?;
             print(trust_domains::run(&database, &development_hosts, command).await)?;
+        }
+        Command::Hotp {
+            database_url,
+            secret_keys,
+            command,
+        } => {
+            let url = database_url.ok_or("HODOR_DATABASE_URL or --database-url is required")?;
+            let database = Database::connect(&Secret::from(url), 2).await?;
+            let output = run_hotp(&database, secret_keys, command)
+                .await
+                .map_err(|error| format!("{}: {}", error.code(), error.message()))?;
+            writeln!(std::io::stdout(), "{output}")?;
         }
         Command::Totp {
             database_url,

@@ -6,10 +6,10 @@
 //! These handlers read the caller's token, build the question and write the
 //! answer; deciding is the authorization context's.
 
-use crate::bearer::{challenge_for, credentials, not_cached, reached, with_dpop_nonce};
+use crate::address::RequestAddress;
+use crate::bearer::{challenge_for, credentials, not_cached, with_dpop_nonce};
 use crate::problem::Problem;
 use crate::request::current_request_id;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{OriginalUri, State};
 use axum::http::header::{self, HeaderMap, HeaderValue};
@@ -255,8 +255,8 @@ async fn by_key(
     }))
 }
 
-fn issuer(public_url: &str, slug: &str) -> String {
-    format!("{}/t/{slug}", public_url.trim_end_matches('/'))
+fn issuer(public_url: &str, here: &RequestAddress) -> String {
+    here.issuer(public_url)
 }
 
 /// The answer to a refused token, with the `DPoP` challenge for a token
@@ -301,7 +301,7 @@ type Reached<'a> = (&'a Method, &'a OriginalUri);
 async fn asker(
     state: &AuthorizationApiState,
     tenant: &TenantContext,
-    slug: &str,
+    here: &RequestAddress,
     (method, uri): Reached<'_>,
     headers: &HeaderMap,
     forwarded: Option<&Extension<ForwardedIdentity>>,
@@ -311,7 +311,7 @@ async fn asker(
         Ok(presented) => presented,
         Err((refusal, dpop)) => return Err(refused_at(state, tenant, dpop, refusal, scope).await),
     };
-    let address = reached(&state.public_url, uri.path());
+    let address = here.reached(&state.public_url, uri.path());
     let found = match presented.token {
         Some(key) if !presented.dpop && looks_like_api_key(key) => {
             by_key(&state.keys, tenant, key).await
@@ -320,7 +320,7 @@ async fn asker(
             .access
             .caller_presented(
                 tenant,
-                &issuer(&state.public_url, slug),
+                &issuer(&state.public_url, here),
                 AUTHORIZATION_API_AUDIENCE,
                 token,
                 presented.presentation(method.as_str(), &address),
@@ -403,7 +403,7 @@ fn request(question: Question, asker: &Asker) -> Result<AuthorizationRequest, Do
 const WORKLOAD_IDENTITY: &str = "workload_identity";
 
 /// `value` with a subject named by a workload's identity replaced by the
-/// user it names: the service account the tenant's enabled clients bound to
+/// user it names: the workload the tenant's enabled clients bound to
 /// that identity act as, or, when none is bound, a user whose identifier is
 /// the identity itself, whom Hodor does not know. Any other value is given
 /// back as it came.
@@ -429,7 +429,7 @@ async fn resolve_workload(
              client is bound to it",
         ))
     })?;
-    let user = match applications.service_account_of(tenant, &identity).await {
+    let user = match applications.workload_of(tenant, &identity).await {
         Ok(Some(user)) => user.to_string(),
         Ok(None) => identity.as_str().to_owned(),
         Err(error) => return Err(Box::new(Problem::from(error))),
@@ -467,7 +467,7 @@ const fn effect_name(effect: Effect) -> &'static str {
 
 /// The answer to the caller. The policies that decided are shown only to a
 /// caller that may see explanations; the subject's attributes never are.
-fn answer(decision: &AuthorizationDecision, explain: bool) -> Map<String, Value> {
+pub(crate) fn answer(decision: &AuthorizationDecision, explain: bool) -> Map<String, Value> {
     let mut body = Map::new();
     body.insert("decision".into(), json!(effect_name(decision.effect)));
     body.insert(
@@ -509,7 +509,7 @@ fn answered(body: Value) -> Response {
 async fn evaluate(
     State(state): State<AuthorizationApiState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     (method, uri): (Method, OriginalUri),
     headers: HeaderMap,
@@ -518,7 +518,7 @@ async fn evaluate(
     let asker = match asker(
         &state,
         &tenant,
-        &slug,
+        &here,
         (&method, &uri),
         &headers,
         forwarded.as_ref(),
@@ -543,7 +543,7 @@ async fn evaluate(
 async fn batch(
     State(state): State<AuthorizationApiState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     (method, uri): (Method, OriginalUri),
     headers: HeaderMap,
@@ -552,7 +552,7 @@ async fn batch(
     let asker = match asker(
         &state,
         &tenant,
-        &slug,
+        &here,
         (&method, &uri),
         &headers,
         forwarded.as_ref(),
@@ -625,7 +625,7 @@ fn selection(against: AgainstBody) -> Result<PolicySelection, Box<Problem>> {
 async fn simulate(
     State(state): State<AuthorizationApiState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     forwarded: Option<Extension<ForwardedIdentity>>,
     (method, uri): (Method, OriginalUri),
     headers: HeaderMap,
@@ -634,7 +634,7 @@ async fn simulate(
     let asker = match asker(
         &state,
         &tenant,
-        &slug,
+        &here,
         (&method, &uri),
         &headers,
         forwarded.as_ref(),

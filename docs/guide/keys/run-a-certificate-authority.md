@@ -24,7 +24,7 @@ A root's trust domains become the tenant's at once, with the source `authority`.
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/certificate-authority \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/certificate-authority \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' -H "Idempotency-Key: $(uuidgen)" \
   -d '{"kind": "root", "trust_domains": ["prod.example.com"], "common_name": "Example meshes"}'
 ```

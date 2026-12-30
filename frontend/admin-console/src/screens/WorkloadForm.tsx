@@ -1,6 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -106,7 +107,7 @@ export function WorkloadForm({ kind, current, client, mayReadUsers, submit, onDo
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={560} purpose="form">
+    <Dialog onOpenChange={onClose} width={560} purpose="form">
       <DialogHeader title={title} subtitle={<Ladder action={action} text={text} />} />
       <form noValidate onSubmit={(event) => void send(event)}>
         <VStack gap={4} padding={4}>

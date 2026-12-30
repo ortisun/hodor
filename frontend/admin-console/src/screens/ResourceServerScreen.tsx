@@ -19,13 +19,15 @@ import { SettingsForm } from "../parts/SettingsForm";
 import { AccessEntries } from "./AccessEntries";
 import { Section } from "./ResourceServerSection";
 import { BindingSection } from "./BindingSection";
+import { DetailsTypes } from "./DetailsTypes";
 import { ResourceServerForm } from "./ResourceServerForm";
 import { permissionLines, reference, RoleForm } from "./RoleForm";
 import { follow, Page, type ScreenProps } from "./shared";
 
 /**
  * One resource server: what it is, the permissions it declares, its roles,
- * the engine that answers for it and its access control list. See
+ * the engine that answers for it, its access control list and its types
+ * of authorization details. See
  * docs/architecture/admin-console.md, "Resource servers and roles".
  */
 export function ResourceServerScreen({ id, client, me, text, go, path, say }: ScreenProps & { id: string }) {
@@ -97,6 +99,7 @@ export function ResourceServerScreen({ id, client, me, text, go, path, say }: Sc
       ) : null}
       {me.permissions.includes("bindings:read") ? <BindingSection server={server} {...props} /> : null}
       {me.permissions.includes("access-entries:read") ? <AccessEntries server={server} {...props} /> : null}
+      {me.permissions.includes("applications:read") ? <DetailsTypes server={server} {...props} /> : null}
 
       {changing ? (
         <ResourceServerForm

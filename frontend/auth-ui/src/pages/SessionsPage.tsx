@@ -1,7 +1,7 @@
 import { VStack } from "@astryxdesign/core/VStack";
 import { useCallback, useEffect, useState } from "react";
 import type { NoticeName } from "../address";
-import type { Failure, ListedSession, SignedInApplication } from "../client";
+import type { Failure, KnownDevice, ListedSession, SignInRecord, SignedInApplication } from "../client";
 import { deviceOf } from "../device";
 import { describe, type Messages } from "../messages";
 import { Frame } from "../parts/Frame";
@@ -31,8 +31,10 @@ const GONE = ["session.not_found", "oauth.application_not_signed_in"];
  * one session, ends another session, or ends every other session. This
  * browser's own session is ended by signing out, on the account page.
  */
-export function SessionsPage({ tenant, client, text, go, leave, path, notice }: SessionsPageProps) {
+export function SessionsPage({ tenant, base, client, text, go, leave, path, notice }: SessionsPageProps) {
   const [sessions, setSessions] = useState<ListedSession[] | null>(null);
+  const [devices, setDevices] = useState<KnownDevice[] | null>(null);
+  const [history, setHistory] = useState<SignInRecord[] | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -113,7 +115,7 @@ export function SessionsPage({ tenant, client, text, go, leave, path, notice }: 
         // comes back here.
         const frames = await client.signedOutFrames().catch((): string[] => []);
         if (frames.length > 0) {
-          leave(`/t/${tenant}/account/signed-out?continue=sessions`);
+          leave(`${base}/account/signed-out?continue=sessions`);
           return "left";
         }
       }
@@ -126,6 +128,31 @@ export function SessionsPage({ tenant, client, text, go, leave, path, notice }: 
       await client.endSession(session.sessionId);
       return { kind: "ended" };
     });
+  }
+
+  async function refreshDevices(update?: () => Promise<void>) {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await update?.();
+      setDevices(await client.devices());
+    } catch (thrown) {
+      setFailure(asFailure(thrown));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function showHistory() {
+    setBusy(true);
+    setFailure(null);
+    try {
+      setHistory(await client.signIns());
+    } catch (thrown) {
+      setFailure(asFailure(thrown));
+    } finally {
+      setBusy(false);
+    }
   }
 
   function endOthers() {
@@ -156,6 +183,45 @@ export function SessionsPage({ tenant, client, text, go, leave, path, notice }: 
             ))}
           </ul>
           {others > 0 ? <Action label={text.endOtherSessions} busy={busy} onClick={endOthers} /> : null}
+          {devices === null ? (
+            <Action label={text.knownBrowsers} busy={busy} onClick={() => void refreshDevices()} />
+          ) : (
+            <VStack as="section" gap={2} aria-label={text.knownBrowsers}>
+              <Words><strong>{text.knownBrowsers}</strong></Words>
+              <Words quiet>{devices.length ? text.browserHelp : text.noBrowsers}</Words>
+              {devices.map((item) => {
+                const { browser, system } = deviceOf(item.description);
+                return (
+                  <VStack key={item.id} gap={1}>
+                    <Words>{text.deviceWords(browser, system)} · {new Date(item.lastSeen).toLocaleString(text.locale)}</Words>
+                    {item.trustedUntil ? <Words quiet>{text.browserTrustExpiry} {new Date(item.trustedUntil).toLocaleString(text.locale)}</Words> : null}
+                    {item.current ? <Action label={text.trustBrowser} busy={busy} onClick={() => void refreshDevices(() => client.trustDevice())} /> : null}
+                    <Action label={text.forgetBrowser} busy={busy} onClick={() => void refreshDevices(() => client.forgetDevice(item.id))} />
+                  </VStack>
+                );
+              })}
+            </VStack>
+          )}
+          {history === null ? (
+            <Action label={text.recentSignIns} busy={busy} onClick={() => void showHistory()} />
+          ) : (
+            <VStack as="section" gap={2} aria-label={text.recentSignIns}>
+              <Words><strong>{text.recentSignIns}</strong></Words>
+              {history.length === 0 ? <Words quiet>{text.noRecentSignIns}</Words> : null}
+              {history.map((entry, index) => {
+                const { browser, system } = deviceOf(entry.description);
+                const label = entry.outcome === "signed_in" ? text.historySignedIn
+                  : entry.outcome === "stepped_up" ? text.historySteppedUp : text.historyLimitReached;
+                const when = new Date(entry.recordedAt).toLocaleString(text.locale);
+                return (
+                  <VStack key={`${entry.recordedAt}-${index}`} gap={1}>
+                    <Words>{label} · {when}</Words>
+                    <Words quiet>{[text.deviceWords(browser, system), entry.address, entry.location, entry.host].filter(Boolean).join(" · ")}</Words>
+                  </VStack>
+                );
+              })}
+            </VStack>
+          )}
           <Ways>
             <li>
               <PageLink href={path("account")}>{text.backToAccount}</PageLink>
@@ -205,6 +271,8 @@ function SessionItem({ session, text, busy, signOutOf, end }: SessionItemProps) 
           <strong>{device}</strong>
           {session.current ? ` · ${text.thisBrowser}` : null}
         </Words>
+        {session.location !== null ? <Words quiet>{session.location}</Words> : null}
+        {session.host !== null ? <Words quiet>{text.sessionAt(session.host)}</Words> : null}
         {session.address !== null ? <Words quiet>{text.sessionFrom(session.address)}</Words> : null}
         <Words quiet>{text.sessionStarted(when(session.startedAt))}</Words>
         <Words quiet>{text.sessionLastUsed(when(session.lastActivityAt))}</Words>

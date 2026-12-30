@@ -125,7 +125,10 @@ async fn world() -> World {
 
 impl World {
     async fn admin(&self, method: Method, path: &str, body: Option<Value>) -> Value {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method.clone(), url)
             .bearer_auth(&self.administrator);
@@ -142,7 +145,7 @@ impl World {
     async fn token(&self, client: &(String, String)) -> String {
         let basic = STANDARD.encode(format!("{}:{}", client.0, client.1));
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/token", self.server.base))
+            .post(format!("{}/tenants/acme/oauth2/token", self.server.base))
             .header("authorization", format!("Basic {basic}"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
@@ -469,7 +472,10 @@ async fn latency() {
     let client = documents(&world).await;
     let token = world.token(&client).await;
     let questions = questions(&world);
-    let url = format!("{}/t/acme/api/v1/authorization/evaluate", world.server.base);
+    let url = format!(
+        "{}/tenants/acme/api/v1/authorization/evaluate",
+        world.server.base
+    );
     let http = Client::new();
 
     for round in 0..WARM_UP {

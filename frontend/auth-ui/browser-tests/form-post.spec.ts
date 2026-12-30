@@ -52,7 +52,7 @@ function authorizeAddress(tenant: string, client: string): string {
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
   });
-  return `${SERVER}/t/${tenant}/oauth2/authorize?${query.toString()}`;
+  return `${SERVER}/tenants/${tenant}/oauth2/authorize?${query.toString()}`;
 }
 
 /** A person registered in a tenant of their own, signed in there. Answers the tenant. */
@@ -95,7 +95,7 @@ test("the application gets its code in a form the page posts, and nothing else",
   const tenant = await signedIn(page);
   const client = firstPartyClient(tenant);
 
-  const hodorsPage = page.waitForResponse((answer) => answer.url().includes(`/t/${tenant}/oauth2/authorize`));
+  const hodorsPage = page.waitForResponse((answer) => answer.url().includes(`/tenants/${tenant}/oauth2/authorize`));
   const request = await sentToTheApplication(page, () => page.goto(authorizeAddress(tenant, client)));
   const answer = await hodorsPage;
 
@@ -116,7 +116,7 @@ test("the application gets its code in a form the page posts, and nothing else",
   expect(posted.map(([name]) => name)).toEqual(["code", "state", "iss"]);
   expect(posted[0]?.[1]).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(posted[1]?.[1]).toBe(STATE);
-  expect(posted[2]?.[1]).toBe(`${SERVER}/t/${tenant}`);
+  expect(posted[2]?.[1]).toBe(`${SERVER}/tenants/${tenant}`);
   await expect(page.getByRole("heading", { name: "Back at the shop" })).toBeVisible();
 });
 

@@ -122,11 +122,32 @@ pub enum Permission {
     /// Exporting everything Hodor keeps about a person, on their request:
     /// their sessions, factors and audit records with the rest.
     UsersExport,
+    /// Seeing the tenant's brand: its name, logo, theme, message on the
+    /// sign-in page and default language.
+    BrandingRead,
+    /// Changing the tenant's brand and setting or removing its logo
+    /// (Decision 0129).
+    BrandingWrite,
+    /// Seeing the tenant's sign-in flow: the version in force, the
+    /// versions and their reports, the publications and the records of
+    /// report-only.
+    FlowsRead,
+    /// Drafting, changing and removing versions of the sign-in flow,
+    /// simulating them, putting one in report-only, publishing and rolling
+    /// back (Decision 0135).
+    FlowsWrite,
+    /// Seeing the tenant's versions of the message templates and its
+    /// sender.
+    MessagesRead,
+    /// Saving, previewing and removing the tenant's versions of the
+    /// message templates, and setting and removing its sender (Decision
+    /// 0132).
+    MessagesWrite,
 }
 
 impl Permission {
     /// Every permission.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 52] = [
         Self::UsersRead,
         Self::UsersWrite,
         Self::SessionsRead,
@@ -173,6 +194,12 @@ impl Permission {
         Self::DomainsWrite,
         Self::PostureWrite,
         Self::UsersExport,
+        Self::BrandingRead,
+        Self::BrandingWrite,
+        Self::FlowsRead,
+        Self::FlowsWrite,
+        Self::MessagesRead,
+        Self::MessagesWrite,
     ];
 
     /// The permission written as `resource:action`.
@@ -225,6 +252,12 @@ impl Permission {
             Self::DomainsWrite => "domains:write",
             Self::PostureWrite => "posture:write",
             Self::UsersExport => "users:export",
+            Self::BrandingRead => "branding:read",
+            Self::BrandingWrite => "branding:write",
+            Self::FlowsRead => "flows:read",
+            Self::FlowsWrite => "flows:write",
+            Self::MessagesRead => "messages:read",
+            Self::MessagesWrite => "messages:write",
         }
     }
 
@@ -369,6 +402,9 @@ impl Role {
                 Permission::TenantsRead,
                 Permission::SupportGrantsRead,
                 Permission::DomainsRead,
+                Permission::BrandingRead,
+                Permission::FlowsRead,
+                Permission::MessagesRead,
             ],
             Self::CertificateSigner => &[Permission::CertificateAuthoritySign],
             Self::AuthenticationDeviceService => &[Permission::BackchannelAuthenticationAnswer],
@@ -459,13 +495,16 @@ mod tests {
             .filter(|permission| permission.is_grantable_to_support())
             .map(Permission::as_str)
             .collect();
-        assert_eq!(grantable.len(), 19);
+        assert_eq!(grantable.len(), 22);
         assert!(grantable.iter().all(|name| name.ends_with(":read")));
         assert!(!grantable.contains(&"tenants:read"));
         assert!(!grantable.contains(&"support-grants:read"));
         assert!(grantable.contains(&"users:read"));
         assert!(grantable.contains(&"audit:read"));
         assert!(grantable.contains(&"domains:read"));
+        assert!(grantable.contains(&"branding:read"));
+        assert!(grantable.contains(&"flows:read"));
+        assert!(grantable.contains(&"messages:read"));
     }
 
     #[test]

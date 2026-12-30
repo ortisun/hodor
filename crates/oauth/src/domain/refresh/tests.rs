@@ -123,6 +123,7 @@ fn the_newest_token_moves_the_family_and_may_narrow_the_scopes() {
         Ok(RefreshDecision::Move(RefreshAsk {
             scopes: vec!["read".to_owned(), "invoices".to_owned()],
             resource: Some("urn:example:billing".to_owned()),
+            authorization_details: None,
         })),
         "kept in the order of the family"
     );

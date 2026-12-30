@@ -27,7 +27,7 @@ Rules:
 
 1. People use Hodor directly: a person signs in, uses multi-factor authentication and manages the account; a tenant administrator configures the tenant; a platform operator runs and upgrades Hodor.
 2. Programs ask Hodor: applications through OAuth, OpenID Connect, SAML and the Authorization API (web, single-page, mobile and backend applications); workloads and artificial intelligence agents through client credentials and token exchange; SCIM clients, such as human resources systems and upstream identity providers, through SCIM 2.0.
-3. Hodor calls out: social identity providers (Google, Microsoft, GitHub, Apple) through OpenID Connect and OAuth 2.0; enterprise identity providers and directories (Entra ID, Okta, Active Directory Federation Services, LDAP and Active Directory) through OpenID Connect, SAML and LDAP over TLS; Open Policy Agent for decisions, bundles and logs; an external key management service (Amazon Web Services, Google Cloud, Azure, Vault) to sign and wrap keys; email and text message providers through SMTP and their interfaces; webhooks and security event management systems with audit events.
+3. Hodor calls out: social identity providers (Google, Microsoft, GitHub, Apple, GitLab, LinkedIn, Facebook) through OpenID Connect and OAuth 2.0; enterprise identity providers and directories (Entra ID, Okta, Active Directory Federation Services, LDAP and Active Directory) through OpenID Connect, SAML and LDAP over TLS; Open Policy Agent for decisions, bundles and logs; an external key management service (Amazon Web Services, Google Cloud, Azure, Vault) to sign and wrap keys; email and text message providers through SMTP and their interfaces; webhooks and security event management systems with audit events.
 
 ## C4 Level 2: Containers
 
@@ -102,7 +102,7 @@ See [authorization.md](authorization.md).
 
 | Concern | Where it lives | How |
 |---|---|---|
-| Tenant identification | `protocol-http` (middleware) | Host or `/t/{slug}` prefix → `TenantContext` in request extensions. The lookup goes through the `TenantResolver` trait, implemented by the composition root, so `protocol-http` depends on no adapter |
+| Tenant identification | `protocol-http` (middleware) | Host or `/tenants/{slug}` prefix → `TenantContext` in request extensions. The lookup goes through the `TenantResolver` trait, implemented by the composition root, so `protocol-http` depends on no adapter |
 | Transactions | `kernel` + adapters | `UnitOfWork` port in `kernel`: the use case begins it, passes it to repositories, records events on it and commits. It is a trait object; an adapter downcasts it to reach its own transaction, which is bound to the tenant with a transaction-local `app.tenant_id` |
 | Domain events | `kernel` + `adapters-postgres` | `DomainEvent` written to `outbox` in the transaction; `hodor-worker` dispatches |
 | Errors | `kernel` | Typed `DomainError` per context; `protocol-http` translates to RFC 9457 or an OAuth error |

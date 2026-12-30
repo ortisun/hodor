@@ -97,6 +97,31 @@ impl AttemptGuard {
             .await
     }
 
+    /// Admits one asking for a code by text message: counted against the
+    /// number asked about, by its key, and against the address it comes
+    /// from, in counts of their own, so that asking never locks anyone out
+    /// of signing in.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`], when the number or the address asked too much.
+    pub async fn admit_asking_for_a_text(
+        &self,
+        tenant: &TenantContext,
+        rules: &LockoutRules,
+        number_key: [u8; 32],
+        address: Option<&str>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let mut subjects = vec![AttemptSubject::TextMessageNumber(number_key)];
+        if let Some(address) = address {
+            subjects.push(AttemptSubject::TextMessageAddress(
+                self.digest.sha256(address.as_bytes()),
+            ));
+        }
+        self.count(tenant, rules, subjects, caller).await
+    }
+
     async fn admit_subjects(
         &self,
         tenant: &TenantContext,
@@ -105,7 +130,6 @@ impl AttemptGuard {
         address: Option<&str>,
         caller: Caller,
     ) -> Result<(), DomainError> {
-        let now = self.clock.now();
         let mut subjects: Vec<AttemptSubject> = identifier_key
             .map(AttemptSubject::Identifier)
             .into_iter()
@@ -118,6 +142,17 @@ impl AttemptGuard {
                 self.digest.sha256(address.as_bytes()),
             ));
         }
+        self.count(tenant, rules, subjects, caller).await
+    }
+
+    async fn count(
+        &self,
+        tenant: &TenantContext,
+        rules: &LockoutRules,
+        mut subjects: Vec<AttemptSubject>,
+        caller: Caller,
+    ) -> Result<(), DomainError> {
+        let now = self.clock.now();
         // Always in the same order, so that two attempts can never wait
         // for each other.
         subjects.sort();

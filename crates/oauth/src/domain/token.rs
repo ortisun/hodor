@@ -5,6 +5,10 @@
 //! client authentication".
 
 use crate::domain::authorization::AuthorizationCode;
+use crate::domain::authorization_details::{
+    AUTHORIZATION_DETAILS, AuthorizationDetails, DetailsFailure, INVALID_AUTHORIZATION_DETAILS,
+    read_details,
+};
 use crate::domain::client::{AuthenticationMethod, Client, ClientId};
 use crate::domain::forwarded::ForwardedIdentity;
 use crate::domain::key::ClientKey;
@@ -17,6 +21,7 @@ use hodor_kernel::{
     SignatureVerifier, Timestamp,
 };
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 use time::Duration;
@@ -36,12 +41,12 @@ pub const MAX_ASSERTION_ID_LENGTH: usize = 255;
 /// An error the token endpoint answers with (RFC 6749, section 5.2). The
 /// client is told `error` and `description`; `reason` is for Hodor's logs
 /// only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenError {
     /// The OAuth error code, such as `invalid_grant`.
     pub error: &'static str,
     /// A description safe to show the client.
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
     /// Why, for the logs.
     pub reason: &'static str,
 }
@@ -50,8 +55,20 @@ impl TokenError {
     const fn new(error: &'static str, description: &'static str, reason: &'static str) -> Self {
         Self {
             error,
-            description,
+            description: Cow::Borrowed(description),
             reason,
+        }
+    }
+
+    /// The parameter `authorization_details` is refused (RFC 9396, section
+    /// 5): the description says which detail, which member and why, never
+    /// a value.
+    #[must_use]
+    pub fn invalid_authorization_details(failure: &DetailsFailure) -> Self {
+        Self {
+            error: INVALID_AUTHORIZATION_DETAILS,
+            description: Cow::Owned(failure.description()),
+            reason: failure.reason,
         }
     }
 
@@ -61,6 +78,22 @@ impl TokenError {
     #[must_use]
     pub const fn refused(error: &'static str, description: &'static str) -> Self {
         Self::new(error, description, description)
+    }
+
+    /// [`TokenError::refused`] with a description that may have been
+    /// written for this request, such as that of a refused
+    /// `authorization_details`.
+    #[must_use]
+    pub fn refused_as(error: &'static str, description: Cow<'static, str>) -> Self {
+        let reason = match &description {
+            Cow::Borrowed(text) => *text,
+            Cow::Owned(_) => error,
+        };
+        Self {
+            error,
+            description,
+            reason,
+        }
     }
 
     /// The request is malformed.
@@ -310,11 +343,13 @@ impl PresentedClient {
 
 /// The grants the token endpoint answers, as the discovery document names
 /// them. A grant added to [`GrantRequest`] is added here too.
-pub const SUPPORTED_GRANT_TYPES: [&str; 4] = [
+pub const SUPPORTED_GRANT_TYPES: [&str; 6] = [
     "authorization_code",
     "refresh_token",
     "client_credentials",
     crate::domain::client::TOKEN_EXCHANGE_GRANT,
+    crate::domain::client::DEVICE_CODE_GRANT,
+    crate::domain::client::JWT_BEARER_GRANT,
 ];
 
 /// The one kind of token Hodor exchanges and issues by exchange.
@@ -366,6 +401,23 @@ pub enum GrantRequest {
     Backchannel {
         /// The request's `auth_req_id`.
         auth_req_id: Secret<String>,
+    },
+    /// The tokens of a device authorization request, polled for by the
+    /// device code the device authorization endpoint answered (RFC 8628,
+    /// section 3.4).
+    Device {
+        /// The device code.
+        device_code: Secret<String>,
+    },
+    /// An access token for the person or the workload an assertion of an
+    /// issuer the tenant trusts names (RFC 7523, section 2.1).
+    JwtBearer {
+        /// The assertion, unchecked.
+        assertion: Secret<String>,
+        /// The scopes asked for.
+        scope: Option<String>,
+        /// The one resource asked for.
+        resource: Option<String>,
     },
 }
 
@@ -436,6 +488,28 @@ impl PartialEq for GrantRequest {
                     auth_req_id: other_id,
                 },
             ) => auth_req_id.expose() == other_id.expose(),
+            (
+                Self::Device { device_code },
+                Self::Device {
+                    device_code: other_code,
+                },
+            ) => device_code.expose() == other_code.expose(),
+            (
+                Self::JwtBearer {
+                    assertion,
+                    scope,
+                    resource,
+                },
+                Self::JwtBearer {
+                    assertion: other_assertion,
+                    scope: other_scope,
+                    resource: other_resource,
+                },
+            ) => {
+                assertion.expose() == other_assertion.expose()
+                    && scope == other_scope
+                    && resource == other_resource
+            }
             _ => false,
         }
     }
@@ -458,6 +532,10 @@ pub struct TokenRequest {
     /// The DPoP proof of the request's `DPoP` header, unchecked: its key
     /// binds the tokens issued.
     pub proof: Option<String>,
+    /// The `authorization_details` asked for, read but not yet compared
+    /// with what was agreed: only with a code, a refresh token and a token
+    /// exchange.
+    pub authorization_details: Option<AuthorizationDetails>,
 }
 
 /// The identifier and the secret of an `Authorization: Basic` header,
@@ -528,15 +606,48 @@ impl TokenRequest {
                         .ok_or(TokenError::invalid_request("auth_req_id is missing"))?,
                 ),
             },
+            Some(crate::domain::client::DEVICE_CODE_GRANT) => GrantRequest::Device {
+                device_code: Secret::from(
+                    text("device_code")
+                        .ok_or(TokenError::invalid_request("device_code is missing"))?,
+                ),
+            },
+            Some(crate::domain::client::JWT_BEARER_GRANT) => GrantRequest::JwtBearer {
+                assertion: Secret::from(
+                    text("assertion").ok_or(TokenError::invalid_request("assertion is missing"))?,
+                ),
+                scope: text("scope"),
+                resource: text("resource"),
+            },
             Some(_) => {
                 return Err(TokenError::unsupported_grant_type("the grant is unknown"));
             }
+        };
+        // Details narrow what a person agreed to: refused where no person
+        // agrees to anything at the token endpoint, and at a poll, whose
+        // tokens carry what the person answered.
+        let authorization_details = match text(AUTHORIZATION_DETAILS) {
+            None => None,
+            Some(given) => match grant {
+                GrantRequest::AuthorizationCode { .. }
+                | GrantRequest::RefreshToken { .. }
+                | GrantRequest::TokenExchange { .. } => Some(
+                    read_details(&given)
+                        .map_err(|failure| TokenError::invalid_authorization_details(&failure))?,
+                ),
+                _ => {
+                    return Err(TokenError::invalid_request(
+                        "authorization_details is not accepted with this grant",
+                    ));
+                }
+            },
         };
         Ok(Self {
             client,
             grant,
             forwarded: None,
             proof: None,
+            authorization_details,
         })
     }
 
@@ -550,6 +661,7 @@ impl TokenRequest {
             grant: self.grant,
             forwarded,
             proof: self.proof,
+            authorization_details: self.authorization_details,
         }
     }
 
@@ -924,6 +1036,9 @@ pub struct TokenSubject {
     /// For a token made by exchange, the subject token's `amr`, written as
     /// it was in place of what `methods` would give.
     pub amr: Option<Vec<String>>,
+    /// The authorization details it carries, those of its audiences'
+    /// types; none writes no claim.
+    pub authorization_details: AuthorizationDetails,
 }
 
 /// The most groups an access token names. A person in more gets a token
@@ -946,6 +1061,7 @@ impl TokenSubject {
             principal_kind: None,
             act: None,
             amr: None,
+            authorization_details: AuthorizationDetails::none(),
         }
     }
 }
@@ -1043,6 +1159,11 @@ pub fn claims_for(
     // Who the subject is when it is not a person nor the client itself.
     if let Some(kind) = &subject.principal_kind {
         claims["principal_kind"] = json!(kind);
+    }
+    // What the person agreed to, written again by Hodor (RFC 9396,
+    // section 9.1).
+    if let Some(details) = subject.authorization_details.to_optional_value() {
+        claims[AUTHORIZATION_DETAILS] = details;
     }
     AccessTokenClaims {
         token_id,

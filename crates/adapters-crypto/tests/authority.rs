@@ -17,7 +17,8 @@ use hodor_keys::testing::{
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, KeyPair, KeyUsagePurpose, NameConstraints, RemoteKeyPair, SanType,
+    GeneralSubtree, IsCa, KeyPair, KeyUsagePurpose, NameConstraints, PublicKeyData, SanType,
+    SigningKey,
 };
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -99,16 +100,20 @@ struct Remembers {
     asked: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
-impl RemoteKeyPair for Remembers {
-    fn public_key(&self) -> &[u8] {
+impl PublicKeyData for Remembers {
+    fn der_bytes(&self) -> &[u8] {
         &self.public_key
     }
+
+    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+        &rcgen::PKCS_ECDSA_P256_SHA256
+    }
+}
+
+impl SigningKey for Remembers {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
         *self.asked.lock().expect("lock") = Some(message.to_vec());
         Ok(vec![0; 8])
-    }
-    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
-        &rcgen::PKCS_ECDSA_P256_SHA256
     }
 }
 
@@ -119,13 +124,12 @@ fn point(key: &hodor_kernel::PublicKey) -> Vec<u8> {
     [&[0x04][..], x, y].concat()
 }
 
-fn remembering(key: &hodor_kernel::PublicKey) -> (KeyPair, Arc<Mutex<Option<Vec<u8>>>>) {
+fn remembering(key: &hodor_kernel::PublicKey) -> (Remembers, Arc<Mutex<Option<Vec<u8>>>>) {
     let asked = Arc::new(Mutex::new(None));
-    let pair = KeyPair::from_remote(Box::new(Remembers {
+    let pair = Remembers {
         public_key: point(key),
         asked: asked.clone(),
-    }))
-    .expect("key");
+    };
     (pair, asked)
 }
 
@@ -143,16 +147,14 @@ async fn signed_by_authority(
     authority: &CertificateAuthority,
     params: CertificateParams,
     subject_key: &KeyPair,
-) -> (Vec<u8>, rcgen::Certificate) {
+) -> (Vec<u8>, CertificateParams) {
     let public_key = &authority.key().public_key;
     let mut issuer = CertificateParams::default();
     issuer.distinguished_name = subject(&authority.snapshot().common_name);
     issuer.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
-    let (issuer_key, _) = remembering(public_key);
-    let issuer = issuer.self_signed(&issuer_key).expect("issuer");
     let (key, asked) = remembering(public_key);
-    let written = params
-        .signed_by(subject_key, &issuer, &key)
+    params
+        .signed_by(subject_key, &rcgen::Issuer::new(issuer, key))
         .expect("written");
     let tbs = asked.lock().expect("lock").take().expect("asked");
     let signature = world
@@ -165,7 +167,7 @@ async fn signed_by_authority(
         )
         .await
         .expect("signed");
-    (X509Certificates.signed(&tbs, &signature), written)
+    (X509Certificates.signed(&tbs, &signature), params)
 }
 
 fn leaf(names: Vec<SanType>) -> (CertificateParams, KeyPair) {
@@ -176,7 +178,10 @@ fn leaf(names: Vec<SanType>) -> (CertificateParams, KeyPair) {
         ExtendedKeyUsagePurpose::ClientAuth,
         ExtendedKeyUsagePurpose::ServerAuth,
     ];
-    (params, KeyPair::generate().expect("key"))
+    (
+        params,
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key"),
+    )
 }
 
 fn uri(value: &str) -> SanType {
@@ -371,14 +376,15 @@ async fn a_certificate_below_it_for_a_name_outside_its_trust_domains_fails_verif
         permitted_subtrees: vec![GeneralSubtree::DnsName(PROD.to_owned())],
         excluded_subtrees: Vec::new(),
     });
-    let mesh_key = KeyPair::generate().expect("key");
+    let mesh_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
     let (mesh_der, mesh_issuer) = signed_by_authority(&world, &authority, mesh, &mesh_key).await;
+    let mesh_issuer = rcgen::Issuer::new(mesh_issuer, mesh_key);
     let intermediates = vec![mesh_der];
 
     let under_mesh = |names: Vec<SanType>| {
         let (params, key) = leaf(names);
         params
-            .signed_by(&key, &mesh_issuer, &mesh_key)
+            .signed_by(&key, &mesh_issuer)
             .expect("signed")
             .der()
             .to_vec()
@@ -562,12 +568,13 @@ async fn an_intermediate_asks_for_its_certificate_and_takes_only_one_that_fits()
     let mut tenant_root = CertificateParams::default();
     tenant_root.distinguished_name = subject("Example root");
     tenant_root.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    let tenant_root_key = KeyPair::generate().expect("key");
-    let tenant_root = tenant_root.self_signed(&tenant_root_key).expect("root");
+    let tenant_root_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
+    let tenant_root =
+        rcgen::CertifiedIssuer::self_signed(tenant_root, tenant_root_key).expect("root");
     let (holds, _) = remembering(&authority.key().public_key);
     let common_name = authority.snapshot().common_name.clone();
     assert_eq!(common_name, "Example meshes (development)");
-    let issue = |constraints: Option<NameConstraints>, is_ca: bool, key: &KeyPair| {
+    let issue = |constraints: Option<NameConstraints>, is_ca: bool, key: &dyn PublicKeyData| {
         let mut params = CertificateParams::default();
         params.distinguished_name = subject(&common_name);
         if is_ca {
@@ -575,10 +582,7 @@ async fn an_intermediate_asks_for_its_certificate_and_takes_only_one_that_fits()
         }
         params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
         params.name_constraints = constraints;
-        params
-            .signed_by(key, &tenant_root, &tenant_root_key)
-            .expect("signed")
-            .pem()
+        params.signed_by(&key, &tenant_root).expect("signed").pem()
     };
     let constraints = |dns_names: &[&str]| {
         Some(NameConstraints {
@@ -592,7 +596,7 @@ async fn an_intermediate_asks_for_its_certificate_and_takes_only_one_that_fits()
     // rcgen writes no URI subtrees, so each refused certificate is refused
     // before its URIs are looked at, and the one that fits is written with
     // a URI subtree by Hodor's own writer below.
-    let other_key = KeyPair::generate().expect("key");
+    let other_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
     for (pem, reason) in [
         (issue(constraints(&[PROD]), true, &other_key), "key"),
         (issue(constraints(&[PROD]), false, &holds), "authority"),
@@ -637,7 +641,7 @@ async fn an_intermediate_asks_for_its_certificate_and_takes_only_one_that_fits()
     extension.set_criticality(true);
     fitting.custom_extensions = vec![extension];
     let fitting = fitting
-        .signed_by(&holds, &tenant_root, &tenant_root_key)
+        .signed_by(&holds, &tenant_root)
         .expect("signed")
         .pem();
     let installed = world

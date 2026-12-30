@@ -35,6 +35,7 @@ fn world_with(resolver: Arc<dyn DomainResolver>, fake: FakeResolver) -> World {
         units_of_work: Arc::new(units_of_work.clone()),
         store: Arc::new(store.clone()),
         holders: Arc::new(store.clone()),
+        hosts: Arc::new(store.clone()),
         resolver,
         random: Arc::new(CountingRandom::default()),
         clock: clock.clone(),

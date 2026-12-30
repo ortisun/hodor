@@ -22,6 +22,7 @@ pub mod api {
         AuthorizationAnswer, AuthorizationCodePorts, AuthorizationCodeService, RedeemedCode,
         ResumedRequest,
     };
+    pub use crate::application::authorization_details::AuthorizationDetailsTypeNames;
     pub use crate::application::backchannel::fan_out::BackChannelLogoutFanOut;
     pub use crate::application::backchannel::ports::{
         DueLogoutDeliveries, LogoutDeliveryStore, SessionClients, TenantIssuer,
@@ -56,6 +57,10 @@ pub mod api {
         AskedScope, ConsentPorts, ConsentQuestion, ConsentService, HISTORY_READ, ListedConsent,
         ReadHistoryEntry, SIGNED_OUT, SelfDescription, SignedInApplication,
     };
+    pub use crate::application::device_authorization::{
+        DeviceAnswerPorts, DeviceAnswers, DeviceAuthorizationAnswer, DeviceAuthorizationStore,
+        DeviceDecision, WaitingDevice, device_page,
+    };
     pub use crate::application::dpop::{DpopNonces, DpopProofPorts, DpopProofs, ProofRequest};
     pub use crate::application::frontchannel::{
         FrontChannelLogoutPorts, FrontChannelLogoutService, FrontChannelLogoutStore,
@@ -63,15 +68,19 @@ pub mod api {
     pub use crate::application::introspection::{
         AccessTokenRegister, IntrospectionAnswer, WorkloadTokens,
     };
+    pub use crate::application::jwt_bearer::{
+        AssertionIssuerPorts, AssertionIssuerService, AssertionIssuerStore, AssertionSubject,
+        AssertionSubjects, FoundSubject, JwtBearerAssertionStore, JwtBearerPorts,
+    };
     pub use crate::application::logout::{LogoutPorts, LogoutRefusal, LogoutService};
     pub use crate::application::pairwise::{PairwisePorts, PairwiseSubjects};
     pub use crate::application::ports::{
         AccessTokenRecordStore, ApplicationStore, AuthorizationCodeStore,
-        AuthorizationRequestStore, CertificateCheck, ClaimMapperStore, ClientAssertionStore,
-        ClientCertificateAuthorityStore, ClientRegistrationStore, ClientStore, ConsentStore,
-        DpopNoncePolicy, DpopProofStore, GrantStore, InitialAccessTokenStore, PairwiseSecretStore,
-        PersonClaimSources, PersonMemberships, PersonStanding, RefreshTokenStore,
-        ResourceServerStore,
+        AuthorizationDetailsTypeStore, AuthorizationRequestStore, CertificateCheck,
+        ClaimMapperStore, ClientAssertionStore, ClientCertificateAuthorityStore,
+        ClientRegistrationStore, ClientStore, ConsentStore, DpopNoncePolicy, DpopProofStore,
+        GrantStore, InitialAccessTokenStore, PairwiseSecretStore, PersonClaimSources,
+        PersonMemberships, PersonStanding, RefreshTokenStore, ResourceServerStore,
     };
     pub use crate::application::registration::{
         Admission, AllowedBy, ClientRegistrationPorts, ClientRegistrationService,
@@ -83,7 +92,9 @@ pub mod api {
     pub use crate::application::service::{
         ApplicationPorts, ApplicationService, ChangeRegistration, ChangedRegistration,
         ClientWithApplication, CreateClient, CreateResourceServer, MOST_REGISTRATIONS_PER_ADDRESS,
-        ManageRegistration, REGISTRATION_WINDOW, RegisterClient, RegisteredClient, RotateSecret,
+        ManageRegistration, REGISTRATION_WINDOW, RegisterAuthorizationDetailsType, RegisterClient,
+        RegisterSamlClient, RegisteredClient, RotateSecret, SamlAdmission, SamlSignOn,
+        authorization_details_type_not_found, authorization_details_type_taken,
     };
     pub use crate::application::token::{
         BrowserAccessToken, EndpointAliases, IssuedTokens, Issuer, TokenPorts, TokenService,
@@ -93,7 +104,7 @@ pub mod api {
     };
     pub use crate::domain::application::{
         Application, ApplicationId, ApplicationSettings, ApplicationSnapshot, MAX_APPLICATIONS,
-        Status,
+        SAML_PARTICIPANT_PURPOSE, SamlClient, SamlClientId, SamlRelease, Status,
     };
     pub use crate::domain::authorization::{
         AuthorizationCode, AuthorizationError, AuthorizationParameters, AuthorizationRefusal,
@@ -101,6 +112,17 @@ pub mod api {
         CodeRefusal, CodeValue, Grant, GrantId, GrantStatus, MAX_RESOURCES, PENDING_LIFETIME,
         PendingAuthorization, PendingAuthorizationId, Proof, SessionDecision, SignedInPerson,
         check_request, s256_challenge, still_answerable,
+    };
+    pub use crate::domain::authorization_details::{
+        AUTHORIZATION_DETAILS, AuthorizationDetails, AuthorizationDetailsType,
+        AuthorizationDetailsTypeId, AuthorizationDetailsTypeSettings,
+        AuthorizationDetailsTypeSnapshot, DISPLAY_LANGUAGES, DRAFT_2020_12, DetailMember,
+        DetailsFailure, DetailsSchema, INVALID_AUTHORIZATION_DETAILS, LanguageDisplay,
+        MAX_CLIENT_DETAILS_TYPES, MAX_DETAILS, MAX_DETAILS_BYTES, MAX_DETAILS_DEPTH,
+        MAX_TYPES_PER_RESOURCE_SERVER, MAX_TYPES_PER_TENANT, SchemaFailure, ShownDetail,
+        ShownWords, Summaries, SummaryPart, TypeDisplay, check_client_types, check_sample, covers,
+        is_formatting, is_type_name, json_equal, members_of, read_details, read_details_claim,
+        type_of,
     };
     pub use crate::domain::backchannel::{
         APPLICATION_SIGNED_OUT, BACKCHANNEL_LOGOUT_EVENT, LOGOUT_TOKEN_LIFETIME, LOGOUT_TOKEN_TYPE,
@@ -151,9 +173,9 @@ pub mod api {
     pub use crate::domain::client::{
         ApplicationType, AuthenticationMethod, BackchannelDeliveryMode,
         BackchannelSigningAlgorithm, CIBA_GRANT, Client, ClientId, ClientSettings, ClientSnapshot,
-        ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm, MAX_CLIENTS,
-        MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES, RequestObjectAlgorithm,
-        SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
+        ClientType, DEVICE_CODE_GRANT, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
+        JWT_BEARER_GRANT, MAX_CLIENTS, MAX_EXCHANGE_RULES, MAX_REDIRECT_URIS, MAX_SCOPES,
+        RequestObjectAlgorithm, SelfRegistration, TOKEN_EXCHANGE_GRANT, TokenPolicy,
     };
     pub use crate::domain::client_certificate::{
         Attribute, AuthorityCertificate, CertificateDetails, CertificateSubject,
@@ -170,13 +192,20 @@ pub mod api {
         DEFAULT_CONSENT_LIFETIME, LONGEST_CONSENT_LIFETIME, SHORTEST_CONSENT_LIFETIME,
         consented_scopes, must_ask,
     };
+    pub use crate::domain::device_authorization::{
+        DEVICE_AUTHORIZATION_LIFETIME, DEVICE_POLLING_INTERVAL, DeviceAuthorization,
+        DeviceAuthorizationForm, DeviceAuthorizationId, DeviceAuthorizationSnapshot,
+        DeviceAuthorizationStatus, DeviceCode, DeviceCodeHash, DevicePoll, MOST_USER_CODE_DRAWS,
+        NewDeviceAuthorization, USER_CODE_ALPHABET, USER_CODE_LENGTH, UserCode, UserCodeHash,
+        unknown_device_code, user_code_taken, user_code_unknown,
+    };
     pub use crate::domain::dpop::{
         CheckedProof, DPOP_HEADER, KEY_THUMBPRINT_MEMBER, KeyThumbprint, MAX_NONCE_LENGTH,
         MAX_PROOF_BYTES, MAX_PROOF_ID_LENGTH, NONCE_HEADER, NONCE_WINDOW, PROOF_ALGORITHMS,
         PROOF_WINDOW, ProofExpectation, ProofRefusal, check_proof, nonce_window,
         proof_access_token_hash,
     };
-    pub use crate::domain::event::OauthEvent;
+    pub use crate::domain::event::{DescribedAssertionIssuer, OauthEvent};
     pub use crate::domain::exchange::{
         MAX_ACTORS, act_claim, actors, chain_length, exchanged_scopes,
     };
@@ -203,6 +232,18 @@ pub mod api {
         SIGNED_INTROSPECTION_TYPE, TokenQuery, TokenTypeHint, active_access_token,
         active_refresh_token, asks_for_signed_answer, inactive, signed_introspection_claims,
     };
+    pub use crate::domain::jwt_bearer::{
+        AssertionAlgorithm, AssertionIssuer, AssertionIssuerId, AssertionIssuerSettings,
+        AssertionIssuerSnapshot, AssertionRefusal, BearerAudience, BindingForm,
+        CheckedBearerAssertion, CheckedIssuerSettings, DEFAULT_ASSERTION_LIFETIME,
+        LONGEST_ASSERTION_LIFETIME, LinkedProviderId, MAX_ASSERTION_ISSUERS,
+        MAX_ASSERTION_TEXT_LENGTH, MAX_ISSUER_CLIENTS, MAX_ISSUER_SCOPES,
+        MAX_JWT_BEARER_ASSERTION_BYTES, MAX_SUBJECT_BINDINGS, ReadBearerAssertion,
+        SHORTEST_ASSERTION_LIFETIME, SubjectBinding, SubjectRule, SubjectRuleForm,
+        assertion_issuer_not_found, assertion_issuer_taken, check_bearer_assertion,
+        issuer_client_invalid, issuer_subject_invalid, read_bearer_assertion,
+        too_many_assertion_issuers,
+    };
     pub use crate::domain::key::{ClientKey, MAX_KEYS};
     pub use crate::domain::key_set::{
         KEY_SET_ACCEPT, KEY_SET_KEPT_FOR, KEY_SET_REFETCH_AFTER, KEY_SET_TIME_LIMIT,
@@ -226,8 +267,8 @@ pub mod api {
         scope_of_claim, userinfo_claims, userinfo_claims_with,
     };
     pub use crate::domain::openid::{
-        prompt_values_supported, with_backchannel_authentication, with_check_session_iframe,
-        with_registration, with_registration_endpoint,
+        prompt_values_supported, with_authorization_details_types, with_backchannel_authentication,
+        with_check_session_iframe, with_registration, with_registration_endpoint,
     };
     pub use crate::domain::origin::{
         MAX_ALLOWED_ORIGIN_LENGTH, MAX_ALLOWED_ORIGINS, read_allowed_origin,

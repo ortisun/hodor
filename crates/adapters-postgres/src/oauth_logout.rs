@@ -4,7 +4,7 @@
 //! See `docs/architecture/contexts/oauth.md`, "Back-channel logout".
 
 use crate::uow::{connection, database_error};
-use hodor_kernel::{DomainError, EventId, TenantId, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::{DomainError, EventId, TenantContext, TenantId, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
     ClientId, DueLogoutDeliveries, LogoutDelivery, LogoutDeliveryId, LogoutDeliverySnapshot,
     LogoutDeliveryStatus, LogoutDeliveryStore, OPENID_SCOPE, SessionClients,
@@ -163,8 +163,11 @@ impl LogoutDeliveryStore for PgLogoutDeliveryStore {
             "INSERT INTO oauth.logout_delivery
                  (tenant_id, id, client_id, session_id, user_id, event_id, status, attempts,
                   next_attempt_at, leased_until, last_response_status, last_error, created_at,
-                  finished_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                  finished_at, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     -- The host of the session that ended, whose issuer the
+                     -- client was given.
+                     (SELECT host FROM session.session WHERE tenant_id = $1 AND id = $4))
              ON CONFLICT ON CONSTRAINT logout_delivery_once_per_event_and_client DO NOTHING",
         )
         .bind(tenant.as_uuid())
@@ -315,9 +318,9 @@ impl DueLogoutDeliveries for PgDueLogoutDeliveries {
         &self,
         now: Timestamp,
         limit: u32,
-    ) -> Result<Vec<(TenantId, LogoutDeliveryId)>, DomainError> {
-        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT tenant_id, id
+    ) -> Result<Vec<(TenantContext, LogoutDeliveryId)>, DomainError> {
+        let rows: Vec<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT tenant_id, id, host
              FROM oauth.logout_delivery
              WHERE status = 'pending' AND next_attempt_at <= $1
                AND (leased_until IS NULL OR leased_until <= $1)
@@ -331,7 +334,12 @@ impl DueLogoutDeliveries for PgDueLogoutDeliveries {
         .map_err(|e| database_error(&e))?;
         Ok(rows
             .into_iter()
-            .map(|(tenant, id)| (TenantId::from_uuid(tenant), LogoutDeliveryId::from_uuid(id)))
+            .map(|(tenant, id, host)| {
+                (
+                    TenantContext::assume(TenantId::from_uuid(tenant)).at_host(host),
+                    LogoutDeliveryId::from_uuid(id),
+                )
+            })
             .collect())
     }
 }

@@ -42,7 +42,7 @@ export function scripted(script: Record<string, Answer[]>) {
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input.toString();
     const method = init?.method ?? "GET";
-    const path = url.replace("/t/acme/interaction", "");
+    const path = url.replace("/tenants/acme/interaction", "");
     const headers = new Headers(init?.headers);
     sent.push({
       method,
@@ -56,5 +56,5 @@ export function scripted(script: Record<string, Answer[]>) {
     }
     return typeof answer === "function" ? answer() : answer;
   };
-  return { client: new Client("acme", fetch), sent };
+  return { client: new Client("/tenants/acme", fetch), sent };
 }

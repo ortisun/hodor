@@ -112,6 +112,7 @@ async fn an_approved_request(
     let user = UserId::generate();
     let (mut request, _) = BackchannelRequest::receive(
         NewBackchannelRequest {
+            authorization_details: hodor_oauth::api::AuthorizationDetails::none(),
             client_id: client.id(),
             user_id: user,
             scopes: vec!["openid".to_owned()],

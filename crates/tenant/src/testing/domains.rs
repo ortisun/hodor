@@ -15,13 +15,39 @@ use std::sync::{Arc, Mutex};
 const MOMENT: Timestamp = Timestamp::UNIX_EPOCH;
 
 /// Every tenant's domains, kept in memory in one place, so that a name is
-/// held once across tenants as `platform.verified_domain` holds it.
+/// held once across tenants as `platform.verified_domain` holds it. The
+/// tenants' hosts are kept with them, so that a domain under a host is
+/// neither removed nor unverified, as the database refuses it.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryDomains {
     rows: Arc<Mutex<BTreeMap<(TenantId, TenantDomainId), TenantDomain>>>,
+    pub(super) hosts: Arc<Mutex<BTreeMap<TenantId, crate::api::TenantHost>>>,
+}
+
+/// The refusal of the database to unverify or remove a domain a host is
+/// on, which the use cases never meet: they remove the host first.
+pub(super) fn domain_holds_a_host() -> DomainError {
+    DomainError::internal(
+        "tenant.domain_holds_a_host",
+        "a domain a host is on is neither removed nor unverified",
+    )
 }
 
 impl InMemoryDomains {
+    pub(super) fn has_host_on(&self, tenant: TenantId, id: TenantDomainId) -> bool {
+        self.hosts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&tenant)
+            .is_some_and(|host| host.domain_id() == id)
+    }
+
+    pub(super) fn domain_rows(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, TenantDomainId), TenantDomain>> {
+        self.rows()
+    }
+
     fn rows(
         &self,
     ) -> std::sync::MutexGuard<'_, BTreeMap<(TenantId, TenantDomainId), TenantDomain>> {
@@ -139,6 +165,9 @@ impl DomainStore for InMemoryDomains {
         if domain.status().is_held() && held_elsewhere {
             return Err(domain_taken());
         }
+        if !domain.status().is_held() && self.has_host_on(tenant, domain.id()) {
+            return Err(domain_holds_a_host());
+        }
         rows.insert(
             (tenant, domain.id()),
             with_version(domain, domain.version() + 1),
@@ -153,6 +182,9 @@ impl DomainStore for InMemoryDomains {
         version: u32,
     ) -> Result<bool, DomainError> {
         let key = (uow.tenant().tenant_id(), id);
+        if self.has_host_on(key.0, id) {
+            return Err(domain_holds_a_host());
+        }
         let mut rows = self.rows();
         if rows
             .get(&key)
@@ -660,7 +692,8 @@ pub fn in_memory_domains(
     crate::api::DomainService::new(crate::api::DomainPorts {
         units_of_work,
         store: Arc::new(store.clone()),
-        holders: Arc::new(store),
+        holders: Arc::new(store.clone()),
+        hosts: Arc::new(store),
         resolver: Arc::new(resolver),
         random: Arc::new(hodor_kernel::random::testing::CountingRandom::default()),
         clock,

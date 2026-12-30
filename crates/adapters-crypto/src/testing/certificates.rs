@@ -13,8 +13,7 @@ use time::{Duration, OffsetDateTime};
 
 /// An authority on P-256 that signs certificates.
 pub struct TestAuthority {
-    key: KeyPair,
-    certificate: rcgen::Certificate,
+    certificate: rcgen::CertifiedIssuer<'static, KeyPair>,
 }
 
 impl std::fmt::Debug for TestAuthority {
@@ -76,7 +75,7 @@ impl rcgen::PublicKeyData for RequestedKey {
         &self.0
     }
 
-    fn algorithm(&self) -> &rcgen::SignatureAlgorithm {
+    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
         &rcgen::PKCS_ECDSA_P256_SHA256
     }
 }
@@ -97,11 +96,10 @@ impl TestAuthority {
     /// If `rcgen` cannot make it.
     #[must_use]
     pub fn root(name: &str) -> Self {
-        let key = KeyPair::generate().expect("a key");
-        let certificate = authority_parameters(name)
-            .self_signed(&key)
-            .expect("a root");
-        Self { key, certificate }
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
+        let certificate =
+            rcgen::CertifiedIssuer::self_signed(authority_parameters(name), key).expect("a root");
+        Self { certificate }
     }
 
     /// An authority this one signs.
@@ -111,11 +109,11 @@ impl TestAuthority {
     /// If `rcgen` cannot make it.
     #[must_use]
     pub fn intermediate(&self, name: &str) -> Self {
-        let key = KeyPair::generate().expect("a key");
-        let certificate = authority_parameters(name)
-            .signed_by(&key, &self.certificate, &self.key)
-            .expect("an intermediate");
-        Self { key, certificate }
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
+        let certificate =
+            rcgen::CertifiedIssuer::signed_by(authority_parameters(name), key, &self.certificate)
+                .expect("an intermediate");
+        Self { certificate }
     }
 
     /// Its certificate, in DER.
@@ -190,7 +188,7 @@ impl TestAuthority {
             ))],
         });
         parameters
-            .signed_by(&key, &self.certificate, &self.key)
+            .signed_by(&key, &self.certificate)
             .expect("an authority")
             .der()
             .to_vec()
@@ -199,7 +197,7 @@ impl TestAuthority {
     fn issue_certificate(&self, leaf: &Leaf) -> rcgen::Certificate {
         let (parameters, key) = leaf_parameters(leaf);
         parameters
-            .signed_by(&key, &self.certificate, &self.key)
+            .signed_by(&key, &self.certificate)
             .expect("a certificate")
     }
 
@@ -207,14 +205,14 @@ impl TestAuthority {
     /// authority: its key, with its certificate in `x5c`.
     #[must_use]
     pub fn bundle_element(&self) -> Value {
-        self.element_with(&self.key, &self.der())
+        self.element_with(self.certificate.key(), &self.der())
     }
 
     /// An element that names this authority's certificate with `other`'s
     /// key, which the certificate does not hold.
     #[must_use]
     pub fn element_with_key_of(&self, other: &Self) -> Value {
-        self.element_with(&other.key, &self.der())
+        self.element_with(other.certificate.key(), &self.der())
     }
 
     fn element_with(&self, key: &KeyPair, certificate: &[u8]) -> Value {
@@ -238,7 +236,7 @@ impl TestAuthority {
 /// If `rcgen` cannot make it.
 #[must_use]
 pub fn not_an_authority_element(name: &str) -> Value {
-    let key = KeyPair::generate().expect("a key");
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
     let mut parameters = CertificateParams::default();
     parameters.distinguished_name.push(DnType::CommonName, name);
     let certificate = parameters.self_signed(&key).expect("a certificate");
@@ -262,7 +260,7 @@ pub fn bundle(elements: &[Value]) -> Value {
 /// What a workload certificate of `leaf` is made of: its parameters and a
 /// new key.
 fn leaf_parameters(leaf: &Leaf) -> (CertificateParams, KeyPair) {
-    let key = KeyPair::generate().expect("a key");
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a key");
     let mut parameters = CertificateParams::default();
     // Not `rcgen`'s own common name, which would come first.
     parameters.distinguished_name = rcgen::DistinguishedName::new();
@@ -366,11 +364,9 @@ pub async fn issue_under_authority(
         name_constraints: authority.name_constraints(),
     });
     issuer.is_ca = IsCa::Ca(BasicConstraints::Constrained(1));
-    let (issuer_key, _) = crate::certificates::remembering(public_key).expect("a key");
-    let issuer = issuer.self_signed(&issuer_key).expect("the issuer");
     let (signing, asked) = crate::certificates::remembering(public_key).expect("a key");
     parameters
-        .signed_by(&key, &issuer, &signing)
+        .signed_by(&key, &rcgen::Issuer::new(issuer, signing))
         .expect("a certificate");
     let to_be_signed = crate::certificates::taken(&asked).expect("asked");
     let signature = provider
@@ -455,8 +451,7 @@ impl MeshRequest {
 /// and, once the tenant's authority signed it, what it issues to its
 /// workloads.
 pub struct MeshIntermediate {
-    key: KeyPair,
-    issuer: rcgen::Certificate,
+    issuer: rcgen::Issuer<'static, KeyPair>,
     request: String,
 }
 
@@ -484,7 +479,7 @@ fn element(tag: u8, content: &[u8]) -> Vec<u8> {
 
 fn mesh_key(kind: MeshKey) -> KeyPair {
     match kind {
-        MeshKey::P256 => KeyPair::generate(),
+        MeshKey::P256 => KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256),
         MeshKey::P384 => KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384),
         MeshKey::Rsa2048 => {
             KeyPair::generate_rsa_for(&rcgen::PKCS_RSA_SHA256, rcgen::RsaKeySize::_2048)
@@ -579,10 +574,8 @@ impl MeshIntermediate {
             .distinguished_name
             .push(DnType::CommonName, asked.common_name.as_str());
         issuer.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-        let issuer = issuer.self_signed(&key).expect("the issuer");
         Self {
-            key,
-            issuer,
+            issuer: rcgen::Issuer::new(issuer, key),
             request,
         }
     }
@@ -602,7 +595,7 @@ impl MeshIntermediate {
     pub fn issue(&self, leaf: &Leaf) -> Vec<u8> {
         let (parameters, key) = leaf_parameters(leaf);
         parameters
-            .signed_by(&key, &self.issuer, &self.key)
+            .signed_by(&key, &self.issuer)
             .expect("a certificate")
             .der()
             .to_vec()

@@ -45,7 +45,7 @@ async fn requests_are_answered_according_to_the_tenant_status() {
 
     // Unknown before it is created.
     assert_eq!(
-        answer(&server, "/t/acme/anything").await,
+        answer(&server, "/tenants/acme/anything").await,
         (404, "tenant.not_found".to_owned())
     );
 
@@ -56,7 +56,7 @@ async fn requests_are_answered_according_to_the_tenant_status() {
         .expect("create");
     let context = TenantContext::assume(acme.id());
     assert_eq!(
-        answer(&server, "/t/acme/anything").await,
+        answer(&server, "/tenants/acme/anything").await,
         (404, "route.not_found".to_owned())
     );
 
@@ -66,7 +66,7 @@ async fn requests_are_answered_according_to_the_tenant_status() {
         .await
         .expect("suspend");
     assert_eq!(
-        answer(&server, "/t/acme/anything").await,
+        answer(&server, "/tenants/acme/anything").await,
         (403, "tenant.suspended".to_owned())
     );
 
@@ -76,7 +76,7 @@ async fn requests_are_answered_according_to_the_tenant_status() {
         .await
         .expect("reactivate");
     assert_eq!(
-        answer(&server, "/t/acme/anything").await,
+        answer(&server, "/tenants/acme/anything").await,
         (404, "route.not_found".to_owned())
     );
 
@@ -86,7 +86,7 @@ async fn requests_are_answered_according_to_the_tenant_status() {
         .await
         .expect("schedule deletion");
     assert_eq!(
-        answer(&server, "/t/acme/anything").await,
+        answer(&server, "/tenants/acme/anything").await,
         (403, "tenant.suspended".to_owned())
     );
 
@@ -96,7 +96,7 @@ async fn requests_are_answered_according_to_the_tenant_status() {
         .await
         .expect("create");
     assert_eq!(
-        answer(&server, "/t/globex/anything").await,
+        answer(&server, "/tenants/globex/anything").await,
         (404, "route.not_found".to_owned())
     );
 }

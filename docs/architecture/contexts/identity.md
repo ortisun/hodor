@@ -2,7 +2,7 @@
 
 The `identity` context owns users: who exists inside a tenant, how they are found, and whether they may act. It does not know how a user proves who they are; that belongs to the `credential` and `authentication` contexts.
 
-This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), a tenant's custom attributes, built in Milestone 21 (Issue-165), and a person's data exported and erased, built in Milestone 23 (Issue-177). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
+This page specifies users and their login identifiers, built in Milestone 1, groups and organizations, built in Milestone 7, service accounts and agents, built in Milestone 8 (Issue-93), a person's standard claims, built in Milestone 13 (Issue-123), a tenant's custom attributes, built in Milestone 21 (Issue-165), a person's data exported and erased, built in Milestone 23 (Issue-177), and phone numbers as login identifiers, built in Milestone 26 (Issue-190). Invitations and linked external identities belong to this context too and are specified here when their turn comes.
 
 ## What a user is
 
@@ -110,10 +110,10 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | Context | What is removed |
 |---|---|
 | [Credential](credential.md) | The password with its history; the authenticator application; every security key and passkey, and registrations not finished; recovery codes; access tokens of the administration interface |
-| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses |
+| [Federation](federation.md) | Every link to an identity provider, with the subject; a link waiting for the provider's answer; a [pending link](federation.md#linking-at-a-sign-in) waiting for the person to prove their account; a sign-in at a SAML identity provider whose kept answer names one of the person's linked subjects at that provider, or one of their addresses. This includes staged and active upstream SAML session records |
 | [Session](session.md) | Every session, active or ended, with its address and browser's description; the administrator session within it |
 | [Authentication](authentication.md) | Sign-ins in progress for the person; codes and links to sign in by email for the person or their addresses; the counts of failed attempts at their identifiers; links of registration, recovery and change of address for the person or their addresses |
-| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person |
+| [OAuth](oauth.md) | Consents; the history of consents, through the function `oauth.erase_consent_history`; backchannel authentication requests for the person; device requests the person answered; the [authorization details](oauth.md#what-the-person-is-asked) of their grants, and those their refresh token families' last moves asked for, set to null. SAML participant records are removed before their sessions |
 | [Notification](notification.md) | Messages to the person's addresses, waiting, sent, failed or expired |
 | This context | Invitations to the person's addresses, and the mark of a [break-glass account](../admin-console.md#break-glass-accounts); then the person's identifiers, profile, claims, attributes and memberships, as marking Deleted says |
 | [Provisioning](provisioning.md) | What SCIM set of the person: the external identifier, the enterprise attributes and the types of their addresses |
@@ -124,7 +124,7 @@ Marking a person Deleted, by any of the ways a person is removed, asks the port 
 | Kept | Why |
 |---|---|
 | The person's row here: identifier, kind, status Deleted, when it was created and changed | Every other record refers to it. It goes with [the purge](tenant.md#deletion-and-the-purge) of the tenant |
-| Grants, authorization codes and refresh token families, revoked; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
+| Grants, authorization codes and refresh token families, revoked, without their authorization details; deliveries of logout tokens | They hold hashes and identifiers; [the cleanup](../../operations/deployment.md#cleanup) removes them |
 | Roles given to the identifier, and the ownership of workloads | They name the identifier only; a review shows that the owner or holder left |
 | Who did an administrator's work: who wrote a policy, accepted a finding of the posture, claimed a domain, asked for a grant of support or for the tenant's deletion, or holds a lock for a few seconds | They name the identifier only, for a review |
 | The [audit log](audit.md#a-person-erased) | Its records are never changed. They name the person by identifier, and keep the addresses the person's requests came from until the tenant's retention removes them |
@@ -147,8 +147,7 @@ A login identifier is a name a user can be found by when signing in. A user can 
 |---|---|---|
 | Username | `ana.silva` | No |
 | Email | `ana@example.com` | Yes: the user proves control by following a link sent to the address |
-
-Phone numbers are a third kind, added with the passwordless methods in Phase 4.
+| Phone | `+5511912345678` | Always: a phone number exists on an account only once the person typed back a code texted to it ([phone numbers](#phone-numbers)). Issue-190 |
 
 ### Normalization
 
@@ -172,17 +171,25 @@ Two spellings of the same identifier must not become two accounts. Every identif
 - Normalized by converting the whole address to lowercase.
 - Nothing else is changed. Dots and `+tags` in the part before the `@` are kept, because only some providers ignore them and guessing wrong would merge two different people.
 
+**Phone**
+
+- Spaces, hyphens, dots and parentheses are taken out.
+- What is left is E.164: `+`, then a digit from 1 to 9, then 6 to 14 more digits, 7 to 15 digits in all. No extension, no national form: a number without its country code is not a number.
+- The normalized form is the stored form, such as `+5511912345678`; `+55 (11) 91234-5678` normalizes to it.
+- Whether the digits make a number in use in their country is not checked: the gateway refuses a text to a number that does not exist, and a number that receives no text is never verified.
+
 Normalization is idempotent: normalizing an already normalized value changes nothing.
 
 ### Rules
 
-- A normalized identifier of a given kind is unique within the tenant. Two tenants can each have a user with the same email address.
+- A normalized identifier of a given kind is unique within the tenant. Two tenants can each have a user with the same email address, or the same phone number.
 - A user has at most 10 identifiers.
 - A service account or an agent cannot be given one. The refusal is `identity.workload_identifier_refused`.
 - A user has at most one primary identifier of each kind. The first identifier of a kind becomes primary; another can be chosen later, and for an email address it must be verified first.
 - A verified identifier stays verified. Verifying it again changes nothing and produces no event.
 - An identifier can be removed, except the last one of a user who is not Deactivated or Deleted: such a user would have no way to sign in.
 - Removing the primary identifier of a kind makes the oldest remaining identifier of that kind primary.
+- A user has at most one phone number, and it is always verified: the database refuses a phone identifier without a verification time.
 
 ### Changing a person's email address
 
@@ -200,9 +207,24 @@ A person's email address is changed by the person on [the account page](../hoste
 
 An address an administrator gives when [creating a person](../../api/admin-api.md#creating-a-user) is the exception, as before: it is a login identifier at once, not yet verified, because the administrator vouches for it, and the person verifies it by recovering a password.
 
+### Phone numbers
+
+A phone number is a login identifier of the kind `phone`, in a tenant whose [text message policy](tenant.md#text-message-policy) turns phone numbers on. It finds the person at the identifier step, it receives the codes of [the text message alternative](authentication.md#codes-by-text-message), and, when the tenant uses text messages as a second factor, it is one of the person's second factors.
+
+| Rule | Why |
+|---|---|
+| A phone number is added only by the person, through [a code texted to it and typed back](authentication.md#adding-a-phone-number), and is verified from the moment it is added. Neither an administrator, nor SCIM, nor an identity provider adds one | A number nobody proved would be a way in for whoever holds it |
+| At most one per person. Adding another replaces it | One phone is what the steps of a sign-in text |
+| Unique in the tenant. When a person verifies a number another person holds, the number moves to the one who verified it: it is removed from the other, `identity.identifier_removed` with the reason `claimed_by_another`, and they are told by email | Operators give numbers that were given up to someone else; the one who receives the texts now is the one who proved it |
+| A number of a country the tenant does not list is refused when it is typed, `identity.phone_number_country_not_allowed` | A tenant chooses where its texts go, and texts to some countries cost a great deal |
+| Turning phone numbers off keeps the numbers people have, but they find nobody and receive nothing until it is turned on again | A setting changed by mistake loses nobody's number |
+| A person removes their number; an administrator removes it, for a person who lost their phone. Removing the last second factor under a policy that requires one is refused for the person only, as for [every second factor](authentication.md#the-last-second-factor) | An administrator helps a person who lost their phone |
+| The [standard claims](#standard-claims) `phone_number` and `phone_number_verified` are not changed by a phone identifier, nor the other way round | The claim is what someone vouches for and what UserInfo says; the identifier is what signs the person in. They may differ |
+| Erasing a person removes their number with their other identifiers, and [the erasure](#erasure) finds the texts sent to it by the number, as it finds email by the address | Nothing of the person stays behind |
+
 ### Finding a user at sign-in
 
-What a person types in a login form is matched like this: if it contains `@` it is treated as an email address, otherwise as a username. It is normalized by the rules above and looked up within the tenant. A value that is not a well-formed identifier of its kind matches nobody; it is not an error, so that a login form cannot be used to learn the rules of valid identifiers.
+What a person types in a login form is matched like this: if it starts with `+` it is treated as a phone number, which only a tenant that turned phone numbers on matches, and only when it is verified; if it contains `@` it is treated as an email address, otherwise as a username. Neither a username nor an address can start with `+`. It is normalized by the rules above and looked up within the tenant. A value that is not a well-formed identifier of its kind matches nobody; it is not an error, so that a login form cannot be used to learn the rules of valid identifiers.
 
 ## Standard claims
 
@@ -228,7 +250,7 @@ Rules:
 - **A claim that breaks its rule refuses the whole change** with `identity.claim_invalid`, `422` through the interfaces. The message names the claim, such as `birthdate`, and never its value. An [identity provider](federation.md#what-hodor-takes-from-the-token) is the exception: what it gives that breaks a rule is left out, and the rest kept.
 - **A service account or an agent has none.** Giving one claims is refused with `identity.workload_claims_refused`.
 - **A change that leaves the claims as they were changes nothing** and records nothing.
-- **A telephone number is not a login identifier.** It never finds a person at a sign-in, and Hodor never sends anything to it. Telephone numbers as identifiers come with Phase 4, with their own verification.
+- **A telephone number claim is not a login identifier.** It never finds a person at a sign-in, and Hodor never sends anything to it. A [phone number identifier](#phone-numbers) is a separate thing, proved by a code (Issue-190).
 
 ### Who sets them
 
@@ -237,7 +259,7 @@ Rules:
 | The person | [The account page](../hosted-pages.md), `/account/profile`, over [`GET` and `PUT /interaction/profile`](../../api/interaction-api.md#the-persons-profile) | Their display name and every standard claim. Never `phone_number_verified` |
 | An administrator | [`PUT /users/{user_id}/claims`](../../api/admin-api.md#a-users-standard-claims) of the administration interface | Every standard claim |
 | An operator | [`hodor-cli user claims`](#command-line-tool) | Every standard claim, one at a time |
-| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is) | What it says of the person, through [the claims it gives](federation.md#what-hodor-takes-from-the-token) |
+| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is), and later sign-ins as its [precedence](federation.md#keeping-a-person-up-to-date) says | What it says of the person, through [the claims it gives](federation.md#what-hodor-takes-from-the-token). Never the email address |
 | SCIM | [The attributes it maps](provisioning.md#what-each-attribute-is) | Names, nickname, profile page, time zone, the primary telephone number and the primary postal address |
 
 ### Who vouches for a telephone number
@@ -300,7 +322,7 @@ Values are given as JSON by the administration interface and the account page, w
 | An administrator | [`PUT /users/{user_id}/attributes`](../../api/admin-api.md#a-users-custom-attributes) of the administration interface | Every attribute, replaced together |
 | An operator | [`hodor-cli user attributes`](#command-line-tool) | Every attribute, one at a time, the others kept |
 | SCIM | [The enterprise extension](provisioning.md#custom-attributes-through-the-enterprise-extension) | Each attribute whose SCIM attribute a request sets or clears, checked as strictly as an administrator's value. A value that breaks its definition refuses the request |
-| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is) | What the provider gives through [its custom attributes](federation.md#custom-attributes-from-a-provider), leniently: a value that breaks its definition, or names an attribute the schema does not have, is left out and the others are kept |
+| An identity provider | The first sign-in, which [creates the person](federation.md#who-the-person-is), and later sign-ins as its [precedence](federation.md#keeping-a-person-up-to-date) says | What the provider gives through [its custom attributes](federation.md#custom-attributes-from-a-provider), leniently: a value that breaks its definition, or names an attribute the schema does not have, is left out and the others are kept |
 
 ### Changing the schema
 
@@ -364,6 +386,7 @@ Effective groups are worked out when they are asked for, from the memberships th
 | A user of any status can be a member, except a Deleted one | A suspended person is still in the groups they were in, and is back in them when reactivated; what a membership grants is the business of whoever reads it, and a suspended user cannot sign in anyway |
 | Deleting a group takes it out of every group it was in, and takes every member out of it | Nothing refers to a group that does not exist |
 | Renaming a group keeps its identifier | Whatever was given to the group stays given |
+| An identity provider adds and takes out the members its [group mappings](federation.md#groups-from-a-provider) name, through the same use cases, and takes out only the members it added | A group can have members from an administrator, SCIM and providers at once; each source takes away only what it gave |
 
 ## Organizations
 
@@ -526,7 +549,7 @@ Events carry identifiers of users and of login identifiers, and the kind of a lo
 | `identity.personal_data_exported` | The person's data was [exported](#the-export), by the person or an administrator, who is the actor |
 | `identity.identifier_added` | A login identifier is added |
 | `identity.identifier_verified` | A login identifier is verified for the first time |
-| `identity.identifier_removed` | A login identifier is removed |
+| `identity.identifier_removed` | A login identifier is removed; carries the reason, `removed` or, for a phone number another person verified, `claimed_by_another` (Issue-190) |
 | `identity.primary_identifier_changed` | Another identifier of a kind becomes primary |
 | `identity.profile_changed` | Display name, locale or standard claims changed. Carries the user's identifier, never a value |
 | `identity.attributes_changed` | A person's [custom attributes](#custom-attributes) changed, by anyone. Carries the user's identifier, never a name or a value |
@@ -582,6 +605,7 @@ A group's name and description are not personal data, but they can say a great d
 | Change a person | Replaces the display name, the locale and the username together; a username given replaces the person's, none removes it |
 | Replace an email address | Adds a verified address, makes it primary and removes the previous primary address, in one change: for the authentication context, when a link is followed |
 | Add, verify, remove a login identifier; choose the primary | Apply the change |
+| Give a verified phone number | For the authentication context, once the person typed back the code: takes the number from another person of the tenant who holds it, and gives it to the person, verified and primary, in place of theirs, in one unit of work. Issue-190 |
 | Change profile | Replace the display name and locale |
 | Change standard claims | Replace the [standard claims](#standard-claims) of a person |
 | Create user with standard claims, in the caller's unit of work | For a context that creates a person and gives their claims at once: an identity provider at a first sign-in, SCIM |
@@ -700,7 +724,7 @@ The standard claims are added by migration 0098, which also moves the given and 
 |---|---|---|
 | `tenant_id`, `id` | `uuid` | Primary key |
 | `user_id` | `uuid` | References the user, within the tenant |
-| `kind` | `text` | `username`, `email` |
+| `kind` | `text` | `username`, `email`, or `phone` (migration 0198); a `phone` row always has `verified_at` |
 | `value_normalized` | `text` | Unique per tenant and kind |
 | `value_display` | `text` | As the user typed it |
 | `verified_at` | `timestamptz` | Null until verified |
@@ -821,7 +845,7 @@ A tenant table under row-level security. That the workload is a service account 
 | Managing organizations through the administration interface, the command-line tool and the console | Milestone 7, Issue-88 |
 | Managing groups through the administration interface, the command-line tool and the console | Milestone 7, Issue-88 |
 | Roles given to groups, and groups in tokens | Milestone 7, Issue-89 |
-| Phone numbers as login identifiers | Phase 4 |
+| An administrator starting the verification of a person's number, or several numbers per person | Not scheduled ([Decision 0134](../../decisions/0134-hotp-text-messages-and-phone-numbers.md)) |
 | Linked external identities | Phase 3 |
 | Non-ASCII email addresses | Not scheduled |
 | Listing the clients bound to a workload, and the workloads a person owns | Not scheduled. The console's pages of Issue-97 name a client's principal on the client's page instead |

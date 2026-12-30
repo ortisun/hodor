@@ -133,6 +133,8 @@ The suite is the image `registry.gitlab.com/openid/conformance-suite:release-v5.
 
 **One plan, one job, one image.** The workflow's first job, `Choose the plans`, reads the event that started the run and prints the plans of the set it calls for, with `deploy/conformance/runs.mjs choose`. The job `Image for the conformance plans` builds the image once, from the commit that job chose, and keeps it as the artifact `hodor-conformance-image` for one day. Then each plan runs in a job of its own, `OpenID conformance (basic)` and so on, side by side: the job loads the image, starts its own stack from `deploy/conformance/compose.yaml`, runs its one plan with `CONFORMANCE_PLANS` set to its short name, and keeps its results as the artifact `conformance-results-basic` and so on, for 14 days. A plan that fails fails its own job, and the others go on. The job `Certification deployment against Hodor` starts Hodor alone from the same image, without the suite, and runs [the certification script](certification-deployment.md#how-it-is-tested) against it, whichever set runs.
 
+**Preparing each runner.** Plan jobs use Ubuntu 24.04 to keep the system packages for Chromium stable. After loading the Hodor artifact, `deploy/conformance/prepare.sh` verifies that it exists locally and pulls only missing dependencies. Compose starts with downloads disabled. Image downloads and the Playwright installation each have up to four attempts, waiting 10, 30 and 90 seconds between them. A persistent failure stops the job. Stack startup, migrations and the plan itself run once. A failure before the plan starts leaves no test report. Check the failed preparation step in the job log.
+
 **The list of plans is data.** `deploy/conformance/plans.json` names each plan by its short name, with `core` true for the plans of the core set. The workflow names no plan: a plan added later is its runner in `run.mjs`, its entry in `plans.json` and its [expected results](#expected-results), and it gets its job in the next run. `runs.mjs` and the script refuse a `plans.json` with a name given twice, a name that is not lowercase words joined by hyphens, or no plan in the core set, and the script refuses a plan of `plans.json` it has no runner for, and a runner `plans.json` does not name. The tests of `runs.mjs`, `node --test deploy/conformance/test/runs.test.mjs`, run in the job `Choose the plans` before it chooses. A plan may also say, with `waits_for`, what it waits for before it can pass, as [the FAPI-CIBA plan](#the-fapi-ciba-plan) waited for the stack's address for mutual TLS until Issue-153; no plan waits now: such a plan is of no set, `runs.mjs choose` names it as waiting, and it runs only when `CONFORMANCE_PLANS` names it; `runs.mjs` refuses a `waits_for` that says nothing, and one on a plan of the core set.
 
 **Every plan on a pull request.** A change that may break a plan outside the core set, such as one to the response types, the response modes or logout, runs every plan when someone with the right to triage the pull request gives it the label `conformance: full`. Adding the label starts every plan at once, in place of the core set if it is still running; while the label is on, each push runs every plan again; once it is removed, the next push runs the core set. Adding any other label runs nothing and stops nothing. A pull request into `main` runs every plan with or without the label, since it is the gate of a release ([releases](../development/conventions.md#releases)).
@@ -142,6 +144,28 @@ The suite is the image `registry.gitlab.com/openid/conformance-suite:release-v5.
 **The night's run starts from `main`.** GitHub starts a scheduled workflow from the default branch, `main`, so the night's run begins once this workflow reaches `main` with the first release that carries it, 0.5.0. It then checks out `develop`, so it runs the plans against what will be released next.
 
 **What it costs.** Every job starts its own stack and its own browser, which takes a few minutes before its plan begins, so the core set spends more runner minutes in five jobs than it did in one, and ends sooner, as its plans run side by side. The jobs are sized for GitHub's standard runners, one stack each.
+
+## Test a tenant on its own domain
+
+Pull requests also run `basic` on a verified tenant domain. To run all ready plans on tenant domains, use **Actions → OpenID conformance → Run workflow** and select the branch. A manual run keeps its reports separate with a `-host` suffix. Use the results of the selected commit when reviewing the release.
+
+To reproduce this locally, start a fresh conformance stack as described below. In the test runner's hosts file, point these names at the HTTPS proxy. For a local Docker installation use the following line.
+
+```text
+127.0.0.1 conformance.example.test conformance-dynamic.example.test conformance-fapi.example.test conformance-ciba.example.test
+```
+
+From `deploy/conformance`, after installing the dependencies and Chromium, run:
+
+```bash
+CONFORMANCE_TENANT_HOSTS=1 CONFORMANCE_PLANS=basic node run.mjs
+```
+
+The runner creates each tenant, publishes its challenge in a temporary CoreDNS container, verifies the record through the CLI and assigns the host. Check discovery at `https://conformance.example.test:8453/.well-known/openid-configuration`. Its issuer has no tenant path. A tenant host accepts mutual TLS on the same port. The FAPI and CIBA helpers send tokens to the host that issued them. The two internal proxy ports stay on the Compose network.
+
+For FAPI 1.0 Advanced, FAPI 2.0 certificate plans and FAPI-CIBA, the suite skips the separate test of the token endpoint outside the mutual TLS alias when there is only one endpoint. The runner checks the issuer and token endpoint in discovery, certificate binding support and the absence of aliases. It also requires the holder-of-key test to pass in that same plan. Path issuers still exercise both endpoints.
+
+After the run, remove the test names from the runner and tear down this disposable stack. Use separate stacks when switching between path and host issuers.
 
 ## The target
 
@@ -182,12 +206,14 @@ For the FAPI plans the suite also probes the TLS of every endpoint it calls and 
 
 OpenID Connect for Identity Assurance and OpenID Federation (in the suite but not part of certification), OpenID for Verifiable Credential Issuance and for Verifiable Presentations (certified, for issuers, wallets and verifiers rather than OpenID Providers), the Shared Signals Framework, AuthZEN, and the ecosystems' profiles of FAPI. [Decision 0044](../decisions/0044-what-0.5.0-and-0.6.0-hold.md#what-is-in-and-what-is-out) gives the reason for each.
 
+**The device authorization grant** (RFC 8628, Issue-195) has no plan in the suite at `release-v5.3.5`: none of its test plans names the grant or `device_authorization_endpoint`, and no profile of the Foundation certifies it. Hodor runs no device plan; its own tests and [the demonstration of the device authorization grant](quick-start.md#the-demonstration-of-the-device-authorization-grant) stand in ([Decision 0128](../decisions/0128-the-device-authorization-grant.md#discovery-and-conformance)).
+
 ### The helper for backchannel authentication
 
 The FAPI-CIBA plan has the person approve or deny each request through `automated_ciba_approval_url`, an address the suite calls with `{auth_req_id}` and `{action}`, `allow` or `deny`. Nothing in Hodor serves such an address: a request is approved by its person, or by the tenant's authentication device service through the administration interface ([Decision 0054](../decisions/0054-backchannel-authentication.md), [Decision 0100](../decisions/0100-approving-a-backchannel-authentication-request.md)). The stack's helper, `deploy/conformance/ciba-approver.mjs`, is such a service and nothing more:
 
 - it serves `GET` and `POST /ciba?auth_req_id={auth_req_id}&action={action}` inside the stack;
-- it lists the requests waiting for the stack's person with `GET /users/{user_id}/backchannel-authentication-requests`, with an API key of a service account holding `authentication_device_service`, and takes the newest of the suite's client, waiting up to ten seconds for one to appear;
+- it lists the requests waiting for the stack's person with `GET /users/{user_id}/backchannel-authentication-requests`, with a SPIFFE client access token of a service account holding `authentication_device_service`, and takes the newest of the suite's client, waiting up to ten seconds for one to appear;
 - it answers it with `POST /backchannel-authentication-requests/{request_id}:approve`, vouching for `multi_factor`, or `:deny`, and answers the suite `200` once Hodor has, or `502` with what Hodor said.
 
 It never reads or sends `auth_req_id` to Hodor, which no operation takes: the suite's plan runs one request at a time, so the newest request of its client is the one it asks about. `node --test deploy/conformance/test/ciba-approver.test.mjs` checks it against a fake administration interface, in the workflow's first job, beside the tests of the choice of plans. It reads `HODOR_ADMIN_URL`, `HODOR_DEVICE_SERVICE_KEY`, `CIBA_USER_ID` and `CIBA_CLIENT_ID`, one client's identifier or several joined by commas, for the plan's two clients, and listens on `CIBA_APPROVER_PORT`, 8090 unless given. In the stack it is the service `ciba-approver` of `compose.yaml`, at `http://ciba-approver:8090`, which only [the FAPI-CIBA plan](#the-fapi-ciba-plan) starts.
@@ -198,7 +224,7 @@ The variants of client credentials whose tokens are bound to a certificate need 
 
 - it is reached at `https://mtls.hodor.localhost:8454/fapi-resource/accounts`, through the stack's web server, which asks for a certificate and forwards the one presented in `Client-Cert`, and drops any a client sent under that name;
 - it takes `GET` and `POST`, with or without a body, which it does not read;
-- it introspects the token of `Authorization: Bearer` at `http://hodor:8080/t/conformance-fapi/oauth2/introspect`, with HTTP Basic, as a confidential client of the clients' application, whose resource server `Accounts` the token is for; the script makes that client, `FAPI resource server`, once a run;
+- it introspects the token of `Authorization: Bearer` at `http://hodor:8080/tenants/conformance-fapi/oauth2/introspect`, with HTTP Basic, as a confidential client of the clients' application, whose resource server `Accounts` the token is for; the script makes that client, `FAPI resource server`, once a run;
 - it refuses, with `401` and `WWW-Authenticate: Bearer error="invalid_token"`, a request without a token, a token Hodor answers as not active, a token with no `cnf.x5t#S256`, and a request whose certificate is missing or is not the one whose SHA-256 that is;
 - otherwise it answers `200` with `{"client_id": …, "scope": …}`; every answer carries `x-fapi-interaction-id`, the client's own when it sent a UUID, a new one otherwise.
 
@@ -219,7 +245,7 @@ The FAPI-CIBA plan, `fapi-ciba-id1-test-plan` with `fapi_ciba_profile=plain_fapi
 
 - the tenant's backchannel authentication turned on through the administration interface, requests of 60 seconds polled every 5, an authentication device service allowed to vouch for multi-factor;
 - the person, as for the other tenants, and the tenant's first administrator;
-- a service account holding `authentication_device_service`, given with `hodor-cli admin grant`, and its API key of the one scope `backchannel-authentication:answer`;
+- a service account holding `authentication_device_service`, given with `hodor-cli admin grant`, and its SPIFFE client for the administration audience with the scope `backchannel-authentication:answer`;
 - two clients held to FAPI-CIBA, the second for the tests of one client's request signed or redeemed by the other: each with the grant and `refresh_token`, `private_key_jwt` or `tls_client_auth` as the run asks, requests signed with `PS256`, so that the suite can also try `RS256` with the same RSA key and see it refused, tokens bound to its certificate and ID tokens signed with `PS256`; a ping client has the suite's notification address through the relay, `http://suite-relay:8080/test/a/hodor/ciba-notification-endpoint`, which the server's `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` names so that it may be saved. Each has an RSA key of 2048 bits the script makes, its public half registered in Hodor and the whole given to the suite, and a certificate made with `openssl`, its subject the client's `tls_client_auth_subject_dn`, signed by an authority the script makes for the run and gives the tenant through `POST /client-certificate-authorities`, so that a client of `tls_client_auth` proves who it is with it;
 - then `ciba-approver`, started with `docker compose --profile ciba up` and given the service account's key, the person and the two clients.
 
@@ -235,7 +261,7 @@ The suite is given the scopes `openid`, `profile`, `email` and `offline_access`,
 
 | Name | What answers |
 |---|---|
-| `https://hodor.localhost:8453` | Hodor. The issuer is `https://hodor.localhost:8453/t/conformance` |
+| `https://hodor.localhost:8453` | Hodor. The issuer is `https://hodor.localhost:8453/tenants/conformance` |
 | `https://mtls.hodor.localhost:8454` | Hodor's second address, `HODOR_MTLS_PUBLIC_URL`, where the web server asks for client certificates: discovery names its endpoints as `mtls_endpoint_aliases` (Issue-147) |
 | `https://localhost.emobix.co.uk:8443` | The suite. The name is the suite's own: a public name that points to `127.0.0.1`. Inside the stack, `suite-for-hodor`, below |
 
@@ -346,7 +372,7 @@ Every test of every plan passes except those below, in the plans the table names
 
 The tests of the scopes, `oidcc-scope-profile`, `oidcc-scope-email`, `oidcc-scope-address`, `oidcc-scope-phone` and `oidcc-scope-all`, want every claim of each scope asked for at UserInfo. They pass since Issue-123 with the person above, who has them all; a person without some of them would make them end in a warning, as OpenID Connect Core, section 5.4, lets a provider answer only the claims it has. The suite also checks the format of each claim, and takes a birth date only of a year from 1850, beyond what OpenID Connect asks; the person's is in 1990.
 
-A result of **Review** is the suite saying that a person must look at the screenshots before the test can count toward a certification. Here nobody does: the screenshots are taken and given to the suite, and the run accepts the result. The pages they show are tested on their own by the browser tests of the hosted pages.
+A result of **Review** is the suite saying that a person must look at the screenshots before the test can count toward a certification. Here nobody does: the screenshots are taken and given to the suite, and the run accepts the result. The driver captures the full page as a JPEG and checks the complete data URL against the suite’s 500 KB upload limit. It lowers JPEG quality if necessary and fails the plan if the image still does not fit. The pages they show are tested on their own by the browser tests of the hosted pages.
 
 The core set takes about 42 minutes on a laptop, one plan after the other: about 29 for the 75 tests of its first five plans, about 6 for the 23 of the Dynamic plan with `code`, about five for the 11 of the RP-Initiated plan, and one for the suite to start. In continuous integration its plans run side by side, after the image is built, and the Basic plans, of 35 tests each, take the longest. Of the FAPI plans, which run with every plan, the longest are those of FAPI 1.0 Advanced pushed with `private_key_jwt`, of 66 tests, and of the FAPI 2.0 Security Profile with `private_key_jwt` and DPoP, of 53: about half an hour each on a laptop, each in its own job.
 

@@ -43,6 +43,7 @@ fn service(
         units_of_work: Arc::new(database.app().clone()),
         store: Arc::new(PgDomainStore),
         holders: Arc::new(PgDomainHolders::new(database.app().clone())),
+        hosts: Arc::new(hodor_adapters_postgres::PgHostStore),
         resolver: Arc::new(resolver.clone()),
         random: Arc::new(CountingRandom::default()),
         clock: clock.clone(),

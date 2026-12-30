@@ -19,6 +19,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isNonAliasCheck } from "./tenant-hosts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -108,16 +109,23 @@ export function checkExpected(expected, names) {
       if (typeof entry?.why !== "string" || entry.why.trim() === "") {
         problems.push(`${where} says no reason in \`why\``);
       }
-      if (!Array.isArray(entry?.plans) || entry.plans.length === 0) {
+      if (!Array.isArray(entry?.plans) || (entry.plans.length === 0 && !entry.singleEndpointPlans?.length)) {
         problems.push(`${where} names no plan in \`plans\``);
         continue;
       }
-      for (const plan of entry.plans) {
+      if (entry.singleEndpointPlans !== undefined &&
+          (!isNonAliasCheck(test) ||
+           result !== "SKIPPED" || !Array.isArray(entry.singleEndpointPlans))) {
+        problems.push(`${where}: only the non-alias test can be skipped for a single endpoint`);
+        continue;
+      }
+      const plans = [...entry.plans, ...(entry.singleEndpointPlans ?? [])];
+      for (const plan of plans) {
         if (!names.includes(plan)) {
           problems.push(`${where} names ${plan}, which plans.json does not`);
         }
       }
-      if (new Set(entry.plans).size !== entry.plans.length) {
+      if (new Set(plans).size !== plans.length) {
         problems.push(`${where} names a plan twice`);
       }
     }
@@ -136,9 +144,10 @@ export function readExpected(names, file = join(HERE, "expected.json")) {
 }
 
 /** The results `test` may end with in the plan of short name `plan`. */
-export function allowedResults(expected, test, plan) {
+export function allowedResults(expected, test, plan, verifiedSingleEndpoint = false) {
   const named = Object.entries(expected[test] ?? {})
-    .filter(([, entry]) => entry.plans.includes(plan))
+    .filter(([, entry]) => entry.plans.includes(plan) ||
+      (verifiedSingleEndpoint && entry.singleEndpointPlans?.includes(plan)))
     .map(([result]) => result);
   return ["PASSED", ...named];
 }
@@ -160,6 +169,8 @@ export function choose(eventName, event, plans) {
   const every = { set: "every", plans: ready.map((plan) => plan.name), waiting };
   const none = { set: "none", plans: [], waiting };
   switch (eventName) {
+    case "workflow_dispatch":
+      return { ...every, why: "a manual run on verified tenant hosts" };
     case "schedule":
       return { ...every, why: "the night's run" };
     case "push":

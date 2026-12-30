@@ -10,7 +10,7 @@ Each entry starts with what you see, says why it happens and what to do. Hodor's
 
 **What to do.**
 
-1. Check that the address is the right tenant's, `https://<host>/t/<slug>/oauth2/authorize`, and that `client_id` is the identifier `hodor-cli client list` or the console shows.
+1. Check that the address is the right tenant's, `https://<host>/tenants/<slug>/oauth2/authorize`, and that `client_id` is the identifier `hodor-cli client list` or the console shows.
 2. Compare the `redirect_uri` of the request with the client's registered addresses: the scheme, the host, the port, the path and a trailing `/` all count. Encode it in the request, as [getting started](getting-started.md#step-3-send-the-person-to-sign-in) does.
 3. Check that the client and its application are enabled.
 

@@ -5,12 +5,12 @@
 //! Specified in `docs/api/interaction-api.md`, "Consent". These handlers
 //! translate between HTTP and the OAuth context; the rules are its own.
 
+use crate::address::RequestAddress;
 use crate::authorize::AUTHORIZATION_COOKIE;
 use crate::interaction::{
     CSRF_HEADER, SESSION_COOKIE, cookie, csrf_token, refuse_other_origins, same,
 };
 use crate::problem::Problem;
-use crate::tenant::TenantSlug;
 use axum::body::Bytes;
 use axum::extract::{RawPathParams, State};
 use axum::http::StatusCode;
@@ -19,12 +19,15 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get};
 use axum::{Extension, Json, Router};
-use hodor_kernel::{Actor, Caller, CorrelationId, Digest, DomainError, TenantContext};
+use hodor_kernel::{
+    Actor, Caller, CorrelationId, Digest, DomainError, OrganizationId, TenantContext,
+};
 use hodor_oauth::api::{
     AskedScope, ClientId, ConsentActor, ConsentAnswer, ConsentService, PendingAuthorizationId,
     SignedInPerson,
 };
 use hodor_session::api::{Session, SessionService};
+use hodor_tenant::api::LogoOwner;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use time::format_description::well_known::Rfc3339;
@@ -39,8 +42,13 @@ pub struct ConsentState {
     /// For the CSRF token derived from the session token.
     pub digest: Arc<dyn Digest>,
     /// The address people reach this installation at, without a path. The
-    /// issuer of a tenant is this address followed by `/t/{slug}`.
+    /// issuer of a tenant is this address followed by `/tenants/{slug}`.
     pub public_url: String,
+    /// The tenant's organizations, for the name of the one a request
+    /// names.
+    pub organizations: hodor_identity::api::OrganizationService,
+    /// The logos of the tenant's organizations (Decision 0129).
+    pub branding: hodor_tenant::api::BrandingService,
 }
 
 impl std::fmt::Debug for ConsentState {
@@ -178,12 +186,52 @@ struct QuestionBody {
     policy_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tos_uri: Option<String>,
+    /// The organization the request names, when it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    organization: Option<OrganizationBody>,
+    /// The request's authorization details, as the page shows them; left
+    /// out when it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    authorization_details: Vec<hodor_oauth::api::ShownDetail>,
     csrf_token: String,
+}
+
+/// The organization a person signs in for, as the consent page shows it.
+#[derive(Debug, Serialize)]
+struct OrganizationBody {
+    name: String,
+    /// The path of its logo on this host, or `null` when it has none.
+    logo: Option<String>,
+}
+
+/// The name and the logo of the organization a request names. An
+/// organization removed since the request was made is shown by no name:
+/// the request itself is refused when it is answered.
+async fn organization_shown(
+    state: &ConsentState,
+    tenant: &TenantContext,
+    here: &RequestAddress,
+    organization: OrganizationId,
+) -> Result<Option<OrganizationBody>, DomainError> {
+    let found = match state.organizations.get(tenant, organization).await {
+        Ok(found) => found,
+        Err(error) if error.kind() == hodor_kernel::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let logo = state
+        .branding
+        .logo(tenant, LogoOwner::Organization(organization))
+        .await?;
+    Ok(Some(OrganizationBody {
+        name: found.snapshot().name.as_str().to_owned(),
+        logo: logo.map(|logo| crate::branding::logo_address(here, &logo.sha256)),
+    }))
 }
 
 async fn describe(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
     let person = match signed_in(&state, &tenant, &headers).await {
@@ -222,6 +270,15 @@ async fn describe(
                     },
                 })
                 .collect();
+            let organization = match question.organization {
+                Some(organization) => {
+                    match organization_shown(&state, &tenant, &here, organization).await {
+                        Ok(shown) => shown,
+                        Err(error) => return Problem::from(error).into_response(),
+                    }
+                }
+                None => None,
+            };
             let registered = question.registered.is_some();
             let described = question.registered.unwrap_or_default();
             Json(QuestionBody {
@@ -233,6 +290,8 @@ async fn describe(
                 logo_uri: described.logo_uri,
                 policy_uri: described.policy_uri,
                 tos_uri: described.tos_uri,
+                organization,
+                authorization_details: question.authorization_details,
                 csrf_token: person.csrf_token,
             })
             .into_response()
@@ -264,7 +323,7 @@ struct ContinueBody {
 async fn answer(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -300,7 +359,7 @@ async fn answer(
         .await
     {
         Ok(true) => Json(ContinueBody {
-            next: format!("/t/{slug}/oauth2/authorize/resume"),
+            next: format!("{here}/oauth2/authorize/resume"),
         })
         .into_response(),
         Ok(false) => request_not_found(),
@@ -349,10 +408,10 @@ struct ConsentsBody {
 async fn list(
     State(state): State<ConsentState>,
     Extension(tenant): Extension<TenantContext>,
-    Extension(TenantSlug(slug)): Extension<TenantSlug>,
+    Extension(here): Extension<RequestAddress>,
     headers: HeaderMap,
 ) -> Response {
-    let issuer = format!("{}/t/{slug}", state.public_url.trim_end_matches('/'));
+    let issuer = here.issuer(&state.public_url);
     let person = match signed_in(&state, &tenant, &headers).await {
         Ok(person) => person,
         Err(response) => return *response,
@@ -476,16 +535,16 @@ mod tests {
         assert_eq!(
             sign_in_uri(
                 "https://portal.partner.example/start",
-                "https://id.example.com/t/acme"
+                "https://id.example.com/tenants/acme"
             ),
-            "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+            "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
         );
         assert_eq!(
             sign_in_uri(
                 "https://portal.partner.example/start?from=hodor",
-                "https://id.example.com/t/acme"
+                "https://id.example.com/tenants/acme"
             ),
-            "https://portal.partner.example/start?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ft%2Facme"
+            "https://portal.partner.example/start?from=hodor&iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme"
         );
     }
 }

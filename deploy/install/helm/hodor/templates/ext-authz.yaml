@@ -1,6 +1,12 @@
 {{- if .Values.extAuthz.enabled }}
 {{- $name := printf "%s-ext-authz" (include "hodor.fullname" .) }}
 {{- $config := include "hodor.extAuthzConfig" . }}
+{{- $items := list }}
+{{- range $i, $app := .Values.extAuthz.applications }}
+{{- with $app.apiKeySecretKey }}
+{{- $items = append $items (dict "key" . "path" (printf "app-%d" $i)) }}
+{{- end }}
+{{- end }}
 # hodor-ext-authz: Envoy's external authorization for the proxies of a service mesh, each check answered by
 # Hodor's Authorization API. docs/operations/hodor-ext-authz.md.
 apiVersion: v1
@@ -36,7 +42,7 @@ spec:
         {{- . | nindent 8 }}
         {{- end }}
       # The configuration is read once at start: a change of it restarts the pods. With mesh.provider, the
-      # pods join the mesh, since it proves who it is to Hodor with its mesh identity alone.
+      # pods join the mesh to receive checks from the protected proxies.
       {{- with include "hodor.podAnnotations" (list . true (merge (dict "checksum/config" ($config | sha256sum)) (.Values.extAuthz.podAnnotations | default dict))) }}
       {{- . | trim | nindent 6 }}
       {{- end }}
@@ -72,16 +78,43 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           volumeMounts:
+            {{- if .Values.extAuthz.jwtSvidSecretName }}
+            - name: jwt-svid
+              mountPath: /var/run/hodor-spiffe
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/hodor-ext-authz
               readOnly: true
+            {{- if $items }}
+            - name: api-keys
+              mountPath: /var/run/hodor-api-keys
+              readOnly: true
+            {{- end }}
           {{- include "hodor.probes" . | nindent 10 }}
           resources:
             {{- toYaml .Values.extAuthz.resources | nindent 12 }}
       volumes:
+        {{- if .Values.extAuthz.jwtSvidSecretName }}
+        - name: jwt-svid
+          secret:
+            secretName: {{ .Values.extAuthz.jwtSvidSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: svid
+                path: svid
+        {{- end }}
         - name: config
           configMap:
             name: {{ $name }}
+        {{- if $items }}
+        - name: api-keys
+          secret:
+            secretName: {{ .Values.extAuthz.apiKeySecretName | quote }}
+            defaultMode: 0440
+            items:
+              {{- toYaml $items | nindent 14 }}
+        {{- end }}
       {{- include "hodor.spread" (list . "ext-authz") | nindent 6 }}
       {{- with .Values.extAuthz.nodeSelector }}
       nodeSelector:

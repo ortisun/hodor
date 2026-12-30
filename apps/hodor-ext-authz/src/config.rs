@@ -74,7 +74,11 @@ struct MetadataFile {
 #[serde(deny_unknown_fields)]
 struct ApplicationFile {
     destination: String,
-    client_id: String,
+    client_id: Option<String>,
+    api_key_file: Option<String>,
+    svid_file: Option<String>,
+    #[serde(default)]
+    require_token: bool,
     #[serde(default)]
     audience: Option<String>,
     #[serde(default)]
@@ -127,14 +131,60 @@ pub struct Route {
     pub action: String,
 }
 
+/// How the adapter proves its identity to the Authorization API.
+#[derive(Debug, Clone)]
+pub enum Credential {
+    /// Client credentials with a forwarded SPIFFE certificate or a JWT-SVID.
+    Mesh(String, Option<String>),
+    /// A sensitive Authorization header loaded from a mounted Secret.
+    ApiKey(reqwest::header::HeaderValue),
+}
+
+impl Credential {
+    fn read(application: &ApplicationFile, url: &str) -> Result<Self, ConfigError> {
+        if let Some(path) = &application.svid_file
+            && (path.is_empty()
+                || application.client_id.is_none()
+                || application.api_key_file.is_some())
+        {
+            return Err(refused("svid_file requires a path and a client_id"));
+        }
+        match (&application.client_id, &application.api_key_file) {
+            (Some(client), None) if !client.is_empty() => {
+                Ok(Self::Mesh(client.clone(), application.svid_file.clone()))
+            }
+            (None, Some(path)) if !path.is_empty() => {
+                if !url.starts_with("https://") {
+                    return Err(refused("api_key_file requires an HTTPS hodor.url"));
+                }
+                let text = std::fs::read_to_string(path)
+                    .map_err(|_| refused("cannot read api_key_file"))?;
+                let key = text.trim_end_matches(['\r', '\n']);
+                if !key.strip_prefix("hodor_ak_").is_some_and(|suffix| {
+                    suffix.len() == 64 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) {
+                    return Err(refused("invalid Hodor API key file"));
+                }
+                let mut header = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
+                    .map_err(|_| refused("invalid Hodor API key file"))?;
+                header.set_sensitive(true);
+                Ok(Self::ApiKey(header))
+            }
+            _ => Err(refused("supply exactly one of client_id and api_key_file")),
+        }
+    }
+}
+
 /// One protected application.
 #[derive(Debug, Clone)]
 pub struct Application {
     /// The workload's identity, as Envoy gives it in
     /// `destination.principal`.
     pub destination: String,
-    /// The application's client, bound to the adapter's identity.
-    pub client_id: String,
+    /// A credential scoped to this application.
+    pub credential: Credential,
+    /// A caller's mesh identity alone is insufficient.
+    pub require_token: bool,
     /// The audience of the application's resource server, which the
     /// checked token's `aud` must hold.
     pub audience: String,
@@ -184,7 +234,7 @@ impl Settings {
                 return Err(refused("hodor.issuer, when given, is not empty"));
             }
             Some(issuer) => issuer,
-            None => format!("{hodor_url}/t/{tenant}"),
+            None => format!("{hodor_url}/tenants/{tenant}"),
         };
         let timeout = match file.hodor.timeout_milliseconds {
             None => DEFAULT_TIMEOUT,
@@ -210,10 +260,9 @@ impl Settings {
                     application.destination
                 )));
             }
-            if application.client_id.is_empty() {
-                return Err(refused(format!(
-                    "applications[{index}].client_id is not empty"
-                )));
+            let credential = Credential::read(&application, &hodor_url)?;
+            if application.require_token && token.is_none() {
+                return Err(refused("require_token needs a token source"));
             }
             let audience = match application.audience {
                 Some(audience) if !audience.is_empty() => audience,
@@ -237,7 +286,8 @@ impl Settings {
                 .collect::<Result<Vec<_>, _>>()?;
             applications.push(Application {
                 destination: application.destination,
-                client_id: application.client_id,
+                credential,
+                require_token: application.require_token,
                 audience,
                 routes,
             });
@@ -255,21 +305,21 @@ impl Settings {
     /// The token endpoint of the tenant.
     #[must_use]
     pub fn token_endpoint(&self) -> String {
-        format!("{}/t/{}/oauth2/token", self.hodor_url, self.tenant)
+        format!("{}/tenants/{}/oauth2/token", self.hodor_url, self.tenant)
     }
 
     /// The tenant's published key set, at Hodor's own address: the set
     /// discovery names as `jwks_uri`, `<issuer>/oauth2/jwks`.
     #[must_use]
     pub fn key_set_endpoint(&self) -> String {
-        format!("{}/t/{}/oauth2/jwks", self.hodor_url, self.tenant)
+        format!("{}/tenants/{}/oauth2/jwks", self.hodor_url, self.tenant)
     }
 
     /// The Authorization API's `evaluate` of the tenant.
     #[must_use]
     pub fn evaluate_endpoint(&self) -> String {
         format!(
-            "{}/t/{}/api/v1/authorization/evaluate",
+            "{}/tenants/{}/api/v1/authorization/evaluate",
             self.hodor_url, self.tenant
         )
     }
@@ -363,22 +413,39 @@ mod tests {
     fn the_smallest_file_takes_the_defaults() {
         let settings = Settings::from_json(SMALLEST).expect("read");
         assert_eq!(settings.hodor_url, "http://hodor:8080");
-        assert_eq!(settings.issuer, "http://hodor:8080/t/acme");
+        assert_eq!(settings.issuer, "http://hodor:8080/tenants/acme");
         assert_eq!(settings.timeout, DEFAULT_TIMEOUT);
         assert_eq!(settings.token, None);
         assert!(settings.applications.is_empty());
         assert_eq!(
             settings.token_endpoint(),
-            "http://hodor:8080/t/acme/oauth2/token"
+            "http://hodor:8080/tenants/acme/oauth2/token"
         );
         assert_eq!(
             settings.evaluate_endpoint(),
-            "http://hodor:8080/t/acme/api/v1/authorization/evaluate"
+            "http://hodor:8080/tenants/acme/api/v1/authorization/evaluate"
         );
         assert_eq!(
             settings.key_set_endpoint(),
-            "http://hodor:8080/t/acme/oauth2/jwks"
+            "http://hodor:8080/tenants/acme/oauth2/jwks"
         );
+    }
+
+    #[test]
+    fn credentials_are_exclusive_and_api_keys_require_tls() {
+        for (fields, reason) in [
+            (r#""client_id":"c","api_key_file":"/key""#, "exactly one"),
+            (r#""api_key_file":"/key""#, "HTTPS"),
+            (r#""client_id":"c","require_token":true"#, "token source"),
+        ] {
+            let file = format!(
+                r#"{{
+                "hodor": {{"url":"http://hodor","tenant":"acme"}},
+                "applications":[{{"destination":"orders","audience":"orders",{fields}}}]
+            }}"#
+            );
+            assert!(refusal(&file).contains(reason));
+        }
     }
 
     #[test]
@@ -386,7 +453,7 @@ mod tests {
         let settings = Settings::from_json(
             r#"{
               "hodor": { "url": "https://hodor.example/", "tenant": "acme",
-                         "issuer": "https://login.example.com/t/acme", "timeout_milliseconds": 250 },
+                         "issuer": "https://login.example.com/tenants/acme", "timeout_milliseconds": 250 },
               "token": { "metadata": { "key": "hodor" } },
               "applications": [
                 { "destination": "spiffe://cluster.local/ns/shop/sa/orders", "client_id": "c1",
@@ -400,7 +467,7 @@ mod tests {
         )
         .expect("read");
         assert_eq!(settings.hodor_url, "https://hodor.example");
-        assert_eq!(settings.issuer, "https://login.example.com/t/acme");
+        assert_eq!(settings.issuer, "https://login.example.com/tenants/acme");
         assert_eq!(settings.timeout, Duration::from_millis(250));
         assert_eq!(
             settings.token,
@@ -427,7 +494,7 @@ mod tests {
         );
         let bearer = Settings::from_json(
             r#"{ "hodor": { "url": "https://hodor.example", "tenant": "acme",
-                            "issuer": "https://login.example.com/t/acme" },
+                            "issuer": "https://login.example.com/tenants/acme" },
                  "token": "bearer" }"#,
         )
         .expect("read");
@@ -435,7 +502,7 @@ mod tests {
         // The set is read at Hodor's own address, whatever the issuer.
         assert_eq!(
             bearer.key_set_endpoint(),
-            "https://hodor.example/t/acme/oauth2/jwks"
+            "https://hodor.example/tenants/acme/oauth2/jwks"
         );
     }
 

@@ -19,7 +19,7 @@ The stack uses the ports 8080, 9090, 8025, 8428, 9400, 9500 and 10428 on `localh
 
 ## 0. Get the code
 
-The branch `main` holds the latest release, 0.7.0, whose [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#070---2026-12-05) says what it holds and what it is not ready for; the work towards the next one happens on `develop`. Clone the release and run every command of this page from the root of the checkout:
+The branch `main` holds the latest release. Its [changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md) lists the features and limitations of each version. This guide uses the tenant paths introduced in 0.8.0. For a preview before the release reaches `main`, clone with `--branch develop`. Run the commands from the root of the checkout.
 
 ```bash
 git clone https://github.com/ortisun/hodor.git
@@ -55,11 +55,11 @@ Everything in Hodor belongs to a tenant. Create one that lets people register th
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server tenant create --slug acme --name "Acme" --open-registration
 ```
 
-The tenant's pages are now at <http://localhost:8080/t/acme/account>.
+The tenant's pages are now at <http://localhost:8080/tenants/acme/account>.
 
 ## 3. Register and sign in
 
-1. Open <http://localhost:8080/t/acme/account/register> and give an email address. Any address works: nothing leaves the machine.
+1. Open <http://localhost:8080/tenants/acme/account/register> and give an email address. Any address works: nothing leaves the machine.
 2. Open the mail server at <http://localhost:8025>, read the message and follow its link.
 3. Choose a password of 12 characters or more. One found in a list of breached passwords is refused: the development stack reads a short list of its own, `deploy/docker/breached-passwords.txt`, where `passwordpassword` is, instead of asking a service outside.
 4. Sign in with the address and the password.
@@ -81,13 +81,13 @@ Use the address you registered with. The command prints the token once; it lives
 The tenant's users, through [the administration interface](../api/admin-api.md):
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users -H 'Authorization: Bearer <the token>'
 ```
 
 The audit log: every registration, sign-in, refusal and lockout, each with who did it and when.
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/audit-records -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/audit-records -H 'Authorization: Bearer <the token>'
 ```
 
 Whether anyone has changed that log since it was written:
@@ -104,7 +104,7 @@ The traces of the requests you made are at <http://localhost:10428/select/vmui>,
 |---|---|
 | [Signing in through identity providers](../examples/signing-in-through-identity-providers.md) | The stack's OpenID Connect provider, LDAP directory and SAML identity provider, added to `acme` and signed in through; and what GitHub needs |
 | [Calling the administration interface](../examples/administration-interface.md) | The token of step 4 used with `curl`: users, sessions, the audit log, identity providers |
-| [A tenant and its first administrator](../examples/first-tenant-and-administrator.md) | A tenant where only administrators add people, and its admin console at `/t/{slug}/console` |
+| [A tenant and its first administrator](../examples/first-tenant-and-administrator.md) | A tenant where only administrators add people, and its admin console at `/tenants/{slug}/console` |
 
 ## The demonstration
 
@@ -140,6 +140,8 @@ If the stack is on other ports, tell the script: `HODOR_URL`, `HODOR_MAIL_URL`, 
 
 ## The demonstration of Milestone 2
 
+This also exercises Milestone 24. The script starts a temporary CoreDNS container on the Compose network and mounts a read-only zone for the test domain. Only the verification command uses that resolver. The container stops after verification and no public DNS record changes.
+
 [Milestone 2](../product/epics.md#milestone-2-signing-in-with-external-identities) lets people sign in with an identity they already have elsewhere. Its demonstration does what a person would do in a browser, through the development providers of the stack: an OpenID Connect provider, an LDAP directory and a SAML identity provider, all of which let anyone sign in as anyone.
 
 With the stack running:
@@ -154,12 +156,15 @@ python3 deploy/demo/external_identities.py
 | The first sign-in | A person signs in through it and is created, with the address the provider vouched for |
 | The second sign-in | The same person signs in again and is the same user |
 | No takeover | Someone who registered with a password keeps their account to themselves: the provider vouching for their address does not let anyone into it |
+| Linking with proof of control | Someone who registered with a password and arrives through the provider with the same address is asked to sign in to the account; once they do, in the same sign-in, the provider is linked to it and signs them in to it from then on |
 | Tenants apart | The provider of the first tenant does not exist in a second one |
+| GitLab, LinkedIn and Facebook | The development provider, answering as a GitLab instance under a path, as LinkedIn and as Facebook: GitLab creates a person, LinkedIn creates nobody with an address it does not vouch for, and Facebook signs in only a person who linked it from the account page |
 | A directory | A person signs in through the LDAP directory, with what they would type on the page |
 | A SAML identity provider | A person signs in through the SAML identity provider: the request, the signed response posted back by the browser, the receipt, the finish |
 | A tampered response | The same, with the subject of the signed response changed on the way: refused, and the audit log says why, `digest` |
+| Verified domain routing | Claim a domain and create a routing rule. Before verification the tenant still offers local sign-in. After the TXT record matches, only the selected provider appears. The second tenant continues to offer local sign-in for the same address. |
 
-It ends with `The demonstration passed.` It can be run again and again, and runs in continuous integration after the one of Milestone 1. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_SAML_PROVIDER_URL` where the SAML identity provider is, `http://localhost:9500` unless set.
+It ends with `The demonstration passed.` It can be run again and again, and runs in continuous integration after the one of Milestone 1. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, `HODOR_SAML_PROVIDER_URL` where the SAML identity provider is, `http://localhost:9500` unless set, and `HODOR_PROVIDER_URL` where the development provider is, `http://localhost:9400` unless set.
 
 ## The demonstration of Milestone 3
 
@@ -197,9 +202,12 @@ python3 deploy/demo/strong_authentication.py
 |---|---|
 | A tenant, and a person in it | A new tenant with a signing key and three assurance levels, one of them phishing-resistant; a person registers with a password |
 | An application | The operator registers a first-party application and a confidential client with the command-line tool |
+| Tenant branding and messages | Save an accessible theme, check stylesheet isolation, preview text and HTML, save a template and deny access from another tenant |
+| Edit and publish a tenant flow | Register a flow editor with a second factor, copy the built-in flow, remove unused methods and publish the draft with its digest and the current version tag |
 | Signed in with a password | The application gets a code at once; its ID token and access token, checked against the tenant's key set, say `amr` `pwd` and the single-factor level |
 | An authenticator application | The person sets one up from their own session and confirms it with a code; ten recovery codes come with it |
 | A step-up | The application asks for the multi-factor level in the middle of the same session: the person is asked for the code of the application and nothing else, and the new tokens say `pwd`, `otp` and `mfa` |
+| Recognized browsers | A recent step-up allows the person to trust this browser. The script checks isolation, removes the browser and verifies the sign-in history. |
 | A tenant that requires a second factor | With the policy turned on, the password alone no longer completes a sign-in; the code does |
 | A recovery code | A recovery code stands in for the code once, and is refused the second time |
 | A passkey | The person registers one, then signs in with it alone, with no identifier and no password. Asked for the phishing-resistant level, the application gets a code at once, and the tokens say `pop`, `user` and `mfa` |
@@ -340,7 +348,7 @@ It needs Docker, kind, `kubectl`, Helm and OpenSSL besides Python 3, and about 2
 | Step | What it shows |
 |---|---|
 | A kind cluster with Hodor's image | The cluster `hodor-milestone-10`, made the first time and taken as it is after. The image `hodor:milestone-10`, built from the checkout when Docker does not have it, and loaded into the cluster |
-| Istio | Istio 1.30.8, installed with its charts, whose trust domain is `cluster.local`: a workload's certificate names it `spiffe://cluster.local/ns/<namespace>/sa/<service account>`. Its sidecars are Kubernetes's own sidecar containers, which start before the pod's other containers |
+| Istio | Istio 1.32.2, installed with its charts, whose trust domain is `cluster.local`: a workload's certificate names it `spiffe://cluster.local/ns/<namespace>/sa/<service account>`. Its sidecars are Kubernetes's own sidecar containers, which start before the pod's other containers |
 | SPIRE | SPIRE 1.15.5: a server of the trust domain `workloads.example.org`, with its SPIFFE bundle endpoint at `https://spire-server.spire.svc:8443`, and an agent on the node, which gives the pods of the service account `payroll` the identity `spiffe://workloads.example.org/ns/payroll/sa/payroll`. A second server, of `elsewhere.example.org`, which no tenant trusts. The bundle endpoint's certificate is made by the script with OpenSSL, under an authority of its own |
 | Hodor in the mesh | The chart, with the stand-ins of [trying the chart](install-on-kubernetes.md#trying-the-chart-on-a-cluster-of-your-own), in a namespace Istio injects its sidecar into: the sidecar named as the trusted proxy and `X-Forwarded-Client-Cert` as the identity header, as [the identity of a workload](install-on-kubernetes.md#the-identity-of-a-workload) says, and the demonstration's authority in `outboundAuthorities`. Two workloads: `payroll`, in the mesh and under SPIRE, and `outsider`, in neither |
 | Two tenants, and their administrators | Made with the command-line tool, in the server's pod |
@@ -376,7 +384,7 @@ It needs Docker, kind, `kubectl`, Helm and OpenSSL besides Python 3, and about 3
 | Step | What it shows |
 |---|---|
 | A kind cluster with Hodor's images | The cluster `hodor-milestone-11-istio` or `hodor-milestone-11-linkerd`, made the first time and taken as it is after. The images `hodor:milestone-11` and `hodor-ext-authz:milestone-11`, built from the checkout when Docker does not have them, and loaded into the cluster |
-| The mesh and its gateway | Istio 1.30.8 with native sidecars, `hodor-ext-authz` named as a provider in its mesh configuration, and its ingress gateway from the chart `gateway`, which runs as `spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway`. Or Envoy Gateway 1.10.0, then Linkerd edge-26.11.1 with a trust anchor and an identity issuer the script makes with OpenSSL, and Envoy Gateway's proxies meshed by Linkerd, their listeners' ports left out of the proxy, as `edge-gateway.envoy-gateway-system.serviceaccount.identity.linkerd.cluster.local`. Envoy Gateway serves Orders over TLS, with a certificate the script makes for `orders.example.com` |
+| The mesh and its gateway | Istio 1.32.2 with native sidecars, `hodor-ext-authz` named as a provider in its mesh configuration, and its ingress gateway from the chart `gateway`, which runs as `spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway`. Or Envoy Gateway 1.10.0, then Linkerd edge-26.11.1 with a trust anchor and an identity issuer the script makes with OpenSSL, and Envoy Gateway's proxies meshed by Linkerd, their listeners' ports left out of the proxy, as `edge-gateway.envoy-gateway-system.serviceaccount.identity.linkerd.cluster.local`. Envoy Gateway serves Orders over TLS, with a certificate the script makes for `orders.example.com` |
 | The workloads | In the namespace `shop`, in the mesh: `orders`, the protected application, which answers with the headers it received; `web`, whose service account will hold Orders' role; `stranger`, whose service account will hold none. In `outside`, out of it: `visitor-a` and `visitor-b`, two clients at two addresses. Each client runs `deploy/demo/service-mesh/client.py` in its own pod |
 | Hodor in the mesh by `mesh.provider` | The chart, with the stand-ins of [trying the chart](install-on-kubernetes.md#trying-the-chart-on-a-cluster-of-your-own), in a namespace with no label: `mesh.provider` gives the server, the worker and the migration job their proxy, and the stand-in database and mail server stay out of the mesh. The gateway is named in `gatewayIdentities`, and the network policy lets in only the gateway's namespace and `shop` |
 | A tenant, its administrator, and the mesh's trust domain | Made with the command-line tool, in the server's pod; `cluster.local` as checked by the mesh |
@@ -414,7 +422,7 @@ It needs Docker, kind, `kubectl`, Helm and OpenSSL besides Python 3, and about 3
 | Step | What it shows |
 |---|---|
 | Two new kind clusters with Hodor's images | `hodor-milestone-12-istio` and `hodor-milestone-12-linkerd`, made for each run after removing those a run before left, their pods and services on addresses of their own. The images `hodor:milestone-12` and `hodor-cert-manager-issuer:milestone-12`, built from the checkout when Docker does not have them, and loaded into the clusters |
-| Istio | Istio 1.30.8, installed with its charts, whose trust domain is `east.acme.example`: a workload's certificate names it `spiffe://east.acme.example/ns/<namespace>/sa/<service account>`, for an ECDSA key, since Linkerd's proxy takes no RSA client certificate. It starts on a root of its own |
+| Istio | Istio 1.32.2, installed with its charts, whose trust domain is `east.acme.example`: a workload's certificate names it `spiffe://east.acme.example/ns/<namespace>/sa/<service account>`, for an ECDSA key, since Linkerd's proxy takes no RSA client certificate. It starts on a root of its own |
 | cert-manager in both clusters | cert-manager 1.21.3, its controller run with the feature gate `UseCertificateRequestBasicConstraints`, so that the requests it writes ask for an authority, as [cert-manager's issuer](hodor-cert-manager-issuer.md#what-it-signs) says |
 | Hodor in the Istio mesh, the authority off | The chart, with the stand-ins of [trying the chart](install-on-kubernetes.md#trying-the-chart-on-a-cluster-of-your-own), in a namespace Istio injects its sidecar into, the sidecar named as the trusted proxy and `X-Forwarded-Client-Cert` as the identity header. The sidecar in front of Hodor's server writes the caller's certificate and its chain into the header, which Istio does not do unless told: the tenant's trust domains of the authority have a bundle, and Hodor checks the certificate against it. A Service on a port of the node, where the Linkerd cluster reaches Hodor. A workload in the mesh, `payroll`, whose sidecar writes the certificate it holds into a volume its container shares |
 | Two tenants, and their administrators | Made with the command-line tool, in the server's pod |
@@ -720,6 +728,32 @@ python3 deploy/demo/the_consoles_completed.py
 The worker of the stack looks for deletions that are due every minute, `HODOR_CLEANUP_INTERVAL_MS`, so the last step waits up to a minute. The console's own screens, and the keyboard alone, are shown by [its browser tests](../architecture/admin-console.md#the-browser-tests).
 
 It ends with `The demonstration of Milestone 23 passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 22. The variables of [the first demonstration](#the-demonstration) tell it where the stack is, and `HODOR_WEBHOOK_RECEIVER_URL` where the receiver of webhooks is.
+
+## The demonstration of the device authorization grant
+
+[The device authorization grant](../architecture/contexts/oauth.md#the-device-authorization-grant), Issue-195 of [Milestone 27](../product/epics.md#milestone-27-devices-assertions-and-detailed-requests), lets a device without a keyboard sign a person in through a code typed on their phone. Its demonstration plays a television's client, Ana on her phone, and Bruno in another tenant:
+
+```bash
+python3 deploy/demo/device_authorization.py
+```
+
+| Step | What it shows |
+|---|---|
+| Two tenants, their administrators, Ana and Bruno | Two tenants, each with a signing key and a first administrator made with the command-line tool; Ana in the first, Bruno in the second |
+| Discovery names the endpoint and the grant | The first tenant's discovery names `device_authorization_endpoint` and `urn:ietf:params:oauth:grant-type:device_code` |
+| A television's client asks for a code, and polls | A public client with the grant and `refresh_token` asks for `openid offline_access`: a device code, a user code of two groups of four letters, the device page and an interval of 5 seconds. Its first poll is `authorization_pending`, the one right after it `slow_down`. A client without the grant is refused `unauthorized_client` |
+| Another client's poll with the code | A second client of the tenant polls with the television's device code: `invalid_grant`, and the request is untouched |
+| Ana types the code on her phone | Signed in, she types the code in small letters without the hyphen: the page is told the application's name and its scopes, `offline_access` among them. Bruno, signed in to his own tenant, types the same code there: `oauth.user_code_unknown` |
+| She allows, and the code is used | Her answer approves the request; the same code typed again is `oauth.user_code_unknown` |
+| The television gets its tokens, once | After the interval, grown by the `slow_down`, the next poll answers an access token, a refresh token and an ID token whose subject is Ana; the poll after it is `invalid_grant` |
+| A request denied | A second request, denied on the phone: the next poll is `access_denied` |
+| Guessing is limited per address | With the second tenant's own bound on `device_verification` per address set to 5, five codes guessed in a minute are `oauth.user_code_unknown` and the sixth is answered `429` with `Retry-After` |
+| Partner assertion | A confidential client exchanges a signed assertion for access limited to reading invoices. The same assertion cannot be used twice. |
+| Detailed consent | The device requests access to invoice 42. Invalid details are rejected. Ana sees the invoice before approval and the access token carries exactly the approved details. |
+
+A request that expires is answered `expired_token`; it lives ten minutes, too long for the demonstration, so the server's tests show it.
+
+It ends with `The demonstration of the device authorization grant passed.` It can be run again and again, and runs in continuous integration after the demonstration of Milestone 23. The variables of [the first demonstration](#the-demonstration) tell it where the stack is.
 
 ## Stop
 

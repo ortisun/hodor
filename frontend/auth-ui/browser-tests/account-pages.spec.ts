@@ -77,7 +77,7 @@ async function signInTo(page: Page, tenant: string, client: string, name: string
     "framenavigated",
     (frame) => frame === page.mainFrame() && frame.url().startsWith("chrome-error:"),
   );
-  await page.goto(`${SERVER}/t/${tenant}/oauth2/authorize?${query.toString()}`).catch(() => undefined);
+  await page.goto(`${SERVER}/tenants/${tenant}/oauth2/authorize?${query.toString()}`).catch(() => undefined);
   const sent = await request;
   await errorPage;
   expect(new URL(sent.url()).searchParams.get("code")).toBeTruthy();

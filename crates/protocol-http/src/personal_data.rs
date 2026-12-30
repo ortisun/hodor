@@ -60,6 +60,11 @@ impl std::fmt::Debug for PersonalData {
     }
 }
 
+pub(crate) fn device_body(device: &hodor_session::api::Device, current: bool) -> serde_json::Value {
+    serde_json::json!({"id":device.id.to_string(),"current":current,"host":device.host,
+    "first_seen":written(device.first_seen),"last_seen":written(device.last_seen),
+    "description":device.description,"trusted_until":device.trusted_until.map(written)})
+}
 fn written(moment: Timestamp) -> String {
     moment.format(&Rfc3339).unwrap_or_default()
 }
@@ -74,6 +79,8 @@ struct Document {
     organizations: Vec<OrganizationBody>,
     factors: FactorsBody,
     sessions: Vec<SessionBody>,
+    devices: Vec<serde_json::Value>,
+    sign_ins: Vec<SignInBody>,
     consents: Vec<ConsentBody>,
     consent_history: Vec<HistoryBody>,
     linked_identities: Vec<LinkBody>,
@@ -125,7 +132,37 @@ struct FactorsBody {
 }
 
 #[derive(Serialize)]
+pub(crate) struct SignInBody {
+    recorded_at: String,
+    outcome: String,
+    session_id: Option<String>,
+    assurance: &'static str,
+    methods: Vec<String>,
+    description: Option<String>,
+    address: Option<String>,
+    host: Option<String>,
+    location: Option<hodor_session::api::Place>,
+}
+
+impl From<hodor_session::api::SignInRecord> for SignInBody {
+    fn from(entry: hodor_session::api::SignInRecord) -> Self {
+        Self {
+            recorded_at: written(entry.recorded_at),
+            outcome: entry.outcome,
+            session_id: entry.session_id.map(|id| id.to_string()),
+            assurance: entry.assurance.as_str(),
+            methods: entry.methods,
+            description: entry.client.description,
+            address: entry.client.address,
+            host: entry.host,
+            location: entry.location,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct SessionBody {
+    location: Option<hodor_session::api::Place>,
     id: String,
     started_at: String,
     last_activity_at: String,
@@ -258,6 +295,7 @@ fn session_body(
     };
     SessionBody {
         id: state.id.to_string(),
+        location: state.location.clone(),
         started_at: written(state.started_at),
         last_activity_at: written(state.last_activity_at),
         expires_at: written(session.expires_at()),
@@ -426,6 +464,20 @@ impl PersonalData {
             organizations,
             factors,
             sessions,
+            devices: self
+                .sessions
+                .devices(tenant, person)
+                .await?
+                .iter()
+                .map(|d| device_body(d, false))
+                .collect(),
+            sign_ins: self
+                .sessions
+                .sign_ins(tenant, person, true)
+                .await?
+                .into_iter()
+                .map(SignInBody::from)
+                .collect(),
             consents,
             consent_history,
             linked_identities,

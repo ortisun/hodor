@@ -1,8 +1,26 @@
-# Architecture Decision Records
+# Architecture decision records
 
-Format: context, decision, consequences, alternatives considered. A decision record is immutable once accepted; a change of mind is a new decision record that supersedes the old one.
+This directory records choices that constrain Hodor's architecture, security model, interfaces, releases or operations. Each record keeps its context, decision, consequences and alternatives together so that later work can recover the reason behind the current design.
 
-All records below are **Proposed** unless marked otherwise: they become Accepted when the design review signs them off.
+## Lifecycle and editing rules
+
+- A new record starts as **Proposed**.
+- Design review may change its status to **Accepted**.
+- An accepted record is historical. A later change gets a new record that names and supersedes the earlier one.
+- Records are never renumbered or reused. Gaps in the sequence are intentional.
+- An implementation may lag a decision. Check the [progress report](../product/progress.md) and the specification pages linked from the record before relying on the behavior.
+
+## Adding a decision
+
+1. Follow the headings and tone of a recent record in the same area.
+2. Use the next unused four-digit number and a short lowercase filename.
+3. Explain the forces behind the choice, the chosen behavior, its consequences and the alternatives considered.
+4. Link the record from this index and from every specification page it constrains.
+5. Add or update tests when the decision describes behavior already implemented.
+
+The [working conventions](../development/conventions.md) define the documentation-first workflow. The `Status` line inside each record is authoritative. Some index entries also show **Accepted** for quick scanning.
+
+## Decision index
 
 | # | Decision |
 |---|---|
@@ -122,3 +140,14 @@ All records below are **Proposed** unless marked otherwise: they become Accepted
 | [0123](0123-verified-domains.md) | A tenant proves a domain with a DNS TXT record holding a random token it is given; the worker checks it again every day and takes it away after 72 hours of answers that the record is missing, never for a lookup that failed; a verified domain is held by one tenant at a time in a table of the platform, and claiming blocks nobody (Accepted) |
 | [0124](0124-apple-and-microsoft-accounts-of-any-organization.md) | Apple and Microsoft accounts of any organization are two kinds of provider; Apple's private key is handed to the key provider, which signs every client secret, and Apple's answer posted by a form is checked as it arrives and finished by the browser that carried it; a Microsoft provider names the organizations it lets in, or says it lets in any, and each token's issuer is its own organization's (Accepted) |
 | [0125](0125-routing-and-home-realm-discovery.md) | A tenant's routing rules, of the tenant or of one application, choose by a verified domain, an application and the network a sign-in comes from which providers the sign-in page offers and whether Hodor's own ways are allowed; the first rule that matches decides, the server holds every way in to it, and the answer depends on nothing about accounts |
+| [0126](0126-facebook-linkedin-and-gitlab.md) | Facebook and LinkedIn are two kinds of provider and GitLab is an OpenID Connect provider; Facebook's Graph interface is asked who a person is by their application-scoped identifier and never vouches for an address, so a Facebook provider creates nobody; LinkedIn's quirks are accepted for its kind only; neither can be told to trust email (Accepted) |
+| [0127](0127-linking-with-proof-of-control.md) | When an identity of a provider arrives with an address an account of the tenant has, the person proves that account in the same sign-in with its own way in, and the identity is linked when the sign-in completes; a provider links by itself only for the domains an administrator names for it, verified by the tenant, into an account whose address Hodor verified and that holds no link of a provider not trusted for that domain; every link and unlink records how it was proved (Accepted) |
+| [0128](0128-the-device-authorization-grant.md) | The device authorization grant is a grant of a client, public or confidential; a person types a user code of eight consonants on a hosted page, signed in, and confirms the application it names; the device polls the token endpoint as a backchannel client does, and the codes live ten minutes (Accepted) |
+| [0129](0129-a-tenants-brand.md) | A tenant's brand is its name, a PNG logo that Hodor decodes, writes again and serves itself, six colors checked for contrast from which Hodor writes the style sheet, a message on the sign-in page and a default language; an organization has a logo of its own, shown on the consent page (Accepted) |
+| [0130](0130-providers-lifecycle-and-what-they-say.md) | A provider says what happens to its people when it is disabled, keep, end their sessions or unlink, and the worker applies it in batches; at every sign-in it brings a person's profile and custom attributes up to date under a precedence per field, the provider's, the person's or once; and it gives and takes away the groups its mappings name, from the exact values of a claim |
+| [0131](0131-a-tenants-own-host.md) | A tenant makes one of its verified domains its host, where every address of the tenant is answered without the path prefix and the issuer is the host itself; the installation's address keeps the prefix and its own issuer, and what a client or a browser carries is good only at the address it was made at; the operator's web server holds the certificates, and Hodor tells it which names are hosts |
+| [0132](0132-a-tenants-messages.md) | A tenant writes its messages per template and language in a small part of Markdown with placeholders, from which Hodor writes the HTML and its text alternative; a link goes only where Hodor's own value points; a preview shows a message before it is saved; and a tenant sends from an address on a domain it verified, once the operator allows it, falling back to Hodor's templates and address (Proposed) |
+| [0133](0133-the-jwt-bearer-grant.md) | A tenant names the issuers whose assertions it trusts, each with its keys or key set address, its algorithms, the clients that may present its assertions, the scopes it may give and one rule that maps `sub` to a person or a workload; a confidential client trades an assertion that is short-lived, for this tenant and used once, for an access token and nothing more |
+| [0134](0134-hotp-text-messages-and-phone-numbers.md) | HOTP is a second factor whose counter only moves forward, through a look-ahead window of ten and a resynchronization by two codes in a row; a phone number is a login identifier only once a code texted to it was typed back, one per person and unique in the tenant; a code by text message is a step of the flow or an alternative, off by default, never phishing-resistant, sent through a port with a Twilio adapter, a relay of the operator's and a development receiver (Accepted) |
+| [0135](0135-editing-sign-in-flows.md) | A tenant edits its one sign-in flow as numbered versions, a draft changed under its tag and final once it runs; a version is checked by every rule, simulated against a person and a context with nothing happening, and run in report-only beside the flow in force without changing a sign-in; a choice among second factors at one step; publishing never leaves the tenant without an administrator who can sign in, and a rollback publishes the version before |
+| [0136](0136-rich-authorization-requests.md) | Types of `authorization_details` belong to a resource server, unique in the tenant, and are checked by Hodor's own reading of a closed profile of JSON Schema 2020-12 that fetches nothing and matches patterns in linear time; a request with details always asks the person, in the administrator's words with the client's values shown only as values; details are kept on the grant, carried in the access token filtered by audience, in the token response and at introspection, and narrowed by one rule of coverage but never widened |

@@ -1,9 +1,11 @@
 // Where the console is, read from the address. The tenant is part of
-// every address of the console: a tab never changes tenant on its own.
-// See docs/architecture/admin-console.md.
+// every address of the console: a tab never changes tenant on its own. On
+// the installation's address it is named by `/tenants/{slug}`; on the tenant's
+// own host by the host alone, where every path is the same without the
+// prefix. See docs/architecture/admin-console.md.
 
 /**
- * The addresses of the console's screens, under `/t/{tenant}/console`:
+ * The addresses of the console's screens, under `/tenants/{tenant}/console`:
  * the screen's name and the parts of its address, `{id}` for an
  * identifier and `{number}` for a whole number, kept as the text the
  * address wrote: an audit record's sequence may be past what a JavaScript
@@ -55,8 +57,11 @@ const ADDRESSES = {
   settings: "settings",
   routingRules: "routing-rules",
   routingRule: "routing-rules/{id}",
+  flow: "flow",
+  flowVersion: "flow/versions/{number}",
   domains: "domains",
   domain: "domains/{id}",
+  messages: "messages",
 } as const;
 
 type Addresses = typeof ADDRESSES;
@@ -70,7 +75,10 @@ type Named<Name extends keyof Addresses> = Addresses[Name] extends `${string}{id
 export type Screen = { [Name in keyof Addresses]: Named<Name> }[keyof Addresses];
 
 export interface Place {
+  /** What names the tenant: its slug, or the host on the tenant's own host. */
   tenant: string;
+  /** What every path of the tenant starts with: `/tenants/{slug}`, or nothing on the tenant's own host. */
+  base: string;
   /** `null` when the address is under the console and names no screen it has. */
   screen: Screen | null;
 }
@@ -96,14 +104,21 @@ export function isIdentifier(text: string): boolean {
   return IDENTIFIER.test(text);
 }
 
-/** The tenant and the screen an address names; `null` when it is not the console's. */
-export function placeOf(pathname: string): Place | null {
+/**
+ * The tenant and the screen an address names; `null` when it is not the
+ * console's. On the tenant's own host `hostname`, the server resolved the
+ * tenant from it, and the address starts with `/console`.
+ */
+export function placeOf(pathname: string, hostname = ""): Place | null {
   const parts = pathname.split("/").filter((part) => part !== "");
-  const [t, tenant, console, ...rest] = parts;
-  if (t !== "t" || tenant === undefined || !TENANT.test(tenant) || console !== "console") {
+  if (parts[0] === "console" && hostname !== "") {
+    return { tenant: hostname, base: "", screen: screenOf(parts.slice(1)) };
+  }
+  const [prefix, tenant, console, ...rest] = parts;
+  if (prefix !== "tenants" || tenant === undefined || !TENANT.test(tenant) || console !== "console") {
     return null;
   }
-  return { tenant, screen: screenOf(rest) };
+  return { tenant, base: `/tenants/${tenant}`, screen: screenOf(rest) };
 }
 
 function screenOf(rest: string[]): Screen | null {
@@ -133,25 +148,25 @@ function screenOf(rest: string[]): Screen | null {
   return null;
 }
 
-/** The address of a screen of a tenant's console. */
-export function pathOf(tenant: string, screen: Screen): string {
+/** The address of a screen of the console of the tenant whose paths start with `base`. */
+export function pathOf(base: string, screen: Screen): string {
   const address: string = ADDRESSES[screen.name];
   const filled = address
     .replace("{id}", "id" in screen ? screen.id : "")
     .replace("{number}", "number" in screen ? screen.number : "");
-  return filled === "" ? `/t/${tenant}/console` : `/t/${tenant}/console/${filled}`;
+  return filled === "" ? `${base}/console` : `${base}/console/${filled}`;
 }
 
 /** Where a person signs in, and where they land when they have no access here. */
-export function signInPath(tenant: string): string {
-  return `/t/${tenant}/account/sign-in`;
+export function signInPath(base: string): string {
+  return `${base}/account/sign-in`;
 }
 
-export function accountPath(tenant: string): string {
-  return `/t/${tenant}/account`;
+export function accountPath(base: string): string {
+  return `${base}/account`;
 }
 
 /** Where a person adds a security key or a passkey, which a tenant may require of its administrators. */
-export function securityPath(tenant: string): string {
-  return `/t/${tenant}/account/security`;
+export function securityPath(base: string): string {
+  return `${base}/account/security`;
 }

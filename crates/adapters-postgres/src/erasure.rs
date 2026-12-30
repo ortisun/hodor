@@ -14,13 +14,16 @@ use hodor_kernel::{DomainError, UnitOfWork, UserId};
 
 /// The tables the eraser removes a person's rows from, besides what the
 /// identity context erases itself.
-pub const ERASED_TABLES: [&str; 25] = [
+pub const ERASED_TABLES: [&str; 35] = [
     "authentication.attempt_counter",
     "authentication.email_sign_in",
+    "authentication.flow_report",
+    "authentication.text_message_code",
     "authentication.transaction",
     "authentication.verification_token",
     "authorization.decision_log",
     "credential.access_token",
+    "credential.hotp",
     "credential.password",
     "credential.password_history",
     "credential.recovery_code",
@@ -29,7 +32,10 @@ pub const ERASED_TABLES: [&str; 25] = [
     "credential.webauthn_credential",
     "credential.webauthn_registration",
     "federation.external_identity",
+    "federation.mapped_membership",
     "federation.pending_authorization",
+    "federation.pending_link",
+    "federation.saml_session",
     "identity.break_glass_account",
     "identity.organization_invitation",
     "notification.message",
@@ -37,14 +43,18 @@ pub const ERASED_TABLES: [&str; 25] = [
     "oauth.backchannel_authentication_request",
     "oauth.consent",
     "oauth.consent_history",
+    "oauth.device_authorization",
+    "oauth.saml_participant",
     "provisioning.user_attribute",
     "session.administrator_session",
+    "session.known_device",
     "session.session",
+    "session.sign_in_history",
 ];
 
 /// The tables that can name a person and keep what they hold of them, and
 /// why. See `docs/architecture/contexts/identity.md`, "Erasure".
-pub const KEPT_TABLES: [(&str, &str); 33] = [
+pub const KEPT_TABLES: [(&str, &str); 41] = [
     (
         "identity.user",
         "the person's row: identifier, kind, status Deleted and times",
@@ -86,16 +96,21 @@ pub const KEPT_TABLES: [(&str, &str); 33] = [
         "revoked, by hash; its own cleanup removes it",
     ),
     (
+        "oauth.assertion_issuer_binding",
+        "the subject of an issuer's assertions bound to a service account or an agent, never to \
+         a person",
+    ),
+    (
         "oauth.authorization_code",
         "revoked, by hash; its own cleanup removes it",
     ),
     (
         "oauth.authorization_grant",
-        "revoked; its own cleanup removes it",
+        "revoked, without its authorization details; its own cleanup removes it",
     ),
     (
         "oauth.refresh_token_family",
-        "revoked; its own cleanup removes it",
+        "revoked, without its authorization details; its own cleanup removes it",
     ),
     (
         "oauth.logout_delivery",
@@ -136,11 +151,36 @@ pub const KEPT_TABLES: [(&str, &str); 33] = [
     ),
     ("tenant.support_grant", "the operator who asked for a grant"),
     ("tenant.domain", "the administrator who claimed a domain"),
+    (
+        "tenant.host",
+        "the administrator who made the tenant's host",
+    ),
+    ("tenant.logo", "the administrator who set a logo"),
+    (
+        "notification.message_template",
+        "the administrator who saved a tenant's version of a message",
+    ),
+    (
+        "notification.message_preview",
+        "the administrator who asked for a preview, removed after five minutes",
+    ),
+    (
+        "notification.message_sender",
+        "the administrator who set the tenant's sender, and its address",
+    ),
     ("tenant.purge", "who asked for the tenant's deletion"),
     ("tenant.tenant", "who asked for the tenant's deletion"),
     (
         "federation.identity_provider",
         "a provider's settings, of no person",
+    ),
+    (
+        "authentication.flow_version",
+        "the administrator who drafted a version of the flow",
+    ),
+    (
+        "authentication.flow_publication",
+        "the administrator who published a version of the flow",
     ),
     (
         "authorization.policy_bundle",
@@ -171,10 +211,11 @@ pub struct PgPersonalDataEraser;
 
 /// Removals by the person's identifier, in an order that leaves no row
 /// pointing at a removed one.
-const BY_PERSON: [&str; 22] = [
+const BY_PERSON: [&str; 35] = [
     "DELETE FROM credential.password_history WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.password WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.totp WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM credential.hotp WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.webauthn_credential WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.webauthn_registration WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM credential.recovery_code WHERE tenant_id = $1 AND set_id IN \
@@ -188,34 +229,58 @@ const BY_PERSON: [&str; 22] = [
      AS linked WHERE linked.tenant_id = $1 AND linked.user_id = $2 \
      AND linked.provider_id = pending.provider_id AND linked.subject = pending.answer_subject)",
     "DELETE FROM federation.external_identity WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM federation.mapped_membership WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND link_user_id = $2",
+    "DELETE FROM federation.pending_link WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM session.administrator_session WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM session.sign_in_history WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM session.known_device WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM federation.saml_session WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.saml_participant AS p USING session.session AS s \
+     WHERE p.tenant_id = $1 AND s.tenant_id = p.tenant_id AND s.id = p.session_id AND s.user_id = $2",
     "DELETE FROM session.session WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND candidate_user_id = $2",
     "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND user_id = $2",
+    // The text of a number the person was verifying, before the code that
+    // names the number goes.
+    "DELETE FROM notification.message WHERE tenant_id = $1 AND recipient IN \
+     (SELECT phone_number FROM authentication.text_message_code WHERE tenant_id = $1 \
+     AND user_id = $2 AND phone_number IS NOT NULL)",
+    "DELETE FROM authentication.text_message_code WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM authentication.flow_report WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.consent WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.backchannel_authentication_request WHERE tenant_id = $1 AND user_id = $2",
+    "DELETE FROM oauth.device_authorization WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM oauth.authorization_request WHERE tenant_id = $1 AND consent_user_id = $2",
+    // What the person agreed to in authorization details: the grants and
+    // the families stay, revoked, until their own cleanup.
+    "UPDATE oauth.authorization_grant SET authorization_details = NULL \
+     WHERE tenant_id = $1 AND user_id = $2",
+    "UPDATE oauth.refresh_token_family SET moved_authorization_details = NULL \
+     WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM identity.break_glass_account WHERE tenant_id = $1 AND user_id = $2",
     "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND accepted_by = $2",
     "DELETE FROM provisioning.user_attribute WHERE tenant_id = $1 AND user_id = $2",
 ];
 
 /// Removals by what the person's login identifiers are counted and sent
-/// to: `$2` holds the person's email addresses, normalized, and `$3` the
-/// keys their attempts are counted by, before hashing.
-const BY_IDENTIFIERS: [&str; 7] = [
+/// to: `$2` holds the person's email addresses, normalized, and their
+/// phone number, and `$3` the keys their attempts are counted by, before
+/// hashing.
+const BY_IDENTIFIERS: [&str; 8] = [
     "DELETE FROM authentication.verification_token WHERE tenant_id = $1 AND lower(email) = ANY($2)",
     "DELETE FROM notification.message WHERE tenant_id = $1 AND lower(recipient) = ANY($2)",
     "DELETE FROM federation.pending_authorization WHERE tenant_id = $1 AND lower(answer_email) = ANY($2)",
     "DELETE FROM identity.organization_invitation WHERE tenant_id = $1 AND lower(email) = ANY($2)",
     "DELETE FROM authentication.attempt_counter WHERE tenant_id = $1 \
-     AND subject_kind = 'identifier' AND subject_key IN \
+     AND subject_kind IN ('identifier', 'text_message_number') AND subject_key IN \
      (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
     "DELETE FROM authentication.email_sign_in WHERE tenant_id = $1 AND identifier_key IN \
      (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
     "DELETE FROM authentication.transaction WHERE tenant_id = $1 AND identifier_key IN \
+     (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
+    "DELETE FROM authentication.text_message_code WHERE tenant_id = $1 AND number_key IN \
      (SELECT sha256(convert_to(key, 'UTF8')) FROM unnest($3::text[]) AS key)",
 ];
 
@@ -244,9 +309,9 @@ impl PersonalDataEraser for PgPersonalDataEraser {
         identifiers: &[(IdentifierKind, String)],
     ) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
-        let emails: Vec<String> = identifiers
+        let recipients: Vec<String> = identifiers
             .iter()
-            .filter(|(kind, _)| *kind == IdentifierKind::Email)
+            .filter(|(kind, _)| matches!(kind, IdentifierKind::Email | IdentifierKind::Phone))
             .map(|(_, normalized)| normalized.to_lowercase())
             .collect();
         let keys = counted_keys(identifiers);
@@ -262,7 +327,7 @@ impl PersonalDataEraser for PgPersonalDataEraser {
         for statement in BY_IDENTIFIERS {
             sqlx::query(statement)
                 .bind(tenant.as_uuid())
-                .bind(&emails)
+                .bind(&recipients)
                 .bind(&keys)
                 .execute(&mut *connection)
                 .await
@@ -297,6 +362,7 @@ mod tests {
         let keys = counted_keys(&[
             (IdentifierKind::Email, "ana@example.com".to_owned()),
             (IdentifierKind::Username, "ana".to_owned()),
+            (IdentifierKind::Phone, "+5511912345678".to_owned()),
         ]);
         assert_eq!(
             keys,
@@ -306,6 +372,7 @@ mod tests {
                 "recovery:ana@example.com",
                 "email_sign_in:ana@example.com",
                 "username:ana",
+                "phone:+5511912345678",
             ]
         );
     }

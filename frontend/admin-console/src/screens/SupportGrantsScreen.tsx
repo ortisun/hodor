@@ -1,7 +1,8 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
@@ -143,7 +144,7 @@ export function SupportGrantsScreen({ client, tenant, me, text, say }: ScreenPro
       ) : null}
 
       {viewing !== null && open === null ? (
-        <Dialog isOpen onOpenChange={() => setViewing(null)} width={640}>
+        <Dialog onOpenChange={() => setViewing(null)} width={640}>
           <DialogHeader title={text.grantTitle} onOpenChange={() => setViewing(null)} />
           <VStack gap={4} padding={4}>
             <MetadataList>

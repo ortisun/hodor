@@ -36,6 +36,10 @@ secret:
     secretKeys: secret-keys
     # Address of the mail server, such as smtps://user:password@mail.example.com:465. Read when mail.enabled.
     smtpUrl: smtp-url
+    # The secret of the Twilio API key, read when textMessages.provider is twilio, and the bearer token of the
+    # operator's relay, read when it is http.
+    twilioSecret: twilio-secret
+    textMessageRelayToken: text-message-relay-token
     # The role identifier and secret identifier of Hodor's AppRole in OpenBao. Read when keyProvider.openbao
     # signs in with an AppRole.
     openbaoRoleId: openbao-role-id
@@ -92,6 +96,30 @@ mail:
   # The address messages come from, such as "Hodor <no-reply@example.com>". Required when enabled.
   from: ""
 
+# The gateway of text messages, which the workers hand the codes texted to people to
+# (docs/architecture/contexts/notification.md, "The gateway"). With egress closed, list the gateway in
+# networkPolicy.egress.to.
+textMessages:
+  # twilio: Twilio's Programmable Messaging. http: a relay of yours that speaks to your provider. Empty: no text
+  # is sent, and the codes wait and expire.
+  provider: ""
+  # The sender: a number in E.164 or a name of letters and digits where the countries texted allow one.
+  # Required for twilio unless twilio.messagingService is set; handed to the relay when set.
+  from: ""
+  twilio:
+    # The account's identifier, starting with AC, and an API key of it, starting with SK; the key's secret is
+    # in the Secret, under secret.keys.twilioSecret. Required for twilio.
+    account: ""
+    key: ""
+    # A messaging service of the account, starting with MG, used instead of `from`.
+    messagingService: ""
+    # Twilio's address. Empty: https://api.twilio.com.
+    url: ""
+  http:
+    # The HTTPS address of the relay; its bearer token is in the Secret, under
+    # secret.keys.textMessageRelayToken. Required for http.
+    url: ""
+
 # The LDAP directories identity providers may name, each as host:port. Empty: none can be used.
 directoryHosts: []
 
@@ -111,6 +139,19 @@ clientIdentityHeader: ""
 # https://<host>, no path; discovery names the token endpoint and its kin there as mtls_endpoint_aliases. Empty:
 # none.
 mtlsPublicUrl: ""
+# Tenants' own hosts, such as login.example.com, each one of its tenant's verified domains (Decision 0131).
+# See "Tenants' own hosts" in docs/operations/install-on-kubernetes.md.
+tenantHosts:
+  # The name tenants point their host at with a CNAME record, which resolves to the ingress controller:
+  # HODOR_TENANT_HOST_TARGET. Empty: no tenant can make a host, and no request is answered by its host.
+  target: ""
+  # The port the Ingress answers hosts at, written into a host's issuer when it is not 443:
+  # HODOR_TENANT_HOST_PORT.
+  port: 443
+  # The hosts the Ingress serves, as `hodor-cli tenant hosts` prints them. Each becomes a rule of the
+  # Ingress and an entry of its TLS, with a Secret of its own, "<release>-host-<the name, its dots written as
+  # hyphens>", for a certificate manager to fill.
+  names: []
 # The identities of the ingress gateways of a service mesh, whose forwarded address is believed: SPIFFE
 # identifiers, such as spiffe://cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account, or
 # Linkerd identities, such as gateway.edge.serviceaccount.identity.linkerd.cluster.local. Set: the forwarded
@@ -122,11 +163,16 @@ gatewayIdentities: []
 # Hodor's pods with the proxy of a service mesh beside them. Istio's ambient mode needs nothing here: see
 # "Inside a service mesh" in docs/operations/install-on-kubernetes.md.
 mesh:
-  # istio or linkerd: the server's and the worker's pods join that mesh, and so do hodor-ext-authz's and
+  # istio, linkerd, consul or kuma. With Istio or Linkerd, the server's and the worker's pods join that mesh, and so do hodor-ext-authz's and
   # hodor-cert-manager-issuer's; the health checks on the operations port stay out of its proxy; the proxy is
   # a trusted proxy for the caller's identity; and the forwarded address is read only from
   # gatewayIdentities. Empty: nothing is done for a mesh.
   provider: ""
+  # Kuma Mesh name. Consul and Kuma never enable trust in identity headers automatically.
+  kumaMesh: default
+  # Create the Consul ServiceDefaults for the adapter's gRPC upstream.
+  # Leave false if another controller manages the service protocol.
+  consulAdapterDefaults: false
   # The migration job joins the mesh too. Keep it with native sidecars, which both meshes inject on
   # Kubernetes 1.33 and newer. With a classic sidecar the job never completes: set false, if the database can
   # be reached from outside the mesh.
@@ -135,7 +181,7 @@ mesh:
   # first, which the proxy otherwise holds for about ten seconds.
   skipOutboundPorts: []
   # The namespace of the mesh's control plane, which the pods may reach when networkPolicy.egress.enabled.
-  # Empty: istio-system for Istio, linkerd for Linkerd.
+  # Defaults to istio-system, linkerd, consul or kuma-system, respectively.
   controlPlaneNamespace: ""
 
 # The authorities Hodor's outbound requests trust, in place of the public ones the image holds: a ConfigMap
@@ -158,7 +204,16 @@ telemetry:
   metricsEndpoint: ""
   tracesEndpoint: ""
 
+# Expose MCP over HTTP. Register the OAuth resource and clients separately.
+mcp:
+  enabled: false
+  # Bind a pre-registered public client to an approved HTTPS metadata URL.
+  clientDocuments: []
+
 server:
+  # Read geolocation.mmdb from this existing claim. Only servers mount it, read-only.
+  # Leave empty to run without approximate locations.
+  geolocationClaim: ""
   # How many servers run when autoscaling is off. Three, spread across zones, keep a majority through the
   # loss of a zone.
   replicas: 3
@@ -263,11 +318,32 @@ networkPolicy:
     # the collector of metrics and traces, the identity providers and directories.
     to: []
 
+# Connect an existing Open Policy Agent. Bind each resource server separately in Hodor.
+openPolicyAgent:
+  enabled: false
+  # Origin for operator-managed policies. Optional if tenantAddresses is set.
+  address: ""
+  # Tenant UUID -> dedicated origin. No tenant slugs or URL paths.
+  tenantAddresses: {}
+  # Existing Secret holding the credential presented to all configured instances.
+  tokenSecretName: ""
+  tokenSecretKey: token
+  revisionLagSeconds: 300
+
 # hodor-ext-authz: Envoy's external authorization for the proxies of a service mesh, each check answered by
 # Hodor's Authorization API. Off by default. docs/operations/hodor-ext-authz.md says what it does and how to
 # set its tenant up; docs/operations/install-on-kubernetes.md lists these values.
 extAuthz:
   enabled: false
+  # Run just the adapter against an existing Hodor. Requires hodorUrl.
+  only: false
+  # Optional generation of policies for applications with a protection block.
+  # Istio needs a matching extensionProviders entry in istiod.
+  istioProvider: hodor
+  # Legacy client setting. Current Hodor servers reject workload API keys.
+  apiKeySecretName: ""
+  # Rotated one-use JWT-SVID in key "svid". One application and one replica per SVID.
+  jwtSvidSecretName: ""
   image:
     # Its own image. Empty tag: the version this chart was made for.
     repository: ghcr.io/ortisun/hodor-ext-authz
@@ -277,7 +353,7 @@ extAuthz:
   tenant: ""
   # Where it reaches Hodor. Empty: this release's Service, http://<release>.<namespace>.svc.cluster.local:<port>.
   hodorUrl: ""
-  # The tenant's issuer, which the checked token's iss must be. Empty: publicUrl followed by /t/<tenant>.
+  # The tenant's issuer, which the checked token's iss must be. Empty: publicUrl followed by /tenants/<tenant>.
   issuer: ""
   # How long one call to Hodor may take before the request is denied, from 1 to 60000.
   timeoutMilliseconds: 1000
@@ -295,6 +371,9 @@ extAuthz:
   # One entry per protected application:
   #   - destination: spiffe://cluster.local/ns/shop/sa/orders
   #     clientId: <the application's client, bound to the identity of this service account>
+  #     # For JWT-SVIDs set extAuthz.jwtSvidSecretName and replicas: 1.
+  #     requireToken: true  # no fallback to source.principal, requires token: bearer
+  #     protection: {namespace: shop, name: orders, selector: {app: orders}}
   #     audience: <the audience of the application's resource server, which a token's aud must hold>
   #     routes:
   #       - methods: [GET]
@@ -352,8 +431,8 @@ certManagerIssuer:
   # Where it reaches Hodor. Empty: this release's Service, http://<release>.<namespace>.svc.cluster.local:<port>.
   # Required with only.
   hodorUrl: ""
-  # The tenant's issuer, which its assertions name as their audience. Empty: publicUrl followed by /t/<tenant>,
-  # or with only, hodorUrl followed by /t/<tenant>.
+  # The tenant's issuer, which its assertions name as their audience. Empty: publicUrl followed by /tenants/<tenant>,
+  # or with only, hodorUrl followed by /tenants/<tenant>.
   issuer: ""
   # How long one call to Hodor may take, from 1 to 60000.
   timeoutMilliseconds: 10000
@@ -362,10 +441,12 @@ certManagerIssuer:
   clientId: ""
   authentication:
     # forwarded: the client proves who it is with the identity of the issuer's pod in its mesh, which its sidecar
-    # presents; nothing secret is held. private_key_jwt: with the key in the Secret below.
+    # presents. Current Hodor servers require a SPIFFE ID even for existing clients.
     method: forwarded
+    # Set method to spiffe_jwt and supply a rotated one-use JWT-SVID in key "svid".
+    jwtSvidSecretName: ""
     privateKeyJwt:
-      # The Secret, in the release's namespace, that holds the key in PEM. Required with private_key_jwt.
+      # Legacy setting for older servers. Use forwarded SPIFFE or spiffe_jwt.
       secretName: ""
       # The key of the Secret that holds it.
       key: key.pem

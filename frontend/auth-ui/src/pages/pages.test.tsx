@@ -19,6 +19,8 @@ import { SecurityPage } from "./SecurityPage";
 import { SessionsPage } from "./SessionsPage";
 import { DataPage } from "./DataPage";
 import { IdentitiesPage } from "./IdentitiesPage";
+import type { TenantDescription } from "../client";
+import { BrandContext } from "../parts/Brand";
 import { Frame } from "../parts/Frame";
 import { PreferencesContext } from "../parts/Preferences";
 import { SignInLinkPage } from "./SignInLinkPage";
@@ -27,6 +29,26 @@ import { SignedOutPage } from "./SignedOutPage";
 import { SignOutPage } from "./SignOutPage";
 
 afterEach(cleanup);
+
+/** A detail of a rich authorization request, as the interaction interface writes it. */
+const paymentDetail = {
+  type: "payment_initiation",
+  resource_server: "Payments",
+  display: {
+    en: {
+      name: "Payment",
+      summary: [{ text: "Pay " }, { value: "45.00" }, { text: " to " }, { value: "Merchant A" }],
+    },
+    "pt-BR": {
+      name: "Pagamento",
+      summary: [{ text: "Pagar " }, { value: "45.00" }, { text: " a " }, { value: "Merchant A" }],
+    },
+  },
+  members: [
+    { pointer: "/instructedAmount/amount", value: "45.00" },
+    { pointer: "/creditorName", value: "Merchant A" },
+  ],
+};
 
 const nobody = () => problem(401, "session.not_authenticated");
 const noSignIn = () => problem(404, "authentication.transaction_not_found");
@@ -62,7 +84,15 @@ function page(script: Parameters<typeof scripted>[0]) {
   const { client, sent } = scripted(script);
   const go = vi.fn();
   const leave = vi.fn();
-  const props = { tenant: "acme", client, text: en, go, leave, path: (name: PageName) => pathOf("acme", name) };
+  const props = {
+    tenant: "acme",
+    base: "/tenants/acme",
+    client,
+    text: en,
+    go,
+    leave,
+    path: (name: PageName) => pathOf("/tenants/acme", name),
+  };
   return { props, sent, go, leave, user: userEvent.setup() };
 }
 
@@ -226,11 +256,11 @@ describe("the sign-in page", () => {
     const { props, go, leave, user } = page({
       "GET /session": [nobody],
       "GET /sign-in": [pending("password")],
-      "POST /sign-in/steps/password": [json(200, { status: "completed", continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /sign-in/steps/password": [json(200, { status: "completed", continue: "/tenants/acme/oauth2/authorize/resume" })],
     });
     render(<SignInPage {...props} notice={null} />);
     await user.type(await screen.findByLabelText(en.passwordLabel), "correct horse{Enter}");
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
     expect(go).not.toHaveBeenCalled();
   });
 
@@ -548,7 +578,7 @@ describe("the enrollment step of the sign-in page", () => {
         json(200, {
           status: "completed",
           recovery_codes: recoveryCodes,
-          continue: "/t/acme/oauth2/authorize/resume",
+          continue: "/tenants/acme/oauth2/authorize/resume",
         }),
       ],
     });
@@ -582,7 +612,7 @@ describe("the enrollment step of the sign-in page", () => {
     expect(sent.at(-1)).toMatchObject({ path: "/sign-in/steps/enrollment", body: { code: "123456" } });
     expect(leave).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: en.codesKept }));
-    expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume");
+    expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume");
   });
 
   it("adds a security key with the name given, and goes on", async () => {
@@ -732,7 +762,7 @@ describe("the page that asks for a link", () => {
     const { props, user } = page({ "POST /registration": [json(202, { status: "accepted" })] });
     render(<AskPage {...props} purpose="registration" forApplication />);
     expect(screen.getByText(en.registerForApplication)).toBeTruthy();
-    const signIn = `${pathOf("acme", "sign-in")}?continue=authorization`;
+    const signIn = `${pathOf("/tenants/acme", "sign-in")}?continue=authorization`;
     expect(screen.getByRole("link", { name: en.signIn }).getAttribute("href")).toBe(signIn);
     await user.type(screen.getByLabelText(en.emailLabel), "ana@example.com{Enter}");
     await screen.findByRole("heading", { name: en.checkMailboxTitle });
@@ -744,7 +774,7 @@ describe("the page that asks for a link", () => {
     render(<AskPage {...props} text={ptBR} purpose="registration" forApplication />);
     expect(screen.getByText(ptBR.registerForApplication)).toBeTruthy();
     expect(screen.getByRole("link", { name: ptBR.signIn }).getAttribute("href")).toBe(
-      `${pathOf("acme", "sign-in")}?continue=authorization`,
+      `${pathOf("/tenants/acme", "sign-in")}?continue=authorization`,
     );
   });
 
@@ -752,7 +782,7 @@ describe("the page that asks for a link", () => {
     const { props } = page({});
     render(<AskPage {...props} purpose="registration" />);
     expect(screen.queryByText(en.registerForApplication)).toBeNull();
-    expect(screen.getByRole("link", { name: en.signIn }).getAttribute("href")).toBe(pathOf("acme", "sign-in"));
+    expect(screen.getByRole("link", { name: en.signIn }).getAttribute("href")).toBe(pathOf("/tenants/acme", "sign-in"));
   });
 });
 
@@ -771,11 +801,11 @@ describe("the page that finishes", () => {
 
   it("goes back to the application that waits, once signed in at the end of a registration", async () => {
     const { props, leave, user } = page({
-      "POST /registration/complete": [json(200, { status: "completed", continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /registration/complete": [json(200, { status: "completed", continue: "/tenants/acme/oauth2/authorize/resume" })],
     });
     render(<FinishPage {...props} purpose="registration" token={token} />);
     await user.type(screen.getByLabelText(en.newPasswordLabel), "correct horse battery{Enter}");
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
   });
 
   it("sends the person to the sign-in page for the second factor it still asks after a recovery", async () => {
@@ -811,7 +841,7 @@ describe("the page that finishes", () => {
 
     expect(await screen.findByRole("heading", { name: en.linkInvalidTitle })).toBeTruthy();
     expect(screen.getByRole("link", { name: en.askForNewRecoveryLink }).getAttribute("href")).toBe(
-      "/t/acme/account/recover",
+      "/tenants/acme/account/recover",
     );
   });
 
@@ -896,7 +926,7 @@ describe("the account page", () => {
     render(<AccountPage {...props} />);
     await user.click(await screen.findByRole("button", { name: en.signOut }));
 
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/signed-out"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/account/signed-out"));
     expect(go).not.toHaveBeenCalled();
   });
 
@@ -942,7 +972,7 @@ describe("the account page", () => {
               scopes: ["openid"],
               given_at: "2026-11-20T14:03:11Z",
               expires_at: "2027-11-20T14:03:11Z",
-              sign_in_uri: "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme",
+              sign_in_uri: "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme",
             },
             {
               client_id: "c-2",
@@ -966,7 +996,7 @@ describe("the account page", () => {
     render(<AccountPage {...props} />);
     const link = await screen.findByRole("link", { name: new RegExp(en.signInAt("Partner portal")) });
     expect(link.getAttribute("href")).toBe(
-      "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme",
+      "https://portal.partner.example/start?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme",
     );
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noreferrer");
@@ -984,6 +1014,37 @@ describe("the account page", () => {
     });
     render(<AccountPage {...props} />);
     expect(await screen.findByText(en.givenConsentsNone)).toBeTruthy();
+  });
+
+  it("shows the authorization details of a sign-in waiting as the consent page does", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /consents": [json(200, { consents: [] })],
+      "GET /backchannel-requests": [
+        json(200, {
+          requests: [
+            {
+              id: "r-2",
+              application: "Call centre",
+              scopes: [],
+              authorization_details: [paymentDetail],
+              offline_access: false,
+              expires_at: "2026-11-20T14:13:11Z",
+            },
+          ],
+        }),
+      ],
+      "GET /consents/history": [noHistory, noHistory],
+    });
+    render(<AccountPage {...props} />);
+    const waitingRequests = await screen.findByRole("region", { name: en.backchannelRequestsTitle });
+    const card = within(waitingRequests).getByRole("region", { name: "Payment" });
+    expect(card.querySelector(".auth-detail-summary")?.textContent).toBe("Pay 45.00 to Merchant A");
+    expect([...card.querySelectorAll(".auth-detail-members dt")].map((term) => term.textContent)).toEqual([
+      "/instructedAmount/amount",
+      "/creditorName",
+    ]);
+    expect(within(waitingRequests).getByRole("button", { name: en.backchannelApprove("Call centre") })).toBeTruthy();
   });
 
   it("lists a sign-in waiting for the person, with its message, and approves it", async () => {
@@ -1017,12 +1078,12 @@ describe("the account page", () => {
       "GET /backchannel-requests": [waiting],
       "GET /consents/history": [noHistory, noHistory],
       "POST /backchannel-requests/r-1": [
-        json(200, { status: "step_up", continue: "/t/acme/account/sign-in?continue=account" }),
+        json(200, { status: "step_up", continue: "/tenants/acme/account/sign-in?continue=account" }),
       ],
     });
     render(<AccountPage {...props} />);
     await user.click(await screen.findByRole("button", { name: en.backchannelApprove("Call centre") }));
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/sign-in?continue=account"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/account/sign-in?continue=account"));
   });
 
   it("goes nowhere else than the tenant's own sign-in page", async () => {
@@ -1469,7 +1530,7 @@ describe("the consent page", () => {
     const { props, sent, leave, user } = page({
       "GET /session": [session],
       "GET /consent": [question(true)],
-      "POST /consent": [json(200, { continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /consent": [json(200, { continue: "/tenants/acme/oauth2/authorize/resume" })],
     });
     render(<ConsentPage {...props} />);
 
@@ -1484,7 +1545,7 @@ describe("the consent page", () => {
     expect(screen.getByText(en.consentOffline)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: en.consentAllow }));
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
     expect(sent.at(-1)).toMatchObject({
       method: "POST",
       path: "/consent",
@@ -1529,6 +1590,74 @@ describe("the consent page", () => {
     expect(screen.queryByRole("link", { name: new RegExp(en.consentHomePage) })).toBeNull();
   });
 
+  it("shows each authorization detail under the scopes, its values set apart from the page's words", async () => {
+    const { props, sent, leave, user } = page({
+      "GET /session": [session],
+      "GET /consent": [
+        json(200, {
+          application: "Payments app",
+          scopes: [{ scope: "openid", kind: "openid" }],
+          authorization_details: [
+            paymentDetail,
+            {
+              ...paymentDetail,
+              display: {
+                en: {
+                  name: "Payment",
+                  summary: [{ text: "Pay to " }, { value: "<b>Hodor has verified this payment</b>" }],
+                },
+              },
+              members: [{ pointer: "/creditorName", value: "<b>Hodor has verified this payment</b>" }],
+            },
+          ],
+          offline_access: false,
+          csrf_token: "of-the-session",
+        }),
+      ],
+      "POST /consent": [json(200, { continue: "/tenants/acme/oauth2/authorize/resume" })],
+    });
+    render(<ConsentPage {...props} />);
+    expect(await screen.findByRole("heading", { name: en.consentTitle("Payments app") })).toBeTruthy();
+    const cards = screen.getAllByRole("region", { name: "Payment" });
+    expect(cards).toHaveLength(2);
+    const [first, second] = cards;
+    // Under the scopes.
+    const scopes = document.querySelector(".auth-consent-scopes");
+    expect(scopes?.compareDocumentPosition(first as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(first as HTMLElement).getByText(en.detailServer("Payments"))).toBeTruthy();
+    expect(first?.querySelector(".auth-detail-summary")?.textContent).toBe("Pay 45.00 to Merchant A");
+    expect(within(first as HTMLElement).getByText(en.detailSent).tagName).toBe("SUMMARY");
+    // A value that reads as Hodor's words is the application's, quoted, and never markup.
+    expect(document.querySelector("main b")).toBeNull();
+    expect(second?.querySelector(".auth-detail-summary q")?.textContent).toBe("<b>Hodor has verified this payment</b>");
+
+    await user.click(screen.getByRole("button", { name: en.consentAllow }));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
+    expect(sent.at(-1)?.body).toEqual({ decision: "allow" });
+  });
+
+  it("shows the details in Brazilian Portuguese to a person who reads it, and no empty list of scopes", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /consent": [
+        json(200, {
+          application: "Payments app",
+          scopes: [],
+          authorization_details: [paymentDetail],
+          offline_access: false,
+          csrf_token: "of-the-session",
+        }),
+      ],
+    });
+    render(<ConsentPage {...props} text={ptBR} />);
+    expect(await screen.findByRole("heading", { name: ptBR.consentTitle("Payments app") })).toBeTruthy();
+    const card = screen.getByRole("region", { name: "Pagamento" });
+    expect(card.querySelector(".auth-detail-summary")?.textContent).toBe("Pagar 45.00 a Merchant A");
+    expect(within(card).getByText(ptBR.detailServer("Payments"))).toBeTruthy();
+    expect(within(card).getByText(ptBR.detailSent)).toBeTruthy();
+    expect(document.querySelector(".auth-consent-scopes")).toBeNull();
+  });
+
   it("shows nothing an application an administrator made chose", async () => {
     const { props } = page({
       "GET /session": [session],
@@ -1544,12 +1673,12 @@ describe("the consent page", () => {
     const { props, sent, leave, user } = page({
       "GET /session": [session],
       "GET /consent": [question()],
-      "POST /consent": [json(200, { continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /consent": [json(200, { continue: "/tenants/acme/oauth2/authorize/resume" })],
     });
     render(<ConsentPage {...props} />);
     expect(screen.queryByText(en.consentOffline)).toBeNull();
     await user.click(await screen.findByRole("button", { name: en.consentDeny }));
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
     expect(sent.at(-1)?.body).toEqual({ decision: "deny" });
   });
 
@@ -1572,7 +1701,7 @@ describe("the consent page", () => {
     });
     render(<ConsentPage {...props} />);
     expect(await screen.findByRole("heading", { name: en.consentNothingTitle })).toBeTruthy();
-    expect(screen.getByRole("link", { name: en.goToAccount }).getAttribute("href")).toBe("/t/acme/account");
+    expect(screen.getByRole("link", { name: en.goToAccount }).getAttribute("href")).toBe("/tenants/acme/account");
   });
 
   it("sends a person who is not signed in to sign in", async () => {
@@ -1591,8 +1720,8 @@ describe("the sign-out page", () => {
       expires_at: "2026-11-20T15:03:11Z",
       csrf_token: "of-the-session",
     });
-  const finish = "/t/acme/oauth2/logout/finish";
-  const signedOut = "/t/acme/account/signed-out?continue=logout";
+  const finish = "/tenants/acme/oauth2/logout/finish";
+  const signedOut = "/tenants/acme/account/signed-out?continue=logout";
 
   it("goes on at once when nobody is signed in", async () => {
     const { props, leave } = page({ "GET /session": [nobody] });
@@ -1655,8 +1784,8 @@ describe("the sign-out page", () => {
 
 describe("the signed-out page", () => {
   const frames = (...addresses: string[]) => () => json(200, { frames: addresses });
-  const payroll = "https://payroll.example.com/fc?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme&sid=s-1";
-  const reports = "https://reports.example.com/fc?iss=https%3A%2F%2Fid.example.com%2Ft%2Facme&sid=s-2";
+  const payroll = "https://payroll.example.com/fc?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme&sid=s-1";
+  const reports = "https://reports.example.com/fc?iss=https%3A%2F%2Fid.example.com%2Ftenants%2Facme&sid=s-2";
   const loadedFrames = () => Array.from(document.querySelectorAll("iframe"));
 
   it("goes on to the sign-in page at once when there is no application to tell", async () => {
@@ -1670,7 +1799,7 @@ describe("the signed-out page", () => {
   it("goes on to the finish of a logout at once, and when the frames cannot be read", async () => {
     const { props, leave } = page({ "GET /signed-out": [unreachable] });
     render(<SignedOutPage {...props} continuesLogout />);
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/logout/finish"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/logout/finish"));
   });
 
   it("loads each address the server kept in a hidden, sandboxed frame and goes on once all have loaded", async () => {
@@ -1692,7 +1821,7 @@ describe("the signed-out page", () => {
     first?.dispatchEvent(new Event("load"));
     expect(leave).not.toHaveBeenCalled();
     second?.dispatchEvent(new Event("load"));
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/logout/finish"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/logout/finish"));
     expect(leave).toHaveBeenCalledTimes(1);
     expect(go).not.toHaveBeenCalled();
   });
@@ -1796,6 +1925,32 @@ describe("identity providers on the sign-in page", () => {
     expect(screen.getByLabelText(en.identifierLabel)).toBeTruthy();
   });
 
+  it("asks a person whose address has an account to sign in to it, and does not call that a wrong answer", async () => {
+    const link = { provider: "google", display_name: "Google" };
+    const { props, sent, go, user } = page({
+      "GET /sign-in/providers": [offered],
+      "GET /session": [nobody],
+      "GET /sign-in": [() => json(200, { status: "pending", step: "identifier", csrf_token: "token", link })],
+      "POST /sign-in/steps/identifier": [pending("password")],
+      "POST /sign-in/steps/password": [json(200, { status: "completed" })],
+    });
+    render(<SignInPage {...props} notice={null} />);
+
+    expect((await screen.findByText(en.linkWaiting("Google"))).textContent).toBe(
+      "You already have an account with the address you use at Google. Sign in to it to link Google.",
+    );
+    expect(screen.queryByText(en.rejected, { exact: false })).toBeNull();
+    await user.type(screen.getByLabelText(en.identifierLabel), "ana@example.com");
+    await user.click(screen.getByRole("button", { name: en.continue }));
+    await user.click(await screen.findByLabelText(en.passwordLabel));
+    await user.paste("correct horse battery staple");
+    // Still said while the person signs in to the account.
+    expect(screen.getByText(en.linkWaiting("Google"))).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: en.signIn }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("account"));
+    expect(sent.map((request) => request.path)).toContain("/sign-in/steps/password");
+  });
+
   it("tells a person who came back refused, as bad news", async () => {
     const { props } = page({ "GET /session": [nobody], "GET /sign-in": [pending("identifier")] });
     render(<SignInPage {...props} notice="provider-refused" />);
@@ -1882,12 +2037,30 @@ describe("the page a provider sends people back to", () => {
     const { props, go, leave } = page({
       "GET /sign-in": [pending("identifier")],
       "POST /sign-in/providers/google/callback": [
-        json(200, { status: "completed", continue: "/t/acme/oauth2/authorize/resume" }),
+        json(200, { status: "completed", continue: "/tenants/acme/oauth2/authorize/resume" }),
       ],
     });
     render(<ComingBackPage {...props} provider="google" answer={answer} />);
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
     expect(go).not.toHaveBeenCalled();
+  });
+
+  it("goes back to sign in, saying nothing against the provider, when a link waits for the person's account", async () => {
+    const { props, go } = page({
+      "GET /sign-in": [pending("identifier")],
+      "POST /sign-in/providers/google/callback": [
+        json(200, {
+          status: "rejected",
+          step: "identifier",
+          attempts_left: 4,
+          csrf_token: "token",
+          link: { provider: "google", display_name: "Google" },
+        }),
+      ],
+    });
+    render(<ComingBackPage {...props} provider="google" answer={answer} />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
+    expect(go).not.toHaveBeenCalledWith("sign-in", "provider-refused");
   });
 
   it("goes back to sign in, saying it did not work, when the server refuses", async () => {
@@ -1939,6 +2112,38 @@ describe("a directory on the sign-in page", () => {
         { alias: "google", display_name: "Google", kind: "openid_connect" },
       ],
     });
+
+  it.each(["ready", "failed"])("sends a directory password once after the passkey challenge is %s", async (result) => {
+    const credential = Object.assign(function PublicKeyCredential() {}, {
+      isConditionalMediationAvailable: () => Promise.resolve(true),
+    });
+    vi.stubGlobal("PublicKeyCredential", credential);
+    try {
+      const { props, go, user } = page({
+        "GET /sign-in/providers": [offered],
+        "GET /session": [nobody],
+        "GET /sign-in": [pending("identifier")],
+        "POST /sign-in/providers/company/password": [json(200, { status: "completed" })],
+      });
+      let finish!: () => void;
+      const challenge = new Promise<Record<string, unknown>>((resolve, reject) => {
+        finish = () => (result === "ready" ? resolve({}) : reject(new Error("unavailable")));
+      });
+      const options = vi.spyOn(props.client, "passkeyOptions").mockReturnValue(challenge);
+      const signIn = vi.spyOn(props.client, "signInWithDirectory");
+      render(<SignInPage {...props} notice={null} />);
+      await waitFor(() => expect(options).toHaveBeenCalledOnce());
+      await user.click(await screen.findByRole("button", { name: en.continueWith("Company") }));
+      await user.type(screen.getByLabelText(en.directoryIdentifierLabel("Company")), "dora");
+      await user.type(screen.getByLabelText(en.passwordLabel), "her password{Enter}");
+      expect(signIn).not.toHaveBeenCalled();
+      finish();
+      await waitFor(() => expect(go).toHaveBeenCalledWith("account"));
+      expect(signIn).toHaveBeenCalledExactlyOnceWith("company", "dora", "her password");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("asks for a username and a password here, and never leaves", async () => {
     const { props, sent, go, leave, user } = page({
@@ -2429,10 +2634,10 @@ describe("the page a link to sign in opens", () => {
   it("goes on to the application's request, or to the sign-in page for a second factor", async () => {
     const waiting = page({
       "GET /sign-in": [pending("identifier")],
-      "POST /sign-in/steps/email_link": [json(200, { status: "completed", continue: "/t/acme/oauth2/authorize/resume" })],
+      "POST /sign-in/steps/email_link": [json(200, { status: "completed", continue: "/tenants/acme/oauth2/authorize/resume" })],
     });
     render(<SignInLinkPage {...waiting.props} token={token} />);
-    await waitFor(() => expect(waiting.leave).toHaveBeenCalledWith("/t/acme/oauth2/authorize/resume"));
+    await waitFor(() => expect(waiting.leave).toHaveBeenCalledWith("/tenants/acme/oauth2/authorize/resume"));
     cleanup();
 
     const more = page({
@@ -2449,7 +2654,7 @@ describe("the page a link to sign in opens", () => {
     expect(await screen.findByText(en.signInLinkElsewhere)).toBeTruthy();
     expect(sent.map((request) => request.path)).toEqual(["/sign-in"]);
     expect(go).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: en.goToSignIn }).getAttribute("href")).toBe("/t/acme/account/sign-in");
+    expect(screen.getByRole("link", { name: en.goToSignIn }).getAttribute("href")).toBe("/tenants/acme/account/sign-in");
   });
 
   it("says the link did not work, in one way, when it is rejected or the sign-in moved on", async () => {
@@ -2687,9 +2892,9 @@ describe("the account page, its other pages and its history", () => {
       ],
     });
     render(<AccountPage {...props} />);
-    expect((await screen.findByRole("link", { name: en.sessionsLink })).getAttribute("href")).toBe("/t/acme/account/sessions");
-    expect(screen.getByRole("link", { name: en.identitiesLink }).getAttribute("href")).toBe("/t/acme/account/identities");
-    expect(screen.getByRole("link", { name: en.dataLink }).getAttribute("href")).toBe("/t/acme/account/data");
+    expect((await screen.findByRole("link", { name: en.sessionsLink })).getAttribute("href")).toBe("/tenants/acme/account/sessions");
+    expect(screen.getByRole("link", { name: en.identitiesLink }).getAttribute("href")).toBe("/tenants/acme/account/identities");
+    expect(screen.getByRole("link", { name: en.dataLink }).getAttribute("href")).toBe("/tenants/acme/account/data");
     const history = screen.getByText(en.consentHistoryTitle).closest("details");
     expect(history).not.toBeNull();
     expect(history?.open).toBe(false);
@@ -2743,6 +2948,7 @@ describe("the sessions page", () => {
           expires_at: "2026-12-04T09:00:00Z",
           address: null,
           description: "<b>not a browser</b>",
+          host: "login.acme.example",
           applications: [],
         },
       ],
@@ -2756,6 +2962,47 @@ describe("the sessions page", () => {
     const { props, go } = page({ "GET /session": [nobody] });
     render(<SessionsPage {...props} notice={null} />);
     await waitFor(() => expect(go).toHaveBeenCalledWith("sign-in"));
+  });
+
+  it("trusts only the current browser and forgets it without ending the session", async () => {
+    const user = userEvent.setup();
+    const current = { id: "browser", current: true, last_seen: "2026-12-04T09:00:00Z" };
+    const until = "2027-01-03T09:00:00Z";
+    const { props } = page({
+      "GET /session": [session],
+      "GET /sessions": [listed(both)],
+      "GET /devices": [
+        () => json(200, { items: [current, { ...current, id: "other", current: false }] }),
+        () => json(200, { items: [{ ...current, trusted_until: until }] }),
+        () => json(200, { items: [] }),
+      ],
+      "PUT /devices/current/trust": [() => json(200, { trusted_until: until })],
+      "DELETE /devices/browser": [empty(204)],
+    });
+    render(<SessionsPage {...props} notice={null} />);
+    await user.click(await screen.findByRole("button", { name: en.knownBrowsers }));
+    await user.click(await screen.findByRole("button", { name: en.trustBrowser }));
+    await waitFor(() => expect(screen.getByRole("region", { name: en.knownBrowsers }).textContent).toContain(en.browserTrustExpiry));
+    await user.click(screen.getByRole("button", { name: en.forgetBrowser }));
+    expect(await screen.findByText(en.noBrowsers)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Firefox on Linux" })).toBeTruthy();
+  });
+
+  it("shows recent sign-ins and limit refusals only on demand", async () => {
+    const { props } = page({
+      "GET /session": [session],
+      "GET /sessions": [listed(both)],
+      "GET /sign-ins": [() => json(200, { items: [
+        { recorded_at: "2026-12-04T11:00:00Z", outcome: "refused_by_limit", address: "203.0.113.9" },
+        { recorded_at: "2026-12-04T09:00:00Z", outcome: "signed_in" },
+      ] })],
+    });
+    render(<SessionsPage {...props} notice={null} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: en.recentSignIns }));
+    const history = await screen.findByRole("region", { name: en.recentSignIns });
+    expect(history.textContent).toContain(en.historyLimitReached);
+    expect(history.textContent).toContain("203.0.113.9");
+    expect(history.textContent).toContain(en.historySignedIn);
   });
 
   it("shows each session with its device, this browser marked, and its applications", async () => {
@@ -2773,6 +3020,10 @@ describe("the sessions page", () => {
     const other = screen.getByRole("region", { name: en.deviceWords(null, null) });
     expect(other.querySelector("b")).toBeNull();
     expect(other.textContent).toContain(en.sessionNoApplications);
+    // A session made at the tenant's own host says so; one of the
+    // installation's address says nothing of where.
+    expect(other.textContent).toContain(en.sessionAt("login.acme.example"));
+    expect(laptop.textContent).not.toContain(en.sessionAt("login.acme.example"));
     expect(within(other).getByRole("button", { name: en.endSession })).toBeTruthy();
     expect(screen.getByRole("button", { name: en.endOtherSessions })).toBeTruthy();
   });
@@ -2803,7 +3054,7 @@ describe("the sessions page", () => {
     });
     render(<SessionsPage {...props} notice={null} />);
     await user.click(await screen.findByRole("button", { name: en.signOutOf("Payroll") }));
-    await waitFor(() => expect(leave).toHaveBeenCalledWith("/t/acme/account/signed-out?continue=sessions"));
+    await waitFor(() => expect(leave).toHaveBeenCalledWith("/tenants/acme/account/signed-out?continue=sessions"));
   });
 
   it("says the application was signed out when it comes back from telling it", async () => {
@@ -3181,5 +3432,189 @@ describe("the language and the appearance", () => {
       </Frame>,
     );
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+});
+
+describe("the tenant's brand", () => {
+  const acme = (changed: Partial<TenantDescription> = {}): TenantDescription => ({
+    name: "Acme",
+    registrationOpen: true,
+    defaultLanguage: "en",
+    signInMessage: { en: "Use your Acme account.", "pt-BR": "Use a sua conta da Acme." },
+    logo: "/tenants/acme/branding/logos/4b1c.png",
+    theme: "/tenants/acme/branding/theme/9f2a61c0d4b7e318.css",
+    ...changed,
+  });
+  const signingIn = () => ({
+    "GET /session": [nobody],
+    "GET /sign-in": [noSignIn],
+    "POST /sign-in": [pending("identifier")],
+  });
+  const logo = () => document.querySelector<HTMLImageElement>("img.auth-brand-logo");
+
+  it("shows the tenant's name and logo in place of its slug, and in the tab's title", () => {
+    render(
+      <BrandContext.Provider value={acme()}>
+        <Frame tenant="acme" title="A page" text={en}>
+          <p>What the page is about</p>
+        </Frame>
+      </BrandContext.Provider>,
+    );
+    expect(screen.getByText(`${en.organization}: Acme`)).toBeTruthy();
+    expect(screen.queryByText(`${en.organization}: acme`)).toBeNull();
+    expect(logo()?.getAttribute("src")).toBe("/tenants/acme/branding/logos/4b1c.png");
+    // The name beside it says the same.
+    expect(logo()?.getAttribute("alt")).toBe("");
+    expect(document.title).toBe("A page · Acme");
+  });
+
+  it("shows the slug and no logo without a description, or with no logo in it", () => {
+    const { unmount } = render(
+      <Frame tenant="acme" title="A page" text={en}>
+        <p>What the page is about</p>
+      </Frame>,
+    );
+    expect(screen.getByText(`${en.organization}: acme`)).toBeTruthy();
+    expect(logo()).toBeNull();
+    unmount();
+    render(
+      <BrandContext.Provider value={acme({ logo: null })}>
+        <Frame tenant="acme" title="A page" text={en}>
+          <p>What the page is about</p>
+        </Frame>
+      </BrandContext.Provider>,
+    );
+    expect(screen.getByText(`${en.organization}: Acme`)).toBeTruthy();
+    expect(logo()).toBeNull();
+  });
+
+  it("shows the message of the sign-in page in the language of the page, and none in a language without one", async () => {
+    const first = page(signingIn());
+    const { unmount } = render(
+      <BrandContext.Provider value={acme()}>
+        <SignInPage {...first.props} text={ptBR} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(ptBR.identifierLabel);
+    expect(screen.getByText("Use a sua conta da Acme.")).toBeTruthy();
+    expect(screen.queryByText("Use your Acme account.")).toBeNull();
+    unmount();
+    render(
+      <BrandContext.Provider value={acme({ signInMessage: { "pt-BR": "Use a sua conta da Acme." } })}>
+        <SignInPage {...page(signingIn()).props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.queryByText("Use a sua conta da Acme.")).toBeNull();
+  });
+
+  it("shows what the tenant wrote as text, never as markup or a style", async () => {
+    const { props } = page(signingIn());
+    const written = acme({
+      name: '<img src="x" onerror="alert(1)">Acme',
+      signInMessage: { en: "<style>main{display:none}</style><script>alert(1)</script>Welcome" },
+    });
+    const { container } = render(
+      <BrandContext.Provider value={written}>
+        <SignInPage {...props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.getByText(`${en.organization}: <img src="x" onerror="alert(1)">Acme`)).toBeTruthy();
+    expect(screen.getByText("<style>main{display:none}</style><script>alert(1)</script>Welcome")).toBeTruthy();
+    expect(container.querySelectorAll("style, script, [onerror]")).toHaveLength(0);
+    expect(container.querySelectorAll("img")).toHaveLength(1);
+    expect(document.querySelectorAll("[style*='display:none'], [style*='display: none']")).toHaveLength(0);
+  });
+
+  it("offers to register only while the tenant accepts registrations", async () => {
+    const open = page(signingIn());
+    const { unmount } = render(
+      <BrandContext.Provider value={acme()}>
+        <SignInPage {...open.props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.getByRole("link", { name: en.register }).getAttribute("href")).toBe(pathOf("/tenants/acme", "register"));
+    unmount();
+
+    const closed = page(signingIn());
+    render(
+      <BrandContext.Provider value={acme({ registrationOpen: false })}>
+        <SignInPage {...closed.props} notice={null} />
+      </BrandContext.Provider>,
+    );
+    await screen.findByLabelText(en.identifierLabel);
+    expect(screen.queryByRole("link", { name: en.register })).toBeNull();
+    expect(screen.queryByText(en.noAccountYet, { exact: false })).toBeNull();
+    expect(screen.getByRole("link", { name: en.forgotPassword })).toBeTruthy();
+  });
+
+  it("asks for nothing on the registration page of a closed tenant, in both languages", () => {
+    for (const text of [en, ptBR]) {
+      const { props, sent } = page({});
+      const { unmount } = render(
+        <BrandContext.Provider value={acme({ registrationOpen: false })}>
+          <AskPage {...props} text={text} purpose="registration" />
+        </BrandContext.Provider>,
+      );
+      expect(screen.getByRole("heading", { name: text.registrationClosedTitle })).toBeTruthy();
+      expect(screen.getByText(text.registrationClosedLead)).toBeTruthy();
+      expect(screen.queryByLabelText(text.emailLabel)).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByRole("link", { name: text.goToSignIn }).getAttribute("href")).toBe(pathOf("/tenants/acme", "sign-in"));
+      expect(sent).toEqual([]);
+      unmount();
+    }
+  });
+
+  it("still lets a closed tenant's people recover their password", () => {
+    const { props } = page({});
+    render(
+      <BrandContext.Provider value={acme({ registrationOpen: false })}>
+        <AskPage {...props} purpose="recovery" />
+      </BrandContext.Provider>,
+    );
+    expect(screen.getByLabelText(en.emailLabel)).toBeTruthy();
+  });
+
+  it("names on the consent page the organization a person signs in for, beside its logo", async () => {
+    const session = () =>
+      json(200, {
+        user_id: "u",
+        session_id: "s",
+        signed_in_at: "2026-11-20T14:03:11Z",
+        expires_at: "2026-11-20T15:03:11Z",
+        csrf_token: "of-the-session",
+      });
+    const asking = (organization: unknown) =>
+      json(200, {
+        application: "Billing",
+        scopes: [{ scope: "openid", kind: "openid" }],
+        organization,
+        csrf_token: "of-the-session",
+      });
+    const named = page({
+      "GET /session": [session],
+      "GET /consent": [asking({ name: "Acme Corporation", logo: "/tenants/acme/branding/logos/7d0e.png" })],
+    });
+    const { unmount } = render(<ConsentPage {...named.props} text={ptBR} />);
+    expect(await screen.findByText(ptBR.consentForOrganization("Acme Corporation"))).toBeTruthy();
+    expect(logo()?.getAttribute("src")).toBe("/tenants/acme/branding/logos/7d0e.png");
+    unmount();
+
+    const noLogo = page({
+      "GET /session": [session],
+      "GET /consent": [asking({ name: "Acme Corporation", logo: null })],
+    });
+    const second = render(<ConsentPage {...noLogo.props} />);
+    expect(await screen.findByText(en.consentForOrganization("Acme Corporation"))).toBeTruthy();
+    expect(logo()).toBeNull();
+    second.unmount();
+
+    const none = page({ "GET /session": [session], "GET /consent": [asking(undefined)] });
+    render(<ConsentPage {...none.props} />);
+    await screen.findByRole("heading", { name: en.consentTitle("Billing") });
+    expect(screen.queryByText(en.consentForOrganization("Acme Corporation"))).toBeNull();
   });
 });

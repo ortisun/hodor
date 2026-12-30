@@ -187,14 +187,12 @@ impl BackchannelNotificationSender {
         let now = self.ports.clock.now();
         let candidates = self.ports.due.due(now, limit.saturating_mul(4)).await?;
         let mut leases = Vec::new();
-        for (tenant_id, notification) in candidates {
+        // The tenant, and the host of the request, come from the stored
+        // notification, not from any request.
+        for (tenant, notification) in candidates {
             if leases.len() >= limit as usize {
                 break;
             }
-            // The worker's job loader is one of the places allowed to
-            // establish a tenant context: the tenant comes from the stored
-            // notification, not from any request.
-            let tenant = TenantContext::assume(tenant_id);
             if let Some(lease) = self.lease_one(&tenant, notification, now).await? {
                 leases.push(lease);
             }

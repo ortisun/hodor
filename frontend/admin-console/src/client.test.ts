@@ -603,6 +603,7 @@ describe("the client of the console interface", () => {
       frontchannelLogoutSessionRequired: true,
       allowedOrigins: ["https://export.example.com"],
       allowedScopes: [],
+      authorizationDetailsTypes: null,
       principal: ` ${EXPORT} `,
       spiffeId: " spiffe://prod.example.com/ns/payroll/sa/nightly-export ",
       linkerdIdentity: null,
@@ -648,6 +649,8 @@ describe("the client of the console interface", () => {
     expect(sent[3]?.body).not.toHaveProperty("introspection_signed_response_alg");
     expect(sent[3]?.body).not.toHaveProperty("spiffe_id");
     expect(sent[3]?.body).not.toHaveProperty("linkerd_identity");
+    // Without a list of types, a client's stay as they are.
+    expect(sent[3]?.body).not.toHaveProperty("authorization_details_types");
   });
 
   it("reads and sends a client's DPoP binding, pushed requests, security profile and encryption", async () => {
@@ -705,6 +708,7 @@ describe("the client of the console interface", () => {
       frontchannelLogoutSessionRequired: false,
       allowedOrigins: [],
       allowedScopes: ["openid"],
+      authorizationDetailsTypes: ["payment_initiation"],
       principal: null,
       spiffeId: null,
       linkerdIdentity: null,
@@ -729,6 +733,7 @@ describe("the client of the console interface", () => {
       introspection_encrypted_response_alg: null,
       request_object_encryption_alg: "ECDH-ES",
       request_object_encryption_enc: "A128CBC-HS256",
+      authorization_details_types: ["payment_initiation"],
     });
     expect(sent.at(-1)?.body).not.toHaveProperty("userinfo_encrypted_response_enc");
   });
@@ -770,7 +775,7 @@ describe("the client of the console interface", () => {
               unit_ids: [],
               created_at: "2026-11-23T14:03:11Z",
               expires_at: "2026-11-30T14:03:11Z",
-              link: "https://auth.example/t/acme/account/accept-invitation#secret",
+              link: "https://auth.example/tenants/acme/account/accept-invitation#secret",
             },
           ],
         }),
@@ -1043,8 +1048,8 @@ describe("security, directory and the tenant (Issue-175)", () => {
         ),
       ],
       "PUT /console/api/request-limits": [json(200, { limits: [{ endpoint: "token", bound: "address", per_minute: 100 }], in_force: [] })],
-      "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, account_deletion_grace_days: 14 }, "t1")],
-      "PUT /console/api/retention": [json(200, { audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 14 })],
+      "GET /console/api/retention": [tagged(200, { audit_records_days: null, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 14 }, "t1")],
+      "PUT /console/api/retention": [json(200, { audit_records_days: 365, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 14 })],
     });
     expect(await client.getSessionPolicy()).toEqual({ idleSeconds: 1800, absoluteSeconds: 43200 });
     await client.changeSessionPolicy({ idleSeconds: 600, absoluteSeconds: 43200 });
@@ -1068,9 +1073,9 @@ describe("security, directory and the tenant (Issue-175)", () => {
     expect(sent[5]?.body).toEqual({ limits: [{ endpoint: "token", bound: "address", per_minute: 100 }] });
     expect(sent[5]?.ifMatch).toBe('"r1"');
 
-    expect(await client.getRetention()).toEqual({ auditRecordsDays: null, sessionsDays: null, accountDeletionGraceDays: 14 });
-    await client.changeRetention({ auditRecordsDays: 365, sessionsDays: null, accountDeletionGraceDays: 14 });
-    expect(sent[7]?.body).toEqual({ audit_records_days: 365, sessions_days: null, account_deletion_grace_days: 14 });
+    expect(await client.getRetention()).toEqual({ auditRecordsDays: null, sessionsDays: null, signInHistoryDays: null, accountDeletionGraceDays: 14 });
+    await client.changeRetention({ auditRecordsDays: 365, sessionsDays: null, signInHistoryDays: null, accountDeletionGraceDays: 14 });
+    expect(sent[7]?.body).toEqual({ audit_records_days: 365, sessions_days: null, sign_in_history_days: null, account_deletion_grace_days: 14 });
     expect(sent[7]?.ifMatch).toBe('"t1"');
   });
 

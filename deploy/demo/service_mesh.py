@@ -31,6 +31,7 @@ docs/operations/quick-start.md.
 
 import base64
 import json
+from contextlib import ExitStack
 import os
 import secrets
 import string
@@ -58,6 +59,7 @@ from demo import (  # noqa: E402
 )
 from external_identities import completed, post_form, query_of  # noqa: E402
 from strong_authentication import REDIRECT_URI, Application, decode  # noqa: E402
+from spiffe import WorkloadIssuer  # noqa: E402
 from workload_identity import Cluster, lines_of, released  # noqa: E402
 
 HERE = Path(__file__).resolve().parent / "service-mesh"
@@ -67,7 +69,7 @@ CLIENT = (HERE / "client.py").read_text()
 # issuer starts with: publicUrl in hodor-common.yaml.
 INSIDE = "http://hodor.hodor.svc:8080"
 
-ISTIO_VERSION = "1.30.8"
+ISTIO_VERSION = "1.32.2"
 ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 LINKERD_VERSION = "2026.11.1"
 LINKERD_CHARTS = "https://helm.linkerd.io/edge"
@@ -90,8 +92,7 @@ class Mesh:
         self.istio = name == "istio"
         self.cluster = os.environ.get(f"HODOR_KIND_{name.upper()}_CLUSTER", f"hodor-milestone-11-{name}")
         self.proxy = "istio-proxy" if self.istio else "linkerd-proxy"
-        self.method, self.identity_flag = (("spiffe_x509", "--spiffe-id") if self.istio
-                                           else ("linkerd_identity", "--linkerd-identity"))
+        self.method = "spiffe_x509" if self.istio else "spiffe_jwt"
         self.gateway = ("Istio's ingress gateway" if self.istio else "Envoy Gateway")
         # Where the clients outside the mesh connect for login.example.com and
         # orders.example.com: the gateway's Service.
@@ -106,9 +107,8 @@ class Mesh:
         self.destination = self.identity("shop", "orders") if self.istio else "orders.example.com"
 
     def identity(self, namespace, account):
-        if self.istio:
-            return f"spiffe://cluster.local/ns/{namespace}/sa/{account}"
-        return f"{account}.{namespace}.serviceaccount.identity.linkerd.cluster.local"
+        domain = "cluster.local" if self.istio else "demo.test"
+        return f"spiffe://{domain}/ns/{namespace}/sa/{account}"
 
 
 def payload_of(token):
@@ -393,7 +393,7 @@ class Forwards:
 
         def answers():
             try:
-                return request("GET", f"{SERVER}/t/system/.well-known/openid-configuration").status == 200
+                return request("GET", f"{SERVER}/tenants/system/.well-known/openid-configuration").status == 200
             except Failed:
                 return False
 
@@ -420,7 +420,7 @@ class Administrator:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def call(self, method, path, body=None, expected=(200, 201, 202, 204)):
-        answer = request(method, f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, self.headers)
+        answer = request(method, f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, self.headers)
         if answer.status not in expected:
             raise Failed(f"{method} {path} answered {answer.status}: {answer.text}")
         return answer.json() if answer.text else {}
@@ -460,7 +460,7 @@ def orders_in_hodor(cluster, mesh, admin):
         identity = mesh.identity(namespace_name, kubernetes_account)
         said = cluster.cli("client", "add", "--tenant", tenant, "--application", orders, "--name", name,
                            "--type", "confidential", "--grant", "client_credentials", "--scope", scope,
-                           "--principal", account, "--method", mesh.method, mesh.identity_flag, identity)
+                           "--principal", account, "--method", mesh.method, "--spiffe-id", identity)
         check("secret" not in said, f"{name}'s client is bound to {identity}, with no secret")
         return account, lines_of(said)["client"]
 
@@ -481,7 +481,7 @@ def orders_in_hodor(cluster, mesh, admin):
 def a_person(cluster, admin, address):
     """Registers through the link Hodor mails, and signs in."""
     tenant = admin.tenant
-    asked = request("POST", f"{SERVER}/t/{tenant}/interaction/registration", {"email": address})
+    asked = request("POST", f"{SERVER}/tenants/{tenant}/interaction/registration", {"email": address})
     check(asked.status == 202, f"{tenant} accepted the request to register {address}")
     _, token = link_from_message(address, tenant)
     browser, done = from_the_link(tenant, "registration", token, PASSWORD)
@@ -489,7 +489,7 @@ def a_person(cluster, admin, address):
           f"{address} registered with a password, from the link in the mailbox, signed in")
     browser = Browser()
     check(completed(browser.sign_in(tenant, address, PASSWORD)), f"{address} signs in")
-    return browser, browser.call("GET", f"/t/{tenant}/interaction/session").json()["user_id"]
+    return browser, browser.call("GET", f"/tenants/{tenant}/interaction/session").json()["user_id"]
 
 
 def access_token(application, browser):
@@ -501,14 +501,14 @@ def access_token(application, browser):
     check(answer.status in (302, 303) and location.startswith(REDIRECT_URI) and "code" in back,
           "the application gets a code at once: the session is enough and the application is the tenant's own")
     basic = base64.b64encode(f"{application.client_id}:{application.secret}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{application.tenant}/oauth2/token",
+    answer = post_form(f"{SERVER}/tenants/{application.tenant}/oauth2/token",
                        {"grant_type": "authorization_code", "code": back["code"], "redirect_uri": REDIRECT_URI,
                         "code_verifier": verifier}, {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, f"the code is exchanged for tokens (answered {answer.status})")
     token = answer.json()["access_token"]
     claims = claims_of(token)
     audiences = claims.get("aud") if isinstance(claims.get("aud"), list) else [claims.get("aud")]
-    check(ORDERS in audiences and claims.get("iss") == f"{INSIDE}/t/{application.tenant}",
+    check(ORDERS in audiences and claims.get("iss") == f"{INSIDE}/tenants/{application.tenant}",
           f"the access token is for {ORDERS}, from the tenant's issuer")
     return token
 
@@ -544,7 +544,7 @@ def another_tenants_token(cluster, other):
     said = lines_of(cluster.cli("client", "add", "--tenant", other, "--application", application, "--name", "Batch",
                                 "--type", "confidential", "--grant", "client_credentials", "--scope", "orders:read"))
     basic = base64.b64encode(f"{said['client']}:{said['secret']}".encode()).decode()
-    answer = post_form(f"{SERVER}/t/{other}/oauth2/token", {"grant_type": "client_credentials",
+    answer = post_form(f"{SERVER}/tenants/{other}/oauth2/token", {"grant_type": "client_credentials",
                                                            "scope": "orders:read", "resource": ORDERS},
                        {"Authorization": f"Basic {basic}"})
     check(answer.status == 200, f"{other} gives its own client a token for {ORDERS} (answered {answer.status})")
@@ -559,11 +559,14 @@ def ext_authz_values(mesh, admin, setup, cluster):
     image_id = cluster.run("docker", "image", "inspect", "--format", "{{.Id}}", EXT_AUTHZ_IMAGE).stdout.strip()
     return {"extAuthz": {
         "enabled": True, "replicas": 1, "tenant": admin.tenant,
+        **({} if mesh.istio else {"jwtSvidSecretName": "hodor-demo-svid"}),
         "token": "bearer",
         "podDisruptionBudget": {"enabled": False},
         "podAnnotations": {"hodor.example/image": image_id},
         "applications": [{
             "destination": mesh.destination, "clientId": setup["ext_authz"], "audience": ORDERS,
+            **({"protection": {"name": "orders", "namespace": "shop", "selector": {"app": "orders"},
+                                "jwksUri": f"{INSIDE}/tenants/{admin.tenant}/oauth2/jwks"}} if mesh.istio else {}),
             "routes": [{"methods": ["GET"], "path": "/orders/{id}", "resourceType": "order", "action": "read"}],
         }],
     }}
@@ -605,7 +608,7 @@ def publish_orders(cluster, issuer):
 
 
 def protected(cluster, mesh, admin):
-    issuer = f"{INSIDE}/t/{admin.tenant}"
+    issuer = f"{INSIDE}/tenants/{admin.tenant}"
     if mesh.istio:
         step("Orders protected by its sidecar: RequestAuthentication, and an AuthorizationPolicy of action CUSTOM")
         cluster.apply(templated("istio-orders.yaml", issuer=issuer))
@@ -776,7 +779,8 @@ def linkerd_policies(cluster, admin, setup, suffix):
             "initContainers": [{
                 "name": "cli", "image": IMAGE, "imagePullPolicy": "Never",
                 "command": ["/usr/local/bin/hodor-cli", "mesh", "linkerd-policy", "--tenant", admin.tenant,
-                            "--application", setup["application"], "--namespace", "shop", "--server", "orders-http",
+                            "--application", setup["application"], "--spiffe-trust-domain", "demo.test",
+                            "--namespace", "shop", "--server", "orders-http",
                             "--output", "/policies/orders.yaml"],
                 "env": template["containers"][0]["env"], "volumeMounts": [volume]}],
             "containers": [{"name": "files", "image": "python:3.13.9-alpine", "command": ["sleep", "infinity"],
@@ -823,12 +827,16 @@ def in_one_mesh(name, state, suffix):
     folder.mkdir()
     cluster = Cluster(folder)
     forwards = Forwards(cluster)
+    stack = ExitStack()
     try:
         a_kind_cluster(cluster, mesh)
         authority = the_mesh(cluster, mesh)
         hodor(cluster, mesh)
         forwards.start()
         admin = a_tenant(cluster, f"acme-{suffix}", suffix)
+        if not mesh.istio:
+            issuer = WorkloadIssuer(admin, f"{INSIDE}/tenants/{admin.tenant}")
+            issuer.project(cluster, "hodor", mesh.identity("hodor", "hodor-ext-authz"), stack)
         setup = orders_in_hodor(cluster, mesh, admin)
         people = two_people(cluster, admin, suffix)
         hodor(cluster, mesh, ext_authz_values(mesh, admin, setup, cluster))
@@ -845,6 +853,7 @@ def in_one_mesh(name, state, suffix):
         the_audit_log(cluster, admin)
     finally:
         forwards.stop()
+        stack.close()
     print(f"\nHodor in {name.capitalize()}: passed.")
 
 

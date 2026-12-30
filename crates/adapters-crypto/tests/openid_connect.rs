@@ -18,7 +18,7 @@ use time::Duration;
 
 const ISSUER: &str = "https://provider.example.com/realms/acme";
 const REDIRECT: &str =
-    "https://hodor.example.com/t/acme/interaction/sign-in/providers/example/callback";
+    "https://hodor.example.com/tenants/acme/interaction/sign-in/providers/example/callback";
 const NOW: i64 = 1_800_000_000;
 
 /// A change to the claims of a token.
@@ -47,10 +47,14 @@ fn configured(issuer: &str) -> IdentityProvider {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         SealedSecret::from_stored(vec![1]),
         &[],

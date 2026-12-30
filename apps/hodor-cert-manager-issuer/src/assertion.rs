@@ -202,7 +202,7 @@ mod tests {
         let assertion = key
             .assertion(
                 "client-1",
-                "https://login.example.com/t/acme",
+                "https://login.example.com/tenants/acme",
                 1_800_000_000,
             )
             .expect("an assertion");
@@ -212,7 +212,7 @@ mod tests {
         let claims = part(&assertion, 1);
         assert_eq!(claims["iss"], "client-1");
         assert_eq!(claims["sub"], "client-1");
-        assert_eq!(claims["aud"], "https://login.example.com/t/acme");
+        assert_eq!(claims["aud"], "https://login.example.com/tenants/acme");
         assert_eq!(claims["iat"], 1_800_000_000);
         assert_eq!(claims["exp"], 1_800_000_060);
         assert_eq!(claims["jti"].as_str().expect("jti").len(), 32);
@@ -236,7 +236,7 @@ mod tests {
         let again = key
             .assertion(
                 "client-1",
-                "https://login.example.com/t/acme",
+                "https://login.example.com/tenants/acme",
                 1_800_000_000,
             )
             .expect("an assertion");

@@ -46,6 +46,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { endpoints, serveTenant, verifiedSingleEndpoint } from "./tenant-hosts.mjs";
+import { deviceCredentials } from "./ciba-device.mjs";
+import { screenshot } from "./screenshot.mjs";
 import { chromium } from "playwright";
 import { allowedResults, readExpected, readPlans, whatFailed } from "./runs.mjs";
 
@@ -53,7 +56,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const COMPOSE_FILE = join(HERE, "compose.yaml");
 
 const SUITE = "https://localhost.emobix.co.uk:8443/";
-const HODOR = "https://hodor.localhost:8453";
+const ownHosts = process.env.CONFORMANCE_TENANT_HOSTS === "1";
+const { issuer: issuerFor, isHodor } = endpoints(ownHosts);
 const MAIL = `http://127.0.0.1:${process.env.HODOR_CONFORMANCE_MAIL_PORT ?? "28025"}`;
 const TENANT = "conformance";
 const ALIAS = "hodor";
@@ -62,7 +66,7 @@ const OPERATOR = "operator@example.com";
 const PASSWORD = "conformance-suite-password";
 // The keys of compose.yaml's server, which seal its signing keys.
 const SECRET_KEYS = "conformance:gV8TjmTiZoYOlhsN4OdTTiWMwWa1t/o5RPNGCdbBNro=";
-const ISSUER = `${HODOR}/t/${TENANT}`;
+const ISSUER = issuerFor(TENANT);
 const CALLBACK = `${SUITE}test/a/${ALIAS}/callback`;
 const END_SESSION = `${ISSUER}/oauth2/logout`;
 const POST_LOGOUT = `${SUITE}test/a/${ALIAS}/post_logout_redirect`;
@@ -180,6 +184,7 @@ function seedHodor() {
   if (!cli("tenant", "list").split("\n").some((line) => line.includes(` ${TENANT} `) || line.startsWith(`${TENANT} `))) {
     cli("tenant", "create", "--slug", TENANT, "--name", "Conformance", "--open-registration");
   }
+  if (ownHosts) serveTenant(cli, COMPOSE_FILE, TENANT);
   // Session management, Issue-140: every answer to a request of OpenID
   // Connect carries `session_state`, and discovery names the
   // `check_session_iframe`, for the Session plan. The other plans ignore
@@ -289,6 +294,7 @@ function seedRegistration() {
   if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${DYNAMIC_TENANT} `))) {
     cli("tenant", "create", "--slug", DYNAMIC_TENANT, "--name", "Conformance, registration");
   }
+  if (ownHosts) serveTenant(cli, COMPOSE_FILE, DYNAMIC_TENANT);
   const application = printed(
     cli("application", "add", "--tenant", DYNAMIC_TENANT, "--name", "Clients the suite registered"),
     "application",
@@ -316,14 +322,14 @@ function seedRegistration() {
 // The tenant whose clients are held to a security profile. Its application
 // is third party, so that the person can refuse consent where a test asks.
 const FAPI_TENANT = "conformance-fapi";
-const FAPI_ISSUER = `${HODOR}/t/${FAPI_TENANT}`;
+const FAPI_ISSUER = issuerFor(FAPI_TENANT);
 // The second address of compose.yaml, where the web server asks for client
 // certificates: discovery names it as `mtls_endpoint_aliases`.
 const MTLS = "https://mtls.hodor.localhost:8454";
 // The resource the suite calls with the access tokens it gets: UserInfo, at
 // the address for mutual TLS, so that a certificate-bound token comes with
 // its certificate, and a token bound by DPoP with its proof.
-const FAPI_USERINFO = `${MTLS}/t/${FAPI_TENANT}/oauth2/userinfo`;
+const FAPI_USERINFO = `${issuerFor(FAPI_TENANT, true)}/oauth2/userinfo`;
 // The scopes the suite asks for: every scope of OpenID Connect a person has
 // claims for, so that the person agrees to each claim the `claims`
 // parameter asks for, as a third-party application needs.
@@ -333,7 +339,7 @@ const FAPI_SCOPE = FAPI_SCOPES.join(" ");
 // person and read no UserInfo: the Authorization API's `evaluate`, at the
 // address for mutual TLS, asked whether a person may read an account of
 // the clients' application, with the API's scope.
-const FAPI_EVALUATE = `${MTLS}/t/${FAPI_TENANT}/api/v1/authorization/evaluate`;
+const FAPI_EVALUATE = `${issuerFor(FAPI_TENANT, true)}/api/v1/authorization/evaluate`;
 const EVALUATE_SCOPE = "authz:evaluate";
 const FAPI_EVALUATE_RESOURCE = {
   resourceUrl: FAPI_EVALUATE,
@@ -418,7 +424,7 @@ function certificates(names) {
 
 /** Calls the administration interface of `tenant` with an operator's token. */
 async function admin(token, tenant, method, path, body) {
-  const response = await fetch(`${HODOR}/t/${tenant}/api/v1/admin${path}`, {
+  const response = await fetch(`${issuerFor(tenant)}/api/v1/administration${path}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -442,6 +448,7 @@ async function seedFapi(browser) {
   if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${FAPI_TENANT} `))) {
     cli("tenant", "create", "--slug", FAPI_TENANT, "--name", "Conformance, FAPI");
   }
+  if (ownHosts) serveTenant(cli, COMPOSE_FILE, FAPI_TENANT);
   await makePerson(browser, FAPI_TENANT);
   // A token that outlives the longest plan, for the consents withdrawn
   // before a test in which the person refuses.
@@ -607,6 +614,7 @@ async function startFapiResource(browser) {
     stdio: "inherit",
     env: {
       ...process.env,
+      ...(ownHosts && { FAPI_INTROSPECTION: "http://https:9080/oauth2/introspect" }),
       FAPI_RESOURCE_CLIENT_ID: resourceClient.id,
       FAPI_RESOURCE_CLIENT_SECRET: resourceClient.secret,
     },
@@ -686,7 +694,7 @@ async function messageLinks(address) {
 /** The link of the newest message sent to `address` by `tenant`. */
 async function messageLink(address, tenant) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    const link = (await messageLinks(address)).find((candidate) => candidate.includes(`/t/${tenant}/`));
+    const link = (await messageLinks(address)).find((candidate) => candidate.startsWith(issuerFor(tenant) + "/"));
     if (link !== undefined) {
       return link;
     }
@@ -697,17 +705,17 @@ async function messageLink(address, tenant) {
 
 async function makePerson(browser, tenant = TENANT) {
   step(`The person the suite signs in as at ${tenant}: ${PERSON}`);
-  if ((await messageLinks(PERSON)).some((link) => link.includes(`/t/${tenant}/`))) {
+  if ((await messageLinks(PERSON)).some((link) => link.startsWith(issuerFor(tenant) + "/"))) {
     console.log("made by an earlier run on this stack");
     return;
   }
-  const issuer = `${HODOR}/t/${tenant}`;
+  const issuer = issuerFor(tenant);
   // Made by an administrator with a username and a name, and given every
   // standard claim, so that UserInfo has each claim the tests of the scopes
   // want; the person then chooses a password through the link that
   // recovering it sends, as any person made this way would.
   const token = printed(cli("admin", "bootstrap", "--tenant", tenant, "--email", OPERATOR), "token");
-  const made = await fetch(`${issuer}/api/v1/admin/users`, {
+  const made = await fetch(`${issuer}/api/v1/administration/users`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ email: PERSON, username: "ada", display_name: "Ada Conformance", locale: "en" }),
@@ -761,7 +769,7 @@ async function throughHodor(page, shown, refuse = false) {
   let acted = "";
   const keep = async () => {
     if (acted === "") {
-      shown.shot = await page.screenshot({ fullPage: true });
+      shown.shot = await screenshot(page);
     }
   };
   for (let tick = 0; tick < 60; tick += 1) {
@@ -769,7 +777,7 @@ async function throughHodor(page, shown, refuse = false) {
     if (url.startsWith(SUITE)) {
       return "left";
     }
-    if (url.startsWith(HODOR)) {
+    if (isHodor(url)) {
       if (await password.isVisible().catch(() => false)) {
         if (acted !== `password ${url}`) {
           await keep();
@@ -786,7 +794,7 @@ async function throughHodor(page, shown, refuse = false) {
         }
       } else if (await allow.isVisible().catch(() => false)) {
         if (acted !== `consent ${url}`) {
-          shown.shot = await page.screenshot({ fullPage: true });
+          shown.shot = await screenshot(page);
           await allow.click();
           acted = `consent ${url}`;
         }
@@ -820,7 +828,7 @@ async function throughLogout(page) {
     if (url.startsWith(SUITE)) {
       return "left";
     }
-    if (url.startsWith(HODOR)) {
+    if (isHodor(url)) {
       const path = new URL(url).pathname;
       if (path.endsWith("/account/sign-out")) {
         const yes = page.getByRole("button", { name: "Sign out", exact: true });
@@ -857,11 +865,11 @@ async function answerPlaceholders(module, page, shown) {
   const images = (await suite("GET", `api/log/${module}/images`)) ?? [];
   for (const entry of images) {
     if (entry.upload !== undefined && entry.img === undefined) {
-      const shot = page.url().startsWith(HODOR) || shown.shot === null
-        ? await page.screenshot({ fullPage: true })
+      const shot = isHodor(page.url()) || shown.shot === null
+        ? await screenshot(page)
         : shown.shot;
       await suite("POST", `api/log/${module}/images/${entry.upload}`, {
-        body: `data:image/png;base64,${shot.toString("base64")}`,
+        body: shot,
       });
     }
   }
@@ -969,6 +977,7 @@ async function runPlan(name, config, variant, browser, label = name, responseTyp
       continue;
     }
     if (name === "fapi-ciba-id1-test-plan" && cibaWaiting !== null) {
+      await refreshDeviceToken();
       await denyWaitingCiba();
     }
     const result = await runModule(plan.id, entry, browser);
@@ -1035,7 +1044,7 @@ function logoutPlans(config, clients, browser) {
 // ---------------------------------------------------------------------------
 
 const CIBA_TENANT = "conformance-ciba";
-const CIBA_ADMIN = `${HODOR}/t/${CIBA_TENANT}/api/v1/admin`;
+const CIBA_ADMIN = `${issuerFor(CIBA_TENANT)}/api/v1/administration`;
 // The suite's notification endpoint of a ping client, as the worker
 // reaches it: through the relay, as the back-channel logout address is.
 const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-endpoint`;
@@ -1044,9 +1053,26 @@ const CIBA_NOTIFICATION = `http://${RELAY}/test/a/${ALIAS}/ciba-notification-end
 // made what the approver needs.
 const CIBA_APPROVAL = "http://ciba-approver:8090/ciba?auth_req_id={auth_req_id}&action={action}";
 
-// The device service's key and the person, once the FAPI-CIBA tenant is
+// The device service's token and the person, once the FAPI-CIBA tenant is
 // made, so that the requests still waiting can be denied before each test.
 let cibaWaiting = null;
+
+// Renew between modules so that the pending request and the approver
+// always use the same token for the whole request lifetime (60 seconds).
+async function refreshDeviceToken() {
+  if (cibaWaiting.expires > Date.now() / 1000 + 120) return;
+  Object.assign(cibaWaiting, await cibaWaiting.issue());
+  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      ...(ownHosts && { CIBA_ADMIN_URL: "http://https:9081/api/v1/administration" }),
+      CIBA_DEVICE_SERVICE_TOKEN: cibaWaiting.token,
+      CIBA_USER_ID: cibaWaiting.user,
+      CIBA_CLIENT_ID: cibaWaiting.clients,
+    },
+  });
+}
 
 /**
  * Denies, as the device service, every request still waiting for the
@@ -1058,7 +1084,7 @@ async function denyWaitingCiba() {
     const response = await fetch(`${CIBA_ADMIN}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${cibaWaiting.key}`,
+        authorization: `Bearer ${cibaWaiting.token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -1120,6 +1146,7 @@ async function seedCiba(browser, mode, auth) {
   if (!cli("tenant", "list").split("\n").some((line) => line.startsWith(`${CIBA_TENANT} `))) {
     cli("tenant", "create", "--slug", CIBA_TENANT, "--name", "Conformance, FAPI-CIBA");
   }
+  if (ownHosts) serveTenant(cli, COMPOSE_FILE, CIBA_TENANT);
   await makePerson(browser, CIBA_TENANT);
   const bootstrapped = cli("admin", "bootstrap", "--tenant", CIBA_TENANT, "--email", OPERATOR);
   const token = printed(bootstrapped, "token");
@@ -1137,9 +1164,6 @@ async function seedCiba(browser, mode, auth) {
     name: `Conformance device service ${randomUUID()}`, owners: [operator],
   });
   cli("admin", "grant", "--tenant", CIBA_TENANT, "--user", account.id, "--role", "authentication_device_service");
-  const deviceKey = (await cibaAdmin(token, "POST", `/service-accounts/${account.id}/api-keys`, {
-    name: "Conformance device service", scopes: ["backchannel-authentication:answer"],
-  })).api_key;
   const application = printed(
     cli("application", "add", "--tenant", CIBA_TENANT, "--name", "OpenID conformance suite, FAPI-CIBA", "--first-party"),
     "application",
@@ -1173,17 +1197,10 @@ async function seedCiba(browser, mode, auth) {
     { name: `Hodor conformance client authority, ${tag}, ${randomUUID()}`, certificate: authority });
   const [first, second] = [await client("first", issued[`${tag}-first`]),
     await client("second", issued[`${tag}-second`])];
-  cibaWaiting = { key: deviceKey, user: person.id };
+  const issue = await deviceCredentials(cibaAdmin.bind(null, token), issuerFor(CIBA_TENANT), application, account.id);
+  cibaWaiting = { issue, user: person.id, clients: `${first.id},${second.id}`, expires: 0 };
   step("The authentication device service the suite calls: ciba-approver");
-  execFileSync("docker", ["compose", "-f", COMPOSE_FILE, "--profile", "ciba", "up", "-d", "--wait", "ciba-approver"], {
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      CIBA_DEVICE_SERVICE_KEY: deviceKey,
-      CIBA_USER_ID: person.id,
-      CIBA_CLIENT_ID: `${first.id},${second.id}`,
-    },
-  });
+  await refreshDeviceToken();
   // `offline_access`: the device service's approval names no session of
   // Hodor, and its refresh tokens last only with it (Decision 0100). The
   // level asked for is the one the device service vouches for.
@@ -1198,7 +1215,7 @@ async function seedCiba(browser, mode, auth) {
   return {
     alias: ALIAS,
     description: `Hodor, FAPI-CIBA (${mode}, ${auth})`,
-    server: { discoveryUrl: `${HODOR}/t/${CIBA_TENANT}/.well-known/openid-configuration` },
+    server: { discoveryUrl: `${issuerFor(CIBA_TENANT)}/.well-known/openid-configuration` },
     client: suiteClient(first),
     client2: suiteClient(second),
     mtls: first.mtls,
@@ -1206,7 +1223,7 @@ async function seedCiba(browser, mode, auth) {
     // A resource the access token must reach with the certificate it is
     // bound to: UserInfo, for `openid`, at the address for mutual TLS,
     // where the certificate is forwarded.
-    resource: { resourceUrl: `${MTLS}/t/${CIBA_TENANT}/oauth2/userinfo` },
+    resource: { resourceUrl: `${issuerFor(CIBA_TENANT, true)}/oauth2/userinfo` },
     automated_ciba_approval_url: CIBA_APPROVAL,
   };
 }
@@ -1401,7 +1418,7 @@ async function main() {
         return runPlan("oidcc-3rdparty-init-login-certification-test-plan", {
           alias: ALIAS,
           description: "Hodor, 3rd Party-Init",
-          server: { discoveryUrl: `${HODOR}/t/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
+          server: { discoveryUrl: `${issuerFor(DYNAMIC_TENANT)}/.well-known/openid-configuration` },
           client: { client_name: "Hodor 3rd Party-Init" },
         }, { response_type: "code" }, browser);
       },
@@ -1418,7 +1435,7 @@ async function main() {
         return runPlan("oidcc-dynamic-certification-test-plan", {
           alias: ALIAS,
           description: "Hodor, Dynamic",
-          server: { discoveryUrl: `${HODOR}/t/${DYNAMIC_TENANT}/.well-known/openid-configuration` },
+          server: { discoveryUrl: `${issuerFor(DYNAMIC_TENANT)}/.well-known/openid-configuration` },
           client: { client_name: "Hodor Dynamic" },
         }, { response_type: responseType }, browser,
         `oidcc-dynamic-certification-test-plan (${responseType})`);
@@ -1461,9 +1478,13 @@ async function main() {
     }
     const results = [];
     for (const name of PLANS.filter((plan) => CHOSEN.includes(plan))) {
-      for (const result of await plans[name]()) {
+      const completed = await plans[name]();
+      for (const result of completed) {
         const outcome = result.status === "FINISHED" ? result.result : result.status;
-        const allowed = allowedResults(EXPECTED, result.name, name).includes(outcome);
+        const singleEndpoint = ownHosts && outcome === "SKIPPED" &&
+          EXPECTED[result.name]?.SKIPPED?.singleEndpointPlans?.includes(name) &&
+          await verifiedSingleEndpoint(result.name, completed);
+        const allowed = allowedResults(EXPECTED, result.name, name, singleEndpoint).includes(outcome);
         results.push({ run: name, ...result, outcome, allowed });
       }
     }

@@ -41,6 +41,8 @@ cargo machete
 
 The integration tests need Docker running. Each test that touches the database starts its own PostgreSQL container, so the suite needs no setup and leaves nothing behind.
 
+The PostgreSQL adapter embeds the SQL migrations at build time. Cargo watches the whole `migrations/` directory so that adding a file rebuilds the adapter. Rebuild `hodor-cli` before running `migrate` from an existing checkout.
+
 The hosted pages have checks of their own, run from `frontend/auth-ui` after `npm ci`:
 
 ```bash
@@ -102,6 +104,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 | `saml-provider` | [The development SAML identity provider](#the-development-saml-identity-provider), which lets anyone sign in as anyone too | <http://localhost:9500> |
 | `webhook-receiver` | [The development receiver of webhooks](#the-development-receiver-of-webhooks), which keeps what it is sent | <http://localhost:9600> |
 | `syslog-receiver` | [The development syslog receiver](#the-development-syslog-receiver), which takes syslog over TLS from audit streams and shows what it got | <http://localhost:9700> |
+| `text-message-receiver` | [The development receiver of text messages](#the-development-receiver-of-text-messages), which answers as Twilio and as a relay do, sends nothing and shows what it got. Issue-190 | <http://localhost:9800> |
 | `directory` | [The development directory](#the-development-directory), OpenLDAP with one person in it | internal only |
 | `victoriametrics` | Metrics backend; the server and the worker push to it over OTLP | <http://localhost:8428/vmui> |
 | `victoriatraces` | Traces backend; the server and the worker push to it over OTLP | <http://localhost:10428/select/vmui> |
@@ -109,7 +112,7 @@ docker compose -f deploy/docker/compose.yaml up --build --wait
 If one of those ports is taken on your machine, choose others:
 
 ```bash
-HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 docker compose -f deploy/docker/compose.yaml up --build --wait
+HODOR_HTTP_PORT=18080 HODOR_EDGE_PORT=18081 HODOR_EDGE_TLS_PORT=18444 HODOR_OPS_PORT=19090 HODOR_VM_PORT=18428 HODOR_TRACES_PORT=20428 HODOR_MAIL_PORT=18025 HODOR_PROVIDER_PORT=19400 HODOR_SAML_PROVIDER_PORT=19500 HODOR_WEBHOOK_RECEIVER_PORT=19600 HODOR_SYSLOG_RECEIVER_PORT=19700 HODOR_TEXT_MESSAGE_RECEIVER_PORT=19800 docker compose -f deploy/docker/compose.yaml up --build --wait
 ```
 
 Set the same variables for every later `docker compose` command on that stack. The commands on this page pass `--no-deps` to `run`, so that running the command-line tool never restarts a service of the stack.
@@ -124,12 +127,12 @@ The credentials in the Compose file and in `deploy/docker/postgres-init.sql` are
 
 ### What works today
 
-A person can register, sign in, sign out and recover a forgotten password, in a browser. With the stack running and a tenant created with open registration (see [creating your first tenant](#creating-your-first-tenant)), `hodor-server` serves [the hosted pages](../architecture/hosted-pages.md) under `/t/{slug}/account` and [the interaction interface](../api/interaction-api.md) they call under `/t/{slug}/interaction`. The worker delivers the messages to the development mail server, where they can be read at <http://localhost:8025>.
+A person can register, sign in, sign out and recover a forgotten password, in a browser. With the stack running and a tenant created with open registration (see [creating your first tenant](#creating-your-first-tenant)), `hodor-server` serves [the hosted pages](../architecture/hosted-pages.md) under `/tenants/{slug}/account` and [the interaction interface](../api/interaction-api.md) they call under `/tenants/{slug}/interaction`. The worker delivers the messages to the development mail server, where they can be read at <http://localhost:8025>.
 
 What is still missing around it:
 
 - The pages cover registering, signing in, signing out and recovering a password. Seeing and ending one's sessions is in the interaction interface but has no page yet.
-- [The administration interface](../api/admin-api.md) is served under `/t/{slug}/api/v1/admin`. Its first administrator and their access token come from `hodor-cli admin bootstrap`; see [the first administrator](#the-first-administrator).
+- [The administration interface](../api/admin-api.md) is served under `/tenants/{slug}/api/v1/administration`. Its first administrator and their access token come from `hodor-cli admin bootstrap`; see [the first administrator](#the-first-administrator).
 - The session cookie is marked `Secure`. Chromium and Firefox accept that on `http://localhost`; Safari does not, and over plain HTTP on any other host name no browser does. Use `localhost` throughout, not `127.0.0.1`: the links in messages point at `localhost`, and a browser keeps the cookies of the two apart.
 
 See [progress](../product/progress.md) for the full picture.
@@ -161,6 +164,9 @@ Every setting is a command-line flag with an environment variable of the same me
 | `HODOR_REFRESH_RETRY_SECONDS` | `10` | How long a refresh token used once is answered again, with the same next token, for a client that lost its answer: 0 to 60, 0 turns it off. See [a retry of the same request](../architecture/contexts/oauth.md#a-retry-of-the-same-request) |
 | `HODOR_REQUEST_LIMITS` | empty: every ceiling at its default | Ceilings of [limits on requests](../architecture/contexts/tenant.md#limited-endpoints-and-their-ceilings) that replace the defaults, as `endpoint.bound=count` pairs separated by commas, each a count of requests a minute from 1 to 1,000,000, such as `token.address=1200,interaction.address=5000`. A ceiling it does not name keeps its default. The server refuses to start with an endpoint or a bound it does not know, a bound the endpoint does not have, or a pair given twice. A tenant's own bounds apply only below them |
 | `HODOR_DNS_RESOLVERS` | empty | The DNS servers that look up the records of [verified domains](../architecture/contexts/tenant.md#the-resolver), as IP addresses with an optional port separated by commas, such as `10.0.0.2,10.0.0.3:5353`. Empty: the servers of the host's own configuration, `/etc/resolv.conf`. A value that does not read stops the process from starting |
+| `HODOR_TENANT_HOST_TARGET` | empty | The name tenants point [their own host](../architecture/contexts/tenant.md#a-tenants-host) at with a `CNAME` record. Empty: no host can be made and no request is resolved by its host |
+| `HODOR_TENANT_HOST_PORT` | `443` | The port the web server in front answers tenants' hosts at, written in a host's issuer when it is not 443 |
+| `HODOR_MAIL_TENANT_SENDERS` | `off` | `on` lets a tenant name [a sender](../architecture/contexts/notification.md#the-sender) on its verified domain; `off` refuses it with `notification.tenant_senders_not_allowed`. Set the worker's the same |
 | `HODOR_DIRECTORY_HOSTS` | empty | The LDAP directories identity providers may name, as `host:port` separated by commas, such as `ldap.example.com:636`. Empty: no directory can be added or used. See [which directories may be used](../architecture/contexts/federation.md#which-directories-may-be-used) |
 | `HODOR_OUTBOUND_DEVELOPMENT_HOSTS` | empty | Hosts with ports, separated by commas, that [outbound requests](../security/outbound-http.md#the-exception-for-development) may reach at a private address and over plain HTTP. Never set it anywhere real |
 | `HODOR_OPEN_POLICY_AGENT_ADDRESS` | unset | The shared [Open Policy Agent](../architecture/contexts/authorization.md#which-instance-answers) instance, an origin such as `http://localhost:8181`, for policy written by the operator. Unset, and with no tenant's own instance: the engine `open_policy_agent` answers every request as indeterminate |
@@ -191,8 +197,15 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_OUTBOX_POLL_INTERVAL_MS` | `500` | Pause between passes when there is nothing to deliver |
 | `HODOR_SMTP_URL` | unset | Where to send mail: `smtps://user:password@host:465` for an encrypted connection, `smtp://user:password@host:587?tls=required` to encrypt after connecting. Plain `smtp://host:25` does not encrypt and is for development only. Unset: no mail is delivered and messages wait |
 | `HODOR_MAIL_FROM` | — (required with `HODOR_SMTP_URL`) | The address messages are sent from, for example `Hodor <no-reply@example.com>` |
+| `HODOR_MAIL_TENANT_SENDERS` | `off` | `on` sends a tenant's messages from [its own sender](../architecture/contexts/notification.md#the-sender) while it holds the sender's domain verified; set it on the server too |
 | `HODOR_MAIL_BATCH_SIZE` | `50` | Most messages handled per pass |
 | `HODOR_MAIL_POLL_INTERVAL_MS` | `1000` | Pause between passes when there is no message to deliver |
+| `HODOR_SMS_PROVIDER` | unset | The [gateway of text messages](../architecture/contexts/notification.md#the-gateway): `twilio` or `http`. Unset: no text message is sent, and the codes wait and expire. Issue-190, as the settings below |
+| `HODOR_SMS_FROM` | unset | The sender: a number in E.164, or a name of letters and digits where the countries texted allow one. Required for `twilio` unless `HODOR_SMS_TWILIO_MESSAGING_SERVICE` is set |
+| `HODOR_SMS_TWILIO_ACCOUNT`, `HODOR_SMS_TWILIO_KEY`, `HODOR_SMS_TWILIO_SECRET` | — (required with `twilio`) | The Twilio account's identifier, an API key of it and the key's secret |
+| `HODOR_SMS_TWILIO_MESSAGING_SERVICE` | unset | A messaging service of the account, used instead of `HODOR_SMS_FROM` |
+| `HODOR_SMS_TWILIO_URL` | `https://api.twilio.com` | Twilio's address; the development stack points it at its receiver |
+| `HODOR_SMS_HTTP_URL`, `HODOR_SMS_HTTP_TOKEN` | — (required with `http`) | The HTTPS address of the operator's relay, and the bearer token Hodor presents to it |
 | `HODOR_CLEANUP_INTERVAL_MS` | `60000` | Pause between passes of [the cleanup jobs](../operations/deployment.md#cleanup), which remove rows that stopped being useful |
 | `HODOR_CLEANUP_RETENTION_DAYS` | empty | Retentions that differ from the defaults, as `kind=days` pairs separated by commas, such as `sessions=30,messages=90`. See [cleanup](../operations/deployment.md#cleanup) |
 | `HODOR_CLEANUP_BATCH_SIZE` | `500` | Most rows a cleanup job removes in one tenant per pass |
@@ -219,6 +232,7 @@ The worker connects to the database twice, with different roles: as a member of 
 | `HODOR_AUDIT_STREAM_TIME_LIMIT_SECONDS` | `10` | The longest one attempt of a stream may take, 1 to 30 |
 | `HODOR_AUDIT_STREAM_BATCH_SIZE` | `100` | Records a stream sends at a time, 1 to 1000 |
 | `HODOR_DNS_RESOLVERS` | empty | As for the server: the DNS servers that check [verified domains](../architecture/contexts/tenant.md#checking-again) again |
+| `HODOR_TENANT_HOST_PORT` | `443` | As for the server: written in the issuer of a logout token or a notification made on a tenant's host |
 | `HODOR_DOMAIN_CHECK_POLL_INTERVAL_MS` | `60000` | Pause between passes when no verified domain is due to be checked again |
 | `HODOR_TRUST_BUNDLE_POLL_INTERVAL_MS` | `5000` | Pause between passes when no [trust bundle](../architecture/contexts/keys.md#keeping-a-fetched-bundle-current) is due to be fetched |
 | `HODOR_BACKCHANNEL_LOGOUT_MAX_ATTEMPTS` | `8` | [Attempts](../architecture/contexts/oauth.md#deliveries-and-retries) before a logout delivery, or a [backchannel notification](../architecture/contexts/oauth.md#notifications-and-retries), is set aside, 1 to 20. The four `HODOR_BACKCHANNEL_LOGOUT_*` settings apply to both |
@@ -235,9 +249,11 @@ The worker connects to the database twice, with different roles: as a member of 
 | `migrate` | `HODOR_DATABASE_OWNER_URL` (required) | Applies pending migrations as the role that owns the schema |
 | `tenant create`, `tenant create-system`, `tenant list`, `tenant suspend`, `tenant reactivate`, `tenant delete`, `tenant cancel-deletion`, `tenant purge-report` | `HODOR_DATABASE_URL` (required) | Manage tenants as a member of `hodor_app`. See [the tenant context](../architecture/contexts/tenant.md#command-line-tool) |
 | `tenant domains`, `tenant claim-domain`, `tenant verify-domain`, `tenant release-domain` | `HODOR_DATABASE_URL` (required); `HODOR_DNS_RESOLVERS` for `verify-domain` | Manage a tenant's [verified domains](../architecture/contexts/tenant.md#verified-domains) |
+| `tenant host`, `tenant hosts` | `HODOR_DATABASE_URL` (required) | Make, read and remove a tenant's [host](../architecture/contexts/tenant.md#a-tenants-host), and list every host of the installation for the web server in front |
+| `tenant message-template`, `tenant message-sender` | `HODOR_DATABASE_URL` (required); `HODOR_MAIL_TENANT_SENDERS` for `message-sender` | Read, write, preview and remove a tenant's versions of the templates, and set its sender ([the command-line tool](../architecture/contexts/notification.md#command-line-tool)) |
 | `admin bootstrap --tenant <slug> --email <address>` | `HODOR_DATABASE_URL` (required) | Makes a user an administrator of a tenant, creating the user if needed, and prints an access token for [the administration interface](../api/admin-api.md#the-first-administrator) |
 | `audit verify --tenant <slug> [--anchors <file>]`, `audit verify --file <export> [--anchors <file>]`, `audit export --tenant <slug> [--from <sequence>] [--to <sequence>]` | `HODOR_DATABASE_URL` (required, except for `verify --file`) | Checks a tenant's chain of audit records from its anchor, or an export without the database, against the hashes kept outside when `--anchors` names their file, and exits non-zero if a record was changed, removed or inserted; writes a run of the chain as NDJSON to standard output. See [the audit context](../architecture/contexts/audit.md#verifying) |
-| `provider add`, `provider list`, `provider disable`, `provider enable` | `HODOR_DATABASE_URL` and `HODOR_SECRET_KEYS` (required); `HODOR_DIRECTORY_HOSTS` for a directory | Manage a tenant's [identity providers](../architecture/contexts/federation.md#identity-providers). `provider add` reads the client secret from `HODOR_PROVIDER_CLIENT_SECRET`, never from an argument, so that it does not show in the list of processes or in the history of a shell. A SAML provider (`--kind saml`) has no secret; it takes `--sign-on-address`, `--certificate` with the certificate's PEM, which is not secret, and optionally `--email-attribute` and `--name-attribute`. A directory or a SAML provider takes `--claim-attribute claim=attribute` once per [standard claim](../architecture/contexts/federation.md#claim-attributes) it gives, such as `--claim-attribute given_name=givenName`. An Apple provider (`--kind apple`) takes `--team-id` and `--key-id`, and reads Apple's private key, the `.p8` file's text, from `HODOR_PROVIDER_CLIENT_SECRET`, which hands it to the key provider ([add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md)). A Microsoft provider of several organizations (`--kind microsoft`) takes `--allowed-tenant` once per Microsoft tenant it lets in, or `--any-tenant` ([add Microsoft accounts](../guide/identity-providers/add-microsoft-accounts.md)). A provider of any kind takes `--custom-attribute name=claim` once per [custom attribute](../architecture/contexts/federation.md#custom-attributes-from-a-provider) it gives, such as `--custom-attribute department=departmentNumber`. `provider list` shows the metadata address of a SAML provider, to give the identity provider |
+| `provider add`, `provider change`, `provider list`, `provider disable`, `provider enable` | `HODOR_DATABASE_URL` and `HODOR_SECRET_KEYS` (required); `HODOR_DIRECTORY_HOSTS` for a directory | Manage a tenant's [identity providers](../architecture/contexts/federation.md#identity-providers). `provider add` reads the client secret from `HODOR_PROVIDER_CLIENT_SECRET`, never from an argument, so that it does not show in the list of processes or in the history of a shell. A SAML provider (`--kind saml`) has no secret; it takes `--sign-on-address`, `--certificate` with the certificate's PEM, which is not secret, and optionally `--email-attribute` and `--name-attribute`. A directory or a SAML provider takes `--claim-attribute claim=attribute` once per [standard claim](../architecture/contexts/federation.md#claim-attributes) it gives, such as `--claim-attribute given_name=givenName`. An Apple provider (`--kind apple`) takes `--team-id` and `--key-id`, and reads Apple's private key, the `.p8` file's text, from `HODOR_PROVIDER_CLIENT_SECRET`, which hands it to the key provider ([add Sign in with Apple](../guide/identity-providers/add-sign-in-with-apple.md)). A Microsoft provider of several organizations (`--kind microsoft`) takes `--allowed-tenant` once per Microsoft tenant it lets in, or `--any-tenant` ([add Microsoft accounts](../guide/identity-providers/add-microsoft-accounts.md)). `--kind facebook` and `--kind linkedin` take nothing more, and their issuer may be left out; a Facebook provider creates nobody, and neither trusts email ([add Facebook](../guide/identity-providers/add-facebook.md), [add LinkedIn](../guide/identity-providers/add-linkedin.md)). GitLab is the default kind, `openid_connect`, with its issuer ([add GitLab](../guide/identity-providers/add-gitlab.md)). A provider of any kind takes `--custom-attribute name=claim` once per [custom attribute](../architecture/contexts/federation.md#custom-attributes-from-a-provider) it gives, such as `--custom-attribute department=departmentNumber`. A provider of any kind takes `--automatic-linking-domain <name>` once per [automatic linking domain](../architecture/contexts/federation.md#automatic-linking). It takes `--on-disable keep\|end_sessions\|unlink`, its [disable policy](../architecture/contexts/federation.md#disabling-a-provider); `--precedence <field>=provider\|person\|once` once per field it [keeps up to date](../architecture/contexts/federation.md#keeping-a-person-up-to-date), such as `--precedence custom_attributes.department=provider`; and `--group-mapping <claim> <value> <group>` once per [group mapping](../architecture/contexts/federation.md#groups-from-a-provider), three arguments, the group by its identifier or its name, such as `--group-mapping memberOf 'cn=finance,ou=groups,dc=example,dc=com' finance`. `provider change --tenant <slug> --alias <alias>` changes those four settings of a provider that exists and nothing else: each option given replaces its list or its value whole, and `--no-automatic-linking-domains`, `--no-precedence` and `--no-group-mappings` empty a list. `provider disable` takes `--policy keep\|end_sessions\|unlink`, the provider's own disable policy unless given, and prints the run it started, which the worker applies. `provider list` shows the metadata address of a SAML provider, to give the identity provider, and for each provider a line `on-disable <policy>`, a line `precedence <field>=<precedence>…` or `precedence -`, a line `group-mappings <count>`, and while a policy is applied, `policy-run <policy> <people reached> since <time>` |
 | `user claims --tenant <slug> --user <id or login>` | `HODOR_DATABASE_URL` (required) | Gives, changes and prints a person's [standard claims](../architecture/contexts/identity.md#standard-claims) |
 | `user attributes --tenant <slug> --user <id or login>` | `HODOR_DATABASE_URL` (required) | Sets with `--set <name>=<value>`, clears with `--unset <name>`, and prints a person's [custom attributes](../architecture/contexts/identity.md#custom-attributes) |
 | `attribute define`, `attribute list`, `attribute remove` | `HODOR_DATABASE_URL` (required) | Manage the tenant's [schema of custom attributes](../architecture/contexts/identity.md#the-schema). See [the command-line tool](../architecture/contexts/identity.md#command-line-tool) |
@@ -255,11 +271,11 @@ With the development stack running:
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server tenant create --slug acme --name "Acme" --open-registration
 ```
 
-The tenant's pages are then at <http://localhost:8080/t/acme/account>. `--open-registration` lets anyone register in it; without it only administrators create users, through [the administration interface](../api/admin-api.md).
+The tenant's pages are then at <http://localhost:8080/tenants/acme/account>. `--open-registration` lets anyone register in it; without it only administrators create users, through [the administration interface](../api/admin-api.md).
 
 ### Registering your first person
 
-1. Open <http://localhost:8080/t/acme/account/register> and give an address, for example `ana@example.com`.
+1. Open <http://localhost:8080/tenants/acme/account/register> and give an address, for example `ana@example.com`.
 2. Open the development mail server at <http://localhost:8025>, read the message and follow its link.
 3. Choose a password of 12 characters or more.
 4. Sign in with the address and the password.
@@ -276,7 +292,7 @@ Add it to a tenant:
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor -e HODOR_PROVIDER_CLIENT_SECRET=development-client-secret server provider add --tenant acme --alias development --name "Development provider" --issuer http://provider:9400 --client-id hodor
 ```
 
-The sign-in page of the tenant, <http://localhost:8080/t/acme/account/sign-in>, then offers "Continue with Development provider".
+The sign-in page of the tenant, <http://localhost:8080/tenants/acme/account/sign-in>, then offers "Continue with Development provider".
 
 Two things in the Compose file make this work, and neither belongs anywhere real:
 
@@ -284,6 +300,16 @@ Two things in the Compose file make this work, and neither belongs anywhere real
 - `HODOR_SECRET_KEYS` holds a key written in the repository.
 
 Hodor reaches the provider as `provider:9400`; a browser reaches it as `localhost:9400`. That is why the provider is told both addresses.
+
+**It also answers as GitLab, LinkedIn and Facebook do**, each under a path of its own, with the shapes their documentation gives: the descriptions, the keys, the tokens and the answers, and the quirks [the federation context](../architecture/contexts/federation.md#signing-in-with-linkedin) writes down. They let anyone sign in as anyone too, and are what the demonstration of external identities signs in through.
+
+| Shaped like | Kind and issuer | What is like the real one |
+|---|---|---|
+| A self-managed GitLab instance with a path | `openid_connect`, `http://provider:9400/gitlab` | Its description at `/gitlab/.well-known/openid-configuration`, keys of RSA with `use` and `alg`, PKCE, the nonce, a numeric `sub`, `sub_legacy`, `email_verified` and `groups_direct` |
+| LinkedIn | `linkedin`, `http://provider:9400/linkedin/oauth` | Its description names no way to present the secret, and the token endpoint, `/linkedin/oauth/v2/accessToken`, accepts it only in the body; its keys name no `use` and no `alg`; its ID token has no nonce; PKCE is not taken |
+| Facebook | `facebook`, `http://provider:9400/facebook` | The login dialog at `/facebook/v27.0/dialog/oauth`, the code exchanged at `/facebook/v27.0/oauth/access_token`, and `/facebook/v27.0/me`, which answers only with the access token and its `appsecret_proof`, and has no `email_verified` |
+
+Each is added as the development provider is, with its kind and issuer, the client identifier `hodor` and the secret `development-client-secret`. GitLab's and LinkedIn's sign-in pages are at `localhost:9400`, from their descriptions. Facebook's login dialog is at its issuer, which a browser on the machine reaches only once the name `provider` points at `127.0.0.1`, as a line in `/etc/hosts` makes it.
 
 ### The development directory
 
@@ -307,7 +333,7 @@ Add it to a tenant:
 docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server provider add --tenant acme --alias corp --kind saml --name "Development SAML provider" --issuer urn:hodor:development-saml-provider --sign-on-address http://localhost:9500/sso --certificate "$(cat deploy/dev-saml-provider/certificate.pem)" --trust-email
 ```
 
-The sign-in page then offers "Continue with Development SAML provider". The Compose file names `localhost:9500` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets its single sign-on address be plain HTTP; that does not belong anywhere real either. Hodor's metadata for it is at <http://localhost:8080/t/acme/interaction/sign-in/providers/corp/saml/metadata>.
+The sign-in page then offers "Continue with Development SAML provider". The Compose file names `localhost:9500` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets its single sign-on address be plain HTTP; that does not belong anywhere real either. Hodor's metadata for it is at <http://localhost:8080/tenants/acme/interaction/sign-in/providers/corp/saml/metadata>.
 
 ### The development receiver of webhooks
 
@@ -333,6 +359,19 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 
 Then read what it got at <http://localhost:9700/received>.
 
+### The development receiver of text messages
+
+The stack has a receiver of text messages, `deploy/dev-text-message-receiver/receiver.mjs`, one file for Node.js with no dependencies, standing in for [the gateway](../architecture/contexts/notification.md#the-gateway). It answers `POST /2010-04-01/Accounts/{account}/Messages.json` as Twilio does, `201` with a message identifier, and `POST /relay` as an operator's relay does, `202`; it sends nothing. A number that ends in `0000` is answered as a number that cannot receive texts, Twilio's error `21211` or the relay's `422`, so that a refusal can be seen. It keeps the last 500 texts in memory, and `GET /received` shows them as JSON, the oldest first, each with its number, its sender and its body; `?to=<number>` keeps those sent to one number, written in E.164 with `%2B` for the `+`.
+
+The Compose file sets the worker's `HODOR_SMS_PROVIDER=twilio`, `HODOR_SMS_TWILIO_URL=http://text-message-receiver:9800` and development values for the account, the key and the sender, and names `text-message-receiver:9800` in `HODOR_OUTBOUND_DEVELOPMENT_HOSTS`, which lets it be plain HTTP; none of that belongs anywhere real. A script on this machine reads what it got at `localhost:9800`, or the port in `HODOR_TEXT_MESSAGE_RECEIVER_PORT`.
+
+Turn phone numbers on for a tenant, add a number from the security page, then read the code:
+
+```bash
+docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /usr/local/bin/hodor-cli -e HODOR_DATABASE_URL=postgres://hodor_server:dev-server@postgres:5432/hodor server tenant text-messages --slug acme --phone-numbers on --second-factor on --country 55
+curl -s 'http://localhost:9800/received?to=%2B5511912345678'
+```
+
 ### The first administrator
 
 Make someone an administrator of the tenant and get an access token for them:
@@ -344,7 +383,7 @@ docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entrypoint /us
 Use the token it prints to call the administration interface, for example to list the tenant's users:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/users -H 'Authorization: Bearer <the token>'
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/users -H 'Authorization: Bearer <the token>'
 ```
 
 The token lives for an hour. Running the command again gives a new one.

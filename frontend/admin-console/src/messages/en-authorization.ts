@@ -90,6 +90,55 @@ export const enAuthorization = {
   removeEntryConsequenceValue: "Denied from the next decision, unless a role allows it",
   principalShown: (kind: string, id: string) => `${kind} ${id}`,
 
+  // Types of authorization details of a resource server
+  detailsTypesTitle: "Types of authorization details",
+  noDetailsTypes: "No type yet",
+  noDetailsTypesHint:
+    "A type says what a client may ask for in authorization_details, and how the consent page words it.",
+  registerDetailsType: "Register a type",
+  registerDetailsTypeTitle: (audience: string) => `Register a type of ${audience}`,
+  changeDetailsTypeTitle: (type: string) => `Change the type ${type}`,
+  detailsTypeLabel: "Type",
+  detailsTypeHint: "What a detail's type holds, such as payment_initiation: 1 to 255 printable characters, without spaces.",
+  detailsTypeFixed: "The type never changes: tokens name it.",
+  detailsLanguages: {
+    en: "English",
+    "pt-BR": "Brazilian Portuguese",
+  } as Record<string, string>,
+  detailsNameLabel: (language: string) => `Name in ${language}`,
+  detailsNameHint: "Up to 100 characters, such as Payment.",
+  detailsSummaryLabel: (language: string) => `Summary in ${language}`,
+  detailsSummaryHint:
+    "Up to 300 characters. {/creditorName} puts the detail's value of that member in its place; {{ and }} write a brace.",
+  detailsOptionalHint: "Optional. Without it, a person who reads Brazilian Portuguese is shown the English words.",
+  detailsHalfGiven: "Give both the name and the summary in Brazilian Portuguese, or neither.",
+  detailsSchemaLabel: "Schema",
+  detailsSchemaHint: "A JSON Schema of Hodor's profile of draft 2020-12, at most 16 kibibytes. Every object is closed.",
+  detailsNotJson: "This is not JSON.",
+  detailsSchemaNotObject: "The schema is a JSON object.",
+  saveDetailsType: "Save the type",
+  detailsTypeSaved: (type: string) => `${type} is saved.`,
+  detailsColumnWords: "Name and summary",
+  detailsShowSchema: "Schema",
+  detailsWordsIn: (language: string, name: string) => `${language}: ${name}`,
+  checkDetail: "Check a detail",
+  checkDetailTitle: (type: string) => `Check a detail of ${type}`,
+  checkDetailLabel: "Sample detail, as JSON",
+  checkDetailHint:
+    "A detail as a client would send it in authorization_details, with its type. It is checked as a request would be; nothing is changed.",
+  checkTheDetail: "Check",
+  detailNotObject: "A detail is a JSON object.",
+  detailValid: "The detail is valid. The consent page would show:",
+  detailRefused: (place: string, reason: string) => `The detail is refused at ${place}: ${reason}.`,
+  detailTop: "the top of the detail",
+  detailNotGiven: "not given",
+  removeDetailsTypeTitle: (type: string) => `Remove the type ${type}?`,
+  removeTheDetailsType: "Remove the type",
+  detailsTypeRemoved: (type: string) => `${type} is removed.`,
+  removeDetailsTypeConsequence: "Every client allowed to ask for it",
+  removeDetailsTypeConsequenceValue: "Loses it: a request that names it is refused",
+  removeDetailsTypeTokens: "Tokens already issued keep their details; a later refresh leaves them out.",
+
   // Giving a role
   giveRoleTitle: "Give a role",
   roleChoiceLabel: "Role",
@@ -133,4 +182,15 @@ export const enAuthorizationInvalid: Record<string, string> = {
   "authorization.organization_invalid": "This organization does not exist in this tenant.",
   "authorization.assignment_not_found": "This role is no longer held.",
   "oauth.resource_server_not_found": "This resource server does not exist in this tenant.",
+  "oauth.authorization_details_type_invalid":
+    "The type must be 1 to 255 printable characters, without spaces, such as payment_initiation.",
+  "oauth.authorization_details_schema_invalid": "The schema is not one Hodor reads.",
+  "oauth.authorization_details_schema_unsupported": "The schema uses a keyword outside Hodor's profile.",
+  "oauth.authorization_details_display_invalid":
+    "A name or a summary breaks its rule: English is required, a name is at most 100 characters, a summary at most 300 with up to 10 placeholders, each to a member the schema bounds to 100 characters.",
+  "oauth.authorization_details_type_taken": "The tenant already has a type of this name.",
+  "oauth.too_many_authorization_details_types":
+    "A resource server has at most 20 types, and a tenant at most 200.",
+  "oauth.authorization_details_type_not_found": "This type does not exist in this tenant.",
+  "oauth.authorization_details_type_modified_concurrently": "Someone else changed this type at the same moment. Try again.",
 };

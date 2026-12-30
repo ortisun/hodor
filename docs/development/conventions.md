@@ -56,7 +56,7 @@ Some names are the actual name of a standard, protocol, format or product. Nobod
 
 | Group | Names |
 |---|---|
-| Protocols and standards | OAuth, SAML, SCIM, LDAP, RADIUS, HTTP, HTTPS, TLS, DNS, SMTP, SMS, OTLP, PKCE, DPoP, TOTP, HOTP, WebAuthn, XACML, FAPI, SPIFFE, gRPC, ACME, EST, CMP, SCEP, OCSP, FAPI-CIBA, JARM |
+| Protocols and standards | OAuth, SAML, SCIM, LDAP, RADIUS, HTTP, HTTPS, TLS, DNS, SMTP, SPF, DKIM, DMARC, SMS, OTLP, PKCE, DPoP, TOTP, HOTP, WebAuthn, XACML, FAPI, SPIFFE, gRPC, ACME, EST, CMP, SCEP, OCSP, FAPI-CIBA, JARM |
 | Formats and data | JSON, NDJSON, XML, YAML, HTML, CSS, SVG, PNG, OKLCH, SQL, URL, URI, UUID, JWT, JWK, JWKS, JWS, JOSE, COSE, UTC, UTF-8, X.509, SVID (as in X.509-SVID and JWT-SVID), PEM, ASN.1, DER |
 | Cryptography | RSA, SHA, HMAC, AES, GCM, ECDSA, EdDSA, PKCS, FIPS, and algorithm identifiers such as ES256 |
 | Attack classes | CSRF, SSRF, XSS, XXE |
@@ -136,6 +136,7 @@ Branching follows Gitflow.
 - A pull request into `main` is checked only for the commits that are not already on `develop`: those were checked when they reached it.
 - The description says what changed, what a reviewer should look at, and how it was verified. It states plainly anything that was not verified.
 - A pull request is merged only when continuous integration is green.
+- The job "Build and test" of continuous integration builds every crate and test binary on one standard runner. It first removes the runner's toolchains for other languages, Android, .NET, Haskell and Swift, and builds with line tables only as debug information, so the build fits the runner's disk as the workspace grows. A job that fails with `No space left on device` is a sign that this is no longer enough, not a failure of the change.
 
 ### Releases
 

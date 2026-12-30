@@ -1123,3 +1123,64 @@ async fn a_person_suspended_while_choosing_does_not_sign_in() {
 
     assert!(matches!(outcome, SignIn::Failed), "{outcome:?}");
 }
+
+#[tokio::test]
+async fn a_session_limit_is_checked_only_after_proof_and_refusals_are_recorded() {
+    use hodor_tenant::api::{SessionLimitPolicy, WhenReached};
+    let world = world().await;
+    let mut settings = world
+        .tenants
+        .get(&world.tenant)
+        .await
+        .expect("tenant")
+        .snapshot()
+        .settings
+        .clone();
+    settings.session_limit = SessionLimitPolicy {
+        maximum: Some(1),
+        when_reached: WhenReached::RefuseNew,
+    };
+    world
+        .tenants
+        .change_settings(&world.tenant, settings, Caller::system())
+        .await
+        .expect("limited");
+    let id = world.start().await;
+    world.identifier(id, "ana@example.com").await;
+    assert!(matches!(
+        world.password(id, PASSWORD).await.expect("first"),
+        SignIn::Completed { .. }
+    ));
+    let second = world.start().await;
+    world.identifier(second, "ana@example.com").await;
+    assert!(matches!(
+        world.password(second, "wrong").await.expect("wrong"),
+        SignIn::Rejected { .. }
+    ));
+    let before = world.units_of_work.committed_events().len();
+    let refused = world
+        .password(second, PASSWORD)
+        .await
+        .expect_err("session limit");
+    assert_eq!(refused.code(), "session.limit_reached");
+    let events = world.events_since(before);
+    assert!(
+        events
+            .iter()
+            .any(|event| event == "session.refused_by_limit")
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event == "authentication.succeeded")
+    );
+    assert_eq!(
+        world
+            .sessions
+            .list_for_user(&world.tenant, world.ana)
+            .await
+            .expect("list")
+            .len(),
+        1
+    );
+}

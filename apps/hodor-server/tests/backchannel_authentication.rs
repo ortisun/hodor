@@ -54,7 +54,7 @@ const CIBA: &str = "urn:openid:params:grant-type:ciba";
 const ANA: &str = "ana@example.com";
 const BEA: &str = "bea@example.com";
 const CARL: &str = "carl@example.com";
-const ISSUER: &str = "http://localhost:8080/t/acme";
+const ISSUER: &str = "http://localhost:8080/tenants/acme";
 const PASSWORD: &str = "correct horse battery staple";
 
 struct World {
@@ -239,17 +239,15 @@ async fn world() -> World {
     )
     .await
     .expect("role");
-    let made = world
-        .admin(
-            Method::POST,
-            &format!("/service-accounts/{account}/api-keys"),
-            Some(json!({
-                "name": "Telephone application",
-                "scopes": ["backchannel-authentication:answer"],
-            })),
-        )
-        .await;
-    world.device = made["api_key"].as_str().expect("the key").to_owned();
+    support::spiffe::trust(&world.database, &world.context).await;
+    world.device = support::spiffe::admin_token(
+        &world.server.base,
+        "acme",
+        &world.administrator,
+        &account,
+        "backchannel-authentication:answer",
+    )
+    .await;
     let application = world
         .admin(
             Method::POST,
@@ -287,7 +285,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new().request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
@@ -300,7 +301,10 @@ impl World {
     /// Replaces a document that requires `If-Match`: reads its `ETag`,
     /// then puts `body` with it. Must succeed.
     async fn replace(&self, path: &str, body: Value) -> Value {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let read = Client::new()
             .get(&url)
             .bearer_auth(&self.administrator)
@@ -383,7 +387,10 @@ impl World {
     ) -> (StatusCode, HeaderMap, Value) {
         let basic = STANDARD.encode(format!("{}:{}", desk.id, desk.secret));
         let response = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("authorization", format!("Basic {basic}"))
             .header("content-type", "application/x-www-form-urlencoded")
             .body(
@@ -502,7 +509,7 @@ impl World {
         let (_, signed_in) = browser.sign_in("acme", ANA, PASSWORD).await;
         assert_eq!(signed_in["status"], "completed", "{signed_in}");
         let (status, _) = browser
-            .send(Method::GET, "/t/acme/interaction/session", None)
+            .send(Method::GET, "/tenants/acme/interaction/session", None)
             .await;
         assert_eq!(status, StatusCode::OK);
         browser
@@ -548,7 +555,7 @@ impl World {
 
     async fn discovery(&self) -> Value {
         reqwest::get(format!(
-            "{}/t/acme/.well-known/openid-configuration",
+            "{}/tenants/acme/.well-known/openid-configuration",
             self.server.base
         ))
         .await
@@ -956,7 +963,7 @@ async fn a_client_registers_itself_for_backchannel_authentication() {
         )
         .await;
     let register = |body: Value| {
-        let url = format!("{}/t/acme/oauth2/register", world.server.base);
+        let url = format!("{}/tenants/acme/oauth2/register", world.server.base);
         async move {
             let response = Client::new()
                 .post(url)
@@ -1032,7 +1039,7 @@ async fn a_request_is_approved_on_the_account_page_only_after_a_sign_in_that_rea
     let (status, listed) = browser
         .send(
             Method::GET,
-            "/t/acme/interaction/backchannel-requests",
+            "/tenants/acme/interaction/backchannel-requests",
             None,
         )
         .await;
@@ -1048,7 +1055,7 @@ async fn a_request_is_approved_on_the_account_page_only_after_a_sign_in_that_rea
     );
     assert_eq!(request["offline_access"], true);
     let id = request["id"].as_str().expect("id").to_owned();
-    let answer = format!("/t/acme/interaction/backchannel-requests/{id}");
+    let answer = format!("/tenants/acme/interaction/backchannel-requests/{id}");
 
     // A password is not the tenant's level for backchannel authentication,
     // multi-factor unless it says otherwise: the session is stepped up.
@@ -1058,7 +1065,7 @@ async fn a_request_is_approved_on_the_account_page_only_after_a_sign_in_that_rea
     assert_eq!(status, StatusCode::OK, "{stepped}");
     assert_eq!(
         stepped,
-        json!({ "status": "step_up", "continue": "/t/acme/account/sign-in?continue=account" })
+        json!({ "status": "step_up", "continue": "/tenants/acme/account/sign-in?continue=account" })
     );
     let (_, pending) = world.poll(&desk, &auth_req_id).await;
     assert_eq!(
@@ -1068,14 +1075,14 @@ async fn a_request_is_approved_on_the_account_page_only_after_a_sign_in_that_rea
 
     // The sign-in page finds the step-up and asks only for the code.
     let (status, waiting) = browser
-        .send(Method::GET, "/t/acme/interaction/sign-in", None)
+        .send(Method::GET, "/tenants/acme/interaction/sign-in", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{waiting}");
     assert_eq!(waiting["step"], "totp", "{waiting}");
     let (status, done) = browser
         .send(
             Method::POST,
-            "/t/acme/interaction/sign-in/steps/totp",
+            "/tenants/acme/interaction/sign-in/steps/totp",
             Some(json!({ "code": next_code(&secret) })),
         )
         .await;
@@ -1084,7 +1091,7 @@ async fn a_request_is_approved_on_the_account_page_only_after_a_sign_in_that_rea
     // The raised session has a new token, and so a new CSRF token, which
     // the account page reads again when it opens.
     let (status, _) = browser
-        .send(Method::GET, "/t/acme/interaction/session", None)
+        .send(Method::GET, "/tenants/acme/interaction/session", None)
         .await;
     assert_eq!(status, StatusCode::OK);
 
@@ -1136,7 +1143,7 @@ async fn a_person_who_cannot_reach_the_level_can_only_deny() {
     world.enroll_application().await;
     let auth_req_id = world.ask(&desk, ANA).await;
     let id = world.waiting_for_ana().await.remove(0);
-    let answer = format!("/t/acme/interaction/backchannel-requests/{id}");
+    let answer = format!("/tenants/acme/interaction/backchannel-requests/{id}");
     let (status, refused) = browser
         .send(Method::POST, &answer, Some(json!({ "decision": "allow" })))
         .await;
@@ -1167,7 +1174,7 @@ async fn a_person_who_cannot_reach_the_level_can_only_deny() {
     let (status, _) = Browser::new(&world.server)
         .send(
             Method::GET,
-            "/t/acme/interaction/backchannel-requests",
+            "/tenants/acme/interaction/backchannel-requests",
             None,
         )
         .await;
@@ -1328,7 +1335,7 @@ async fn the_email_and_the_event_never_carry_the_hint() {
         variables["link"]
             .as_str()
             .expect("link")
-            .ends_with("/t/acme/account"),
+            .ends_with("/tenants/acme/account"),
         "{variables}"
     );
     let written = variables.to_string();
@@ -1764,7 +1771,10 @@ async fn a_push_client_is_sent_tokens_the_server_accepts_and_never_polls() {
     // The server takes the pushed tokens as its own.
     let access_token = pushed["access_token"].as_str().expect("an access token");
     let userinfo = Client::new()
-        .get(format!("{}/t/acme/oauth2/userinfo", world.server.base))
+        .get(format!(
+            "{}/tenants/acme/oauth2/userinfo",
+            world.server.base
+        ))
         .bearer_auth(access_token)
         .send()
         .await

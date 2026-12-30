@@ -21,7 +21,7 @@ use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::{PublicKey, Timestamp, UserId};
 use serde_json::{Value, json};
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
 const REDIRECT: &str = "https://bank.example.com/callback";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const NONCE: &str = "n-0S6_WzA2Mj";
@@ -455,7 +455,7 @@ impl Setting {
             &AuthorizationParameters::from_pairs(all),
             Some(&self.client),
             Some(&self.application),
-            &[],
+            (&[], &[]),
             self.objects(),
             false,
         )
@@ -496,10 +496,15 @@ impl Setting {
             AuthorizationParameters::from_pairs(pairs),
             &self.client,
             &self.application,
-            &[],
+            (&[], &[]),
             self.objects(),
         )
-        .map_err(|error| (error.error, error.description))
+        .map_err(|error| {
+            (
+                error.error,
+                crate::domain::authorization::static_text(error.description.clone()),
+            )
+        })
     }
 }
 
@@ -510,7 +515,7 @@ fn redirected(
     match result {
         Err(AuthorizationRefusal::Redirect(error)) => {
             assert_eq!(error.redirect_uri, REDIRECT);
-            (error.error, error.description.to_owned())
+            (error.error, error.description.to_string())
         }
         other => panic!("not an error at the redirect address: {other:?}"),
     }
@@ -800,4 +805,24 @@ fn a_refused_reference_is_answered_in_jarm_for_code() {
         ]),
         ResponseMode::FormPostJwt
     );
+}
+
+#[test]
+fn the_device_authorization_grant_is_refused() {
+    // The FAPI 1.0 Advanced list their grants, and the device authorization grant is
+    // not one of them (Decision 0128).
+    let mut settings = kept();
+    settings.grant_types.push(GrantType::DeviceCode);
+    let rule = refused(ClientType::Confidential, settings);
+    assert!(rule.contains("`client_credentials`"), "{rule}");
+}
+
+#[test]
+fn the_jwt_bearer_grant_is_refused() {
+    // The FAPI 1.0 Advanced list their grants, and the JWT bearer grant is not
+    // one of them (Decision 0133).
+    let mut settings = kept();
+    settings.grant_types.push(GrantType::JwtBearer);
+    let rule = refused(ClientType::Confidential, settings);
+    assert!(rule.contains("`client_credentials`"), "{rule}");
 }

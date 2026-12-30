@@ -163,7 +163,7 @@ async fn with_the_authority_off_no_route_document_or_bundle_mentions_it() {
         let (status, _) = call(
             &server,
             method.clone(),
-            &format!("/t/acme/api/v1/admin{path}"),
+            &format!("/tenants/acme/api/v1/administration{path}"),
             Some(&administrator),
             Some(root_request()),
         )
@@ -173,16 +173,16 @@ async fn with_the_authority_off_no_route_document_or_bundle_mentions_it() {
     let (status, _) = call(
         &server,
         Method::GET,
-        "/t/acme/certificate-authority/bundle",
+        "/tenants/acme/certificate-authority/bundle",
         None,
         None,
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     for document in [
-        "/t/acme/api/v1/admin/openapi.json",
-        "/t/acme/.well-known/openid-configuration",
-        "/t/acme/.well-known/oauth-authorization-server",
+        "/tenants/acme/api/v1/administration/openapi.json",
+        "/tenants/acme/.well-known/openid-configuration",
+        "/tenants/acme/.well-known/oauth-authorization-server",
     ] {
         let (status, body) = call(&server, Method::GET, document, None, None).await;
         assert_eq!(status, StatusCode::OK, "{document}");
@@ -252,7 +252,7 @@ async fn on_the_local_key_provider_an_authority_is_refused_outside_development()
     let (status, body) = call(
         &server,
         Method::POST,
-        "/t/acme/api/v1/admin/certificate-authority",
+        "/tenants/acme/api/v1/administration/certificate-authority",
         Some(&administrator),
         Some(root_request()),
     )
@@ -262,7 +262,7 @@ async fn on_the_local_key_provider_an_authority_is_refused_outside_development()
     let (status, body) = call(
         &server,
         Method::GET,
-        "/t/acme/api/v1/admin/certificate-authority",
+        "/tenants/acme/api/v1/administration/certificate-authority",
         Some(&administrator),
         None,
     )
@@ -284,7 +284,7 @@ async fn an_authority_for_development_is_created_published_trusted_audited_and_r
         ],
     )
     .await;
-    let admin = |path: &str| format!("/t/acme/api/v1/admin{path}");
+    let admin = |path: &str| format!("/tenants/acme/api/v1/administration{path}");
 
     // The auditor reads, and may not create.
     let (status, _) = call(
@@ -337,7 +337,7 @@ async fn an_authority_for_development_is_created_published_trusted_audited_and_r
     );
     assert_eq!(
         created["bundle_endpoint"],
-        "https://id.example.com/t/acme/certificate-authority/bundle"
+        "https://id.example.com/tenants/acme/certificate-authority/bundle"
     );
     assert!(created.get("certificate_signing_request").is_none());
     assert!(!created.to_string().contains("material"));
@@ -365,7 +365,7 @@ async fn an_authority_for_development_is_created_published_trusted_audited_and_r
     // Its bundle is published, with the certificate the authority answers.
     let response = Client::new()
         .get(format!(
-            "{}/t/acme/certificate-authority/bundle",
+            "{}/tenants/acme/certificate-authority/bundle",
             server.base
         ))
         .send()
@@ -477,7 +477,7 @@ async fn an_authority_for_development_is_created_published_trusted_audited_and_r
     let (status, _) = call(
         &server,
         Method::GET,
-        "/t/acme/certificate-authority/bundle",
+        "/tenants/acme/certificate-authority/bundle",
         None,
         None,
     )
@@ -508,7 +508,7 @@ async fn an_authority_may_leave_uris_unconstrained_and_permit_more_dns_names() {
         ],
     )
     .await;
-    let admin = |path: &str| format!("/t/acme/api/v1/admin{path}");
+    let admin = |path: &str| format!("/tenants/acme/api/v1/administration{path}");
     let (status, refused) = call(
         &server,
         Method::POST,
@@ -654,7 +654,7 @@ async fn intermediates_are_signed_read_and_withdrawn_by_who_may_and_each_refusal
         ],
     )
     .await;
-    let admin = |path: &str| format!("/t/acme/api/v1/admin{path}");
+    let admin = |path: &str| format!("/tenants/acme/api/v1/administration{path}");
     let sign = |token: String, request: String, lifetime: Option<u32>| {
         let (server, path) = (&server, admin("/certificate-authority/intermediates"));
         async move {

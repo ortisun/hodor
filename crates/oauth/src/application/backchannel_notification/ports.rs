@@ -5,7 +5,7 @@
 use crate::domain::backchannel_authentication::BackchannelRequestId;
 use crate::domain::backchannel_notification::{BackchannelNotification, BackchannelNotificationId};
 use crate::domain::client::ClientId;
-use hodor_kernel::{DomainError, TenantId, Timestamp, UnitOfWork};
+use hodor_kernel::{DomainError, TenantContext, Timestamp, UnitOfWork};
 
 /// Stores the notifications of a tenant. Every method works inside the
 /// tenant the unit of work is bound to.
@@ -114,7 +114,9 @@ pub trait BackchannelNotificationStore: Send + Sync {
 #[async_trait::async_trait]
 pub trait DueBackchannelNotifications: Send + Sync {
     /// Up to `limit` pending notifications due at `now` and not leased
-    /// past it, the longest waiting first.
+    /// past it, the longest waiting first, each with the context of its
+    /// tenant at the host its request was received at, whose issuer the
+    /// notification names.
     ///
     /// # Errors
     ///
@@ -123,5 +125,5 @@ pub trait DueBackchannelNotifications: Send + Sync {
         &self,
         now: Timestamp,
         limit: u32,
-    ) -> Result<Vec<(TenantId, BackchannelNotificationId)>, DomainError>;
+    ) -> Result<Vec<(TenantContext, BackchannelNotificationId)>, DomainError>;
 }

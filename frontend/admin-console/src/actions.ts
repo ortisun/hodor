@@ -25,6 +25,7 @@ export interface Action {
 export const ACTIONS = {
   /** A form is its own confirmation. */
   createUser: { level: 0, permission: "users:write", operations: ["POST /users"] },
+  forgetBrowser: { level: 1, permission: "sessions:revoke", operations: ["DELETE /users/{user_id}/devices/{device_id}"] },
   /** One device signs in again. */
   endSession: { level: 1, permission: "sessions:revoke", operations: ["DELETE /sessions/{session_id}"] },
   /** A person can no longer sign in, and every session of theirs ends. */
@@ -45,8 +46,21 @@ export const ACTIONS = {
     permission: "credentials:write",
     operations: [
       "DELETE /users/{user_id}/factors/authenticator-application",
+      "DELETE /users/{user_id}/factors/hotp",
       "DELETE /users/{user_id}/factors/keys/{key_id}",
       "DELETE /users/{user_id}/factors/recovery-codes",
+    ],
+  },
+  /**
+   * The number is no longer a way in nor a second factor; only the person
+   * adds one again, and when it was their last second factor the recovery
+   * codes go too.
+   */
+  removePhoneNumber: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "DELETE /users/{user_id}/phone-number",
     ],
   },
   /** People with an account at the provider can sign in, and may be created. */
@@ -85,6 +99,30 @@ export const ACTIONS = {
   changeClient: { level: 1, permission: "applications:write", operations: ["PATCH /clients/{client_id}"] },
   /** Registers or changes the interface that accepts its tokens. */
   changeResourceServer: { level: 1, permission: "applications:write", operations: ["POST /resource-servers", "PATCH /resource-servers/{resource_server_id}"] },
+  /** Clients allowed the type may ask for details of it, checked against its schema. */
+  registerDetailsType: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["POST /resource-servers/{resource_server_id}/authorization-details-types"],
+  },
+  /** Requests are checked against the new schema, and worded by the new words, from then on. */
+  changeDetailsType: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["PUT /resource-servers/{resource_server_id}/authorization-details-types/{type_id}"],
+  },
+  /** Every client allowed the type loses it, and requests that name it are refused. */
+  removeDetailsType: {
+    level: 1,
+    permission: "applications:write",
+    operations: ["DELETE /resource-servers/{resource_server_id}/authorization-details-types/{type_id}"],
+  },
+  /** Changes nothing: says what the consent page would show of a sample detail. */
+  checkDetailsType: {
+    level: 0,
+    permission: "applications:read",
+    operations: ["POST /resource-servers/{resource_server_id}/authorization-details-types/{type_id}:check"],
+  },
   /** Every older secret but the newest stops at once. */
   rotateSecret: {
     level: 2,
@@ -171,6 +209,10 @@ export const ACTIONS = {
   putOrganizationMember: { level: 1, permission: "organizations:write", operations: ["PUT /organizations/{organization_id}/members/{user_id}"] },
   /** The person is no longer a member, nor in any of its units. */
   removeOrganizationMember: { level: 1, permission: "organizations:write", operations: ["DELETE /organizations/{organization_id}/members/{user_id}"] },
+  /** The consent page shows it beside the organization's name, from the next page a person opens. */
+  setOrganizationLogo: { level: 1, permission: "organizations:write", operations: ["PUT /organizations/{organization_id}/logo"] },
+  /** The consent page names the organization without a logo. */
+  removeOrganizationLogo: { level: 1, permission: "organizations:write", operations: ["DELETE /organizations/{organization_id}/logo"] },
   /** A message with a link goes to the address; an earlier invitation to it stops working. */
   invite: { level: 1, permission: "organizations:write", operations: ["POST /organizations/{organization_id}/invitations"] },
   /** The link in the message stops working. */
@@ -535,6 +577,11 @@ export const ACTIONS = {
       "PUT /breached-passwords",
     ],
   },
+  changeSessionLimit: {
+    level: 2,
+    permission: "users:write",
+    operations: ["PUT /session-limit"],
+  },
   /** Sessions that start after it last as it says. */
   changeSessionPolicy: {
     level: 2,
@@ -561,6 +608,18 @@ export const ACTIONS = {
   },
   /** Whether people may sign in with a code or a link sent to their address. */
   changeEmailSignIn: { level: 1, permission: "users:write", operations: ["PUT /email-sign-in"] },
+  /**
+   * Whether people may add a phone number, sign in with a code texted to
+   * it and use it as a second factor: a code texted signs in whoever holds
+   * the phone, and every text is paid for.
+   */
+  changeTextMessages: {
+    level: 2,
+    permission: "users:write",
+    operations: [
+      "PUT /text-messages",
+    ],
+  },
   /** Applies from the next request of the console, to administrators already working too. */
   changeAdministratorSessions: {
     level: 2,
@@ -589,6 +648,12 @@ export const ACTIONS = {
       "PUT /retention",
     ],
   },
+  /** The tenant's name, language, message on the sign-in page and colors, on the pages from the next one a person opens. */
+  changeBranding: { level: 1, permission: "branding:write", operations: ["PUT /branding"] },
+  /** The pages show it above the tenant's name, from the next page a person opens. */
+  setLogo: { level: 1, permission: "branding:write", operations: ["PUT /branding/logo"] },
+  /** The pages show the tenant's name without a logo. */
+  removeLogo: { level: 1, permission: "branding:write", operations: ["DELETE /branding/logo"] },
   /**
    * Personal data leaves Hodor in a file. The one action that reads
    * (Decision 0120): the server asks a sign-in of the last five minutes.
@@ -658,6 +723,65 @@ export const ACTIONS = {
       "DELETE /domains/{domain_id}",
     ],
   },
+  /** A second issuer of the tenant, at the host; the host it replaces stops answering at once. */
+  makeHost: {
+    level: 3,
+    permission: "domains:write",
+    operations: [
+      "PUT /host",
+    ],
+  },
+  /** The host's issuer stops answering at once, and what was made there is no longer accepted. */
+  removeHost: {
+    level: 3,
+    permission: "domains:write",
+    operations: [
+      "DELETE /host",
+    ],
+  },
+  // Issue-191: the tenant's sign-in flow. Nothing reaches a sign-in until a version is published.
+  /** A form or a button: a draft reaches no sign-in. */
+  draftFlowVersion: { level: 0, permission: "flows:write", operations: ["POST /flow/versions"] },
+  /** Saves a draft's whole document, with the tag of its read; it still reaches no sign-in. */
+  changeFlowVersion: { level: 0, permission: "flows:write", operations: ["PUT /flow/versions/{number}"] },
+  /** A draft reaches no sign-in: removing it changes none. */
+  removeFlowVersion: { level: 0, permission: "flows:write", operations: ["DELETE /flow/versions/{number}"] },
+  /** Changes nothing and sends nothing; naming a real person is recorded. */
+  simulateFlowVersion: { level: 0, permission: "flows:write", operations: ["POST /flow/versions/{number}/simulations"] },
+  /** Records what the version would decide beside every sign-in, for the days given; changes none; the version becomes final. */
+  startFlowReportOnly: { level: 1, permission: "flows:write", operations: ["PUT /flow/report-only"] },
+  /** Stops recording; what was recorded is kept 30 days. */
+  endFlowReportOnly: { level: 1, permission: "flows:write", operations: ["DELETE /flow/report-only"] },
+  /** Every sign-in that starts from then on runs the version. */
+  publishFlowVersion: {
+    level: 3,
+    permission: "flows:write",
+    operations: [
+      "POST /flow/versions/{number}:publish",
+    ],
+  },
+  /** The version named is in force again for every sign-in that starts from then on. */
+  rollBackFlow: {
+    level: 2,
+    permission: "flows:write",
+    operations: [
+      "POST /flow:rollback",
+    ],
+  },
+  /** Saves the tenant's words for a template in a language: the next message of it is written with them. */
+  saveMessageTemplate: { level: 1, permission: "messages:write", operations: ["PUT /message-templates/{template}/{language}"] },
+  /** The template is sent in that language as Hodor writes it. */
+  removeMessageTemplate: { level: 1, permission: "messages:write", operations: ["DELETE /message-templates/{template}/{language}"] },
+  /** Writes a version with sample values; nothing is saved. A step of writing, so it needs the same permission. */
+  previewMessageTemplate: {
+    level: 1,
+    permission: "messages:write",
+    operations: ["POST /message-templates/{template}/{language}:preview"],
+  },
+  /** The tenant's messages go from the address while its domain stays verified. */
+  setMessageSender: { level: 1, permission: "messages:write", operations: ["PUT /message-sender"] },
+  /** The tenant's messages go from the installation's address. */
+  removeMessageSender: { level: 1, permission: "messages:write", operations: ["DELETE /message-sender"] },
 } as const satisfies Record<string, Action>;
 
 export type ActionName = keyof typeof ACTIONS;

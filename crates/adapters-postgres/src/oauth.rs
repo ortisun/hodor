@@ -15,8 +15,8 @@ use hodor_oauth::api::{
     ClientStore, ClientType, EncryptionChoice, ExchangeRule, GrantType, IdTokenAlgorithm,
     LinkerdIdentity, RegistrationAccessTokenHash, RequestObjectAlgorithm, ResourceServer,
     ResourceServerId, ResourceServerSettings, ResourceServerSnapshot, ResourceServerStore,
-    ResponseType, ScopeDefinition, SecurityProfile, SelfRegistration, SpiffeId, Status,
-    SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
+    ResponseType, SamlClient, SamlClientId, SamlRelease, ScopeDefinition, SecurityProfile,
+    SelfRegistration, SpiffeId, Status, SubjectKind, SubjectType, TokenPolicy, WorkloadIdentity,
 };
 use sqlx::PgConnection;
 use sqlx::Row as _;
@@ -143,10 +143,284 @@ fn application_from(row: &PgRow) -> Result<Application, DomainError> {
     }))
 }
 
+fn saml_client_from(row: &PgRow) -> Result<SamlClient, DomainError> {
+    Ok(SamlClient {
+        id: SamlClientId::from_uuid(row.try_get("id").map_err(get)?),
+        application_id: ApplicationId::from_uuid(row.try_get("application_id").map_err(get)?),
+        entity_id: row.try_get("entity_id").map_err(get)?,
+        assertion_consumer_service: row.try_get("assertion_consumer_service").map_err(get)?,
+        encryption_certificate: row.try_get("encryption_certificate").map_err(get)?,
+        single_logout_service: row.try_get("single_logout_service").map_err(get)?,
+        signing_certificates: row.try_get("signing_certificates").map_err(get)?,
+        release: SamlRelease::parse(
+            row.try_get("email_name_id").map_err(get)?,
+            &row.try_get("attributes").map_err(get)?,
+        )?,
+    })
+}
+
 const APPLICATION_COLUMNS: &str = "id, name, first_party, status, created_at, updated_at, version";
 
 #[async_trait::async_trait]
 impl ApplicationStore for PgApplicationStore {
+    async fn saml_by_entity(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        entity: &str,
+    ) -> Result<Option<SamlClient>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let row = sqlx::query(
+            "SELECT c.id, c.application_id, c.entity_id, c.assertion_consumer_service, c.email_name_id, c.attributes, c.signing_certificates, c.single_logout_service, c.encryption_certificate
+             FROM oauth.saml_client c JOIN oauth.application a
+               ON (a.tenant_id, a.id) = (c.tenant_id, c.application_id)
+             WHERE c.tenant_id = $1 AND c.entity_id = $2 AND a.status = 'enabled'
+               FOR SHARE OF a, c",
+        )
+        .bind(tenant.as_uuid())
+        .bind(entity)
+        .fetch_optional(connection(uow)?)
+        .await
+        .map_err(get)?;
+        row.as_ref().map(saml_client_from).transpose()
+    }
+
+    async fn reserve_saml_request(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: Option<[u8; 32]>,
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        sqlx::query("DELETE FROM oauth.saml_request WHERE tenant_id=$1 AND expires_at <= $2")
+            .bind(tenant.as_uuid())
+            .bind(now)
+            .execute(&mut *db)
+            .await
+            .map_err(get)?;
+        let result = sqlx::query(
+            "INSERT INTO oauth.saml_request (tenant_id,client_id,request_id,expires_at,consent_hash)
+            VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.as_uuid())
+        .bind(request)
+        .bind(now + Duration::minutes(7))
+        .bind(consent.as_ref().map(|hash| hash.as_slice()))
+        .execute(db)
+        .await
+        .map_err(get)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn take_saml_consent(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        request: &str,
+        consent: [u8; 32],
+        now: Timestamp,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let result = sqlx::query(
+            "UPDATE oauth.saml_request SET consent_hash=NULL
+             WHERE tenant_id=$1 AND client_id=$2 AND request_id=$3
+               AND consent_hash=$4 AND expires_at > $5",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.as_uuid())
+        .bind(request)
+        .bind(consent.as_slice())
+        .bind(now + Duration::minutes(2))
+        .execute(connection(uow)?)
+        .await
+        .map_err(get)?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn register_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: &SamlClient,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        // Serialize admission for the limit. The unique constraint also
+        // covers simultaneous registration under different applications.
+        sqlx::query("SELECT id FROM oauth.application WHERE tenant_id=$1 AND id=$2 FOR UPDATE")
+            .bind(tenant.as_uuid())
+            .bind(client.application_id.as_uuid())
+            .fetch_optional(&mut *db)
+            .await
+            .map_err(get)?
+            .ok_or_else(application_not_found)?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM oauth.saml_client WHERE tenant_id=$1 AND application_id=$2",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.application_id.as_uuid())
+        .fetch_one(&mut *db)
+        .await
+        .map_err(get)?;
+        if count >= 20 {
+            return Err(DomainError::conflict(
+                "oauth.too_many_saml_clients",
+                "the application already has 20 SAML clients",
+            ));
+        }
+        let written = sqlx::query(
+            "INSERT INTO oauth.saml_client
+               (tenant_id, id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes, signing_certificates, single_logout_service, encryption_certificate)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (tenant_id, entity_id) DO NOTHING",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.id.as_uuid())
+        .bind(client.application_id.as_uuid())
+        .bind(&client.entity_id)
+        .bind(&client.assertion_consumer_service)
+        .bind(client.release.email_name_id)
+        .bind(client.release.mappings())
+        .bind(&client.signing_certificates)
+        .bind(&client.single_logout_service)
+        .bind(&client.encryption_certificate)
+        .execute(db)
+        .await
+        .map_err(get)?;
+        if written.rows_affected() == 0 {
+            return Err(DomainError::conflict(
+                "oauth.saml_entity_taken",
+                "the entity is already registered",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn saml_clients(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application_id: ApplicationId,
+    ) -> Result<Vec<SamlClient>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows = sqlx::query(
+            "SELECT id, application_id, entity_id, assertion_consumer_service, email_name_id, attributes, signing_certificates, single_logout_service, encryption_certificate FROM oauth.saml_client
+           WHERE tenant_id=$1 AND application_id=$2 ORDER BY entity_id",
+        )
+        .bind(tenant.as_uuid())
+        .bind(application_id.as_uuid())
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(get)?;
+        rows.iter().map(saml_client_from).collect()
+    }
+
+    async fn remember_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        client: SamlClientId,
+        session: hodor_session::api::SessionId,
+        binding: hodor_kernel::SealedSecret,
+        expires: Timestamp,
+        now: Timestamp,
+    ) -> Result<(), DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let db = connection(uow)?;
+        sqlx::query("DELETE FROM oauth.saml_participant WHERE tenant_id=$1 AND expires_at<=$2")
+            .bind(tenant.as_uuid())
+            .bind(now)
+            .execute(&mut *db)
+            .await
+            .map_err(get)?;
+        sqlx::query(
+            "INSERT INTO oauth.saml_participant(tenant_id,client_id,session_id,binding,expires_at)
+           VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,session_id,client_id)
+           DO UPDATE SET binding=EXCLUDED.binding, expires_at=EXCLUDED.expires_at",
+        )
+        .bind(tenant.as_uuid())
+        .bind(client.as_uuid())
+        .bind(session.as_uuid())
+        .bind(binding.as_bytes())
+        .bind(expires)
+        .execute(db)
+        .await
+        .map_err(get)?;
+        Ok(())
+    }
+
+    async fn saml_participants(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        session: hodor_session::api::SessionId,
+        now: Timestamp,
+    ) -> Result<Vec<(SamlClient, hodor_kernel::SealedSecret)>, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let rows = sqlx::query(
+            "SELECT c.*,p.binding FROM oauth.saml_participant p
+          JOIN oauth.saml_client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
+          JOIN oauth.application a ON (a.tenant_id,a.id)=(c.tenant_id,c.application_id)
+          WHERE p.tenant_id=$1 AND p.session_id=$2 AND p.expires_at>$3 AND a.status='enabled'
+          AND c.single_logout_service IS NOT NULL ORDER BY c.id FOR SHARE OF a,c,p",
+        )
+        .bind(tenant.as_uuid())
+        .bind(session.as_uuid())
+        .bind(now)
+        .fetch_all(connection(uow)?)
+        .await
+        .map_err(get)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    saml_client_from(row)?,
+                    hodor_kernel::SealedSecret::from_stored(row.try_get("binding").map_err(get)?),
+                ))
+            })
+            .collect()
+    }
+
+    async fn rotate_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+        previous: &[String],
+        next: &[String],
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let updated = sqlx::query(
+            "UPDATE oauth.saml_client SET signing_certificates=$5
+            WHERE tenant_id=$1 AND application_id=$2 AND id=$3 AND signing_certificates=$4",
+        )
+        .bind(tenant.as_uuid())
+        .bind(application.as_uuid())
+        .bind(id.as_uuid())
+        .bind(previous)
+        .bind(next)
+        .execute(connection(uow)?)
+        .await
+        .map_err(get)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn remove_saml(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        application: ApplicationId,
+        id: SamlClientId,
+    ) -> Result<bool, DomainError> {
+        let tenant = uow.tenant().tenant_id();
+        let removed = sqlx::query(
+            "DELETE FROM oauth.saml_client WHERE tenant_id=$1 AND application_id=$2 AND id=$3",
+        )
+        .bind(tenant.as_uuid())
+        .bind(application.as_uuid())
+        .bind(id.as_uuid())
+        .execute(connection(uow)?)
+        .await
+        .map_err(get)?;
+        Ok(removed.rows_affected() == 1)
+    }
+
     async fn insert(
         &self,
         uow: &mut dyn UnitOfWork,
@@ -315,7 +589,7 @@ const CLIENT_COLUMNS: &str = "id, application_id, name, client_type, authenticat
      request_object_encryption_alg, request_object_encryption_enc, \
      authorization_encrypted_response_alg, authorization_encrypted_response_enc, \
      introspection_encrypted_response_alg, introspection_encrypted_response_enc, \
-     backchannel_client_notification_endpoint, allowed_origins";
+     backchannel_client_notification_endpoint, allowed_origins, authorization_details_types";
 
 /// A client's subject value, from its two columns.
 fn subject_of(row: &PgRow) -> Result<Option<CertificateSubject>, DomainError> {
@@ -441,6 +715,7 @@ async fn load_client(
             redirect_uris: row.try_get("redirect_uris").map_err(get)?,
             post_logout_redirect_uris: row.try_get("post_logout_redirect_uris").map_err(get)?,
             allowed_scopes: row.try_get("allowed_scopes").map_err(get)?,
+            authorization_details_types: row.try_get("authorization_details_types").map_err(get)?,
             require_pkce: row.try_get("require_pkce").map_err(get)?,
             id_token_algorithm: IdTokenAlgorithm::parse(
                 &row.try_get::<String, _>("id_token_algorithm")
@@ -731,13 +1006,14 @@ impl ClientStore for PgClientStore {
                   request_object_encryption_alg, request_object_encryption_enc,
                   authorization_encrypted_response_alg, authorization_encrypted_response_enc,
                   introspection_encrypted_response_alg, introspection_encrypted_response_enc,
-                  backchannel_client_notification_endpoint, allowed_origins, version)
+                  backchannel_client_notification_endpoint, allowed_origins,
+                  authorization_details_types, version)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28,
                      $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42,
                      $43, $44, $45, $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56,
                      $57, $58, $59, $60, $61, $62, $63, $64, $65, $66,
-                     $67, $68, $69, $70, 0)",
+                     $67, $68, $69, $70, $71, 0)",
         )
         .bind(tenant)
         .bind(state.id.as_uuid())
@@ -841,6 +1117,7 @@ impl ClientStore for PgClientStore {
         .bind(encryption_columns(settings.introspection_encryption).1)
         .bind(settings.backchannel_notification_endpoint.as_deref())
         .bind(&settings.allowed_origins)
+        .bind(&settings.authorization_details_types)
         .execute(&mut *connection)
         .await;
         match inserted {
@@ -901,6 +1178,7 @@ impl ClientStore for PgClientStore {
                  introspection_encrypted_response_enc = $64,
                  backchannel_client_notification_endpoint = $65,
                  allowed_origins = $66,
+                 authorization_details_types = $67,
                  version = version + 1
              WHERE tenant_id = $1 AND id = $2 AND version = $17",
         )
@@ -997,6 +1275,7 @@ impl ClientStore for PgClientStore {
         .bind(encryption_columns(settings.introspection_encryption).1)
         .bind(settings.backchannel_notification_endpoint.as_deref())
         .bind(&settings.allowed_origins)
+        .bind(&settings.authorization_details_types)
         .execute(&mut *connection)
         .await
         .map_err(get)?;

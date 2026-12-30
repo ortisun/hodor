@@ -238,7 +238,7 @@ impl fmt::Debug for TotpEnrollment {
 
 /// Base32 of RFC 4648, without padding, as authenticator applications
 /// expect.
-fn base32(bytes: &[u8]) -> String {
+pub(crate) fn base32(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let mut text = String::with_capacity(bytes.len().div_ceil(5) * 8);
     let mut buffer: u32 = 0;
@@ -261,7 +261,7 @@ fn base32(bytes: &[u8]) -> String {
 
 /// Percent-encodes everything but unreserved characters, for a part of
 /// the `otpauth://` address.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {

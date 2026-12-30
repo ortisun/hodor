@@ -281,28 +281,69 @@ topologySpreadConstraints:
 {{- define "hodor.extAuthzConfig" -}}
 {{- $tenant := required "extAuthz.tenant is required when extAuthz.enabled is true: the tenant's slug" .Values.extAuthz.tenant -}}
 {{- $url := .Values.extAuthz.hodorUrl | default (printf "http://%s.%s.svc.cluster.local:%v" (include "hodor.fullname" .) .Release.Namespace .Values.service.port) -}}
-{{- $issuer := .Values.extAuthz.issuer | default (printf "%s/t/%s" (include "hodor.publicUrl" .) $tenant) -}}
-{{- $hodor := dict "url" $url "tenant" $tenant "issuer" $issuer "timeout_milliseconds" (int .Values.extAuthz.timeoutMilliseconds) -}}
+{{- $ext := .Values.extAuthz -}}
+{{- $public := .Values.publicUrl | default $url | trimSuffix "/" -}}
+{{- if $ext.only -}}
+{{- $url = required "extAuthz.hodorUrl is required for extAuthz.only" $ext.hodorUrl -}}
+{{- else -}}
+{{- $public = include "hodor.publicUrl" . -}}
+{{- end -}}
+{{- $issuer := $ext.issuer | default (printf "%s/tenants/%s" $public $tenant) -}}
+{{- if not (regexMatch "^[a-z0-9-]+$" $tenant) }}{{ fail "invalid extAuthz.tenant" }}{{ end -}}
+{{- if or (not (regexMatch "^[0-9]+$" (toString $ext.timeoutMilliseconds))) (lt (int $ext.timeoutMilliseconds) 1) (gt (int $ext.timeoutMilliseconds) 60000) }}{{ fail "extAuthz.timeoutMilliseconds must be 1..60000" }}{{ end -}}
+{{- $hodor := dict "url" $url "tenant" $tenant "issuer" $issuer "timeout_milliseconds" (int $ext.timeoutMilliseconds) -}}
 {{- $config := dict "hodor" $hodor -}}
-{{- with .Values.extAuthz.token }}
+{{- with $ext.token }}
+{{- if and (not (kindIs "map" .)) (ne (toString .) "bearer") }}{{ fail "invalid extAuthz.token" }}{{ end -}}
 {{- $_ := set $config "token" . -}}
 {{- end }}
 {{- $applications := list -}}
-{{- range $index, $application := .Values.extAuthz.applications }}
+{{- $seen := dict -}}
+{{- range $index, $app := $ext.applications }}
+{{- $destination := required (printf "extAuthz.applications[%d].destination is required" $index) $app.destination -}}
+{{- if hasKey $seen $destination }}{{ fail "duplicate extAuthz destination" }}{{ end -}}
+{{- $_ := set $seen $destination true -}}
+{{- $entry := dict "destination" $destination "audience" (required "application audience is required" $app.audience) -}}
+{{- if $ext.jwtSvidSecretName -}}
+{{- if and $ext.only (not (hasPrefix "https://" $url)) }}{{ fail "An external JWT-SVID adapter needs HTTPS hodorUrl" }}{{ end -}}
+{{- if or $app.apiKeySecretKey (ne (len $ext.applications) 1) (ne (int $ext.replicas) 1) }}{{ fail "extAuthz.jwtSvidSecretName needs one replica, one application and a clientId" }}{{ end -}}
+{{- $_ := set $entry "svid_file" "/var/run/hodor-spiffe/svid" -}}
+{{- end -}}
+{{- if $app.apiKeySecretKey -}}
+{{- if or $app.clientId (not $ext.apiKeySecretName) (not (hasPrefix "https://" $url)) }}{{ fail "apiKeySecretKey requires extAuthz.apiKeySecretName, HTTPS hodorUrl and no clientId" }}{{ end -}}
+{{- $_ := set $entry "api_key_file" (printf "/var/run/hodor-api-keys/app-%d" $index) -}}
+{{- else -}}
+{{- $_ := set $entry "client_id" (required "application clientId or apiKeySecretKey is required" $app.clientId) -}}
+{{- end -}}
+{{- if and (hasKey $app "requireToken") (not (kindIs "bool" $app.requireToken)) }}{{ fail "requireToken must be a boolean" }}{{ end -}}
+{{- if $app.requireToken -}}
+{{- if not $ext.token }}{{ fail "requireToken needs extAuthz.token" }}{{ end -}}
+{{- $_ := set $entry "require_token" true -}}
+{{- end -}}
 {{- $routes := list -}}
-{{- range $application.routes }}
-{{- $routes = append $routes (dict "methods" .methods "path" .path "resource_type" .resourceType "action" .action) -}}
+{{- range $app.routes }}
+{{- $routes = append $routes (dict "methods" (required "route methods are required" .methods) "path" (required "route path is required" .path) "resource_type" (required "route resourceType is required" .resourceType) "action" (required "route action is required" .action)) -}}
 {{- end }}
-{{- $applications = append $applications (dict "destination" (required (printf "extAuthz.applications[%d].destination is required" $index) $application.destination) "client_id" (required (printf "extAuthz.applications[%d].clientId is required" $index) $application.clientId) "audience" (required (printf "extAuthz.applications[%d].audience is required: the audience of the application's resource server" $index) $application.audience) "routes" $routes) -}}
+{{- $_ := set $entry "routes" $routes -}}
+{{- $applications = append $applications $entry -}}
 {{- end }}
 {{- $_ := set $config "applications" $applications -}}
 {{- $config | toPrettyJson -}}
 {{- end -}}
 
-{{/* Whether the release holds Hodor itself: always, unless it holds cert-manager's issuer alone. Renders
+{{/* Whether the release holds Hodor itself: always, unless it holds a standalone adapter. Renders
      "true" or nothing. */}}
 {{- define "hodor.installsHodor" -}}
-{{- if not (and .Values.certManagerIssuer.enabled .Values.certManagerIssuer.only) -}}
+{{- if not (kindIs "bool" .Values.mcp.enabled) }}{{ fail "mcp.enabled must be a boolean" }}{{ end -}}
+{{- if and .Values.mcp.clientDocuments (not .Values.mcp.enabled) }}{{ fail "mcp.clientDocuments requires mcp.enabled" }}{{ end -}}
+{{- if and .Values.mcp.enabled (or .Values.extAuthz.only (and .Values.certManagerIssuer.enabled .Values.certManagerIssuer.only)) }}{{ fail "mcp.enabled requires a full Hodor release" }}{{ end -}}
+{{- if and .Values.extAuthz.only (or (not .Values.extAuthz.enabled) .Values.certManagerIssuer.enabled .Values.openPolicyAgent.enabled) -}}
+{{- fail "extAuthz.only requires extAuthz.enabled and excludes certManagerIssuer and openPolicyAgent" -}}
+{{- end -}}
+{{- if and .Values.certManagerIssuer.only .Values.certManagerIssuer.enabled .Values.extAuthz.enabled -}}
+{{- fail "certManagerIssuer.only excludes extAuthz" -}}
+{{- end -}}
+{{- if not (or .Values.extAuthz.only (and .Values.certManagerIssuer.enabled .Values.certManagerIssuer.only)) -}}
 true
 {{- end -}}
 {{- end -}}
@@ -331,21 +372,24 @@ true
 {{- $issuer := $values.issuer -}}
 {{- if not $issuer -}}
 {{- if $values.only -}}
-{{- $issuer = printf "%s/t/%s" (trimSuffix "/" $url) $tenant -}}
+{{- $issuer = printf "%s/tenants/%s" (trimSuffix "/" $url) $tenant -}}
 {{- else -}}
-{{- $issuer = printf "%s/t/%s" (include "hodor.publicUrl" .) $tenant -}}
+{{- $issuer = printf "%s/tenants/%s" (include "hodor.publicUrl" .) $tenant -}}
 {{- end -}}
 {{- end -}}
 {{- $method := $values.authentication.method -}}
 {{- $authentication := dict "method" $method -}}
-{{- if eq $method "private_key_jwt" -}}
+{{- if eq $method "spiffe_jwt" -}}
+{{- $_ := required "certManagerIssuer.authentication.jwtSvidSecretName is required with spiffe_jwt" $values.authentication.jwtSvidSecretName -}}
+{{- $_ := set $authentication "svid_file" "/var/run/hodor-spiffe/svid" -}}
+{{- else if eq $method "private_key_jwt" -}}
 {{- $_ := required "certManagerIssuer.authentication.privateKeyJwt.secretName is required with private_key_jwt: the Secret that holds the client's key" $values.authentication.privateKeyJwt.secretName -}}
 {{- $_ := set $authentication "key_file" "/etc/hodor-cert-manager-issuer/key/key.pem" -}}
 {{- with $values.authentication.privateKeyJwt.keyId }}
 {{- $_ := set $authentication "key_id" . -}}
 {{- end }}
 {{- else if ne $method "forwarded" -}}
-{{- fail (printf "certManagerIssuer.authentication.method is forwarded or private_key_jwt; it is %q" $method) -}}
+{{- fail (printf "certManagerIssuer.authentication.method is forwarded, spiffe_jwt or private_key_jwt; it is %q" $method) -}}
 {{- end -}}
 {{- $hodor := dict "url" $url "tenant" $tenant "issuer" $issuer "timeout_milliseconds" (int $values.timeoutMilliseconds) -}}
 {{- $config := dict "hodor" $hodor "client" (dict "client_id" $clientId "authentication" $authentication) -}}
@@ -353,11 +397,11 @@ true
 {{- end -}}
 
 
-{{/* The service mesh of mesh.provider, checked: istio, linkerd, or empty for none. */}}
+{{/* The service mesh of mesh.provider, checked: istio, linkerd, consul, kuma or empty for none. */}}
 {{- define "hodor.meshProvider" -}}
 {{- $provider := .Values.mesh.provider | default "" -}}
-{{- if not (has $provider (list "" "istio" "linkerd")) -}}
-{{- fail (printf "mesh.provider must be istio, linkerd or empty; it is %q" $provider) -}}
+{{- if not (has $provider (list "" "istio" "linkerd" "consul" "kuma")) -}}
+{{- fail (printf "mesh.provider must be istio, linkerd, consul, kuma or empty; it is %q" $provider) -}}
 {{- end -}}
 {{- $provider -}}
 {{- end -}}
@@ -368,6 +412,9 @@ true
 {{- $root := index . 0 -}}
 {{- if eq (include "hodor.meshProvider" $root) "istio" -}}
 sidecar.istio.io/inject: {{ ternary "true" "false" (index . 1) | quote }}
+{{- else if eq (include "hodor.meshProvider" $root) "kuma" }}
+kuma.io/sidecar-injection: {{ ternary "enabled" "disabled" (index . 1) }}
+kuma.io/mesh: {{ $root.Values.mesh.kumaMesh | quote }}
 {{- end -}}
 {{- end -}}
 
@@ -384,6 +431,19 @@ traffic.sidecar.istio.io/excludeInboundPorts: "9090"
 proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
 {{- with $skipped }}
 traffic.sidecar.istio.io/excludeOutboundPorts: {{ . | quote }}
+{{- end }}
+{{- else if eq $provider "consul" }}
+consul.hashicorp.com/connect-inject: {{ ternary "true" "false" $joins | quote }}
+{{- if $joins }}
+consul.hashicorp.com/transparent-proxy-exclude-inbound-ports: "9090"
+{{- with $skipped }}
+consul.hashicorp.com/transparent-proxy-exclude-outbound-ports: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- else if and (eq $provider "kuma") $joins }}
+traffic.kuma.io/exclude-inbound-ports: "9090"
+{{- with $skipped }}
+traffic.kuma.io/exclude-outbound-ports: {{ . | quote }}
 {{- end }}
 {{- else if eq $provider "linkerd" }}
 linkerd.io/inject: {{ ternary "enabled" "disabled" $joins }}
@@ -457,6 +517,23 @@ none
 {{- define "hodor.meshControlPlane" -}}
 {{- $provider := include "hodor.meshProvider" . -}}
 {{- if $provider -}}
-{{- .Values.mesh.controlPlaneNamespace | default (get (dict "istio" "istio-system" "linkerd" "linkerd") $provider) -}}
+{{- .Values.mesh.controlPlaneNamespace | default (get (dict "istio" "istio-system" "linkerd" "linkerd" "consul" "consul" "kuma" "kuma-system") $provider) -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "hodor.geolocationMount" -}}
+{{- if .Values.server.geolocationClaim }}
+- name: geolocation
+  mountPath: /var/run/hodor-geolocation
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "hodor.geolocationVolume" -}}
+{{- with .Values.server.geolocationClaim }}
+- name: geolocation
+  persistentVolumeClaim:
+    claimName: {{ . | quote }}
+    readOnly: true
+{{- end }}
+{{- end }}

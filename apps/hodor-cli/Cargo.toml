@@ -13,6 +13,8 @@ async-trait.workspace = true
 clap.workspace = true
 hodor-adapters-crypto.workspace = true
 hodor-adapters-dns.workspace = true
+hodor-adapters-geolocation.workspace = true
+hodor-session.workspace = true
 hodor-adapters-http.workspace = true
 hodor-adapters-kms.workspace = true
 hodor-adapters-postgres.workspace = true
@@ -33,6 +35,7 @@ hodor-webhooks.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
@@ -43,6 +46,8 @@ hodor-authorization-opa = { workspace = true, features = ["testing"] }
 hodor-credential = { workspace = true, features = ["testing"] }
 # The sample bundles of the trust domain commands.
 hodor-keys = { workspace = true, features = ["testing"] }
+# The PNG files of the logo commands.
+hodor-tenant = { workspace = true, features = ["testing"] }
 # The DNS server the domain commands look records up in.
 hodor-test-containers.workspace = true
 regex.workspace = true

@@ -5,6 +5,9 @@
 //! Specified in `docs/architecture/contexts/oauth.md`, "OpenID Provider".
 
 use crate::domain::authorization::AuthorizationCode;
+use crate::domain::authorization_details::{
+    AUTHORIZATION_DETAILS, AuthorizationDetails, read_details_claim,
+};
 use crate::domain::binding::{
     CONFIRMATION_CLAIM, CertificateThumbprint, Presented, check_binding, check_confirmation,
 };
@@ -32,7 +35,7 @@ pub const OPENID_SCOPE: &str = "openid";
 pub const UI_LOCALES: [&str; 2] = ["en", "pt-BR"];
 
 /// The values of `amr` (RFC 8176) in the order an ID token lists them.
-const AMR_ORDER: [&str; 5] = ["pwd", "otp", "pop", "user", "mfa"];
+const AMR_ORDER: [&str; 6] = ["pwd", "otp", "sms", "pop", "user", "mfa"];
 
 /// What a sign-in by one of Hodor's methods says, in the terms of RFC 8176.
 struct MethodFacts {
@@ -55,7 +58,7 @@ fn facts(method: &str) -> MethodFacts {
             knows: true,
             ..none
         },
-        "totp" | "recovery_code" => MethodFacts {
+        "totp" | "hotp" | "recovery_code" => MethodFacts {
             amr: &["otp"],
             holds: true,
             ..none
@@ -87,6 +90,19 @@ fn facts(method: &str) -> MethodFacts {
             ..none
         },
         "email_link" => MethodFacts {
+            knows: true,
+            ..none
+        },
+        // A code texted to the person's number: something held at the
+        // step, never phishing-resistant; and something known for the
+        // alternative, as a code by email is (Decision 0134).
+        "text_message" => MethodFacts {
+            amr: &["sms"],
+            holds: true,
+            ..none
+        },
+        "text_message_code" => MethodFacts {
+            amr: &["sms"],
             knows: true,
             ..none
         },
@@ -392,6 +408,9 @@ pub struct ReadAccessToken {
     /// not an object is kept too, so that it is refused rather than taken
     /// for no binding.
     pub confirmation: Option<Value>,
+    /// Its `authorization_details`: none without the claim, or with one
+    /// Hodor would not have written.
+    pub authorization_details: AuthorizationDetails,
 }
 
 impl ReadAccessToken {
@@ -518,6 +537,10 @@ pub fn read_access_token(
         }),
         organization: text("org_id").and_then(|organization| organization.parse().ok()),
         confirmation: claims.get(CONFIRMATION_CLAIM).cloned(),
+        authorization_details: claims
+            .get(AUTHORIZATION_DETAILS)
+            .and_then(|claim| read_details_claim(claim).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -808,6 +831,22 @@ pub fn with_check_session_iframe(mut document: Value, issuer: &str, enabled: boo
     document
 }
 
+/// `document` naming the tenant's types of authorization details, `names`,
+/// ordered by type, as `authorization_details_types_supported` (RFC 9396,
+/// section 10); left out when the tenant has none.
+#[must_use]
+pub fn with_authorization_details_types(mut document: Value, names: &[String]) -> Value {
+    if !names.is_empty()
+        && let Some(members) = document.as_object_mut()
+    {
+        members.insert(
+            "authorization_details_types_supported".to_owned(),
+            json!(names),
+        );
+    }
+    document
+}
+
 /// The tenant's discovery document with backchannel authentication, while
 /// the tenant offers it: the endpoint `{issuer}/oauth2/bc-authorize`, the
 /// poll mode, the algorithms of a signed request, no user code, and the
@@ -969,6 +1008,11 @@ pub fn discovery_document(issuer: &str, acr_values: &[&str], pushed_required: bo
     // the members above, which are as many as one `json!` can expand.
     document["introspection_signing_alg_values_supported"] =
         json!(IdTokenAlgorithm::ALL.map(IdTokenAlgorithm::as_str));
+    // The device authorization grant is a client's, never switched off by
+    // the tenant: its endpoint is named everywhere (RFC 8628, section 4;
+    // Decision 0128).
+    document["device_authorization_endpoint"] =
+        json!(format!("{issuer}/oauth2/device-authorization"));
     with_encryption(document)
 }
 
@@ -1012,19 +1056,19 @@ mod registration_tests {
 
     #[test]
     fn the_registration_endpoint_is_named_only_while_registration_is_on() {
-        let issuer = "https://hodor.example.com/t/acme";
+        let issuer = "https://hodor.example.com/tenants/acme";
         let off = with_registration_endpoint(discovery_document(issuer, &[], false), issuer, false);
         assert!(off.get("registration_endpoint").is_none());
         let on = with_registration_endpoint(discovery_document(issuer, &[], false), issuer, true);
         assert_eq!(
             on["registration_endpoint"],
-            "https://hodor.example.com/t/acme/oauth2/register"
+            "https://hodor.example.com/tenants/acme/oauth2/register"
         );
     }
 
     #[test]
     fn backchannel_authentication_is_named_only_while_the_tenant_offers_it() {
-        let issuer = "https://hodor.example.com/t/acme";
+        let issuer = "https://hodor.example.com/tenants/acme";
         let off =
             with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, false);
         for member in [
@@ -1045,7 +1089,7 @@ mod registration_tests {
             with_backchannel_authentication(discovery_document(issuer, &[], false), issuer, true);
         assert_eq!(
             on["backchannel_authentication_endpoint"],
-            "https://hodor.example.com/t/acme/oauth2/bc-authorize"
+            "https://hodor.example.com/tenants/acme/oauth2/bc-authorize"
         );
         assert_eq!(
             on["backchannel_token_delivery_modes_supported"],
@@ -1070,7 +1114,7 @@ mod registration_tests {
     #[test]
     fn create_is_named_by_a_tenant_open_to_registration_only() {
         let closed = with_registration(
-            discovery_document("https://hodor.example.com/t/acme", &[], false),
+            discovery_document("https://hodor.example.com/tenants/acme", &[], false),
             false,
         );
         assert_eq!(

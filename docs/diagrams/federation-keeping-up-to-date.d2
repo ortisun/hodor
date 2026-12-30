@@ -1,0 +1,35 @@
+# What a sign-in through a provider brings up to date for a person already
+# linked: the browser comes back, the provider's answer is checked, the link
+# found, each field the provider gives is written as its precedence says, the
+# groups its mappings name are given and taken away, and the changes are
+# recorded. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/architecture/contexts/federation.md, section "Keeping a
+# person up to date", and
+# docs/guide/identity-providers/keep-people-up-to-date.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+browser: Browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+}
+
+provider: Identity provider {class: actor; icon: ../../site/diagrams/icons/identity-provider.svg}
+
+tenant: The tenant {
+  class: tenant-area
+  record: The link {class: actor; icon: ../../site/diagrams/icons/document.svg}
+  person: The person's fields {class: actor; icon: ../../site/diagrams/icons/person.svg}
+  groups: Mapped groups {class: actor; icon: ../../site/diagrams/icons/people.svg}
+  audit: Audit log {class: actor; icon: ../../site/diagrams/icons/audit.svg}
+}
+
+browser -> hodor.server: ① {class: step}
+hodor.server -> provider: ② {class: step}
+hodor.server -> tenant.record: ③ {class: step}
+hodor.server -> tenant.person: ④ {class: step}
+hodor.server -> tenant.groups: ⑤ {class: step}
+hodor.server -> tenant.audit: ⑥ {class: step}

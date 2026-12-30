@@ -11,8 +11,8 @@
 //     CIBA_USER_ID and the clients of CIBA_CLIENT_ID, one identifier or
 //     several joined by commas, of the tenant whose
 //     administration interface is HODOR_ADMIN_URL (such as
-//     `http://hodor:8080/t/conformance/api/v1/admin`), with the API key
-//     HODOR_DEVICE_SERVICE_KEY of a service account holding
+//     `http://hodor:8080/tenants/conformance/api/v1/administration`), with the access token
+//     HODOR_DEVICE_SERVICE_TOKEN of a service account holding
 //     `authentication_device_service`.
 //
 // It never sends `auth_req_id` to Hodor, which no operation takes: the
@@ -36,12 +36,12 @@ export const VOUCHED_ASSURANCE = "multi_factor";
  * `{ status, body }`, the status for the suite: `200` once Hodor answered
  * the request, `502` with what Hodor said otherwise.
  */
-export function approverOf({ admin, apiKey, userId, clientId, waitMs = 10_000, pollMs = 250, fetch = globalThis.fetch }) {
+export function approverOf({ admin, accessToken, userId, clientId, waitMs = 10_000, pollMs = 250, fetch = globalThis.fetch }) {
   const call = async (method, path, body) => {
     const response = await fetch(`${admin}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${accessToken}`,
         Accept: "application/json",
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
@@ -135,7 +135,7 @@ function required(name) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const answer = approverOf({
     admin: required("HODOR_ADMIN_URL").replace(/\/$/, ""),
-    apiKey: required("HODOR_DEVICE_SERVICE_KEY"),
+    accessToken: required("HODOR_DEVICE_SERVICE_TOKEN"),
     userId: required("CIBA_USER_ID"),
     clientId: required("CIBA_CLIENT_ID"),
   });

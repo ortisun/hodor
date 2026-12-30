@@ -1,0 +1,34 @@
+# How a code by text message reaches a person and comes back: the browser
+# asks Hodor's server within its sign-in, the server keeps the code's hash
+# and queues the text, the worker hands it to the installation's gateway,
+# which delivers it to the person's phone, and the person types the code
+# back. The numbers are the steps of the numbered list under the diagram.
+# Shown in docs/architecture/contexts/authentication.md, section "Codes by
+# text message", and docs/guide/people/offer-codes-by-text-message-and-hotp-tokens.md.
+...@../../site/diagrams/style.d2
+
+direction: right
+
+person: Person {class: actor; icon: ../../site/diagrams/icons/person.svg}
+browser: Browser {class: actor; icon: ../../site/diagrams/icons/browser.svg}
+
+hodor: Hodor {
+  class: hodor-area
+  server: hodor-server {class: hodor; icon: ../../site/diagrams/icons/hodor-server.svg}
+  queue: Message queue {class: actor; icon: ../../site/diagrams/icons/outbox.svg}
+  worker: hodor-worker {class: hodor; icon: ../../site/diagrams/icons/hodor-worker.svg}
+}
+
+outside: Outside Hodor {
+  class: outside-area
+  gateway: Text message gateway {class: actor; icon: ../../site/diagrams/icons/text-message.svg}
+  phone: "Person's phone" {class: actor; icon: ../../site/diagrams/icons/mobile-application.svg}
+}
+
+browser -> hodor.server: ① {class: step}
+hodor.server -> hodor.queue: ② {class: step}
+hodor.queue -> hodor.worker: ③ {class: step}
+hodor.worker -> outside.gateway: ④ {class: step}
+outside.gateway -> outside.phone: ⑤ {class: step}
+person -> browser: ⑥ {class: step}
+browser -> hodor.server: ⑦ {class: step}

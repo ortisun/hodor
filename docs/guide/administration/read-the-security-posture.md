@@ -1,6 +1,6 @@
 # Read the security posture
 
-The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs sixteen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
+The security posture tells you whether your tenant is configured safely and whether anything is wrong right now. Hodor runs seventeen checks against what the tenant holds, lists what each finds, and sums it up in a score from 0 to 100 with its trend over 30 days ([the security posture](../../api/admin-api.md#the-security-posture), [Decision 0116](../../decisions/0116-the-security-posture-completed.md)). The score is a summary; the findings are what you act on.
 
 ## Before you begin
 
@@ -12,7 +12,7 @@ The security posture tells you whether your tenant is configured safely and whet
 In the console, open **Security posture**, the first screen. Through the administration interface:
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/posture \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/posture \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -36,7 +36,7 @@ The trend has one score a day, the last computed that day. Hodor computes every 
 ## To read the findings
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/posture/findings \
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/posture/findings \
   -H "Authorization: Bearer <the token>"
 ```
 
@@ -55,6 +55,7 @@ Each finding names its `check`, its `severity`, a `summary` of why it matters, t
 | `registration_without_pkce` | Turn `confidential_clients_without_pkce` off in the client registration policy, unless the tenant runs the conformance suite |
 | `identity_provider_trusts_email` | Turn `trusts_email` off for the provider, unless it vouches for every address it gives |
 | `domain_verification_failing` | Find out why the domain's record is no longer found, from `detail.outcome`, and publish it again, or release the domain if the tenant no longer uses it. When `detail.outcome` is `lookup_failed`, the resolver failed, not the record: ask the operator; the domain keeps its state: [verify a domain](../tenants/verify-a-domain.md#if-a-verified-domain-starts-failing) |
+| `flow_method_turned_off` | Turn the method on again, or [publish a version of the sign-in flow](../people/edit-the-sign-in-flow.md) without it |
 | `password_policy_below_baseline` | Raise the minimum length to 12 and reject passwords found in breach lists |
 | `client_secret_expiring` | Give the client a new secret and put it in the application before the old one expires |
 | `session_lifetime_above_baseline` | Lower the session policy's idle limit to 30 minutes and its lifetime to 12 hours |
@@ -67,7 +68,7 @@ A finding is gone from the next answer once what it names no longer holds.
 Some findings you know about and choose to keep for a while: a client marked for access tokens through the browser that is retired next month, an administrator who is waiting for their security key. Accept the finding, with the reason and the number of days, from 1 to 90:
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/posture/acceptances \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/posture/acceptances \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"check": "client_marked_for_browser_access_tokens",
        "object_id": "0193f1d0-5b6a-7c2d-9e1f-3b5a6c7d8e9f",
@@ -82,7 +83,7 @@ An acceptance names one finding. The next client or person the same check finds 
 ## To withdraw an acceptance
 
 ```bash
-curl -s -X DELETE http://localhost:8080/t/acme/api/v1/admin/posture/acceptances/0193f3aa-1d2e-7f3a-8b4c-5d6e7f8a9b0c \
+curl -s -X DELETE http://localhost:8080/tenants/acme/api/v1/administration/posture/acceptances/0193f3aa-1d2e-7f3a-8b4c-5d6e7f8a9b0c \
   -H "Authorization: Bearer <the token>"
 ```
 

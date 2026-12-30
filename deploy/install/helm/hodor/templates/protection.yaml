@@ -1,0 +1,148 @@
+{{- $ext := .Values.extAuthz }}
+{{- $provider := include "hodor.meshProvider" . }}
+{{- $adapter := printf "%s-ext-authz" (include "hodor.fullname" .) }}
+{{- $targets := dict }}
+{{- if .Values.mesh.consulAdapterDefaults }}
+{{- if not (and $ext.enabled (eq $provider "consul")) }}{{ fail "mesh.consulAdapterDefaults requires the Consul adapter" }}{{ end }}
+---
+apiVersion: consul.hashicorp.com/v1alpha1
+kind: ServiceDefaults
+metadata:
+  name: {{ $adapter }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  protocol: grpc
+{{- end }}
+{{- range $app := $ext.applications }}
+{{- if hasKey $app "protection" }}
+{{- $protection := required "protection must name a workload" $app.protection }}
+{{- if not (and $ext.enabled $app.routes $provider) }}{{ fail "protection requires extAuthz.enabled, routes and mesh.provider" }}{{ end }}
+{{- $name := required "protection.name is required" $protection.name }}
+{{- $namespace := required "protection.namespace is required" $protection.namespace }}
+{{- $key := printf "%s/%s" $namespace $name }}
+{{- if hasKey $targets $key }}{{ fail "duplicate protection target" }}{{ end }}
+{{- $_ := set $targets $key true }}
+{{- $policy := printf "%s-%s" $adapter $name }}
+{{- if eq $provider "istio" }}
+{{- $selector := required "Istio protection requires a nonempty selector" $protection.selector }}
+{{- $config := include "hodor.extAuthzConfig" $ | fromJson }}
+{{- if $ext.token }}
+---
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: {{ $policy | quote }}
+  namespace: {{ $namespace | quote }}
+spec:
+  selector:
+    matchLabels: {{ $selector | toJson }}
+  jwtRules:
+    - issuer: {{ $config.hodor.issuer | quote }}
+      jwksUri: {{ $protection.jwksUri | default (printf "%s/tenants/%s/oauth2/jwks" $config.hodor.url $ext.tenant) | quote }}
+      audiences: [{{ $app.audience | quote }}]
+      forwardOriginalToken: true
+{{- end }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $policy | quote }}
+  namespace: {{ $namespace | quote }}
+spec:
+  selector:
+    matchLabels: {{ $selector | toJson }}
+  action: CUSTOM
+  provider:
+    name: {{ required "extAuthz.istioProvider is required" $ext.istioProvider | quote }}
+  rules:
+    - {}
+{{- else if eq $provider "linkerd" }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ $policy | quote }}
+  namespace: {{ $namespace | quote }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: {{ $name | quote }}
+  extAuth:
+    failOpen: false
+    grpc:
+      backendRefs:
+        - name: {{ $adapter }}
+          namespace: {{ $.Release.Namespace }}
+          port: {{ $ext.service.port }}
+{{- if ne $namespace $.Release.Namespace }}
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: {{ printf "%s-%s" $policy $namespace | quote }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  from:
+    - group: gateway.envoyproxy.io
+      kind: SecurityPolicy
+      namespace: {{ $namespace | quote }}
+  to:
+    - group: ""
+      kind: Service
+      name: {{ $adapter }}
+{{- end }}
+{{- else if eq $provider "consul" }}
+---
+apiVersion: consul.hashicorp.com/v1alpha1
+kind: ServiceDefaults
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $namespace | quote }}
+spec:
+  protocol: http
+  envoyExtensions:
+    - name: builtin/ext-authz
+      required: true
+      arguments:
+        ProxyType: connect-proxy
+        ListenerType: inbound
+        Config:
+          GrpcService:
+            Target:
+              Service:
+                Name: {{ $adapter }}
+              Timeout: 5s
+{{- else if eq $provider "kuma" }}
+---
+apiVersion: kuma.io/v1alpha1
+kind: MeshProxyPatch
+metadata:
+  name: {{ printf "%s-%s" $policy $namespace | quote }}
+  namespace: {{ include "hodor.meshControlPlane" $ | quote }}
+  labels:
+    kuma.io/mesh: {{ $.Values.mesh.kumaMesh | quote }}
+spec:
+  targetRef:
+    kind: Dataplane
+    labels: {{ merge (dict "k8s.kuma.io/namespace" $namespace) (required "Kuma protection requires a nonempty selector" $protection.selector) | toJson }}
+  default:
+    appendModifications:
+      - httpFilter:
+          operation: AddBefore
+          match:
+            origin: inbound
+            name: envoy.filters.http.router
+          value: |
+            name: envoy.filters.http.ext_authz
+            typedConfig:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              transportApiVersion: V3
+              failureModeAllow: false
+              grpcService:
+                envoyGrpc:
+                  clusterName: {{ required "Kuma requires protection.clusterName from the workload proxy" $protection.clusterName | quote }}
+                timeout: 5s
+{{- end }}
+{{- end }}
+{{- end }}

@@ -41,7 +41,7 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image instead:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.7.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.8.0 .
 ```
 
 The first build takes several minutes. The image holds the three programs, the hosted pages and the admin console.
@@ -77,7 +77,7 @@ openssl rand -hex 24
 Make the key with the image you built, and write it after an identifier of your choice, such as `2026-11:` followed by what is printed:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli hodor:0.7.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli hodor:0.8.0 secrets generate-key
 ```
 
 Keep a copy of the key outside the machine. What it encrypted cannot be read without it; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later.
@@ -108,7 +108,7 @@ The service `cli` runs the command-line tool with the installation's settings. C
 docker compose -f deploy/install/docker/compose.yaml run --rm cli tenant create --slug acme --name "Acme"
 ```
 
-Its pages are at `/t/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
+Its pages are at `/tenants/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
 
 ```bash
 docker compose -f deploy/install/docker/compose.yaml run --rm cli admin bootstrap --tenant acme --email you@example.com
@@ -159,6 +159,39 @@ Clients that prove who they are with a certificate, `tls_client_auth` or `self_s
 
 Caddy writes the certificate as `Client-Cert` wants it with `{http.request.tls.client.certificate_der_base64}`, which is why the certification deployment uses it. nginx has no variable that holds the certificate's DER encoding in base64, only the certificate in PEM (`$ssl_client_escaped_cert`), so it needs a script of its own, `njs` for example, to write the header. Envoy writes `X-Forwarded-Client-Cert` instead, which Hodor reads with `HODOR_CLIENT_IDENTITY_HEADER=x-forwarded-client-cert` when Envoy is set to forward the certificate itself, `Cert`, and not only its names.
 
+### Tenants' own hosts
+
+A tenant can be answered on a host of its own, such as `login.example.com`, one of its verified domains, besides the installation's address ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). Hodor never ends TLS and never obtains a certificate itself: the web server in front does both for every host, as it does for `HODOR_PUBLIC_URL`, and Hodor tells it which names are hosts.
+
+1. **Choose the name tenants point their host at**, such as `tenants.hodor.example.net`, and make it resolve to this machine. Set `HODOR_TENANT_HOST_TARGET` in `.env` to it. Until it is set, no tenant can make a host.
+2. **Let the web server obtain a certificate for each host when it is first asked for one**, and only for a host. With the profile `https`, Caddy does it with the configuration below, `deploy/install/docker/Caddyfile`: before it asks an authority for a certificate of a name it has none for, it asks Hodor's operations port, `GET http://server:9090/tenant-hosts?domain=<name>`, which answers `200` only for the host of an active tenant whose domain is verified. A name anyone points at the machine gets no certificate and no answer.
+
+   ```text
+   {
+       on_demand_tls {
+           ask http://server:9090/tenant-hosts
+       }
+   }
+
+   {$HODOR_PUBLIC_URL} {
+       reverse_proxy server:8080
+   }
+
+   https:// {
+       tls {
+           on_demand
+       }
+       reverse_proxy server:8080
+   }
+   ```
+
+3. **Pass the host on unchanged.** Hodor finds the tenant from the `Host` header and never from `X-Forwarded-Host`. Caddy passes it as it received it; nginx needs `proxy_set_header Host $host;`.
+4. **Keep ports 80 and 443 open**: the authority checks each name over one of them before it gives a certificate. A web server that answers hosts at another port says so in `HODOR_TENANT_HOST_PORT`, which is written into the hosts' issuers.
+
+With a web server of your own, do the same: a certificate for each host, obtained on demand behind the question above or for the names `hodor-cli tenant hosts` prints, and the host passed on. The operations port is reached on the Compose network only, never published.
+
+A tenant's administrator then does the rest: [serve a tenant on its own host](../guide/tenants/serve-a-tenant-on-its-own-host.md).
+
 ## Day to day
 
 | Task | How |
@@ -180,6 +213,8 @@ docker compose -f deploy/install/docker/compose.yaml exec --no-TTY postgres pg_d
 Keep the backups and the key of `HODOR_SECRET_KEYS` in different places, both outside the machine. A backup is worth what its last restore was worth: try one.
 
 ### Upgrading
+
+**From 0.7.0 to 0.8.0**, follow the [tenant endpoint migration](tenant-endpoints.md) before running these commands. Stop the old server and worker before starting the new Compose services.
 
 1. Get the new version of the code. With a published version, its image is `ghcr.io/ortisun/hodor:<version>`; otherwise build its image under a new tag, as in [step 1](#1-get-the-image).
 2. Write the new tag in `HODOR_IMAGE`.

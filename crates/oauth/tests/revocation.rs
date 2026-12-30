@@ -1,6 +1,8 @@
 //! Revocation and introspection, and the register of access tokens, on the
 //! in-memory stores.
 
+#[path = "support/workload.rs"]
+mod workload;
 use hodor_kernel::clock::testing::FixedClock;
 use hodor_kernel::random::testing::FakeDigest;
 use hodor_kernel::sealing::testing::FakeSecretBox;
@@ -29,13 +31,14 @@ use hodor_session::api::SessionId;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
+use workload::Workload;
 
 const REDIRECT: &str = "https://payroll.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const REVOCATION: &str = "https://hodor.example.com/t/acme/oauth2/revoke";
-const INTROSPECTION: &str = "https://hodor.example.com/t/acme/oauth2/introspect";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const REVOCATION: &str = "https://hodor.example.com/tenants/acme/oauth2/revoke";
+const INTROSPECTION: &str = "https://hodor.example.com/tenants/acme/oauth2/introspect";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 
 const ISSUER_OF: Issuer<'static> = Issuer {
@@ -62,6 +65,7 @@ impl SignatureVerifier for BothFakes {
 }
 
 struct World {
+    domains: hodor_keys::api::TrustDomainService,
     units: InMemoryUnitOfWorkFactory,
     standing: StandingOf,
     clock: Arc<FixedClock>,
@@ -86,6 +90,7 @@ fn world() -> World {
     let clock = Arc::new(FixedClock::at(
         Timestamp::UNIX_EPOCH + Duration::days(20_000),
     ));
+    let domains = workload::domains(Arc::new(units.clone()), clock.clone());
     let codes = AuthorizationCodeService::new(AuthorizationCodePorts {
         units_of_work: Arc::new(units.clone()),
         applications: Arc::new(stores.applications.clone()),
@@ -132,7 +137,8 @@ fn world() -> World {
         digest: Arc::new(FakeDigest),
         random: Arc::new(DistinctRandom),
         clock: clock.clone(),
-    });
+    })
+    .with_trust_domains(domains.clone());
     let applications = ApplicationService::new(ApplicationPorts {
         units_of_work: Arc::new(units.clone()),
         applications: Arc::new(stores.applications),
@@ -143,6 +149,7 @@ fn world() -> World {
         clock: clock.clone(),
     });
     World {
+        domains,
         units,
         standing,
         clock,
@@ -167,6 +174,7 @@ struct Tenant {
 
 async fn tenant(world: &World) -> Tenant {
     let context = TenantContext::assume(TenantId::generate());
+    workload::trust(&world.domains, &context).await;
     world
         .keys
         .rotate_now(
@@ -220,6 +228,7 @@ async fn tenant(world: &World) -> Tenant {
 /// How a client proves who it is in the requests of a test.
 #[derive(Clone)]
 struct Credentials {
+    workload: Option<Workload>,
     id: ClientId,
     secret: Option<String>,
 }
@@ -233,7 +242,9 @@ impl Credentials {
     }
 
     fn fields(&self) -> Vec<(String, String)> {
-        if self.secret.is_some() {
+        if let Some(workload) = &self.workload {
+            workload.fields(self.id, ISSUER)
+        } else if self.secret.is_some() {
             Vec::new()
         } else {
             vec![("client_id".to_owned(), self.id.to_string())]
@@ -277,6 +288,7 @@ async fn new_client(
         .await
         .expect("client");
     Credentials {
+        workload: None,
         id: client.id(),
         secret: secret.map(|secret| secret.expose().to_owned()),
     }
@@ -334,7 +346,7 @@ async fn signed_in(
         .codes
         .check(
             tenant,
-            "https://hodor.example.com/t/acme",
+            "https://hodor.example.com/tenants/acme",
             &parameters,
             &hodor_oauth::api::PushedRequestPolicy::default(),
         )
@@ -369,6 +381,10 @@ async fn ask(
     client: &Credentials,
     pairs: Vec<(String, String)>,
 ) -> Result<IssuedTokens, TokenError> {
+    let mut pairs = pairs;
+    if let Some(workload) = &client.workload {
+        pairs.extend(workload.fields(client.id, ISSUER));
+    }
     let request = TokenRequest::parse(client.basic(), pairs)?;
     world
         .tokens
@@ -945,7 +961,7 @@ async fn workload_client(world: &World, tenant: &Tenant, principal: UserId) -> C
     );
     settings.authentication_method = AuthenticationMethod::ClientSecretBasic;
     settings.allowed_scopes = vec!["read".to_owned()];
-    settings.principal = Some(principal);
+    let proof = Workload::bind(&mut settings, principal, world.clock.clone());
     let (client, secret) = world
         .applications
         .create_client(
@@ -961,6 +977,7 @@ async fn workload_client(world: &World, tenant: &Tenant, principal: UserId) -> C
         .await
         .expect("client");
     Credentials {
+        workload: Some(proof),
         id: client.id(),
         secret: secret.map(|secret| secret.expose().to_owned()),
     }
@@ -1133,7 +1150,7 @@ async fn agent_client(
     );
     settings.authentication_method = AuthenticationMethod::ClientSecretBasic;
     settings.allowed_scopes = vec!["read".to_owned()];
-    settings.principal = Some(agent);
+    let proof = Workload::bind(&mut settings, agent, world.clock.clone());
     settings.exchange_rules = rules
         .iter()
         .map(|(from, to)| hodor_oauth::api::ExchangeRule {
@@ -1156,6 +1173,7 @@ async fn agent_client(
         .await
         .expect("client");
     Credentials {
+        workload: Some(proof),
         id: client.id(),
         secret: secret.map(|secret| secret.expose().to_owned()),
     }

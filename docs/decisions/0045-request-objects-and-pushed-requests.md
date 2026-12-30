@@ -36,7 +36,7 @@ An address the client registered is fetched once per request and never cached. A
 
 ### A pushed authorization request is stored as the pending request it will become
 
-- **The endpoint** is `/t/{slug}/oauth2/par`, `POST` with a form, authenticated as the token endpoint authenticates a client, with the same methods. A public client may push too, proving nothing, as RFC 9126 allows.
+- **The endpoint** is `/tenants/{slug}/oauth2/par`, `POST` with a form, authenticated as the token endpoint authenticates a client, with the same methods. A public client may push too, proving nothing, as RFC 9126 allows.
 - **Checked when pushed**, with every check the authorization endpoint makes that does not need the browser: the client, the redirect address, the response type, the scopes, the resources, PKCE and the request object. A failure is answered there, at once, as JSON, never at the redirect address.
 - **Kept as a pending authorization request** in the table that already holds them, `oauth.authorization_request`, with one new column, `reference_hash`, the hash of its reference, where a request kept for a browser has the hash of the browser's secret: a row has exactly one of the two, so the column alone says the request was pushed. The reference itself is never stored, as a code is never stored. It lives 60 seconds by default, from 10 to 600 as the tenant sets it, and is answered as `expires_in`.
 - **Used once.** The authorization endpoint takes it with a conditional change, as a code is redeemed, binds it to the browser with the cookie it already uses, and from there the request goes on as any other. A second use of the reference is `invalid_request_uri`.

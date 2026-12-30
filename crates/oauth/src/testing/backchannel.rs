@@ -195,7 +195,7 @@ impl DueLogoutDeliveries for InMemoryLogoutDeliveries {
         &self,
         now: Timestamp,
         limit: u32,
-    ) -> Result<Vec<(TenantId, LogoutDeliveryId)>, DomainError> {
+    ) -> Result<Vec<(TenantContext, LogoutDeliveryId)>, DomainError> {
         let mut due: Vec<(Timestamp, LogoutDeliveryId, TenantId)> = lock(&self.rows)
             .iter()
             .filter(|(_, delivery)| delivery.is_due(now))
@@ -205,12 +205,12 @@ impl DueLogoutDeliveries for InMemoryLogoutDeliveries {
         Ok(due
             .into_iter()
             .take(limit as usize)
-            .map(|(_, id, tenant)| (tenant, id))
+            .map(|(_, id, tenant)| (TenantContext::assume(tenant), id))
             .collect())
     }
 }
 
-/// The issuer of every tenant, `https://login.example.com/t/` and the
+/// The issuer of every tenant, `https://login.example.com/tenants/` and the
 /// tenant's identifier.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FixedIssuer;
@@ -219,7 +219,7 @@ impl FixedIssuer {
     /// The issuer this names `tenant` by.
     #[must_use]
     pub fn of(tenant: &TenantContext) -> String {
-        format!("https://login.example.com/t/{}", tenant.tenant_id())
+        format!("https://login.example.com/tenants/{}", tenant.tenant_id())
     }
 }
 
@@ -434,6 +434,7 @@ async fn a_grant(
         audiences: Vec::new(),
         organization: None,
         claims: crate::api::GrantClaims::default(),
+        authorization_details: crate::api::AuthorizationDetails::none(),
         status: GrantStatus::Active,
         created_at: moment(),
         revoked_at: None,
@@ -760,10 +761,7 @@ async fn due_deliveries_are_found_across_tenants_longest_waiting_first(
     let now = base + Duration::seconds(10);
     assert_eq!(
         ports.due.due(now, 100).await.expect("due"),
-        [
-            (first.tenant_id(), oldest.id()),
-            (second.tenant_id(), newer.id())
-        ]
+        [(first.clone(), oldest.id()), (second.clone(), newer.id())]
     );
     assert_eq!(ports.due.due(now, 1).await.expect("due").len(), 1);
     assert!(
@@ -772,6 +770,6 @@ async fn due_deliveries_are_found_across_tenants_longest_waiting_first(
             .due(base + Duration::seconds(60), 100)
             .await
             .expect("due")
-            .contains(&(first.tenant_id(), leased.id()))
+            .contains(&(first.clone(), leased.id()))
     );
 }

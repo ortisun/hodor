@@ -44,11 +44,11 @@ From 0.3.0, every release publishes its image, `ghcr.io/ortisun/hodor:<version>`
 For an earlier version, or for a checkout of `develop`, build the image and push it to your registry. Replace `registry.example.com` with your registry, here and in the steps that follow:
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.7.0 .
+docker build --file deploy/docker/Dockerfile --tag registry.example.com/hodor:0.8.0 .
 ```
 
 ```bash
-docker push registry.example.com/hodor:0.7.0
+docker push registry.example.com/hodor:0.8.0
 ```
 
 ## 2. Prepare the database
@@ -78,7 +78,7 @@ kubectl create namespace hodor
 Make the key that keeps the secrets of identity providers encrypted. It is written after an identifier of your choice, as `identifier:key`; [secrets at rest](../security/secrets-at-rest.md#root-keys) explains the format and how to change the key later:
 
 ```bash
-docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.7.0 secrets generate-key
+docker run --rm --entrypoint /usr/local/bin/hodor-cli registry.example.com/hodor:0.8.0 secrets generate-key
 ```
 
 Then create the Secret, with your own addresses, passwords and key in place of the examples:
@@ -101,11 +101,22 @@ kubectl create secret generic hodor --namespace hodor \
 | `worker-platform-database-url` | The workers | Connection address of the worker's role in `hodor_platform` |
 | `secret-keys` | The servers and the workers | `HODOR_SECRET_KEYS`: one or more `identifier:key` pairs, separated by commas. The workers make the tenants' signing keys with them, and the servers use those keys |
 | `smtp-url` | The workers, with `mail.enabled` | Address of the mail server |
+| `twilio-secret` | The workers, with `textMessages.provider` set to `twilio` | The secret of the Twilio API key in `textMessages.twilio.key`. Issue-190 |
+| `text-message-relay-token` | The workers, with `textMessages.provider` set to `http` | The bearer token Hodor presents to your relay of text messages. Issue-190 |
 | `openbao-role-id`, `openbao-secret-id` | The servers and the workers, when they sign in to OpenBao with an AppRole | The identifiers of Hodor's AppRole: [keys in OpenBao](keys-in-openbao.md) |
 
 A password written into an address must be made of letters and digits, or be percent-encoded. A tool that manages secrets in the cluster can make this Secret instead of `kubectl`; `secret.keys` renames the keys if it needs other names.
 
 ## 4. Install the chart
+
+The chart validates merged values against `values.schema.json`. Unknown chart options, invalid ports, malformed application routes and incompatible types stop rendering. A misspelled token requirement could otherwise leave a workload protected only by the caller's mesh identity. Render the file against your target Kubernetes version before applying it.
+
+```bash
+helm lint deploy/install/helm/hodor --strict -f hodor-values.yaml
+helm template hodor deploy/install/helm/hodor --namespace hodor --kube-version 1.37.0 -f hodor-values.yaml
+```
+
+The minimum declared version is Kubernetes 1.27. The automated checks render on 1.27, 1.32, 1.35 and 1.37. On kind 1.37 the installation check runs a migration, changes the replica count, enables MCP and waits for the new pods. On a release tag the workflow uses the signed package and server image from the registry. This tests a values change within one version. Rehearse migrations between different versions in staging with a database backup. Read the [tenant endpoint migration](tenant-endpoints.md) before upgrading from a version that uses the old issuer.
 
 Write your settings in a file, `hodor-values.yaml`. Two have no default: the address people use, and the name of the Secret. With an image you built, also set `image.repository` to where you pushed it.
 
@@ -124,7 +135,7 @@ ingress:
 From 0.3.0, install the published chart of the version you want:
 
 ```bash
-helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.7.0 --namespace hodor --values hodor-values.yaml --wait
+helm install hodor oci://ghcr.io/ortisun/charts/hodor --version 0.8.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 For an earlier version, or a checkout of `develop`, install the chart from the checkout:
@@ -147,7 +158,7 @@ The command-line tool is in the image, and a server pod already has the settings
 kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-cli tenant create --slug acme --name "Acme"
 ```
 
-Its pages are at `/t/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
+Its pages are at `/tenants/acme/account` under your address. Make someone its first administrator; the command prints an access token for the [administration interface](../api/admin-api.md), once:
 
 ```bash
 kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-cli admin bootstrap --tenant acme --email you@example.com
@@ -170,6 +181,9 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `server.resources`, `worker.resources` | 500m and 256Mi to 512Mi; 100m and 128Mi to 512Mi | Requests and limits. The worker's limit leaves room for one run of `opa`, which checks policies and is bounded only by it |
 | `worker.replicas` | `2` | Workers |
 | `mail.enabled`, `mail.from` | `false` | Whether messages are delivered, and the address they come from |
+| `textMessages.provider`, `textMessages.from` | Empty | The gateway texts go through, `twilio` or `http`, and the sender. Empty: no text is sent, and the codes wait and expire. A number in `from` must be set with `--set-string` or written in quotes in a values file: `--set` reads `+15551234567` as a number and loses the `+`. See [the gateway](../architecture/contexts/notification.md#the-gateway). Issue-190 |
+| `textMessages.twilio.account`, `key`, `messagingService`, `url` | Empty | The Twilio account, its API key, an optional messaging service used in place of `from`, and Twilio's address, `https://api.twilio.com` when empty. Issue-190 |
+| `textMessages.http.url` | Empty | The HTTPS address of your relay. Issue-190 |
 | `directoryHosts` | Empty | The LDAP directories identity providers may name, each as `host:port` |
 | `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint` | Empty | Where metrics and traces are sent over OTLP/HTTP. [Deployment](deployment.md#observability) says what is sent |
 | `ingress.enabled`, `ingress.className`, `ingress.annotations`, `ingress.tls` | `false` | The Ingress for the name in `publicUrl`. The certificate is read from the Secret `ingress.tls.secretName`, `<release>-tls` when empty, which a certificate manager can fill |
@@ -177,6 +191,7 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `trustedProxies`, `forwardedHeader` | Empty; `x-forwarded-for` | The address ranges of the ingress controller and of any load balancer in front of it, and the header they write, or `none`. See [the address of each client](#the-address-of-each-client) |
 | `clientIdentityHeader` | Empty | The header a trusted proxy writes the caller's identity into: `client-cert`, `x-forwarded-client-cert` or `l5d-client-id`. See [the identity of a workload](#the-identity-of-a-workload) |
 | `mtlsPublicUrl` | Empty | The second address, where the web server in front asks for client certificates, as `HODOR_MTLS_PUBLIC_URL`. See [clients of mutual TLS](#clients-of-mutual-tls) |
+| `tenantHosts.target`, `tenantHosts.port`, `tenantHosts.names` | Empty; `443`; empty | The name tenants point their own hosts at, `HODOR_TENANT_HOST_TARGET`; the port the Ingress answers them at; and the hosts the Ingress serves, each with a certificate of its own. See [tenants' own hosts](#tenants-own-hosts) |
 | `keyProvider.signingKeys` | `local` | Where new signing keys are made: `local`, or `openbao`, which needs `keyProvider.openbao.enabled`. See [keys in OpenBao](keys-in-openbao.md) |
 | `keyProvider.openbao.enabled`, `address`, `transitMount` | `false`; none; `hodor-transit` | Whether the servers and workers use OpenBao, its address, and Hodor's Transit mount. Keep it enabled while a key made there may sign |
 | `keyProvider.openbao.authMethod` | `kubernetes` | `kubernetes`: the pods present a token of the release's service account made for the audience `keyProvider.openbao.tokenAudience` alone, mounted for that purpose, under the role `kubernetesRole`. `approle`: the identifiers in the Secret |
@@ -186,13 +201,37 @@ kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-c
 | `extAuthz.enabled` | `false` | Installs `hodor-ext-authz`. See [Envoy's external authorization](#envoys-external-authorization) |
 | `certManagerIssuer.enabled` | `false` | Installs `hodor-cert-manager-issuer`. See [cert-manager's issuer](#cert-managers-issuer) |
 | `gatewayIdentities` | Empty | The identities of the ingress gateways of a service mesh. When set, a forwarded address is read only from them. See [inside a service mesh](#inside-a-service-mesh) |
-| `mesh.provider` | Empty | `istio` or `linkerd`: Hodor's pods run with that mesh's proxy beside them. See [inside a service mesh](#inside-a-service-mesh) |
+| `mcp.enabled` | `false` | Enable the [MCP endpoint](mcp.md) on the Hodor server. Register its audience and authorize clients separately. |
+| `mesh.provider` | Empty | `istio`, `linkerd`, `consul` or `kuma`: Hodor's pods run with that mesh's proxy beside them. See [inside a service mesh](#inside-a-service-mesh) |
 
 Changing the Secret does not restart anything. After changing it, restart the pods so that they read it again:
 
 ```bash
 kubectl rollout restart --namespace hodor deployment/hodor-server deployment/hodor-worker
 ```
+
+### Tenants' own hosts
+
+A tenant can be answered on a host of its own, such as `login.example.com`, one of its verified domains, besides `publicUrl` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The Ingress ends TLS for each host with a certificate a certificate manager obtains; Hodor never holds one.
+
+```yaml
+tenantHosts:
+  target: tenants.hodor.example.net
+  names:
+    - login.example.com
+    - sso.example.org
+ingress:
+  enabled: true
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+```
+
+- **`tenantHosts.target`** is the name tenants point their host at with a `CNAME` record; make it resolve to the Ingress controller. It is the servers' `HODOR_TENANT_HOST_TARGET`: until it is set, no tenant can make a host.
+- **`tenantHosts.names`** are the hosts the Ingress serves. Each becomes a rule of the Ingress, to the servers' public port, and an entry of its TLS with a Secret of its own, `<release>-host-<name, its dots written as hyphens>`, which cert-manager fills through the Ingress's annotation, so that one name whose certificate cannot be obtained holds up no other. `hodor-cli tenant hosts` prints every host of the installation: add a name once its tenant has made it, and run `helm upgrade`. A name in the list that is not a tenant's host is answered as the installation's address, so a name removed from Hodor can wait for the next upgrade.
+- **`tenantHosts.port`** is the port the Ingress answers hosts at, `443` unless the cluster is reached at another, as kind's is: it is written into the hosts' issuers.
+- **The Ingress passes the host on unchanged**, which ingress-nginx and the Gateway API's implementations do. Hodor reads `Host` and never `X-Forwarded-Host`.
+
+An Ingress controller that obtains certificates on demand, such as Caddy's, can ask the servers' operations port `GET /tenant-hosts?domain=<name>` instead of being given the list; the chart does not publish that port, so such a controller needs a Service of yours to it.
 
 ### Network policy
 
@@ -224,7 +263,15 @@ networkPolicy:
 - **Turn on the network policy so that only the ingress controller can connect.** The pod range also holds every other pod of the cluster, and any of them could otherwise write the header.
 - **The ingress controller must see the client's own address.** Behind a cloud load balancer, that takes the load balancer's PROXY protocol or a service with `externalTrafficPolicy: Local`, as your ingress controller's documentation describes. Otherwise it forwards the address of a node.
 
+### Open Policy Agent
+
+Set `openPolicyAgent.enabled: true` and supply a shared `address` for operator policy, a `tenantAddresses` map from tenant UUIDs to dedicated origins, or both. The dedicated address takes precedence. The server reads the optional bearer credential through `tokenSecretName` and `tokenSecretKey` (default `token`) and sends it to **every** configured origin. Use authenticated, encrypted connections and restrict egress to those instances. The default `revisionLagSeconds` is 300. The worker uses a bounded writable `/tmp` volume to check Rego with the bundled binary.
+
+Configure the instance to pull and verify signed bundles, [bind the resource server](../architecture/contexts/authorization.md#bindings) to `open_policy_agent` and [test and publish a policy](../guide/authorization/draft-and-test-a-policy.md). The chart does not install OPA, create bindings or publish policy.
+
 ### Inside a service mesh
+
+For Consul and Kuma see the [service mesh guide](service-mesh.md#consul). Their injection settings do not grant trust in forwarded identity headers. The comparison below covers Istio and Linkerd.
 
 Hodor runs with Istio's sidecar or Linkerd's proxy beside it, and each person behind the ingress gateway still has a limit of their own on sign-in attempts. Two values do it: `mesh.provider`, which does what each mesh needs, and `gatewayIdentities`, which names the ingress gateways whose forwarded address is believed ([behind the proxy of a service mesh](../api/api-spec.md#behind-the-proxy-of-a-service-mesh), [Decision 0061](../decisions/0061-gateway-identities.md)).
 
@@ -388,10 +435,15 @@ extAuthz:
 | `extAuthz.replicas` | `2` | Replicas. Each answers alone, keeping nothing but its access tokens |
 | `extAuthz.tenant` | None | The tenant's slug. Required when enabled |
 | `extAuthz.hodorUrl` | The release's Service, `http://<release>.<namespace>.svc.cluster.local:8080` | Where it reaches Hodor |
-| `extAuthz.issuer` | `publicUrl` followed by `/t/<tenant>` | The tenant's issuer, which `iss` must name |
+| `extAuthz.issuer` | `publicUrl` followed by `/tenants/<tenant>` | The tenant's issuer, which `iss` must name |
 | `extAuthz.timeoutMilliseconds` | `1000` | How long one call to Hodor may take before the request is denied |
 | `extAuthz.token` | Empty | `bearer`: the bearer token is read, its signature checked against the tenant's key set, which it reads at `hodorUrl`, and its claims name the subject. `metadata` with `namespace` and `key`, or `header`, written before, mean the same with one more rule each ([the subject](hodor-ext-authz.md#the-subject)). Empty: the subject is always the caller's identity |
-| `extAuthz.applications` | Empty | One entry per protected application: `destination`, `clientId`, `audience`, the audience of its resource server, and `routes`, each route with `methods`, `path`, `resourceType` and `action`, as [the configuration](hodor-ext-authz.md#configuration) says |
+| `extAuthz.only` | `false` | Install the adapter alone against an existing `extAuthz.hodorUrl`. No Hodor database or migration job required |
+| `extAuthz.apiKeySecretName` | Empty | Secret holding an application key per `apiKeySecretKey`. Requires HTTPS. Restart after rotation |
+| `extAuthz.istioProvider` | `hodor` | Name of the istiod extension provider used by generated CUSTOM policies |
+| `extAuthz.applications[].requireToken` | `false` | Require a valid token even when a source principal is available |
+| `extAuthz.applications[].protection` | Absent | Generate a mesh policy for `name` in `namespace`. Istio and Kuma also need a workload `selector`. Kuma needs the outbound `clusterName`. See the examples in `deploy/install/helm/examples` |
+| `extAuthz.applications` | Empty | One entry per protected application: `destination`, `clientId` or `apiKeySecretKey`, `audience`, the audience of its resource server, and `routes`, each route with `methods`, `path`, `resourceType` and `action`, as [the configuration](hodor-ext-authz.md#configuration) says |
 | `extAuthz.serviceAccount.name`, `extAuthz.serviceAccount.annotations` | `<release>-ext-authz` | Its Kubernetes service account. `extAuthz.serviceAccount.create: false` uses one that exists |
 | `extAuthz.service.port` | `9191` | The gRPC port of its Service, which the mesh's provider names |
 | `extAuthz.resources` | 100m and 32Mi to 128Mi | Requests and limits |
@@ -434,7 +486,7 @@ helm install hodor-issuer deploy/install/helm/hodor --namespace cert-manager \
 | `certManagerIssuer.image.repository`, `certManagerIssuer.image.tag` | `ghcr.io/ortisun/hodor-cert-manager-issuer`; the version of the chart | Where its image is, and which version runs |
 | `certManagerIssuer.tenant` | None | The tenant's slug. Required when enabled |
 | `certManagerIssuer.hodorUrl` | The release's Service, `http://<release>.<namespace>.svc.cluster.local:8080` | Where it reaches Hodor. Required with `only` |
-| `certManagerIssuer.issuer` | `publicUrl` followed by `/t/<tenant>`; with `only`, `hodorUrl` followed by `/t/<tenant>` | The tenant's issuer, which its assertions name |
+| `certManagerIssuer.issuer` | `publicUrl` followed by `/tenants/<tenant>`; with `only`, `hodorUrl` followed by `/tenants/<tenant>` | The tenant's issuer, which its assertions name |
 | `certManagerIssuer.timeoutMilliseconds` | `10000` | How long one call to Hodor may take |
 | `certManagerIssuer.clientId` | None | Its client in Hodor. Required when enabled |
 | `certManagerIssuer.authentication.method` | `forwarded` | `forwarded`: its mesh identity; `private_key_jwt`: its key |
@@ -449,11 +501,13 @@ With `networkPolicy.enabled` and `networkPolicy.egress.enabled`, its pod may als
 
 ## Upgrading
 
+**From 0.7.0 to 0.8.0**, follow the [tenant endpoint migration](tenant-endpoints.md) before running these commands. Suspend autoscaling and stop the old server and worker replicas before the pre-upgrade job runs. Check image tag overrides in your values file. A Helm rollback alone cannot restore the previous database or client configuration.
+
 1. With a published version, there is nothing to build. With an image of your own, build and push the image of the new version, as in [step 1](#1-get-the-image).
 2. Upgrade the release with the same values, and the chart of the new version. The published chart:
 
 ```bash
-helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.7.0 --namespace hodor --values hodor-values.yaml --wait
+helm upgrade hodor oci://ghcr.io/ortisun/charts/hodor --version 0.8.0 --namespace hodor --values hodor-values.yaml --wait
 ```
 
 Or the chart of a checkout at the new version:
@@ -468,7 +522,7 @@ If [deployment](deployment.md#upgrades) lists a command for the version you upgr
 kubectl exec --namespace hodor deployment/hodor-server -- /usr/local/bin/hodor-cli secrets reseal
 ```
 
-The migration job runs first, against the database the old servers are still using; then the servers and workers are replaced one at a time. Upgrade one release at a time: [deployment](deployment.md#upgrades) explains why the migrations allow that and no more. Going back within one release is `helm rollback`.
+For upgrades that support a rolling deployment, the migration job runs first and then the servers and workers are replaced one at a time. [Upgrade one release at a time](deployment.md#upgrades).
 
 ## Uninstalling
 
@@ -489,11 +543,11 @@ kind create cluster --name hodor
 ```
 
 ```bash
-docker build --file deploy/docker/Dockerfile --tag hodor:0.7.0 .
+docker build --file deploy/docker/Dockerfile --tag hodor:0.8.0 .
 ```
 
 ```bash
-kind load docker-image hodor:0.7.0 --name hodor
+kind load docker-image hodor:0.8.0 --name hodor
 ```
 
 Create the namespace and the stand-ins, and wait for the database:
@@ -528,7 +582,7 @@ Reach Hodor from your machine, leaving this command running:
 kubectl port-forward --namespace hodor service/hodor 8080:8080
 ```
 
-The tenant's pages are at <http://localhost:8080/t/acme/account>, in Chromium, Chrome, Edge or Firefox; Safari refuses the session cookie over plain HTTP. To read the messages Hodor sends, forward the mail server's page the same way, in another terminal, and open <http://localhost:8025>:
+The tenant's pages are at <http://localhost:8080/tenants/acme/account>, in Chromium, Chrome, Edge or Firefox; Safari refuses the session cookie over plain HTTP. To read the messages Hodor sends, forward the mail server's page the same way, in another terminal, and open <http://localhost:8025>:
 
 ```bash
 kubectl port-forward --namespace hodor service/hodor-evaluation-mail 8025:8025

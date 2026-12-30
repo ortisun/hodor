@@ -39,9 +39,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const PUSH_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/par";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const PUSH_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/par";
 const REDIRECT: &str = "https://bank.example.com/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const AUDIENCE: &str = "https://api.bank.example.com";
@@ -674,13 +674,13 @@ async fn a_request_that_was_not_pushed_is_refused() {
         let AuthorizationRefusal::Redirect(error) = refusal else {
             panic!("answered at the redirect address");
         };
-        (error.error, error.description)
+        (error.error, error.description.into_owned())
     };
     assert_eq!(
         not_pushed().await,
         (
             "invalid_request",
-            "this client must push its authorization requests"
+            "this client must push its authorization requests".to_owned()
         )
     );
     // Its setting changed in storage: it no longer keeps its profile.

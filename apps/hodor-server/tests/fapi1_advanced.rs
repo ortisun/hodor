@@ -78,7 +78,7 @@ fn now() -> u64 {
 }
 
 fn issuer() -> String {
-    format!("{PUBLIC_URL}/t/acme")
+    format!("{PUBLIC_URL}/tenants/acme")
 }
 
 fn address(endpoint: &str) -> String {
@@ -272,7 +272,10 @@ impl World {
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
-        let url = format!("{}/t/acme/api/v1/admin{path}", self.server.base);
+        let url = format!(
+            "{}/tenants/acme/api/v1/administration{path}",
+            self.server.base
+        );
         let mut request = Client::new()
             .request(method, url)
             .bearer_auth(&self.administrator);
@@ -358,7 +361,10 @@ impl World {
         );
         form.append_pair("client_assertion", &client.assertion("ES256", aud));
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/{endpoint}", self.server.base))
+            .post(format!(
+                "{}/tenants/acme/oauth2/{endpoint}",
+                self.server.base
+            ))
             .header("content-type", "application/x-www-form-urlencoded");
         if let Some(certificate) = certificate {
             request = request.header("client-cert", format!(":{}:", STANDARD.encode(certificate)));
@@ -391,7 +397,7 @@ impl World {
         let (status, location, body) = browser
             .navigate(
                 Method::GET,
-                &format!("/t/acme/oauth2/authorize?{query}"),
+                &format!("/tenants/acme/oauth2/authorize?{query}"),
                 None,
             )
             .await;
@@ -402,7 +408,7 @@ impl World {
     /// UserInfo with `token`, and `certificate` when one is given.
     async fn userinfo(&self, token: &str, certificate: Option<&[u8]>) -> StatusCode {
         let mut request = Client::new()
-            .get(format!("{}/t/acme/oauth2/userinfo", self.server.base))
+            .get(format!("{}/tenants/acme/oauth2/userinfo", self.server.base))
             .bearer_auth(token);
         if let Some(certificate) = certificate {
             request = request.header("client-cert", format!(":{}:", STANDARD.encode(certificate)));
@@ -468,7 +474,7 @@ async fn a_client_of_private_key_jwt_signs_in_with_code_id_token_and_its_tokens_
     // value too.
     let discovery: Value = Client::new()
         .get(format!(
-            "{}/t/acme/.well-known/openid-configuration",
+            "{}/tenants/acme/.well-known/openid-configuration",
             world.server.base
         ))
         .send()
@@ -631,7 +637,7 @@ async fn a_client_of_tls_client_auth_signs_its_request_objects_with_a_key_it_kee
             form.append_pair("client_assertion", assertion);
         }
         let mut request = Client::new()
-            .post(format!("{}/t/acme/oauth2/token", world.server.base))
+            .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
             .header("content-type", "application/x-www-form-urlencoded");
         if let Some(certificate) = certificate {
             request = request.header("client-cert", format!(":{}:", STANDARD.encode(certificate)));
@@ -665,7 +671,10 @@ async fn a_client_of_tls_client_auth_signs_its_request_objects_with_a_key_it_kee
     // (FAPI 1.0, Part 1, section 6.2.1, clause 11).
     let interaction = |sent: Option<&'static str>| {
         let mut request = Client::new()
-            .get(format!("{}/t/acme/oauth2/userinfo", world.server.base))
+            .get(format!(
+                "{}/tenants/acme/oauth2/userinfo",
+                world.server.base
+            ))
             .bearer_auth(access)
             .header(
                 "client-cert",
@@ -983,7 +992,7 @@ async fn each_rule_of_fapi_1_0_advanced_refuses_what_breaks_it() {
     );
     form.append_pair("client_assertion", &client.assertion("RS256", &issuer()));
     let response = Client::new()
-        .post(format!("{}/t/acme/oauth2/token", world.server.base))
+        .post(format!("{}/tenants/acme/oauth2/token", world.server.base))
         .header("content-type", "application/x-www-form-urlencoded")
         .body(form.finish())
         .send()

@@ -13,7 +13,7 @@ TOKEN=$(docker compose -f deploy/docker/compose.yaml run --rm --no-deps --entryp
 ```
 
 ```bash
-ADMIN=http://localhost:8080/t/acme/api/v1/admin
+ADMIN=http://localhost:8080/tenants/acme/api/v1/administration
 ```
 
 Every path below is relative to the tenant: the same token in another tenant is unknown there.
@@ -64,7 +64,7 @@ Read them back:
 curl -s $ADMIN/users/$BRUNO -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
 ```
 
-Bruno is active, without a password, and his address is not verified. Nobody sets a password for him: he chooses one by recovering it at <http://localhost:8080/t/acme/account/recover>, and the message, *Escolha uma nova senha para Acme*, arrives in Portuguese because of his locale. Following its link verifies his address.
+Bruno is active, without a password, and his address is not verified. Nobody sets a password for him: he chooses one by recovering it at <http://localhost:8080/tenants/acme/account/recover>, and the message, *Escolha uma nova senha para Acme*, arrives in Portuguese because of his locale. Following its link verifies his address.
 
 Creating the same address again is refused, and the answer says why, as every error of the interface does, in a problem document:
 
@@ -88,7 +88,7 @@ curl -s "$ADMIN/users?limit=1&cursor=<the cursor>" -H "Authorization: Bearer $TO
 
 ## 3. Sessions
 
-Sign in as Ana in a browser, at <http://localhost:8080/t/acme/account/sign-in>, if you are not signed in already. Then list her sessions:
+Sign in as Ana in a browser, at <http://localhost:8080/tenants/acme/account/sign-in>, if you are not signed in already. Then list her sessions:
 
 ```bash
 ANA=$(curl -s "$ADMIN/users?limit=1" -H "Authorization: Bearer $TOKEN" | python3 -c 'import json, sys; print(json.load(sys.stdin)["items"][0]["id"])')

@@ -157,6 +157,7 @@ const RULES: &[Rule] = &[
             "hodor-oauth",
             "hodor-authorization-opa",
             "hodor-webhooks",
+            "hodor-federation",
         ],
     ),
     adapter("hodor-adapters-kms", &["hodor-kernel", "hodor-keys"]),
@@ -172,9 +173,16 @@ const RULES: &[Rule] = &[
         &["hodor-kernel", "hodor-federation", "hodor-test-containers"],
     ),
     // Only the tenant context's port: the records of verified domains.
+    adapter("hodor-adapters-geolocation", &["hodor-session"]),
     adapter("hodor-adapters-dns", &["hodor-tenant"]),
     adapter(
         "hodor-adapters-smtp",
+        &["hodor-kernel", "hodor-notification"],
+    ),
+    // The text message gateways, Twilio and a relay of the operator's
+    // (Decision 0134).
+    adapter(
+        "hodor-adapters-sms",
         &["hodor-kernel", "hodor-notification"],
     ),
     adapter("hodor-observability", &["hodor-kernel"]),
@@ -195,6 +203,8 @@ const RULES: &[Rule] = &[
             "hodor-audit",
             "hodor-keys",
             "hodor-webhooks",
+            // A tenant's messages (Decision 0132).
+            "hodor-notification",
         ],
     ),
     // Layer 5: composition roots.

@@ -12,6 +12,7 @@ use crate::application::ports::{
 use crate::application::token::{Issuer, TokenService};
 use crate::application::userinfo::published_keys;
 use crate::domain::authorization::{Grant, GrantStatus};
+use crate::domain::authorization_details::AuthorizationDetails;
 use crate::domain::client::{Client, ClientType};
 use crate::domain::event::OauthEvent;
 use crate::domain::exchange::MAX_ACTORS;
@@ -143,14 +144,21 @@ impl AccessTokenRegister {
             }
         }
         drop(uow);
-        if let Some(principal) = record.principal_id
-            && self
+        if let Some(principal) = record.principal_id {
+            let workload = self
                 .standing
                 .workload_that_may_act(tenant, principal)
                 .await?
-                .is_none()
-        {
-            return Ok(None);
+                .is_some();
+            // The principal of a token of the JWT bearer grant may be a
+            // person too, who must still be able to sign in. Removing its
+            // issuer removes its record.
+            let person = !workload
+                && record.assertion_issuer_id.is_some()
+                && self.standing.may_sign_in(tenant, principal).await?;
+            if !workload && !person {
+                return Ok(None);
+            }
         }
         Ok(Some(record))
     }
@@ -569,12 +577,14 @@ impl TokenService {
         drop(uow);
         let now = self.ports.clock.now();
         let idle_ends = family.last_used_at + family.idle;
+        let Some(grant) = grant.filter(|grant| grant.status == GrantStatus::Active) else {
+            return Ok(None);
+        };
         let stands = family.client_id == client.id()
             && record.generation == family.generation
             && family.status == FamilyStatus::Active
             && now < family.expires_at
-            && now < idle_ends
-            && grant.is_some_and(|grant| grant.status == GrantStatus::Active);
+            && now < idle_ends;
         if !stands
             || !self
                 .ports
@@ -599,6 +609,7 @@ impl TokenService {
                     .await?,
                 expires_at: family.expires_at.min(idle_ends),
                 issued_at: record.issued_at,
+                authorization_details: &grant.authorization_details,
             },
         )))
     }
@@ -611,7 +622,7 @@ impl TokenService {
         presented: &str,
     ) -> Result<Option<Value>, DomainError> {
         let keys = published_keys(&self.ports.keys, tenant).await?;
-        let Ok(token) = read_access_token(
+        let Ok(mut token) = read_access_token(
             presented,
             issuer.issuer,
             &keys,
@@ -620,12 +631,20 @@ impl TokenService {
         ) else {
             return Ok(None);
         };
-        if token.client_id != client.id().to_string()
+        let issued_to_the_caller = token.client_id == client.id().to_string();
+        if !issued_to_the_caller
             && !self
                 .serves_the_audience(tenant, client, &token.audiences)
                 .await?
         {
             return Ok(None);
+        }
+        // The client the token was issued to learns of every detail; a
+        // resource server only of those of its own types.
+        if !issued_to_the_caller && !token.authorization_details.is_empty() {
+            token.authorization_details = self
+                .details_of_the_caller(tenant, client, &token.authorization_details)
+                .await?;
         }
         if !self
             .register()
@@ -635,6 +654,32 @@ impl TokenService {
             return Ok(None);
         }
         Ok(Some(active_access_token(issuer.issuer, &token)))
+    }
+
+    /// The details of `details` whose type belongs to a resource server of
+    /// the application of `client`.
+    async fn details_of_the_caller(
+        &self,
+        tenant: &TenantContext,
+        client: &Client,
+        details: &AuthorizationDetails,
+    ) -> Result<AuthorizationDetails, DomainError> {
+        let Some(store) = &self.details_types else {
+            return Ok(AuthorizationDetails::none());
+        };
+        let mut uow = self.ports.units_of_work.begin(tenant).await?;
+        let types = store.list(uow.as_mut()).await?;
+        let servers = self.ports.resource_servers.list(uow.as_mut()).await?;
+        drop(uow);
+        Ok(details.of_types(|name| {
+            types.iter().any(|kind| {
+                kind.type_name() == name
+                    && servers.iter().any(|server| {
+                        server.id() == kind.resource_server_id()
+                            && server.snapshot().application_id == client.application_id()
+                    })
+            })
+        }))
     }
 
     /// Whether `client` belongs to the application whose resource server

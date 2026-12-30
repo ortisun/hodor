@@ -24,7 +24,7 @@ RUN cd auth-ui && npm run build && cd ../admin-console && npm run build
 FROM openpolicyagent/opa:1.10.1-static@sha256:e1f196b5316301785d5251543c9d0f3f6c83ce6ac23263b494730427fa80e248 AS opa
 
 # The build image, already pulled for the build below, has sha256sum.
-FROM rust:1.98-bookworm AS opa-checked
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS opa-checked
 ARG TARGETARCH
 COPY --from=opa /opa /opa
 RUN case "$TARGETARCH" in \
@@ -34,8 +34,11 @@ RUN case "$TARGETARCH" in \
     esac \
     && echo "$expected  /opa" | sha256sum --check --strict
 
-FROM rust:1.98-bookworm AS build
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS build
 WORKDIR /src
+# Install the toolchain pinned by the workspace, independently of the base image.
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install
 COPY . .
 # The target directory is a cache shared by every build on the machine, of
 # every branch. Cargo decides what to rebuild by comparing modification

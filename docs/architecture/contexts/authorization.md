@@ -58,6 +58,12 @@ A permission names something that can be done: a kind of resource and an action 
 | `support-grants:write` | Approving, denying and ending the support grants asked of the tenant; in the system tenant, asking another tenant for one, withdrawing it, and reading through it ([Decision 0117](../../decisions/0117-break-glass-accounts-and-support-grants.md)) |
 | `domains:read` | Seeing the tenant's [domains](tenant.md#verified-domains), with the record that proves each |
 | `domains:write` | Claiming, verifying and releasing the tenant's domains ([Decision 0123](../../decisions/0123-verified-domains.md)) |
+| `branding:read` | Seeing the tenant's [brand](tenant.md#the-brand): its name, default language, message on the sign-in page, theme and logo |
+| `branding:write` | Replacing the tenant's brand and setting and removing its logo ([Decision 0129](../../decisions/0129-a-tenants-brand.md)) |
+| `flows:read` | Seeing the tenant's [sign-in flow](authentication.md#editing-a-tenants-flow): the version in force, its versions and their reports, the publications and the records of report-only (Issue-191) |
+| `flows:write` | Drafting, changing and removing versions of the sign-in flow, simulating them, putting one in report-only, publishing and rolling back ([Decision 0135](../../decisions/0135-editing-sign-in-flows.md)) |
+| `messages:read` | Seeing the tenant's [versions of the message templates](notification.md#a-tenants-messages) and its sender |
+| `messages:write` | Saving, previewing and removing the tenant's versions of the message templates, and setting and removing its sender ([Decision 0132](../../decisions/0132-a-tenants-messages.md)) |
 | `posture:write` | Accepting a finding of the [security posture](../../api/admin-api.md#the-security-posture) as a known risk, and withdrawing an acceptance ([Decision 0116](../../decisions/0116-the-security-posture-completed.md)) |
 | `backchannel-authentication:answer` | Listing the [backchannel authentication requests](oauth.md#through-an-authentication-device-service) waiting for a person, and approving or denying one on the person's behalf, as the tenant's authentication device service does, and nothing else. Also the one scope of that service's API key |
 
@@ -68,7 +74,7 @@ A role is a named set of permissions. The roles of Hodor's administration are fi
 | Role | Permissions | Meant for |
 |---|---|---|
 | `tenant_administrator` | All of the above | The people who run a tenant |
-| `tenant_auditor` | `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `tenants:read`, `support-grants:read`, `domains:read` | People who must be able to see everything and change nothing |
+| `tenant_auditor` | `users:read`, `sessions:read`, `audit:read`, `identity-providers:read`, `keys:read`, `applications:read`, `assurance-levels:read`, `credentials:read`, `decisions:read`, `roles:read`, `bindings:read`, `policies:read`, `groups:read`, `organizations:read`, `workloads:read`, `webhooks:read`, `access-entries:read`, `certificate-authority:read`, `tenants:read`, `support-grants:read`, `domains:read`, `branding:read`, `flows:read`, `messages:read` | People who must be able to see everything and change nothing |
 | `certificate_signer` | `certificate-authority:sign` | The workload that signs the intermediates of the tenant's meshes, such as the service account of `hodor-cert-manager-issuer`, and nothing else ([Decision 0071](../../decisions/0071-signing-intermediates.md)) |
 | `authentication_device_service` | `backchannel-authentication:answer` | The service account of the tenant's authentication device service, which reports a person's answer to a backchannel authentication request, and nothing else ([Decision 0100](../../decisions/0100-approving-a-backchannel-authentication-request.md)) |
 
@@ -243,7 +249,7 @@ A batch holds at most 100 requests and gives one answer per request, in order; a
 
 ## The Authorization API
 
-Applications ask through [the Authorization API](../../api/api-spec.md#authorization-api): `evaluate`, `batch` and `simulate` under `/t/{slug}/api/v1/authorization`. The context owns what is decided; the API only reads the caller's token, builds the request and writes the answer.
+Applications ask through [the Authorization API](../../api/api-spec.md#authorization-api): `evaluate`, `batch` and `simulate` under `/tenants/{slug}/api/v1/authorization`. The context owns what is decided; the API only reads the caller's token, builds the request and writes the answer.
 
 Every request under that path is the limited endpoint `authorization_api` of [limits on requests](tenant.md#limits-on-requests), counted per address and per tenant before the caller's token is read: past a bound it is answered `429` with the code `request.too_many_requests`, `Retry-After` and the `RateLimit` headers, and nothing is evaluated. The defaults are high, 30,000 a minute from one address, since a proxy such as [`hodor-ext-authz`](../../operations/hodor-ext-authz.md) asks for every request of the applications behind it from a few addresses.
 

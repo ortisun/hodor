@@ -31,7 +31,7 @@ acme retention audit-records 365 sessions 30
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/retention \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/retention \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -d '{"audit_records_days": 365, "sessions_days": 30}'
 ```

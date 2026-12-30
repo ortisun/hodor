@@ -58,7 +58,7 @@ The epics ask for a purge job that removes every row of the tenant from every te
 ### The system tenant and the slug
 
 - **The system tenant cannot be scheduled for deletion**: `tenant.system_tenant_protected`. The purge and the function refuse it too.
-- **A deleted tenant's slug is never given again.** The directory keeps its row, with the status `deleted`, after every other row is gone: that row is the record that the tenant existed. A new tenant with the same slug is refused with `tenant.slug_taken`. Relying parties that trusted `https://host/t/acme` as an issuer must never trust a tenant made later under the same address.
+- **A deleted tenant's slug is never given again.** The directory keeps its row, with the status `deleted`, after every other row is gone: that row is the record that the tenant existed. A new tenant with the same slug is refused with `tenant.slug_taken`. Relying parties that trusted `https://host/tenants/acme` as an issuer must never trust a tenant made later under the same address.
 
 ## Consequences
 

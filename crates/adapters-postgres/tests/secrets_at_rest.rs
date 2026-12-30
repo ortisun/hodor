@@ -196,10 +196,14 @@ fn provider() -> CreateProvider {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         client_secret: Secret::from("the-client-secret".to_owned()),
     }
@@ -334,7 +338,17 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "digest",
         "the SHA-256 of a policy version's files",
     ),
+    (
+        "authentication.flow_version",
+        "digest",
+        "the SHA-256 of a version of a tenant's flow, shown to administrators",
+    ),
     ("session.session", "token_hash", "a hash of a random token"),
+    (
+        "session.known_device",
+        "secret_hash",
+        "a hash of a random browser secret",
+    ),
     (
         "oauth.refresh_token_family",
         "current_hash",
@@ -402,6 +416,16 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "a hash of an identifier",
     ),
     (
+        "authentication.text_message_code",
+        "code_hash",
+        "the SHA-256 of a code sent by text message, good only within its sign-in or verification",
+    ),
+    (
+        "authentication.text_message_code",
+        "number_key",
+        "a hash of a phone number",
+    ),
+    (
         "audit.record",
         "previous_hash",
         "a link of the chain of hashes",
@@ -431,6 +455,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "federation.pending_authorization",
         "receipt_hash",
         "a hash of a random receipt",
+    ),
+    (
+        "oauth.saml_request",
+        "consent_hash",
+        "a digest of the session-bound consent ticket",
     ),
     (
         "oauth.client_secret",
@@ -573,6 +602,16 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "the SHA-256 of a backchannel authentication request's `auth_req_id`, never the value",
     ),
     (
+        "oauth.device_authorization",
+        "device_code_hash",
+        "the SHA-256 of a device authorization request's `device_code`, never the value",
+    ),
+    (
+        "oauth.device_authorization",
+        "user_code_hash",
+        "the SHA-256 of a device authorization request's user code, never the value",
+    ),
+    (
         "tenant.request_counter",
         "key",
         "the SHA-256 of the client's identifier or of the address a limit on requests counts",
@@ -581,6 +620,11 @@ const NOT_SEALED_SECRETS: &[(&str, &str, &str)] = &[
         "tenant.idempotency_key",
         "fingerprint",
         "the SHA-256 of the method, path and body of a request to the administration interface",
+    ),
+    (
+        "tenant.logo",
+        "png",
+        "a logo of a tenant or of an organization, a public image Hodor wrote again and serves to anyone",
     ),
 ];
 

@@ -1,6 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "./Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -150,7 +151,7 @@ export function StepUp({ client, text, reason, onDone, onSignOut }: StepUpProps)
     reason === "recent" ? text.stepUpRecent : reason === "key" ? text.stepUpKeyRequired : text.stepUpIdle;
 
   return (
-    <Dialog isOpen onOpenChange={cancel} width={480} purpose="form">
+    <Dialog onOpenChange={cancel} width={480} purpose="form">
       <DialogHeader title={text.stepUpTitle} subtitle={lead} />
       <VStack gap={4} padding={4}>
         {failure !== null ? <Banner status="error" title={describe(failure, text)} role="alert" /> : null}

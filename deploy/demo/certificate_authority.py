@@ -34,6 +34,7 @@ docs/operations/quick-start.md.
 import base64
 import hashlib
 import json
+from contextlib import ExitStack
 import os
 import re
 import shutil
@@ -44,6 +45,7 @@ import time
 from pathlib import Path
 
 from demo import Failed, check, request, shown, step, until
+from spiffe import WorkloadIssuer
 
 HERE = Path(__file__).resolve().parent / "certificate-authority"
 REPOSITORY = Path(__file__).resolve().parent.parent.parent
@@ -64,7 +66,7 @@ INSIDE = "http://hodor.hodor.svc:8080"
 HODOR_NODE_PORT = 30080
 LEDGER_NODE_PORT = 30443
 
-ISTIO_VERSION = "1.30.8"
+ISTIO_VERSION = "1.32.2"
 ISTIO_CHARTS = "https://blob.istio.io/istio-release/charts"
 CERT_MANAGER_VERSION = "v1.21.3"
 CERT_MANAGER_CHART = "oci://quay.io/jetstack/charts/cert-manager"
@@ -214,7 +216,7 @@ class Forward:
 
         def answers():
             try:
-                return request("GET", f"{SERVER}/t/system/.well-known/openid-configuration").status == 200
+                return request("GET", f"{SERVER}/tenants/system/.well-known/openid-configuration").status == 200
             except Failed:
                 return False
 
@@ -323,7 +325,7 @@ class Administrator:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def answer(self, method, path, body=None):
-        return request(method, f"{SERVER}/t/{self.tenant}/api/v1/admin{path}", body, self.headers)
+        return request(method, f"{SERVER}/tenants/{self.tenant}/api/v1/administration{path}", body, self.headers)
 
     def call(self, method, path, body=None, expected=(200, 201, 202, 204)):
         answer = self.answer(method, path, body)
@@ -352,15 +354,15 @@ def mentions_the_authority(text):
 
 def the_authority_off(cluster, admin):
     step("With the authority off, nothing of it")
-    document = request("GET", f"{SERVER}/t/{admin.tenant}/api/v1/admin/openapi.json").json()
+    document = request("GET", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/openapi.json").json()
     paths = sorted(path for path in document.get("paths", {}) if mentions_the_authority(path))
     check(document.get("paths") and not paths,
           f"the administration interface's document names none of its operations, of {len(document['paths'])}")
     answer = admin.answer("POST", "/certificate-authority", {"kind": "root", "trust_domains": [EAST]})
     check(answer.status == 404, f"POST /certificate-authority is no route: {answer.status}")
-    answer = request("GET", f"{SERVER}/t/{admin.tenant}/certificate-authority/bundle")
+    answer = request("GET", f"{SERVER}/tenants/{admin.tenant}/certificate-authority/bundle")
     check(answer.status == 404, f"no bundle is published: {answer.status}")
-    discovery = request("GET", f"{SERVER}/t/{admin.tenant}/.well-known/openid-configuration")
+    discovery = request("GET", f"{SERVER}/tenants/{admin.tenant}/.well-known/openid-configuration")
     check(discovery.status == 200 and not mentions_the_authority(discovery.text),
           "the tenant's discovery document does not mention it")
     done = cluster.cli("authority", "intermediates", "--tenant", admin.tenant, allowed=(0, 1))
@@ -371,7 +373,7 @@ def the_authority_off(cluster, admin):
 def on_the_local_key_provider(cluster, forward, admin):
     step("Turned on, on the local key provider: refused")
     hodor(cluster, forward, "--set", "certificateAuthority.enabled=true")
-    document = request("GET", f"{SERVER}/t/{admin.tenant}/api/v1/admin/openapi.json").json()
+    document = request("GET", f"{SERVER}/tenants/{admin.tenant}/api/v1/administration/openapi.json").json()
     operations = [f"{method.upper()} {path}" for path, methods in document["paths"].items()
                   if mentions_the_authority(path) for method in methods]
     check(len(operations) == 8, f"the document names its eight operations now: {', '.join(operations)}")
@@ -432,7 +434,7 @@ def an_authority(cluster, admin):
     key = json.loads(cluster.bao("read", "-format=json", f"hodor-transit/keys/{name}").stdout)["data"]
     check(key["type"] == "ecdsa-p256" and key["exportable"] is False and key["allow_plaintext_backup"] is False,
           f"OpenBao holds its key, {name}: ecdsa-p256, not exportable, no plaintext backup")
-    bundle = request("GET", f"{SERVER}/t/{admin.tenant}/certificate-authority/bundle").json()
+    bundle = request("GET", f"{SERVER}/tenants/{admin.tenant}/certificate-authority/bundle").json()
     root = base64.b64decode(bundle["keys"][0]["x5c"][0])
     check(root == pem_certificates(certificate)[0],
           f"its bundle is published under the tenant's issuer, {created['bundle_endpoint']}")
@@ -441,7 +443,7 @@ def an_authority(cluster, admin):
     return to_pem(root)
 
 
-def signing_clients(cluster, admin, state):
+def signing_clients(cluster, admin, linkerd, stack):
     step("A service account that signs, and a client of it for each cluster's issuer")
     application = admin.call("POST", "/applications", {"name": "Certificate authority", "first_party": True})["id"]
     admin.call("POST", "/resource-servers", {"application_id": application, "audience": AUTHORITY_AUDIENCE,
@@ -453,44 +455,32 @@ def signing_clients(cluster, admin, state):
     check(said.startswith("granted certificate_signer"),
           f"the service account cert-manager, {account}, holds certificate_signer and nothing else")
     clients = {}
-    for mesh in ("istio", "linkerd"):
-        keys = Path(state) / f"issuer-{mesh}"
-        keys.mkdir()
-        key = keys / "key.pem"
-        cluster.run("openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
-                    "-out", str(key))
-        key.chmod(0o644)
-        keys.chmod(0o755)
-        jwk = json.loads(cluster.run("docker", "run", "--rm", "--volume", f"{keys}:/keys:ro", ISSUER_IMAGE,
-                                     "jwk", "--key", "/keys/key.pem", "--key-id", mesh).stdout)
-        check(jwk.get("kid") == mesh and "d" not in jwk,
-              f"hodor-cert-manager-issuer jwk prints the public part of the {mesh} issuer's key")
+    authority = WorkloadIssuer(admin, f"{INSIDE}/tenants/{admin.tenant}")
+    for mesh, target in (("istio", cluster), ("linkerd", linkerd)):
+        subject = f"spiffe://demo.test/{mesh}/ns/cert-manager/sa/hodor-issuer-cert-manager-issuer"
+        authority.project(target, "cert-manager", subject, stack)
         client = admin.call("POST", f"/applications/{application}/clients", {
             "name": f"cert-manager of the {mesh} cluster", "type": "confidential", "principal": account,
             "grant_types": ["client_credentials"], "allowed_scopes": [SIGN],
-            "authentication_method": "private_key_jwt"})["id"]
-        admin.call("POST", f"/clients/{client}/keys", {"jwk": jwk})
-        clients[mesh] = (client, key)
-        shown(f"the {mesh} issuer's client, {client}, proves who it is with private_key_jwt")
+            "authentication_method": "spiffe_jwt", "spiffe_id": subject})["id"]
+        clients[mesh] = client
+        shown(f"the {mesh} issuer's client, {client}, authenticates as {subject}")
     return account, clients
 
 
-def issuer(cluster, admin, client, key, url):
+def issuer(cluster, admin, client, url):
     """`hodor-cert-manager-issuer`, from the chart alone, in the namespace
     of cert-manager, approved for by cert-manager's own approver."""
-    secret = cluster.kubectl("create", "secret", "generic", "hodor-cert-manager-issuer-key", "--namespace",
-                             "cert-manager", f"--from-file=key.pem={key}", "--dry-run=client", "--output", "json")
-    cluster.apply(secret)
     repository, _, tag = ISSUER_IMAGE.rpartition(":")
     released(cluster, "hodor-issuer", "cert-manager", "deploy/install/helm/hodor",
              "--set", "certManagerIssuer.enabled=true", "--set", "certManagerIssuer.only=true",
              "--set", f"certManagerIssuer.image.repository={repository}",
              "--set", f"certManagerIssuer.image.tag={tag}", "--set", "image.pullPolicy=Never",
              "--set", f"certManagerIssuer.tenant={admin.tenant}", "--set", f"certManagerIssuer.hodorUrl={url}",
-             "--set", f"certManagerIssuer.issuer={INSIDE}/t/{admin.tenant}",
+             "--set", f"certManagerIssuer.issuer={INSIDE}/tenants/{admin.tenant}",
              "--set", f"certManagerIssuer.clientId={client}",
-             "--set", "certManagerIssuer.authentication.method=private_key_jwt",
-             "--set", "certManagerIssuer.authentication.privateKeyJwt.secretName=hodor-cert-manager-issuer-key",
+             "--set", "certManagerIssuer.authentication.method=spiffe_jwt",
+             "--set", "certManagerIssuer.authentication.jwtSvidSecretName=hodor-demo-svid",
              "--set", "certManagerIssuer.approveWithCertManager.enabled=true")
     cluster.rolled_out("cert-manager", "deployment/hodor-issuer-cert-manager-issuer")
 
@@ -560,7 +550,7 @@ def linkerd_on_the_root(cluster, admin, root, state):
     shown(f"the request: {message}")
     check(cluster.secret("linkerd", "linkerd-identity-issuer", "ca.crt") == root,
           "linkerd-identity-issuer holds the tenant's root as ca.crt")
-    bundle = request("GET", f"{SERVER}/t/{admin.tenant}/certificate-authority/bundle").json()
+    bundle = request("GET", f"{SERVER}/tenants/{admin.tenant}/certificate-authority/bundle").json()
     anchors = Path(state) / "trust-anchors.pem"
     anchors.write_text(to_pem(base64.b64decode(bundle["keys"][0]["x5c"][0])))
     roots = cluster.kubectl("create", "configmap", "linkerd-identity-trust-roots", "--namespace", "linkerd",
@@ -728,7 +718,7 @@ def token_from_payroll(cluster, admin, client):
                         "--output", "/dev/null", "--write-out", "%{http_code}",
                         "--data-urlencode", "grant_type=client_credentials", "--data-urlencode", f"client_id={client}",
                         "--data-urlencode", f"resource={PAYROLL}", "--data-urlencode", "scope=payroll:read",
-                        f"{INSIDE}/t/{admin.tenant}/oauth2/token")
+                        f"{INSIDE}/tenants/{admin.tenant}/oauth2/token")
     return int(done.stdout.strip())
 
 
@@ -748,7 +738,7 @@ def withdrawal(cluster, admin, istio_intermediate):
 
 def tenants_apart(admin, other, root):
     step("Tenants apart")
-    theirs = request("GET", f"{SERVER}/t/{other.tenant}/certificate-authority/bundle").json()
+    theirs = request("GET", f"{SERVER}/tenants/{other.tenant}/certificate-authority/bundle").json()
     check(to_pem(base64.b64decode(theirs["keys"][0]["x5c"][0])) != root,
           f"{other.tenant} publishes a bundle of its own")
     names = {item["name"] for item in other.call("GET", "/trust-domains")["items"]}
@@ -791,7 +781,7 @@ def main():
     started = time.monotonic()
     suffix = format(int(time.time() * 1000), "x")
     tenant, other = f"acme-{suffix}", f"globex-{suffix}"
-    with tempfile.TemporaryDirectory(prefix="hodor-milestone-12-") as state:
+    with tempfile.TemporaryDirectory(prefix="hodor-milestone-12-") as state, ExitStack() as stack:
         istio, linkerd = Cluster(state, ISTIO_CLUSTER), Cluster(state, LINKERD_CLUSTER)
         forward = Forward(istio)
         try:
@@ -806,10 +796,10 @@ def main():
             on_the_local_key_provider(istio, forward, admin)
             openbao(istio, forward, admin)
             root = an_authority(istio, admin)
-            account, clients = signing_clients(istio, admin, state)
+            account, clients = signing_clients(istio, admin, linkerd, stack)
             step("hodor-cert-manager-issuer in both clusters")
-            issuer(istio, admin, *clients["istio"], INSIDE)
-            issuer(linkerd, admin, *clients["linkerd"], f"http://{istio.node_address()}:{HODOR_NODE_PORT}")
+            issuer(istio, admin, clients["istio"], INSIDE)
+            issuer(linkerd, admin, clients["linkerd"], f"http://{istio.node_address()}:{HODOR_NODE_PORT}")
             shown(f"the Linkerd cluster's reaches Hodor at a port of the Istio cluster's node, {HODOR_NODE_PORT}")
             istio.apply((HERE / "istio-intermediate.yaml").read_text())
             istio_intermediate, _ = istio_on_the_root(istio, forward, admin, root, state)

@@ -23,7 +23,7 @@ hodor-cli keys list --tenant acme --key-set sig
 #### With the administration interface
 
 ```bash
-curl -s http://localhost:8080/t/acme/api/v1/admin/keys/sig -H "Authorization: Bearer <the token>"
+curl -s http://localhost:8080/tenants/acme/api/v1/administration/keys/sig -H "Authorization: Bearer <the token>"
 ```
 
 ## To rotate a key set
@@ -45,7 +45,7 @@ hodor-cli keys rotate --tenant acme --algorithm es256
 #### With the administration interface
 
 ```bash
-curl -s -X POST http://localhost:8080/t/acme/api/v1/admin/keys/sig:rotate \
+curl -s -X POST http://localhost:8080/tenants/acme/api/v1/administration/keys/sig:rotate \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" -H 'If-Match: "<the tag of GET /keys/sig>"' \
   -d '{"algorithm": "ES256"}'
@@ -71,7 +71,7 @@ hodor-cli keys revoke --tenant acme --version <the version's identifier> --reaso
 #### With the administration interface
 
 ```bash
-curl -s -X POST "http://localhost:8080/t/acme/api/v1/admin/keys/sig/versions/<the version's identifier>:revoke" \
+curl -s -X POST "http://localhost:8080/tenants/acme/api/v1/administration/keys/sig/versions/<the version's identifier>:revoke" \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H "Idempotency-Key: $(uuidgen)" -d '{"reason": "the key may have leaked"}'
 ```

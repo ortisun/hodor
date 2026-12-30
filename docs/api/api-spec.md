@@ -6,7 +6,7 @@ The administration interface also has a machine-readable OpenAPI 3.1 document, w
 
 ## Surfaces
 
-All paths are relative to the tenant base: `https://{host}/t/{tenant}` or the tenant's own domain.
+All paths are relative to the tenant base: `https://{host}/tenants/{tenant}` on the installation's address, or `https://{host}` on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), one of its verified domains.
 
 | Surface | Base path | Audience | Authentication |
 |---|---|---|---|
@@ -14,13 +14,14 @@ All paths are relative to the tenant base: `https://{host}/t/{tenant}` or the te
 | Interaction API | `/interaction` | `auth-ui` only | Interaction cookie + CSRF token |
 | Federation callbacks | `/federation` | External identity providers via the browser | `state` |
 | Account API | `/api/v1/account` | `account-console`, first-party apps | Session (backend-for-frontend) or access token with `account:*` scopes |
-| Admin API | `/api/v1/admin` | `admin-console`, automation, Terraform | A person's access token, or a workload's API key whose scopes are permissions; role-based access control on every route |
+| Admin API | `/api/v1/administration` | `admin-console`, automation, Terraform | A person's access token, or a workload's API key whose scopes are permissions; role-based access control on every route |
+| [Model Context Protocol](../operations/mcp.md) | `/mcp` | People, services and agents | OAuth token for the tenant MCP URL with a scope per tool |
 | Authorization API | `/api/v1/authorization` | Applications (policy enforcement points) | Access token or a workload's API key, with `authz:*` scopes |
 | SCIM | `/scim/v2` | Provisioning clients | Access token with the audience `urn:hodor:scim` and the scope `scim` |
 | SAML | `/saml` | SAML peers | Per protocol |
 | Open Policy Agent service API | `/opa` | Open Policy Agent instances | Per-instance bearer token or mTLS |
 | Platform API | `https://{host}/platform/v1` | Platform operators | Token from the `system` tenant with `platform:*` scopes |
-| Operations | `/livez`, `/readyz`, `/startupz`, `/metrics` | Infrastructure | Separate listener, not internet-facing |
+| Operations | `/livez`, `/readyz`, `/startupz`, `/metrics`, and `/tenant-hosts?domain=<name>`, which tells a web server whether a name is a [tenant's host](../architecture/contexts/tenant.md#certificates) | Infrastructure | Separate listener, not internet-facing |
 
 ## Conventions for the JSON APIs
 
@@ -176,9 +177,20 @@ A browser asked for a client certificate may show a person a choice they cannot 
 
 The server refuses to start with a value that is not such an address, or with the address of `HODOR_PUBLIC_URL`. Hodor does not tell the two addresses apart: the web server asks for a certificate at the second, forwards it in the header `HODOR_CLIENT_IDENTITY_HEADER` names, and removes that header at the first. [The installation with Docker](../operations/install-with-docker.md#clients-of-mutual-tls) shows a web server set so.
 
+### A tenant's own host
+
+A tenant may make one of its verified domains its host, where its addresses are answered without `/tenants/{slug}` under the issuer `https://{host}` ([a tenant's host](../architecture/contexts/tenant.md#a-tenants-host), [Decision 0131](../decisions/0131-a-tenants-own-host.md)). The server finds the tenant from the host of the request: the authority of its target in HTTP/2, the `Host` header in HTTP/1.1. It never reads `X-Forwarded-Host` or `Forwarded`, so the web server in front must pass the host it received unchanged: nginx with `proxy_set_header Host $host`; Caddy, Envoy and the common Ingress controllers do so unless told otherwise.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HODOR_TENANT_HOST_TARGET` | empty | The name the web server answers tenants' hosts at, which a tenant points its host at with a `CNAME` record. Empty: no host can be made, and no request is resolved by its host |
+| `HODOR_TENANT_HOST_PORT` | `443` | The port the web server answers tenants' hosts at, written in the issuer and the WebAuthn origin of a host when it is not 443 |
+
+The server refuses to start with a target that is not a domain name, or that is the host of `HODOR_PUBLIC_URL` or of `HODOR_MTLS_PUBLIC_URL`, or with a port outside 1 to 65535.
+
 ## OAuth 2.x and OpenID Connect
 
-The paths are relative to the tenant, `https://{host}/t/{slug}`, whose issuer is `{HODOR_PUBLIC_URL}/t/{slug}`. The authorization endpoint, the token endpoint and the OpenID Provider are specified in [the OAuth context](../architecture/contexts/oauth.md#authorization-endpoint).
+The paths are relative to the tenant, `https://{host}/tenants/{slug}`, whose issuer is `{HODOR_PUBLIC_URL}/tenants/{slug}`; on the tenant's [own host](../architecture/contexts/tenant.md#a-tenants-host), they are relative to `https://{host}`, which is the issuer there. The authorization endpoint, the token endpoint and the OpenID Provider are specified in [the OAuth context](../architecture/contexts/oauth.md#authorization-endpoint).
 
 | Method and path | Purpose | Standard |
 |---|---|---|
@@ -190,12 +202,11 @@ The paths are relative to the tenant, `https://{host}/t/{slug}`, whose issuer is
 | `GET /oauth2/authorize/resume` | Where the hosted pages send the browser after a sign-in, to go on with the pending authorization request ([the OAuth context](../architecture/contexts/oauth.md#signing-in-and-coming-back)) | — |
 | `POST /oauth2/par` | Pushed authorization requests (built: [pushed authorization requests](../architecture/contexts/oauth.md#pushed-authorization-requests)); the authorization endpoint takes their references as `request_uri` | RFC 9126 |
 | `POST /oauth2/bc-authorize` | Backchannel authentication requests, in poll, ping and push modes, only while the tenant offers it (built: [client-initiated backchannel authentication](../architecture/contexts/oauth.md#client-initiated-backchannel-authentication)) | OpenID Connect Client-Initiated Backchannel Authentication Flow - Core 1.0 |
-| `POST /oauth2/token` | Token endpoint: `authorization_code`, `refresh_token` and `client_credentials` (built: [the token endpoint](../architecture/contexts/oauth.md#token-endpoint-and-client-authentication)), `urn:ietf:params:oauth:grant-type:device_code`, `…:token-exchange`, `…:jwt-bearer`, and `urn:openid:params:grant-type:ciba` (built in poll and ping modes: [polling the token endpoint](../architecture/contexts/oauth.md#polling-the-token-endpoint)) | RFC 6749, 8628, 8693, 7523; OpenID Connect Client-Initiated Backchannel Authentication |
+| `POST /oauth2/token` | Token endpoint: `authorization_code`, `refresh_token` and `client_credentials` (built: [the token endpoint](../architecture/contexts/oauth.md#token-endpoint-and-client-authentication)), `urn:ietf:params:oauth:grant-type:device_code` (built: [polling for a device request](../architecture/contexts/oauth.md#polling-for-a-device-request)), `…:token-exchange`, `…:jwt-bearer` (built: [the JWT bearer grant](../architecture/contexts/oauth.md#the-jwt-bearer-grant)), and `urn:openid:params:grant-type:ciba` (built in poll and ping modes: [polling the token endpoint](../architecture/contexts/oauth.md#polling-the-token-endpoint)) | RFC 6749, 8628, 8693, 7523; OpenID Connect Client-Initiated Backchannel Authentication |
 | `POST /oauth2/revoke` | Revocation (built: [revocation](../architecture/contexts/oauth.md#revocation)) | RFC 7009 |
 | `POST /oauth2/introspect` | Introspection (built: [introspection](../architecture/contexts/oauth.md#introspection)) | RFC 7662 |
 | `GET, POST /oauth2/userinfo` | UserInfo, in JSON, [signed](../architecture/contexts/oauth.md#signed-userinfo-answers) or [encrypted](../architecture/contexts/oauth.md#encrypted-answers) as the client chose (built: [UserInfo](../architecture/contexts/oauth.md#userinfo)) | OpenID Connect Core |
-| `POST /oauth2/device_authorization` | Device authorization | RFC 8628 |
-| `GET /oauth2/device` | User code entry page | RFC 8628 |
+| `POST /oauth2/device-authorization` | Device authorization (built: [the device authorization endpoint](../architecture/contexts/oauth.md#the-device-authorization-endpoint)); the person types the user code on the hosted pages' `/account/device` ([the device page](../architecture/hosted-pages.md#the-device-page)) | RFC 8628 |
 | `GET, POST /oauth2/logout` | Logout initiated by the relying party (built: [logout](../architecture/contexts/oauth.md#logout-initiated-by-the-relying-party)) | OpenID Connect RP-Initiated Logout |
 | `GET /oauth2/logout/finish` | Where a logout that asked the person ends ([finishing](../architecture/contexts/oauth.md#finishing)) | — |
 | `POST /oauth2/register` | Dynamic client registration, only while the tenant turns it on (built: [the registration endpoint](../architecture/contexts/oauth.md#the-registration-endpoint)) | RFC 7591, OpenID Connect Dynamic Client Registration |
@@ -266,7 +277,7 @@ Custom actions use the `:verb` suffix so that they never collide with resource i
 
 Applications ask Hodor whether a subject may do an action to one of their resources. Specified in [the authorization context](../architecture/contexts/authorization.md#the-authorization-api); [the reference](authorization-reference.md) shows every operation.
 
-| Method and path, under `/t/{slug}/api/v1/authorization` | Purpose | Scope |
+| Method and path, under `/tenants/{slug}/api/v1/authorization` | Purpose | Scope |
 |---|---|---|
 | `POST /evaluate` | One decision | `authz:evaluate` |
 | `POST /batch` | Up to 100 decisions, one per request, in order | `authz:evaluate` |
@@ -276,7 +287,7 @@ Applications ask Hodor whether a subject may do an action to one of their resour
 The caller sends `Authorization: Bearer` with an access token of the tenant whose audience includes `urn:hodor:authorization`, or with the [API key](../architecture/contexts/credential.md#api-keys) of a service account or an agent. The resource server asked about is the one of the token client's application, or of the application the key names; the body never names it, and never names a tenant.
 
 ```http
-POST /t/acme/api/v1/authorization/evaluate
+POST /tenants/acme/api/v1/authorization/evaluate
 Authorization: Bearer <token with authz:evaluate>
 Content-Type: application/json
 
@@ -325,7 +336,7 @@ Differences from the example in the specification: there is no `tenant_id` in th
 
 Other systems provision a tenant's users and groups, per RFC 7643 and RFC 7644. Specified in [the provisioning context](../architecture/contexts/provisioning.md), with its attributes, filters, lists and errors.
 
-| Method and path, under `/t/{slug}/scim/v2` | Purpose |
+| Method and path, under `/tenants/{slug}/scim/v2` | Purpose |
 |---|---|
 | `GET /ServiceProviderConfig`, `GET /ResourceTypes[/{name}]`, `GET /Schemas[/{uri}]` | Discovery |
 | `GET /Users`, `POST /Users`, `GET /Users/{id}`, `PUT /Users/{id}`, `PATCH /Users/{id}`, `DELETE /Users/{id}` | Users, with the core schema and the enterprise extension; lists filtered, sorted and in pages; `DELETE` follows the tenant's deprovisioning policy |
@@ -342,11 +353,15 @@ Other systems provision a tenant's users and groups, per RFC 7643 and RFC 7644. 
 
 ## SAML 2.0
 
+Paths are relative to the tenant issuer. The [identity provider profile](../architecture/contexts/federation.md#hodor-as-an-identity-provider) requires a browser session and an enabled application with a [registered service provider](admin-api.md#saml-clients). Use HTTP-Redirect when a cross-site POST would omit the session cookie. The browser receives an HTTP-POST form with the signed response and, if supplied, the relay state. The metadata publishes RSA public keys, without X.509 certificates.
+
 | Path | Purpose |
 |---|---|
 | `GET /saml/idp/metadata` | Identity provider metadata |
 | `GET, POST /saml/idp/sso` | Single sign-on (Redirect and POST bindings) |
-| `GET, POST /saml/idp/slo` | Single logout |
+| `GET /saml/idp/launch?entity_id=…` | Ask the person to start a sign-on to this registered service provider |
+| `POST /saml/idp/consent` | Submit the displayed form once, allowing or refusing the sign-on |
+| `GET, POST /saml/idp/slo` | Single logout (planned) |
 | `GET /saml/sp/{provider}/metadata` | Service provider metadata for a brokered identity provider |
 | `POST /saml/sp/{provider}/acs` | Assertion consumer service |
 | `GET, POST /saml/sp/{provider}/slo` | Single logout |

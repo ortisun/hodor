@@ -27,7 +27,7 @@ acme pending_deletion 2027-01-02T09:30:00Z
 #### With the administration interface
 
 ```bash
-curl -X DELETE "https://id.example.com/t/system/api/v1/admin/tenants/acme?grace_days=30" \
+curl -X DELETE "https://id.example.com/tenants/system/api/v1/administration/tenants/acme?grace_days=30" \
   -H "Authorization: Bearer $SYSTEM_ADMINISTRATOR_TOKEN"
 ```
 
@@ -40,7 +40,7 @@ curl -X DELETE "https://id.example.com/t/system/api/v1/admin/tenants/acme?grace_
 }
 ```
 
-From now on every request to `https://id.example.com/t/acme` is refused with `403` and `tenant.suspended`: nobody signs in, no token is issued, no application is answered.
+From now on every request to `https://id.example.com/tenants/acme` is refused with `403` and `tenant.suspended`: nobody signs in, no token is issued, no application is answered.
 
 ## To cancel the deletion
 
@@ -87,11 +87,11 @@ signature verified with key 0193c1d2-…
 #### With the administration interface
 
 ```bash
-curl "https://id.example.com/t/system/api/v1/admin/tenants/acme/purge-report" \
+curl "https://id.example.com/tenants/system/api/v1/administration/tenants/acme/purge-report" \
   -H "Authorization: Bearer $SYSTEM_ADMINISTRATOR_TOKEN"
 ```
 
-The answer holds the report and `signed_report`, a JSON Web Signature you can check yourself with the system tenant's key set, `https://id.example.com/t/system/.well-known/jwks.json` ([tenants](../../api/admin-api.md#tenants)).
+The answer holds the report and `signed_report`, a JSON Web Signature you can check yourself with the system tenant's key set, `https://id.example.com/tenants/system/.well-known/jwks.json` ([tenants](../../api/admin-api.md#tenants)).
 
 Until the purge has finished, both answer `tenant.purge_report_not_found`.
 

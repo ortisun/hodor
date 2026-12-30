@@ -55,15 +55,21 @@ pub fn bearer<'a>(settings: &Settings, check: &'a CheckRequest) -> Result<Option
     else {
         return Ok(None);
     };
-    let token = header(http, "authorization").and_then(|value| {
-        let (scheme, token) = value.split_once(' ')?;
-        let token = token.trim();
-        (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
-    });
+    // Only a genuinely absent credential may fall back to mTLS.
+    let token = header(http, "authorization")?
+        .map(|value| {
+            value
+                .split_once(' ')
+                .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+                .map(|(_, token)| token.trim_start_matches(' '))
+                .filter(|token| !token.is_empty() && !token.contains([',', ' ', '\t']))
+                .ok_or(Denial("expected one nonempty bearer credential"))
+        })
+        .transpose()?;
     match source {
         TokenSource::Bearer => Ok(token),
         TokenSource::Header(name) => {
-            let Some(written) = header(http, name) else {
+            let Some(written) = header(http, name)? else {
                 return Ok(token);
             };
             let written = decode(written).ok_or(Denial("the claims header is not base64url"))?;
@@ -180,6 +186,9 @@ pub fn question(
         .unwrap_or_default();
     let subject = match claims {
         Some(claims) => subject_of(settings, &settings.applications[application], claims)?,
+        None if settings.applications[application].require_token => {
+            return Err(Denial("this application requires a bearer token"));
+        }
         None if !source.is_empty() => json!({ "type": "workload_identity", "id": source }),
         None => {
             return Err(Denial(
@@ -204,8 +213,8 @@ pub fn question(
 }
 
 /// The subject named by claims that hold: the tenant's issuer, the
-/// audience of the application's resource server, not expired, not bound
-/// to a key, and a `sub`.
+/// audience of the application's resource server, not expired, and a
+/// `sub`.
 fn subject_of(
     settings: &Settings,
     application: &Application,
@@ -219,26 +228,26 @@ fn subject_of(
             "the token is not for the audience of the application's resource server",
         ));
     }
-    match claims.get("exp") {
-        None => {}
-        Some(expires) => {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-            if !expires.as_f64().is_some_and(|expires| expires > now) {
-                return Err(Denial("the token has expired"));
-            }
-        }
-    }
-    // A token bound to a key with DPoP is good only with a proof of the
-    // key, which this service does not check (Decision 0090).
-    if claims
-        .get("cnf")
-        .and_then(Value::as_object)
-        .is_some_and(|confirmation| confirmation.contains_key("jkt"))
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Denial("the system clock is invalid"))?
+        .as_secs_f64();
+    if !claims
+        .get("exp")
+        .and_then(Value::as_f64)
+        .is_some_and(|exp| exp > now)
     {
+        return Err(Denial("missing, invalid or expired token expiration"));
+    }
+    if let Some(nbf) = claims.get("nbf")
+        && !nbf.as_f64().is_some_and(|nbf| nbf <= now)
+    {
+        return Err(Denial("the token is not yet valid or has an invalid nbf"));
+    }
+    // The gRPC check does not establish possession of a bound credential.
+    if claims.contains_key("cnf") {
         return Err(Denial(
-            "the token is bound to a key, whose proof is not checked here",
+            "a sender-constrained token cannot be used as bearer",
         ));
     }
     let subject = claims
@@ -259,27 +268,42 @@ fn subject_of(
 fn holds(aud: Option<&Value>, audience: &str) -> bool {
     match aud {
         Some(Value::String(one)) => one == audience,
-        Some(Value::Array(many)) => many.iter().any(|value| value.as_str() == Some(audience)),
+        Some(Value::Array(many)) => {
+            many.iter().all(Value::is_string)
+                && many.iter().any(|value| value.as_str() == Some(audience))
+        }
         _ => false,
     }
 }
 
 /// A header of the request, whichever of Envoy's two forms carries it.
-fn header<'a>(http: &'a HttpRequest, name: &str) -> Option<&'a str> {
-    if let Some(value) = http.headers.get(name) {
-        return Some(value.as_str());
+fn header<'a>(http: &'a HttpRequest, name: &str) -> Result<Option<&'a str>, Denial> {
+    let mut values = http
+        .headers
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_bytes())
+        .chain(
+            http.header_map
+                .iter()
+                .flat_map(|map| &map.headers)
+                .filter(|entry| entry.key.eq_ignore_ascii_case(name))
+                .map(|entry| {
+                    if entry.value.is_empty() {
+                        entry.raw_value.as_slice()
+                    } else {
+                        entry.value.as_bytes()
+                    }
+                }),
+        );
+    let value = values.next();
+    if values.next().is_some() {
+        return Err(Denial("duplicate credential header"));
     }
-    http.header_map.as_ref().and_then(|map| {
-        map.headers.iter().find_map(|header| {
-            (header.key.eq_ignore_ascii_case(name)).then(|| {
-                if header.value.is_empty() {
-                    std::str::from_utf8(&header.raw_value).unwrap_or_default()
-                } else {
-                    header.value.as_str()
-                }
-            })
-        })
-    })
+    value
+        .map(std::str::from_utf8)
+        .transpose()
+        .map_err(|_| Denial("invalid credential header"))
 }
 
 /// base64url, with or without padding.
@@ -295,13 +319,12 @@ mod tests {
     use super::*;
     use envoy_types::pb::envoy::config::core::v3::Metadata;
     use envoy_types::pb::envoy::service::auth::v3::AttributeContext;
-    use envoy_types::pb::envoy::service::auth::v3::attribute_context::{Peer, Request};
     use envoy_types::pb::google::protobuf::{Struct, Value as ProtoValue, value::Kind};
     use std::collections::HashMap;
 
     const ORDERS: &str = "spiffe://cluster.local/ns/shop/sa/orders";
     const WEB: &str = "spiffe://cluster.local/ns/shop/sa/web";
-    const ISSUER: &str = "https://login.example.com/t/acme";
+    const ISSUER: &str = "https://login.example.com/tenants/acme";
     const ORDERS_AUDIENCE: &str = "https://orders.example.com";
 
     fn settings(token: &str) -> Settings {
@@ -323,27 +346,18 @@ mod tests {
     }
 
     fn check(method: &str, path: &str) -> CheckRequest {
-        CheckRequest {
-            attributes: Some(AttributeContext {
-                source: Some(Peer {
-                    principal: WEB.to_owned(),
-                    ..Peer::default()
-                }),
-                destination: Some(Peer {
-                    principal: ORDERS.to_owned(),
-                    ..Peer::default()
-                }),
-                request: Some(Request {
-                    http: Some(HttpRequest {
-                        method: method.to_owned(),
-                        path: path.to_owned(),
-                        ..HttpRequest::default()
-                    }),
-                    ..Request::default()
-                }),
-                ..AttributeContext::default()
-            }),
-        }
+        let mut check = CheckRequest::default();
+        let attributes = check.attributes.get_or_insert_default();
+        attributes.source.get_or_insert_default().principal = WEB.to_owned();
+        attributes.destination.get_or_insert_default().principal = ORDERS.to_owned();
+        let http = attributes
+            .request
+            .get_or_insert_default()
+            .http
+            .get_or_insert_default();
+        http.method = method.to_owned();
+        http.path = path.to_owned();
+        check
     }
 
     fn attributes(check: &mut CheckRequest) -> &mut AttributeContext {
@@ -359,20 +373,15 @@ mod tests {
     }
 
     fn in_metadata(check: &mut CheckRequest) {
-        attributes(check).metadata_context = Some(Metadata {
-            filter_metadata: HashMap::from([(
-                "envoy.filters.http.jwt_authn".to_owned(),
-                Struct {
-                    fields: HashMap::from([(
-                        "hodor".to_owned(),
-                        ProtoValue {
-                            kind: Some(Kind::StructValue(Struct::default())),
-                        },
-                    )]),
-                },
-            )]),
-            ..Metadata::default()
-        });
+        let mut value = ProtoValue::default();
+        value.kind = Some(Kind::StructValue(Struct::default()));
+        let mut claims = Struct::default();
+        claims.fields.insert("hodor".to_owned(), value);
+        let mut metadata = Metadata::default();
+        metadata
+            .filter_metadata
+            .insert("envoy.filters.http.jwt_authn".to_owned(), claims);
+        attributes(check).metadata_context = Some(metadata);
     }
 
     fn later() -> u64 {
@@ -444,10 +453,11 @@ mod tests {
     fn a_destination_with_no_client_is_denied() {
         let settings = settings("");
         let mut unknown = check("GET", "/orders");
-        attributes(&mut unknown).destination = Some(Peer {
-            principal: "spiffe://cluster.local/ns/shop/sa/other".to_owned(),
-            ..Peer::default()
-        });
+        attributes(&mut unknown)
+            .destination
+            .as_mut()
+            .expect("destination")
+            .principal = "spiffe://cluster.local/ns/shop/sa/other".to_owned();
         assert_eq!(
             question(&settings, &unknown, None),
             Err(Denial(
@@ -499,21 +509,11 @@ mod tests {
         assert_eq!(
             asked_about(
                 &settings,
-                &json!({ "iss": ISSUER, "aud": [ISSUER, ORDERS_AUDIENCE], "sub": "app", "client_id": "app" }),
+                &json!({ "iss": ISSUER, "aud": [ISSUER, ORDERS_AUDIENCE], "sub": "app", "client_id": "app", "exp": later(), "nbf": 1 }),
             )
             .expect("asked")
             .body["subject"],
             json!({ "type": "client", "id": "app" })
-        );
-        // A certificate binding is the proxy's to check, as before.
-        assert_eq!(
-            asked_about(
-                &settings,
-                &json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "cnf": { "x5t#S256": "c" } }),
-            )
-            .expect("asked")
-            .body["subject"],
-            json!({ "type": "user", "id": "user-1" })
         );
         // No token: the caller's identity.
         assert_eq!(
@@ -528,15 +528,14 @@ mod tests {
     fn claims_that_fail_are_denied_and_never_replaced_by_the_identity() {
         let settings = settings(BEARER);
         for claims in [
-            json!({ "iss": "https://login.example.com/t/other", "aud": ORDERS_AUDIENCE, "sub": "user-1" }),
+            json!({ "iss": "https://login.example.com/tenants/other", "aud": ORDERS_AUDIENCE, "sub": "user-1" }),
             json!({ "aud": ORDERS_AUDIENCE, "sub": "user-1" }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": 1 }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": "later" }),
             json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE }),
-            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "" }),
-            // Bound to a key with DPoP, alone or beside a certificate.
-            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "cnf": { "jkt": "k" } }),
-            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "cnf": { "x5t#S256": "c", "jkt": "k" } }),
+            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "", "exp": later() }),
+            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": later(), "cnf":{"jkt":"k"} }),
+            json!({ "iss": ISSUER, "aud": ORDERS_AUDIENCE, "sub": "user-1", "exp": later(), "cnf":{"x5t#S256":"c","jkt":"k"} }),
         ] {
             assert!(asked_about(&settings, &claims).is_err(), "{claims}");
         }
@@ -554,17 +553,37 @@ mod tests {
         );
         assert_eq!(bearer(&settings(""), &carried), Ok(None));
 
-        // Another scheme is no bearer token, nor is an empty one.
-        for value in ["Basic dXNlcjpwYXNz", "Bearer", "Bearer  ", "DPoP abc"] {
+        // Invalid credentials must never select the workload fallback.
+        for value in [
+            "Basic dXNlcjpwYXNz",
+            "Bearer",
+            "Bearer  ",
+            "DPoP abc",
+            "Bearer one,Bearer two",
+            "Bearer a b",
+        ] {
             let mut other = check("GET", "/orders/1");
             http(&mut other).headers =
                 HashMap::from([("authorization".to_owned(), value.to_owned())]);
-            assert_eq!(bearer(&settings(BEARER), &other), Ok(None), "{value}");
+            assert!(bearer(&settings(BEARER), &other).is_err(), "{value}");
         }
         assert_eq!(
             bearer(&settings(BEARER), &check("GET", "/orders/1")),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn duplicate_credentials_and_missing_required_tokens_are_denied() {
+        let mut settings = settings(BEARER);
+        settings.applications[0].require_token = true;
+        let mut request = check("GET", "/orders");
+        assert!(question(&settings, &request, None).is_err());
+        http(&mut request).headers = HashMap::from([
+            ("Authorization".to_owned(), "Bearer first".to_owned()),
+            ("authorization".to_owned(), "Bearer second".to_owned()),
+        ]);
+        assert!(bearer(&settings, &request).is_err());
     }
 
     #[test]
@@ -654,6 +673,7 @@ mod tests {
             (json!("https://orders.example.com/"), false),
             (json!("HTTPS://ORDERS.EXAMPLE.COM"), false),
             (json!([]), false),
+            (json!([ORDERS_AUDIENCE, 12]), false),
             (json!(42), false),
             (json!({ "aud": ORDERS_AUDIENCE }), false),
         ] {

@@ -6,6 +6,10 @@
 //! change.
 
 #![allow(clippy::expect_used, reason = "tests")]
+#![expect(
+    clippy::duplicate_mod,
+    reason = "each profile instantiates the shared cases with its own signer and verification rules"
+)]
 
 use std::sync::OnceLock;
 
@@ -30,8 +34,8 @@ fn now() -> OffsetDateTime {
 
 fn service_provider() -> ServiceProvider {
     ServiceProvider::new(
-        "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml/metadata",
-        "https://hodor.example/t/acme/interaction/sign-in/providers/corp/saml",
+        "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
+        "https://hodor.example/tenants/acme/interaction/sign-in/providers/corp/saml",
     )
 }
 
@@ -220,404 +224,6 @@ fn good_response_within_the_clock_tolerance_is_accepted() {
     assert!(check(&signed(&draft)).is_ok());
 }
 
-// Signature wrapping and parser differentials.
-
-#[test]
-fn wrapping_assertion_sibling() {
-    let xml = signed(&good());
-    let assertion = assertion_of(&xml);
-    let xml = replace_once(
-        &xml,
-        &assertion,
-        &format!("{assertion}{}", forged_assertion()),
-    );
-    assert_eq!(refused(&xml), Reason::Wrapping);
-}
-
-#[test]
-fn wrapping_assertion_before() {
-    let xml = signed(&good());
-    let assertion = assertion_of(&xml);
-    let xml = replace_once(
-        &xml,
-        &assertion,
-        &format!("{}{assertion}", forged_assertion()),
-    );
-    assert_eq!(refused(&xml), Reason::Wrapping);
-}
-
-#[test]
-fn wrapping_in_extensions() {
-    let xml = signed(&good());
-    let assertion = assertion_of(&xml);
-    let xml = replace_once(&xml, &assertion, &forged_assertion());
-    let xml = after_response_issuer(
-        &xml,
-        &format!("<samlp:Extensions>{assertion}</samlp:Extensions>"),
-    );
-    assert_eq!(refused(&xml), Reason::Wrapping);
-}
-
-#[test]
-fn wrapping_in_object() {
-    let xml = signed(&good_signed_on_the_response());
-    let assertion = assertion_of(&xml);
-    let xml = replace_once(&xml, &assertion, &forged_assertion());
-    let xml = replace_once(
-        &xml,
-        "</ds:Signature>",
-        &format!("<ds:Object>{assertion}</ds:Object></ds:Signature>"),
-    );
-    assert_eq!(refused(&xml), Reason::Wrapping);
-}
-
-#[test]
-fn wrapping_response_signature() {
-    let xml = signed(&good_signed_on_the_response());
-    let assertion = assertion_of(&xml);
-    let xml = replace_once(&xml, &assertion, &forged_assertion());
-    let xml = replace_once(
-        &xml,
-        "</samlp:Response>",
-        &format!("<samlp:Extensions>{assertion}</samlp:Extensions></samlp:Response>"),
-    );
-    assert_eq!(refused(&xml), Reason::Wrapping);
-}
-
-#[test]
-fn two_signatures() {
-    let xml = signed(&good());
-    let signature = signature_of(&xml);
-    let xml = replace_once(&xml, &signature, &format!("{signature}{signature}"));
-    assert_eq!(refused(&xml), Reason::Wrapping);
-}
-
-#[test]
-fn duplicate_id() {
-    let xml = signed(&good());
-    let xml = after_response_issuer(
-        &xml,
-        &format!(
-            r#"<samlp:Extensions><x:Decoy xmlns:x="urn:decoy" ID="{ASSERTION_ID}"/></samlp:Extensions>"#
-        ),
-    );
-    assert_eq!(refused(&xml), Reason::DuplicateIdentifier);
-}
-
-#[test]
-fn id_attribute_case() {
-    let xml = signed(&good());
-    let xml = replace_once(
-        &xml,
-        &format!(r#"<saml:Assertion ID="{ASSERTION_ID}""#),
-        &format!(r#"<saml:Assertion id="{ASSERTION_ID}""#),
-    );
-    assert_eq!(refused(&xml), Reason::Reference);
-}
-
-#[test]
-fn reference_empty_uri() {
-    let xml = signed(&good());
-    let xml = replace_once(&xml, &format!(r##"URI="#{ASSERTION_ID}""##), r#"URI="""#);
-    assert_eq!(refused(&xml), Reason::Reference);
-}
-
-#[test]
-fn reference_xpointer() {
-    let xml = signed(&good());
-    let xml = replace_once(
-        &xml,
-        &format!(r##"URI="#{ASSERTION_ID}""##),
-        &format!(r##"URI="#xpointer(id('{ASSERTION_ID}'))""##),
-    );
-    assert_eq!(refused(&xml), Reason::Reference);
-}
-
-#[test]
-fn two_references() {
-    let xml = signed(&good());
-    let reference = element(&xml, "<ds:Reference ", "</ds:Reference>");
-    let xml = replace_once(&xml, &reference, &format!("{reference}{reference}"));
-    assert_eq!(refused(&xml), Reason::Reference);
-}
-
-#[test]
-fn namespace_redefinition() {
-    let xml = signed_after(&good(), |xml| {
-        replace_once(
-            &xml,
-            "<saml:Subject>",
-            r#"<saml:Subject xmlns:saml="urn:not-saml">"#,
-        )
-    });
-    assert_eq!(refused(&xml), Reason::Structure);
-}
-
-#[test]
-fn comment_in_name_id() {
-    let xml = signed_after(&good(), |xml| {
-        replace_once(
-            &xml,
-            ">ana@example.com</saml:NameID>",
-            ">ana@example.com<!---->.evil.example</saml:NameID>",
-        )
-    });
-    assert_eq!(refused(&xml), Reason::Comment);
-}
-
-#[test]
-fn entity_in_name_id() {
-    // Not refused: a character reference is the same text to the signature
-    // and to what is read, because both read the one parsed tree.
-    let xml = signed(&good());
-    let xml = replace_once(
-        &xml,
-        ">ana@example.com</saml:NameID>",
-        ">ana&#64;example.com</saml:NameID>",
-    );
-    let assertion = check(&xml).expect("accepted");
-    assert_eq!(assertion.name_id(), "ana@example.com");
-}
-
-#[test]
-fn doctype() {
-    let xml = format!("<!DOCTYPE samlp:Response>{}", signed(&good()));
-    assert_eq!(refused(&xml), Reason::DocumentType);
-}
-
-#[test]
-fn external_entity() {
-    let xml = signed(&good());
-    let xml = replace_once(
-        &xml,
-        ">ana@example.com</saml:NameID>",
-        ">&leak;</saml:NameID>",
-    );
-    let xml =
-        format!(r#"<!DOCTYPE samlp:Response [<!ENTITY leak SYSTEM "file:///etc/passwd">]>{xml}"#);
-    assert_eq!(refused(&xml), Reason::DocumentType);
-}
-
-#[test]
-fn entity_expansion() {
-    let mut declarations = String::from(r#"<!ENTITY a0 "laugh">"#);
-    for level in 1..10 {
-        let previous = format!("&a{};", level - 1).repeat(10);
-        declarations.push_str(&format!(r#"<!ENTITY a{level} "{previous}">"#));
-    }
-    let xml = signed(&good());
-    let xml = replace_once(
-        &xml,
-        ">ana@example.com</saml:NameID>",
-        ">&a9;</saml:NameID>",
-    );
-    let xml = format!("<!DOCTYPE samlp:Response [{declarations}]>{xml}");
-    assert_eq!(refused(&xml), Reason::DocumentType);
-}
-
-#[test]
-fn processing_instruction() {
-    let xml = signed(&good());
-    let xml = replace_once(&xml, "<saml:Subject>", "<?evil data?><saml:Subject>");
-    assert_eq!(refused(&xml), Reason::ProcessingInstruction);
-}
-
-#[test]
-fn oversized() {
-    let xml = signed(&good());
-    // Larger than the limit once decoded, and still small enough to post.
-    let padding = "a".repeat(257 * 1024);
-    let larger = after_response_issuer(
-        &xml,
-        &format!("<samlp:Extensions>{padding}</samlp:Extensions>"),
-    );
-    assert_eq!(refused(&larger), Reason::Size);
-    // So large that it is refused before it is decoded.
-    let padding = "a".repeat(400 * 1024);
-    let much_larger = after_response_issuer(
-        &xml,
-        &format!("<samlp:Extensions>{padding}</samlp:Extensions>"),
-    );
-    assert_eq!(refused(&much_larger), Reason::Size);
-}
-
-#[test]
-fn deeply_nested() {
-    let xml = signed(&good());
-    let nested = format!(
-        "{}{}",
-        r#"<x:e xmlns:x="urn:deep">"#.repeat(1000),
-        "</x:e>".repeat(1000)
-    );
-    let xml = after_response_issuer(
-        &xml,
-        &format!("<samlp:Extensions>{nested}</samlp:Extensions>"),
-    );
-    assert_eq!(refused(&xml), Reason::Depth);
-}
-
-#[test]
-fn namespace_flood() {
-    // Parsing work grows with elements times prefixes in scope: within the
-    // size limit this cost seconds before the limit on prefixes.
-    let xml = signed(&good());
-    let mut opening = String::new();
-    for level in 0..20 {
-        opening.push_str(&format!(
-            r#"<x:e xmlns:a{level}="urn:a" xmlns:b{level}="urn:b" xmlns:c{level}="urn:c" xmlns:x="urn:x">"#
-        ));
-    }
-    let flood = format!("{opening}{}{}", "<x:a/>".repeat(2000), "</x:e>".repeat(20));
-    let xml = after_response_issuer(
-        &xml,
-        &format!("<samlp:Extensions>{flood}</samlp:Extensions>"),
-    );
-    assert_eq!(refused(&xml), Reason::Size);
-}
-
-#[test]
-fn node_flood() {
-    let xml = signed(&good());
-    let flood = r#"<x:a xmlns:x="urn:x"/>"#.repeat(10_000);
-    let xml = after_response_issuer(
-        &xml,
-        &format!("<samlp:Extensions>{flood}</samlp:Extensions>"),
-    );
-    assert_eq!(refused(&xml), Reason::Size);
-}
-
-#[test]
-fn percent_encoded_identifier() {
-    // xml-sec decodes percent escapes in a reference: `#%5Fresponse-4f1d`
-    // would name the response, while Hodor reads it as naming the assertion.
-    let draft = ResponseDraft {
-        assertion_id: "%5Fresponse-4f1d".to_owned(),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Reference);
-}
-
-#[test]
-fn id_in_another_namespace() {
-    let xml = signed(&good());
-    let xml = after_response_issuer(
-        &xml,
-        &format!(
-            r#"<samlp:Extensions><x:Decoy xmlns:x="urn:decoy" x:ID="{ASSERTION_ID}"/></samlp:Extensions>"#
-        ),
-    );
-    assert_eq!(refused(&xml), Reason::DuplicateIdentifier);
-}
-
-#[test]
-fn not_base64() {
-    let service_provider = service_provider();
-    let key = identity_provider().key();
-    let refusal = check_response(
-        "%%% this is not base64 %%%",
-        &Expected {
-            service_provider: &service_provider,
-            issuer: ISSUER,
-            key: &key,
-            request_id: REQUEST,
-            now: now(),
-        },
-    )
-    .expect_err("refused");
-    assert_eq!(refusal.reason(), Reason::Malformed);
-}
-
-// Signatures that do not hold.
-
-#[test]
-fn unsigned() {
-    let draft = ResponseDraft {
-        signed: Signed::Nothing,
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Unsigned);
-}
-
-#[test]
-fn signature_removed() {
-    let xml = signed(&good());
-    let xml = replace_once(&xml, &signature_of(&xml), "");
-    assert_eq!(refused(&xml), Reason::Unsigned);
-}
-
-#[test]
-fn signature_value_changed() {
-    let xml = flip_a_bit(
-        &signed(&good()),
-        "<ds:SignatureValue>",
-        "</ds:SignatureValue>",
-    );
-    assert_eq!(refused(&xml), Reason::Signature);
-}
-
-#[test]
-fn digest_changed() {
-    let xml = flip_a_bit(&signed(&good()), "<ds:DigestValue>", "</ds:DigestValue>");
-    assert_eq!(refused(&xml), Reason::Signature);
-}
-
-#[test]
-fn subject_changed() {
-    let xml = replace_once(
-        &signed(&good()),
-        ">ana@example.com</saml:NameID>",
-        ">eve@example.com</saml:NameID>",
-    );
-    assert_eq!(refused(&xml), Reason::Digest);
-}
-
-#[test]
-fn attribute_added() {
-    let xml = replace_once(
-        &signed(&good()),
-        "<saml:Assertion ID=",
-        r#"<saml:Assertion Consent="urn:added" ID="#,
-    );
-    assert_eq!(refused(&xml), Reason::Digest);
-}
-
-#[test]
-fn other_key() {
-    let draft = ResponseDraft {
-        key_info: false,
-        ..good()
-    };
-    assert_eq!(refused(&impostor().respond(&draft)), Reason::Signature);
-}
-
-#[test]
-fn key_in_message() {
-    // The impostor's certificate travels in `KeyInfo`; it is never used.
-    let xml = impostor().respond(&good());
-    assert!(xml.contains("X509Certificate>MII"), "{xml}");
-    assert_eq!(refused(&xml), Reason::Signature);
-}
-
-#[test]
-fn sha1_digest() {
-    let xml = replace_once(
-        &signed(&good()),
-        "http://www.w3.org/2001/04/xmlenc#sha256",
-        "http://www.w3.org/2000/09/xmldsig#sha1",
-    );
-    assert_eq!(refused(&xml), Reason::Algorithm);
-}
-
-#[test]
-fn sha1_signature() {
-    let xml = replace_once(
-        &signed(&good()),
-        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
-        "http://www.w3.org/2000/09/xmldsig#rsa-sha1",
-    );
-    assert_eq!(refused(&xml), Reason::Algorithm);
-}
-
 #[test]
 fn hmac_signature() {
     let provider = identity_provider();
@@ -632,40 +238,6 @@ fn hmac_signature() {
 }
 
 #[test]
-fn algorithm_key_mismatch() {
-    let xml = replace_once(
-        &signed(&good()),
-        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
-        "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
-    );
-    assert_eq!(refused(&xml), Reason::Algorithm);
-}
-
-#[test]
-fn unknown_transform() {
-    let xml = replace_once(
-        &signed(&good()),
-        r#"<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>"#,
-        r#"<ds:Transform Algorithm="http://www.w3.org/TR/1999/REC-xpath-19991116"/>"#,
-    );
-    assert_eq!(refused(&xml), Reason::Transform);
-}
-
-#[test]
-fn xslt_transform() {
-    let xml = replace_once(
-        &signed(&good()),
-        r#"<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>"#,
-        concat!(
-            r#"<ds:Transform Algorithm="http://www.w3.org/TR/1999/REC-xslt-19991116">"#,
-            r#"<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0"/>"#,
-            "</ds:Transform>"
-        ),
-    );
-    assert_eq!(refused(&xml), Reason::Transform);
-}
-
-#[test]
 fn short_rsa_key() {
     assert_eq!(
         IdentityProviderKey::from_certificate(&certificate_with_short_rsa_key()),
@@ -674,150 +246,232 @@ fn short_rsa_key() {
     assert_eq!(CertificateError::KeyTooShort.reason(), "key_too_short");
 }
 
-// Wrong place, wrong time, wrong request.
-
-#[test]
-fn audience_other() {
-    let draft = ResponseDraft {
-        audiences: vec!["https://another-service.example".to_owned()],
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Audience);
+fn signed_good() -> String {
+    signed(&good())
 }
 
-#[test]
-fn audience_missing() {
-    let draft = ResponseDraft {
-        audiences: Vec::new(),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Audience);
+fn response_signed_good() -> String {
+    signed(&good_signed_on_the_response())
 }
 
-#[test]
-fn destination_other() {
-    let draft = ResponseDraft {
-        destination: Some("https://another-service.example/saml".to_owned()),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Destination);
+// Algorithm and transform names appear once per signature. Change one
+// signature at a time and keep the fixture's exact-match assertions.
+fn replace_in_signature(xml: &str, from: &str, to: &str) -> String {
+    let signature = signature_of(xml);
+    replace_once(xml, &signature, &replace_once(&signature, from, to))
 }
 
+#[path = "corpus/cases.rs"]
+mod incoming;
+
+#[path = "corpus/issued.rs"]
+mod issued;
+
 #[test]
-fn destination_missing() {
-    let draft = ResponseDraft {
-        destination: None,
-        ..good()
+fn only_configured_keys_work_during_and_after_a_rollover() {
+    let old = identity_provider();
+    let new = TestIdentityProvider::rsa(ISSUER);
+    let ec = TestIdentityProvider::ecdsa(ISSUER);
+    let sp = service_provider();
+    let expected = Expected {
+        service_provider: &sp,
+        issuer: ISSUER,
+        key: &old.key(),
+        request_id: REQUEST,
+        now: now(),
     };
-    assert_eq!(refused(&signed(&draft)), Reason::Destination);
+    for provider in [old, &new, &ec, impostor()] {
+        let posted = encode(&provider.respond(&ResponseDraft::good(&sp, provider, REQUEST, now())));
+        let during =
+            hodor_saml::check_response_during_rollover(&posted, &expected, &[new.key(), ec.key()]);
+        assert_eq!(during.is_ok(), provider.key() != impostor().key());
+        let after = check_response(
+            &posted,
+            &Expected {
+                key: &new.key(),
+                ..expected
+            },
+        );
+        assert_eq!(after.is_ok(), provider.key() == new.key());
+    }
 }
 
-#[test]
-fn recipient_other() {
-    let draft = ResponseDraft {
-        recipient: "https://another-service.example/saml".to_owned(),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Recipient);
-}
+mod encryption {
+    use super::*;
+    use hodor_saml::{EncryptionKey, check_response_with_decryption};
 
-#[test]
-fn issuer_other() {
-    let draft = ResponseDraft {
-        issuer: "https://another-idp.example".to_owned(),
-        response_issuer: Some("https://another-idp.example".to_owned()),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Issuer);
-}
+    fn recipient() -> &'static TestIdentityProvider {
+        static SP: OnceLock<TestIdentityProvider> = OnceLock::new();
+        SP.get_or_init(|| TestIdentityProvider::rsa("urn:sp"))
+    }
 
-#[test]
-fn in_response_to_unknown() {
-    let draft = ResponseDraft {
-        in_response_to: Some("_never-asked".to_owned()),
-        confirmation_in_response_to: Some("_never-asked".to_owned()),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Request);
-}
+    fn key() -> EncryptionKey {
+        EncryptionKey::from_certificate(recipient().certificate_pem()).expect("RSA")
+    }
 
-#[test]
-fn unsolicited() {
-    let draft = ResponseDraft {
-        in_response_to: None,
-        confirmation_in_response_to: None,
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Unsolicited);
-}
+    async fn open(xml: &str, decryptor: &TestIdentityProvider) -> Result<Assertion, Reason> {
+        check_response_with_decryption(
+            &encode(xml),
+            &Expected {
+                service_provider: &service_provider(),
+                issuer: ISSUER,
+                key: &identity_provider().key(),
+                request_id: REQUEST,
+                now: now(),
+            },
+            &[],
+            |part| std::future::ready(decryptor.open_element(part)),
+        )
+        .await
+        .map_err(|e| e.reason())
+    }
 
-#[test]
-fn expired() {
-    let draft = ResponseDraft {
-        not_on_or_after: Some(now() - Duration::minutes(2)),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Time);
-}
+    #[tokio::test]
+    async fn signed_then_encrypted() {
+        let signed = signed(&good());
+        let target = key();
+        for xml in [
+            target.protect(&signed, "Assertion"),
+            target.protect(&signed, "NameID"),
+            target.protect(&signed, "Attribute"),
+            target.protect(&target.protect(&signed, "Attribute"), "NameID"),
+        ] {
+            let assertion = open(&xml, recipient()).await.expect("verified plaintext");
+            assert_eq!(assertion.name_id(), good().name_id);
+            assert_eq!(assertion.first_value("email"), Some("ana@example.com"));
+        }
+    }
 
-#[test]
-fn not_yet_valid() {
-    let draft = ResponseDraft {
-        not_before: Some(now() + Duration::minutes(2)),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Time);
-}
+    #[tokio::test]
+    async fn signature_covers_the_encrypted_elements() {
+        let target = key();
+        for xml in [
+            signed_after(&good_signed_on_the_response(), |xml| {
+                target.protect(&xml, "Assertion")
+            }),
+            signed_after(&good(), |xml| {
+                target.protect(&target.protect(&xml, "NameID"), "Attribute")
+            }),
+        ] {
+            let assertion = open(&xml, recipient())
+                .await
+                .expect("signature on ciphertext");
+            assert_eq!(assertion.name_id(), good().name_id);
+            assert_eq!(assertion.first_value("email"), Some("ana@example.com"));
+            let changed = flip_a_bit(&xml, "<ds:SignatureValue>", "</ds:SignatureValue>");
+            assert_eq!(
+                open(&changed, recipient())
+                    .await
+                    .expect_err("signature required"),
+                Reason::Encrypted
+            );
+        }
+    }
 
-#[test]
-fn confirmation_expired() {
-    let draft = ResponseDraft {
-        confirmation_not_on_or_after: now() - Duration::minutes(2),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Time);
-}
+    #[tokio::test]
+    async fn encryption_does_not_replace_a_valid_signature_or_audience() {
+        let target = key();
+        for draft in [
+            ResponseDraft {
+                signed: Signed::Nothing,
+                ..good()
+            },
+            ResponseDraft {
+                signed: Signed::Both,
+                ..good()
+            },
+            ResponseDraft {
+                audiences: vec!["urn:another".into()],
+                ..good()
+            },
+            ResponseDraft {
+                not_on_or_after: Some(now() - Duration::hours(1)),
+                ..good()
+            },
+            ResponseDraft {
+                in_response_to: Some("_other".into()),
+                ..good()
+            },
+        ] {
+            let xml = target.protect(&signed(&draft), "Assertion");
+            assert_eq!(
+                open(&xml, recipient()).await.expect_err("refused"),
+                Reason::Encrypted
+            );
+        }
+    }
 
-#[test]
-fn status_not_success() {
-    let draft = ResponseDraft {
-        status: "urn:oasis:names:tc:SAML:2.0:status:Responder".to_owned(),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Status);
-}
+    #[tokio::test]
+    async fn too_many_fields_are_refused_before_opening_any_key() {
+        let xml = key().protect(&signed(&good()), "Attribute");
+        let field = element(
+            &xml,
+            "<saml:EncryptedAttribute>",
+            "</saml:EncryptedAttribute>",
+        );
+        let oversized = xml.replace(&field, &field.repeat(17));
+        let result = check_response_with_decryption(
+            &encode(&oversized),
+            &Expected {
+                service_provider: &service_provider(),
+                issuer: ISSUER,
+                key: &identity_provider().key(),
+                request_id: REQUEST,
+                now: now(),
+            },
+            &[],
+            |_| async { panic!("no private-key operation") },
+        )
+        .await;
+        assert_eq!(
+            result.expect_err("bounded work").reason(),
+            Reason::Encrypted
+        );
+    }
 
-#[test]
-fn bearer_missing() {
-    let draft = ResponseDraft {
-        confirmation_method: "urn:oasis:names:tc:SAML:2.0:cm:sender-vouches".to_owned(),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Confirmation);
-}
-
-#[test]
-fn transient_name_id() {
-    let draft = ResponseDraft {
-        name_id_format: Some("urn:oasis:names:tc:SAML:2.0:nameid-format:transient".to_owned()),
-        ..good()
-    };
-    assert_eq!(refused(&signed(&draft)), Reason::Subject);
-}
-
-// Encrypted assertions.
-
-#[test]
-fn encrypted_assertion() {
-    let xml = signed(&good());
-    let xml = replace_once(
-        &xml,
-        &assertion_of(&xml),
-        concat!(
-            "<saml:EncryptedAssertion>",
-            r#"<xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#"/>"#,
-            "</saml:EncryptedAssertion>"
-        ),
-    );
-    assert_eq!(refused(&xml), Reason::Encrypted);
+    #[tokio::test]
+    async fn only_the_encrypted_profile_is_accepted() {
+        let signed = signed(&good());
+        let target = key();
+        let xml = target.protect(&signed, "Assertion");
+        assert_eq!(
+            open(&xml, impostor()).await.expect_err("wrong key"),
+            Reason::Encrypted
+        );
+        for bad in [
+            xml.replace("xmlenc11#rsa-oaep", "xmlenc#rsa-1_5"),
+            xml.replace("xmlenc11#aes256-gcm", "xmlenc#aes256-cbc"),
+            xml.replace("mgf1sha256", "mgf1sha1"),
+            xml.replace("xmlenc11#aes256-gcm", "xmlenc11#aes128-gcm"),
+            xml.replace(
+                "<ds:KeyInfo>",
+                "<ds:KeyInfo><ds:RetrievalMethod URI='#other'/>",
+            ),
+            xml.replace("</x:CipherValue>", "AAAA</x:CipherValue>"),
+            xml.replace("EncryptedAssertion", "EncryptedID"),
+            xml.replace("x:CipherValue", "x:CipherReference"),
+            flip_a_bit(&xml, "<x:CipherValue>", "</x:CipherValue>"),
+            flip_a_bit(
+                &xml,
+                "</ds:KeyInfo><x:CipherData><x:CipherValue>",
+                "</x:CipherValue>",
+            ),
+            target.protect(&target.protect(&signed, "NameID"), "Assertion"),
+            xml.replace(
+                "</samlp:Response>",
+                &format!("{}</samlp:Response>", assertion_of(&signed)),
+            ),
+            target.protect(
+                &signed.replace("ana@example.com", "bob@example.com"),
+                "Assertion",
+            ),
+            target.protect(&impostor().respond(&good()), "Assertion"),
+            target.protect(&signed.replace(REQUEST, "_other"), "Assertion"),
+        ] {
+            assert_eq!(
+                open(&bad, recipient()).await.expect_err("refused"),
+                Reason::Encrypted
+            );
+        }
+    }
 }

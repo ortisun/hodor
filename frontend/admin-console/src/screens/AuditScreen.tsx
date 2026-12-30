@@ -1,12 +1,13 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { Selector } from "@astryxdesign/core/Selector";
+import { AuditDate } from "../parts/AuditDate";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -42,8 +43,8 @@ function Actor({ record, text }: { record: AuditRecord; text: Messages }) {
 }
 
 /** The text fields of the filter, each sent when something is typed in it. */
-const TYPED = ["actor", "action", "target", "client", "address", "since", "until"] as const;
-type Typed = Record<(typeof TYPED)[number], string> & { order: "newest" | "oldest" };
+const TYPED = ["actor", "action", "target", "client", "address"] as const;
+type Typed = Record<(typeof TYPED)[number], string> & { since: string; until: string; order: "newest" | "oldest" };
 
 const NOTHING_TYPED: Typed = {
   actor: "",
@@ -79,9 +80,18 @@ function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: 
     target: { label: text.auditTarget },
     client: { label: text.auditClient },
     address: { label: text.auditAddress, hint: text.auditAddressHint },
-    since: { label: text.auditSince, hint: text.momentHint },
-    until: { label: text.auditUntil, hint: text.momentHint },
   };
+
+  function recent(days: number) {
+    const now = new Date();
+    const start = new Date(now);
+    if (days === 0) {
+      start.setUTCHours(0, 0, 0, 0);
+    } else {
+      start.setUTCDate(start.getUTCDate() - days);
+    }
+    setTyped({ ...typed, since: start.toISOString(), until: now.toISOString() });
+  }
 
   function send(event: FormEvent) {
     event.preventDefault();
@@ -89,13 +99,14 @@ function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: 
   }
 
   return (
-    <form noValidate onSubmit={send}>
-      <HStack gap={3} wrap="wrap" vAlign="end">
+    <form className="console-audit" noValidate onSubmit={send}>
+      <div className="console-audit-fields">
         {TYPED.map((name) => (
           <TextInput
             key={name}
             label={labels[name].label}
             placeholder={labels[name].hint}
+            width="100%"
             value={typed[name]}
             onChange={(value) => setTyped((current) => ({ ...current, [name]: value }))}
             autoComplete="off"
@@ -103,17 +114,43 @@ function Filters({ apply, text }: { apply: (filter: AuditFilter) => void; text: 
             hasSpellCheck={false}
           />
         ))}
-        <Selector
-          label={text.auditOrder}
-          value={typed.order}
-          onChange={(order) => setTyped((current) => ({ ...current, order: order === "newest" ? "newest" : "oldest" }))}
-          options={[
-            { value: "newest", label: text.newestFirst },
-            { value: "oldest", label: text.oldestFirst },
-          ]}
-        />
-        <Button type="submit" label={text.filter} />
-      </HStack>
+      </div>
+      <div className="console-dates">
+        {(["since", "until"] as const).map((name) => (
+          <AuditDate
+            key={name}
+            text={text}
+            label={name === "since" ? text.auditSince : text.auditUntil}
+            value={typed[name]}
+            onChange={(value) => setTyped((current) => ({ ...current, [name]: value }))}
+          />
+        ))}
+        <HStack gap={1} wrap="wrap">
+          <Button size="sm" label={text.dayToday} onClick={() => recent(0)} />
+          <Button size="sm" label={text.pastDay} onClick={() => recent(1)} />
+          <Button size="sm" label={text.pastWeek} onClick={() => recent(7)} />
+        </HStack>
+      </div>
+      <div className="console-period">
+        <fieldset>
+          <legend>{text.auditOrder}</legend>
+          {(["oldest", "newest"] as const).map((order) => (
+            <label key={order}>
+              <input
+                type="radio"
+                name="order"
+                checked={typed.order === order}
+                onChange={() => setTyped({ ...typed, order })}
+              />
+              {order === "oldest" ? text.oldestFirst : text.newestFirst}
+            </label>
+          ))}
+        </fieldset>
+        <HStack justify="end" gap={2}>
+          <Button variant="ghost" label={text.clearFilters} onClick={() => setTyped(NOTHING_TYPED)} />
+          <Button type="submit" variant="primary" label={text.filter} />
+        </HStack>
+      </div>
     </form>
   );
 }
@@ -305,7 +342,6 @@ export function AuditScreen({ client, tenant, me, text, go, opened }: ScreenProp
       }
     >
       {exported === null ? null : <Banner status="success" title={exported} role="status" />}
-      <ChainCard client={client} text={text} />
       <Filters apply={setFilter} text={text} />
       {missing === "gone" && opened !== undefined ? (
         <Banner status="info" title={text.recordNotFound(opened)} role="status" />
@@ -315,41 +351,48 @@ export function AuditScreen({ client, tenant, me, text, go, opened }: ScreenProp
       {loading.state === "failed" ? <Failed failure={loading.failure} again={again} text={text} /> : null}
       {loading.state === "loaded" ? (
         <VStack gap={4}>
-          <Table<Row>
-            data={loading.value.items.map((record) => ({ id: String(record.sequence), record }))}
-            idKey="id"
-            density="compact"
-            hasHover
-            emptyState={<EmptyState title={text.noRecords} description={text.noRecordsHint} isCompact />}
-            columns={[
-              { key: "sequence", header: text.columnSequence, width: { type: "pixel", value: 96 }, renderCell: ({ record }) => record.sequence },
-              {
-                key: "action",
-                header: text.columnAction,
-                // The longest action is read whole.
-                width: { type: "pixel", value: 360 },
-                renderCell: ({ record }) => <span className="console-mono console-whole">{record.action}</span>,
-              },
-              {
-                key: "actor",
-                header: text.columnActor,
-                renderCell: ({ record }) => <Actor record={record} text={text} />,
-              },
-              {
-                key: "occurred",
-                header: text.columnOccurred,
-                renderCell: ({ record }) => moment(record.occurredAt, text),
-              },
-              {
-                key: "view",
-                header: "",
-                align: "end",
-                renderCell: ({ record }) => (
-                  <Button variant="ghost" size="sm" label={text.viewRecord} onClick={() => setViewing(record)} />
-                ),
-              },
-            ]}
-          />
+          <div className="console-audit-results">
+            <Table<Row>
+              data={loading.value.items.map((record) => ({ id: String(record.sequence), record }))}
+              idKey="id"
+              density="compact"
+              hasHover
+              emptyState={<EmptyState title={text.noRecords} description={text.noRecordsHint} isCompact />}
+              columns={[
+                {
+                  key: "sequence",
+                  header: text.columnSequence,
+                  width: { type: "pixel", value: 96 },
+                  renderCell: ({ record }) => record.sequence,
+                },
+                {
+                  key: "action",
+                  header: text.columnAction,
+                  // The longest action is read whole.
+                  width: { type: "pixel", value: 360 },
+                  renderCell: ({ record }) => <span className="console-mono console-whole">{record.action}</span>,
+                },
+                {
+                  key: "actor",
+                  header: text.columnActor,
+                  renderCell: ({ record }) => <Actor record={record} text={text} />,
+                },
+                {
+                  key: "occurred",
+                  header: text.columnOccurred,
+                  renderCell: ({ record }) => moment(record.occurredAt, text),
+                },
+                {
+                  key: "view",
+                  header: "",
+                  align: "end",
+                  renderCell: ({ record }) => (
+                    <Button variant="ghost" size="sm" label={text.viewRecord} onClick={() => setViewing(record)} />
+                  ),
+                },
+              ]}
+            />
+          </div>
           {more.failure !== null ? <Failed failure={more.failure} text={text} /> : null}
           {loading.value.nextCursor !== null ? (
             <HStack justify="center">
@@ -372,8 +415,9 @@ export function AuditScreen({ client, tenant, me, text, go, opened }: ScreenProp
         />
       ) : null}
 
+      <ChainCard client={client} text={text} />
       {viewing !== null ? (
-        <Dialog isOpen onOpenChange={close} width={640}>
+        <Dialog onOpenChange={close} width={640}>
           <DialogHeader title={text.recordTitle(viewing.sequence)} onOpenChange={close} />
           <VStack gap={4} padding={4}>
             <MetadataList>

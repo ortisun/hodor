@@ -32,17 +32,17 @@ use hodor_oauth::api::{
 use hodor_oauth::testing::{
     DistinctRandom, FakeVerifier, InMemoryAccessTokenRecords, InMemoryAuthorizationCodes,
     InMemoryAuthorizationRequests, InMemoryClientAssertions, InMemoryGrants, InMemoryRefreshTokens,
-    InMemoryStores, MembershipsOf, StandingOf, fake_signature,
+    InMemoryStores, MembershipsOf, StandingOf,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
 use time::Duration;
 
-const ISSUER: &str = "https://hodor.example.com/t/acme";
-const OTHER_ISSUER: &str = "https://hodor.example.com/t/globex";
-const TOKEN_ENDPOINT: &str = "https://hodor.example.com/t/acme/oauth2/token";
-const REVOCATION: &str = "https://hodor.example.com/t/acme/oauth2/revoke";
-const INTROSPECTION: &str = "https://hodor.example.com/t/acme/oauth2/introspect";
+const ISSUER: &str = "https://hodor.example.com/tenants/acme";
+const OTHER_ISSUER: &str = "https://hodor.example.com/tenants/globex";
+const TOKEN_ENDPOINT: &str = "https://hodor.example.com/tenants/acme/oauth2/token";
+const REVOCATION: &str = "https://hodor.example.com/tenants/acme/oauth2/revoke";
+const INTROSPECTION: &str = "https://hodor.example.com/tenants/acme/oauth2/introspect";
 const AUDIENCE: &str = "https://api.payroll.example.com";
 const EXPORT: &str = "spiffe://cluster.local/ns/payroll/sa/export";
 const IMPORT: &str = "spiffe://cluster.local/ns/payroll/sa/import";
@@ -70,49 +70,10 @@ impl SignatureVerifier for BothFakes {
     }
 }
 
-/// A key of a trust domain's authority, for [`FakeVerifier`]: a P-256
-/// point made from `seed`. Never a real key.
-#[derive(Debug, Clone, Copy)]
-struct Authority {
-    kid: &'static str,
-    seed: u8,
-}
+#[path = "support/authority.rs"]
+mod authority;
+use authority::{Authority, CLUSTER};
 
-impl Authority {
-    fn public(self) -> PublicKey {
-        PublicKey::P256 {
-            x: vec![self.seed; 32],
-            y: vec![self.seed.wrapping_add(1); 32],
-        }
-    }
-
-    fn bundle(self) -> Vec<u8> {
-        json!({ "spiffe_sequence": 1, "keys": [{
-            "use": "jwt-svid", "kty": "EC", "crv": "P-256", "kid": self.kid,
-            "x": URL_SAFE_NO_PAD.encode([self.seed; 32]),
-            "y": URL_SAFE_NO_PAD.encode([self.seed.wrapping_add(1); 32]),
-        }] })
-        .to_string()
-        .into_bytes()
-    }
-
-    /// A JWT-SVID with these claims, signed by this authority.
-    fn sign(self, claims: &Value) -> String {
-        let header = json!({ "alg": "ES256", "kid": self.kid, "typ": "JWT" });
-        let input = format!(
-            "{}.{}",
-            URL_SAFE_NO_PAD.encode(header.to_string()),
-            URL_SAFE_NO_PAD.encode(claims.to_string())
-        );
-        let signature = fake_signature(SignatureAlgorithm::Es256, &self.public(), input.as_bytes());
-        format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature))
-    }
-}
-
-const CLUSTER: Authority = Authority {
-    kid: "cluster-2026-11",
-    seed: 21,
-};
 const PARTNER: Authority = Authority {
     kid: "partner-2026-11",
     seed: 42,

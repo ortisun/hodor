@@ -149,6 +149,15 @@ export const ptBRClients: typeof enClients = {
   removeClaimMapperTitle: (claim: string) => `Remover a claim ${claim}`,
   removeClaimMapperLead: "Os tokens emitidos a partir de agora não levam a claim.",
   claimMapperRemoved: (claim: string) => `Claim ${claim} removida.`,
+
+  // Os tipos de detalhes de autorização que um cliente pode pedir, no seu formulário
+  detailsTypesChoiceLabel: "Tipos de detalhes de autorização que pode pedir",
+  detailsTypesChoiceHint: "Escolhidos entre os tipos do tenant, que são registrados na página de um servidor de recursos.",
+  noDetailsTypesToChoose:
+    "O tenant ainda não tem nenhum tipo de detalhes de autorização. Um tipo é registrado na página de um servidor de recursos.",
+  detailsTypesNotRead:
+    "Não foi possível ler os tipos de detalhes de autorização do tenant: os do cliente ficam como estão.",
+  detailsTypeChoice: (name: string, resourceServer: string) => `${name} · ${resourceServer}`,
 };
 
 export const ptBRClientsInvalid: Record<string, string> = {
@@ -210,4 +219,6 @@ export const ptBRClientsInvalid: Record<string, string> = {
   "oauth.client_certificate_subject_invalid": "Escolha um campo do certificado e digite seu valor.",
   "oauth.client_secret_lifetime_invalid":
     "Um segredo vale de 1 a 730 dias, e o anterior continua valendo de 0 a 30.",
+  "oauth.client_authorization_details_types_invalid":
+    "Cada tipo deve ser um do tenant, no máximo 20, e um cliente que se registrou sozinho não pode receber nenhum.",
 };

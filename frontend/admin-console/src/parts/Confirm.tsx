@@ -1,6 +1,7 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "./Dialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -106,7 +107,7 @@ export function Confirm({
   }
 
   return (
-    <Dialog isOpen onOpenChange={onClose} width={520} purpose="form">
+    <Dialog onOpenChange={onClose} width={520} purpose="form">
       <DialogHeader title={title} subtitle={<Ladder action={action} typed={mustType} text={text} />} />
       <form noValidate onSubmit={swallow}>
         <VStack gap={4} padding={4}>

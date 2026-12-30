@@ -1,7 +1,8 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DialogHeader } from "@astryxdesign/core/Dialog";
+import { Dialog } from "../parts/Dialog";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -80,7 +81,7 @@ function Kept({ settings, text }: { settings: DecisionLogSettings; text: Message
 /** One decision, whole: what was asked, the answer, and the input the engine was given after the masks. */
 function Whole({ record, onClose, text }: { record: DecisionRecord; onClose: () => void; text: Messages }) {
   return (
-    <Dialog isOpen onOpenChange={onClose} width={680}>
+    <Dialog onOpenChange={onClose} width={680}>
       <DialogHeader title={text.decisionTitle} onOpenChange={onClose} />
       <VStack gap={4} padding={4}>
         <MetadataList>

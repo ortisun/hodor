@@ -2,10 +2,11 @@
 
 use crate::domain::link::{ExternalIdentity, LinkId, Subject};
 use crate::domain::pending_authorization::{KeptAnswer, PendingAuthorization};
+use crate::domain::pending_link::PendingLink;
 use crate::domain::provider::{Alias, HeldKey, IdentityProvider, ProviderId};
 use crate::domain::routing::{RoutingRule, RoutingRuleId};
 use hodor_authentication::api::{LockoutRules, TransactionId};
-use hodor_kernel::{DomainError, Timestamp, UnitOfWork, UserId};
+use hodor_kernel::{Caller, DomainError, GroupId, Timestamp, UnitOfWork, UserId};
 use hodor_kernel::{Secret, TenantContext};
 
 /// Stores identity providers. Every method works inside the tenant the
@@ -65,6 +66,19 @@ pub trait ProviderStore: Send + Sync {
     ///
     /// Returns an error if storage fails.
     async fn list(&self, uow: &mut dyn UnitOfWork) -> Result<Vec<IdentityProvider>, DomainError>;
+
+    /// The provider with this identifier, locked for the worker that
+    /// applies its disable policy until the unit of work ends: `None` when
+    /// the tenant has none, or another worker holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn take_for_run(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        id: ProviderId,
+    ) -> Result<Option<IdentityProvider>, DomainError>;
 
     /// The page of the tenant's providers `query` asks for: those that
     /// match its filters and its search, in its order, after its cursor,
@@ -157,6 +171,127 @@ pub trait LinkStore: Send + Sync {
         provider_id: ProviderId,
         subject: &Subject,
     ) -> Result<Option<UserId>, DomainError>;
+
+    /// The people linked to a provider, each once, by identifier, after
+    /// `after`, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn people_of(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        after: Option<UserId>,
+        limit: u32,
+    ) -> Result<Vec<UserId>, DomainError>;
+
+    /// Removes every link of a person to a provider. Returns how many
+    /// there were.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove_of_person(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        user_id: UserId,
+    ) -> Result<u32, DomainError>;
+}
+
+/// A group a provider gave a person through its group mappings: the
+/// record that lets the provider take away only what it gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MappedMembership {
+    /// The provider that gave it.
+    pub provider_id: ProviderId,
+    /// The person.
+    pub user_id: UserId,
+    /// The group.
+    pub group_id: GroupId,
+    /// When the provider gave it.
+    pub given_at: Timestamp,
+}
+
+/// Stores which groups a provider gave which person. Every method works
+/// inside the tenant the unit of work is bound to. See
+/// `docs/architecture/contexts/federation.md`, "Giving and taking away".
+#[async_trait::async_trait]
+pub trait MappedMembershipStore: Send + Sync {
+    /// Records that a provider gave a person a group. Recording it again
+    /// changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.provider_not_found` if the tenant has no such
+    /// provider.
+    async fn insert(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        membership: &MappedMembership,
+    ) -> Result<(), DomainError>;
+
+    /// Every group any provider gave a person, by provider then group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn of_person(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        user_id: UserId,
+    ) -> Result<Vec<MappedMembership>, DomainError>;
+
+    /// Removes the record that a provider gave a person a group. Returns
+    /// whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn remove(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        provider_id: ProviderId,
+        user_id: UserId,
+        group_id: GroupId,
+    ) -> Result<bool, DomainError>;
+
+    /// The records whose group none of their provider's mappings gives any
+    /// more, by provider, person and group, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn unbacked(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        limit: u32,
+    ) -> Result<Vec<MappedMembership>, DomainError>;
+}
+
+/// Ends every session of a person and revokes every grant, with the
+/// refresh token families and access tokens issued from them, for the
+/// disable policies of providers. The composition roots fill it with the
+/// object that answers the identity context's `PersonAccess`: the
+/// federation context depends on neither the session nor the OAuth
+/// context.
+#[async_trait::async_trait]
+pub trait PersonSessions: Send + Sync {
+    /// Ends what `person` holds, with `reason`, in the caller's unit of
+    /// work.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails. After an error the unit of work
+    /// must be abandoned.
+    async fn end(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        person: UserId,
+        reason: &'static str,
+        caller: Caller,
+    ) -> Result<(), DomainError>;
 }
 
 /// Stores the pending authorization of a sign-in in progress. Every method works inside
@@ -237,6 +372,44 @@ pub trait PendingAuthorizationStore: Send + Sync {
     ) -> Result<u64, DomainError>;
 }
 
+/// Stores the link waiting at a sign-in for the person to prove the
+/// account it is for. Every method works inside the tenant the unit of
+/// work is bound to.
+#[async_trait::async_trait]
+pub trait PendingLinkStore: Send + Sync {
+    /// Stores the pending link of a sign-in, replacing the one it had.
+    ///
+    /// # Errors
+    ///
+    /// Returns `federation.provider_not_found` if the tenant has no such
+    /// provider.
+    async fn put(&self, uow: &mut dyn UnitOfWork, pending: &PendingLink)
+    -> Result<(), DomainError>;
+
+    /// The pending link of a sign-in, if it has one, left in place.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn find(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError>;
+
+    /// Takes the pending link of a sign-in away and returns it, if it had
+    /// one. Of several callers at the same moment, one gets it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn take(
+        &self,
+        uow: &mut dyn UnitOfWork,
+        transaction_id: TransactionId,
+    ) -> Result<Option<PendingLink>, DomainError>;
+}
+
 /// What to ask a directory about one person.
 #[derive(Debug)]
 pub struct DirectoryQuery {
@@ -274,6 +447,16 @@ impl DirectoryEntry {
             .find(|(name, _)| name.eq_ignore_ascii_case(attribute))
             .and_then(|(_, values)| values.first())
             .map(Vec::as_slice)
+    }
+
+    /// Every value of an attribute, by its name in any case.
+    #[must_use]
+    pub fn values(&self, attribute: &str) -> Vec<&[u8]> {
+        self.attributes
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(attribute))
+            .flat_map(|(_, values)| values.iter().map(Vec::as_slice))
+            .collect()
     }
 }
 
@@ -337,6 +520,14 @@ pub trait HeldKeys: Send + Sync {
         key: &HeldKey,
         message: &[u8],
     ) -> Result<Vec<u8>, DomainError>;
+}
+
+/// HMAC-SHA256, for the proof that goes with every call to Facebook's
+/// Graph interface. Implemented by `hodor-adapters-crypto`: Hodor
+/// implements no cryptography of its own.
+pub trait HmacSha256: Send + Sync {
+    /// The HMAC-SHA256 of `message` under `key`.
+    fn mac(&self, key: &[u8], message: &[u8]) -> [u8; 32];
 }
 
 /// The tenant's rules for counting attempts. They belong to the tenant
@@ -417,4 +608,17 @@ pub trait VerifiedDomains: Send + Sync {
     ///
     /// Returns an error if storage fails.
     async fn holds(&self, uow: &mut dyn UnitOfWork, name: &str) -> Result<bool, DomainError>;
+}
+
+/// The origin of the tenant's own host, `https://` and its name with a port
+/// that is not 443, or `None` when the tenant has no host. The hosts belong
+/// to the tenant context.
+#[async_trait::async_trait]
+pub trait HostOrigins: Send + Sync {
+    /// The origin of the host of `tenant`, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage fails.
+    async fn origin_of(&self, tenant: &TenantContext) -> Result<Option<String>, DomainError>;
 }

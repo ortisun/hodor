@@ -499,13 +499,13 @@ fn the_answer_of_a_managed_registration_carries_its_token_and_address() {
         None,
         Some(Management {
             access_token: "hodor_rat_given",
-            client_uri: "https://id.example.com/t/acme/oauth2/register/x",
+            client_uri: "https://id.example.com/tenants/acme/oauth2/register/x",
         }),
     );
     assert_eq!(answer["registration_access_token"], "hodor_rat_given");
     assert_eq!(
         answer["registration_client_uri"],
-        "https://id.example.com/t/acme/oauth2/register/x"
+        "https://id.example.com/tenants/acme/oauth2/register/x"
     );
     assert!(answer.get("client_secret").is_none());
 }

@@ -243,6 +243,12 @@ fn read(token: &str) -> Result<Read<'_>, Denial> {
         .filter(|kid| !kid.is_empty())
         .ok_or(Denial("the token's header names no key"))?
         .to_owned();
+    if !matches!(
+        header.get("typ").and_then(Value::as_str),
+        Some("at+jwt" | "application/at+jwt")
+    ) {
+        return Err(Denial("the bearer token is not an access token"));
+    }
     let claims = object(payload).ok_or(Denial("the token's claims are not a JSON object"))?;
     let signature = URL_SAFE_NO_PAD
         .decode(signature)

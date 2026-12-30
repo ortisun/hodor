@@ -1,6 +1,6 @@
 # Set the tenant's policies for people
 
-Four settings of a tenant apply to all of its people: how long and how new passwords must be, how long sessions last, whether every sign-in needs a second factor, and whether anyone may register. Set them in the console, through the administration interface or with `hodor-cli`.
+Five settings of a tenant apply to all of its people: how long and how new passwords must be, how long sessions last, how many sessions may be active, whether every sign-in needs a second factor, and whether anyone may register. Set them in the console, through the administration interface or with `hodor-cli`.
 
 ## Before you begin
 
@@ -33,13 +33,33 @@ acme password-policy min-length 15 max-length 128 history-depth 10
 #### With the administration interface
 
 ```bash
-curl -s -X PUT http://localhost:8080/t/acme/api/v1/admin/password-policy \
+curl -s -X PUT http://localhost:8080/tenants/acme/api/v1/administration/password-policy \
   -H "Authorization: Bearer <the token>" -H 'Content-Type: application/json' \
   -H 'If-Match: "<the tag read>"' \
   -d '{"min_length": 15, "max_length": 128, "history_depth": 10}'
 ```
 
 Passwords already set are not judged again; the policy applies to every password given afterwards. Breached passwords have their own setting, `hodor-cli tenant breached-passwords` or `/breached-passwords`.
+
+## Limit active sessions per person
+
+In **Settings**, open **Session limit**, enable the limit, enter a number from 1 to 100 and choose whether to refuse a new sign-in. By default the oldest sessions end to make room. The change applies at the next sign-in. The same setting is available with the command-line tool.
+
+```bash
+hodor-cli tenant session-limit --slug acme --maximum 3 --when-reached end-oldest
+hodor-cli tenant session-limit --slug acme
+```
+
+Open **Recent sign-ins** on your sessions page to review successful sign-ins, additional verification and attempts refused at the limit. Administrators with `sessions:read` can open the same history on a person's page. The list shows the latest 100 decisions.
+
+In **Settings**, change retention to keep sign-in history for 1 to 3650 days. The installation defaults to 90 days. Reducing this period makes older records eligible for deletion on the next cleanup pass. These commands set 30 days and then restore the installation policy.
+
+```bash
+hodor-cli tenant retention --slug acme --sign-in-history 30
+hodor-cli tenant retention --slug acme --sign-in-history installation
+```
+
+Use `--when-reached refuse-new` to preserve existing sessions. A person at the limit can sign out on a different device or ask an administrator to end a session. Emergency accounts can always sign in by ending their oldest sessions. Set `--maximum none` to remove the limit. Signing in again in the same browser replaces its current session.
 
 ## To set how long sessions last
 

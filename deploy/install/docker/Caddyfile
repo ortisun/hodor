@@ -1,0 +1,23 @@
+# The web server of the profile `https`: it ends TLS for HODOR_PUBLIC_URL and for every tenant's own host,
+# and passes each request on to the server with its Host header unchanged, which Hodor finds the tenant from.
+# See "Tenants' own hosts" in docs/operations/install-with-docker.md.
+{
+	# A certificate for a name that is not HODOR_PUBLIC_URL's is obtained when the name is first asked for,
+	# and only once the server's operations port answers 200 to GET /tenant-hosts?domain=<name>: only for the
+	# host of an active tenant whose domain is verified. A name anyone points at this machine gets none.
+	on_demand_tls {
+		ask http://server:9090/tenant-hosts
+	}
+}
+
+{$HODOR_PUBLIC_URL} {
+	reverse_proxy server:8080
+}
+
+# Every other name: tenants' hosts.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy server:8080
+}

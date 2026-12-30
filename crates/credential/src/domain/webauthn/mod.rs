@@ -97,17 +97,38 @@ impl CoseAlgorithm {
     }
 }
 
-/// Who credentials are made for: derived from the installation's public
-/// address, and the same for every tenant.
+/// Who credentials are made for: on the installation's address, derived
+/// from its public address and the same for every tenant; on a tenant's own
+/// host, the host, the tenant's alone. See
+/// `docs/architecture/contexts/credential.md`, "The relying party".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelyingParty {
     id: String,
     origin: String,
+    name: String,
 }
 
 impl RelyingParty {
-    /// The name browsers may show when a credential is made.
+    /// The name browsers may show when a credential is made at the
+    /// installation's address.
     pub const NAME: &'static str = "Hodor";
+
+    /// The relying party of a tenant's own host `host`, a lowercased name
+    /// without a port, answered at `port`, and shown to people as `name`,
+    /// the tenant's display name.
+    #[must_use]
+    pub fn tenant_host(host: &str, port: u16, name: &str) -> Self {
+        let origin = if port == 443 {
+            format!("https://{host}")
+        } else {
+            format!("https://{host}:{port}")
+        };
+        Self {
+            id: host.to_owned(),
+            origin,
+            name: name.to_owned(),
+        }
+    }
 
     /// The relying party of an installation whose public address is
     /// `address`, such as `https://id.example.com`.
@@ -153,6 +174,7 @@ impl RelyingParty {
         Ok(Self {
             id: host.to_owned(),
             origin: format!("{scheme}://{authority}"),
+            name: Self::NAME.to_owned(),
         })
     }
 
@@ -166,6 +188,12 @@ impl RelyingParty {
     #[must_use]
     pub fn origin(&self) -> &str {
         &self.origin
+    }
+
+    /// The name browsers may show when a credential is made.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
     }
 }
 
@@ -229,6 +257,9 @@ pub struct WebAuthnCredentialSnapshot {
     pub created_at: Timestamp,
     /// When it was last used.
     pub last_used_at: Option<Timestamp>,
+    /// The tenant's host it was registered on, whose relying party it was
+    /// made for, or `None` for the installation's address.
+    pub host: Option<String>,
 }
 
 /// A WebAuthn credential: a public key Hodor checks signatures with.
@@ -260,6 +291,14 @@ impl WebAuthnCredential {
     #[must_use]
     pub const fn user_id(&self) -> UserId {
         self.state.user_id
+    }
+
+    /// Whether it was made for the relying party of `host`, a tenant's
+    /// host, or of the installation's address for `None`: only there can
+    /// it answer.
+    #[must_use]
+    pub fn is_made_for(&self, host: Option<&str>) -> bool {
+        self.state.host.as_deref() == host
     }
 
     /// How the browser is told about this credential.
@@ -305,6 +344,9 @@ pub struct PendingRegistrationSnapshot {
     pub created_at: Timestamp,
     /// When it can no longer be finished.
     pub expires_at: Timestamp,
+    /// The tenant's host it was asked for on, or `None` for the
+    /// installation's address: it is finished only there.
+    pub host: Option<String>,
 }
 
 /// A registration that was asked for and not yet finished.
@@ -315,11 +357,14 @@ pub struct PendingRegistration {
 
 impl PendingRegistration {
     /// A new registration for a user, with a fresh challenge: of a
-    /// passkey when `passkey`, of a security key otherwise.
+    /// passkey when `passkey`, of a security key otherwise, asked for on
+    /// `host`, a tenant's host, or on the installation's address for
+    /// `None`.
     #[must_use]
     pub fn begin(
         user_id: UserId,
         passkey: bool,
+        host: Option<&str>,
         random: &dyn RandomSource,
         now: Timestamp,
     ) -> Self {
@@ -331,6 +376,7 @@ impl PendingRegistration {
                 passkey,
                 created_at: now,
                 expires_at: now + CEREMONY_LIFETIME,
+                host: host.map(str::to_owned),
             },
         }
     }
@@ -347,10 +393,13 @@ impl PendingRegistration {
         &self.state
     }
 
-    /// Whether it can still be finished by this user at `now`.
+    /// Whether it can still be finished by this user, on `host`, at
+    /// `now`.
     #[must_use]
-    pub fn is_good_for(&self, user_id: UserId, now: Timestamp) -> bool {
-        self.state.user_id == user_id && now < self.state.expires_at
+    pub fn is_good_for(&self, user_id: UserId, host: Option<&str>, now: Timestamp) -> bool {
+        self.state.user_id == user_id
+            && self.state.host.as_deref() == host
+            && now < self.state.expires_at
     }
 }
 
@@ -372,7 +421,7 @@ pub struct RelyingPartyEntity {
     /// The relying party identifier.
     pub id: String,
     /// The name browsers may show.
-    pub name: &'static str,
+    pub name: String,
 }
 
 /// The user, as the authenticator is told about them.
@@ -481,7 +530,7 @@ pub(crate) fn creation_options(
     CreationOptions {
         rp: RelyingPartyEntity {
             id: relying_party.id.clone(),
-            name: RelyingParty::NAME,
+            name: relying_party.name.clone(),
         },
         user: UserEntity {
             id: encode(&user_handle(pending.state.user_id)),
@@ -1009,6 +1058,7 @@ pub(crate) fn check_registration(
             name,
             created_at: now,
             last_used_at: None,
+            host: pending.state.host.clone(),
         },
     })
 }

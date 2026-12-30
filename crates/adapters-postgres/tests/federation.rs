@@ -3,12 +3,15 @@
 use hodor_adapters_crypto::{LocalKeyProvider, OsRandom, SecretKeys};
 use hodor_adapters_postgres::testing::TestDatabase;
 use hodor_adapters_postgres::{
-    PgKeyStore, PgLinkStore, PgPendingAuthorizationStore, PgProviderStore, PgSealingStateStore,
+    PgKeyStore, PgLinkStore, PgMappedMembershipStore, PgPendingAuthorizationStore,
+    PgPendingLinkStore, PgProviderStore, PgSealingStateStore, ProviderLifecycleWork,
 };
 use hodor_federation::api::{
     CreateProvider, FederationService, ProviderKind, ProviderSettings, Subject,
 };
-use hodor_federation::testing::{Ports, run_contract};
+use hodor_federation::testing::{
+    Ports, run_contract, run_lifecycle_contract, run_pending_link_contract,
+};
 use hodor_kernel::{
     Caller, Secret, SystemClock, TenantContext, TenantId, UnitOfWorkFactory, UserId,
 };
@@ -27,6 +30,273 @@ async fn the_postgres_stores_pass_the_contract() {
         pending: &PgPendingAuthorizationStore,
     })
     .await;
+    run_pending_link_contract(database.app(), &PgProviderStore, &PgPendingLinkStore).await;
+    run_lifecycle_contract(
+        database.app(),
+        &PgProviderStore,
+        &PgLinkStore,
+        &PgMappedMembershipStore,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_worker_finds_runs_in_every_tenant_and_one_worker_holds_a_run() {
+    use hodor_federation::api::{DisablePolicy, ProviderStore as _};
+
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let mut running = Vec::new();
+    for policy in [
+        DisablePolicy::EndSessions,
+        DisablePolicy::Keep,
+        DisablePolicy::Unlink,
+    ] {
+        let tenant = TenantContext::assume(TenantId::generate());
+        let provider = service
+            .create_provider(&tenant, create("example"), Caller::system())
+            .await
+            .expect("a provider");
+        service
+            .disable_provider(&tenant, provider.id(), Some(policy), Caller::system())
+            .await
+            .expect("disable");
+        if policy != DisablePolicy::Keep {
+            running.push((tenant.tenant_id(), provider.id()));
+        }
+    }
+    let work = ProviderLifecycleWork::new(database.platform().clone());
+    let mut found: Vec<_> = work
+        .policy_runs()
+        .await
+        .expect("runs")
+        .into_iter()
+        .map(|(tenant, provider)| (tenant.tenant_id(), provider))
+        .collect();
+    found.sort();
+    running.sort();
+    assert_eq!(found, running);
+
+    // While one worker holds a provider, another passes it over.
+    let (tenant, provider) = running[0];
+    let tenant = TenantContext::assume(tenant);
+    let mut first = UnitOfWorkFactory::begin(database.app(), &tenant)
+        .await
+        .expect("begin");
+    assert!(
+        PgProviderStore
+            .take_for_run(first.as_mut(), provider)
+            .await
+            .expect("take")
+            .is_some()
+    );
+    let mut second = UnitOfWorkFactory::begin(database.app(), &tenant)
+        .await
+        .expect("begin");
+    assert!(
+        PgProviderStore
+            .take_for_run(second.as_mut(), provider)
+            .await
+            .expect("take")
+            .is_none()
+    );
+    drop(second);
+    drop(first);
+}
+
+#[tokio::test]
+async fn the_worker_finds_the_tenants_whose_memberships_no_mapping_backs() {
+    use hodor_federation::api::{MappedMembership, MappedMembershipStore as _};
+    use hodor_kernel::{GroupId, Timestamp};
+
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let mut unbacked = Vec::new();
+    for _ in 0..2 {
+        let tenant = TenantContext::assume(TenantId::generate());
+        let provider = service
+            .create_provider(&tenant, create("example"), Caller::system())
+            .await
+            .expect("a provider");
+        let mut unit = UnitOfWorkFactory::begin(database.app(), &tenant)
+            .await
+            .expect("begin");
+        PgMappedMembershipStore
+            .insert(
+                unit.as_mut(),
+                &MappedMembership {
+                    provider_id: provider.id(),
+                    user_id: UserId::generate(),
+                    group_id: GroupId::generate(),
+                    given_at: Timestamp::now_utc(),
+                },
+            )
+            .await
+            .expect("record");
+        unit.commit().await.expect("commit");
+        unbacked.push(tenant.tenant_id());
+    }
+    let work = ProviderLifecycleWork::new(database.platform().clone());
+    let mut found: Vec<_> = work
+        .tenants_with_unbacked()
+        .await
+        .expect("tenants")
+        .into_iter()
+        .map(|tenant| tenant.tenant_id())
+        .collect();
+    found.sort();
+    unbacked.sort();
+    assert_eq!(found, unbacked);
+}
+
+#[tokio::test]
+async fn a_provider_s_automatic_linking_domains_are_kept_and_changed_whole() {
+    use hodor_federation::api::ChangeProvider;
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let tenant = TenantContext::assume(TenantId::generate());
+    let mut given = create("corporate");
+    given.settings.automatic_linking_domains =
+        vec!["Example.com".to_owned(), "staff.example.org".to_owned()];
+    let created = service
+        .create_provider(&tenant, given, Caller::system())
+        .await
+        .expect("a provider");
+    let read = service.provider(&tenant, created.id()).await.expect("read");
+    assert_eq!(
+        read.snapshot().settings.automatic_linking_domains,
+        ["example.com", "staff.example.org"]
+    );
+
+    let mut settings = read.snapshot().settings.clone();
+    settings.automatic_linking_domains = vec!["example.net".to_owned()];
+    service
+        .change_provider(
+            &tenant,
+            ChangeProvider {
+                id: created.id(),
+                settings,
+            },
+            Caller::system(),
+        )
+        .await
+        .expect("change");
+    let read = service.provider(&tenant, created.id()).await.expect("read");
+    assert_eq!(
+        read.snapshot().settings.automatic_linking_domains,
+        ["example.net"]
+    );
+
+    // More than twenty is refused by the database itself.
+    let many: Vec<String> = (0..21)
+        .map(|index| format!("d{index}.example.com"))
+        .collect();
+    assert!(
+        sqlx::query("UPDATE federation.identity_provider SET automatic_linking_domains = $1")
+            .bind(&many)
+            .execute(database.owner())
+            .await
+            .is_err()
+    );
+
+    // Nor does the database hold domains for a Facebook or a LinkedIn
+    // provider, where anybody registers any address; without them, it
+    // holds either kind.
+    for kind in ["facebook", "linkedin"] {
+        let as_kind = |domains: &'static str| {
+            sqlx::query(
+                "UPDATE federation.identity_provider
+                 SET kind = $1, creates_users = false, trusts_email = false,
+                     automatic_linking_domains = $2::text[]",
+            )
+            .bind(kind)
+            .bind(domains)
+        };
+        assert!(
+            as_kind("{example.net}")
+                .execute(database.owner())
+                .await
+                .is_err(),
+            "{kind}"
+        );
+        as_kind("{}")
+            .execute(database.owner())
+            .await
+            .unwrap_or_else(|error| panic!("{kind}: {error}"));
+    }
+}
+
+#[tokio::test]
+async fn expired_pending_links_are_removed_by_the_cleanup_in_every_tenant() {
+    use hodor_adapters_postgres::{ExpiredKind, ExpiredRowCleanup};
+    use hodor_authentication::api::TransactionId;
+    use hodor_federation::api::{PendingLink, PendingLinkStore as _};
+    use hodor_kernel::Timestamp;
+
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let now = Timestamp::now_utc();
+    let mut kept = Vec::new();
+    for _ in 0..2 {
+        let tenant = TenantContext::assume(TenantId::generate());
+        let provider = service
+            .create_provider(&tenant, create("example"), Caller::system())
+            .await
+            .expect("a provider");
+        let mut unit = UnitOfWorkFactory::begin(database.app(), &tenant)
+            .await
+            .expect("begin");
+        for expires_at in [
+            now - time::Duration::minutes(1),
+            now + time::Duration::minutes(5),
+        ] {
+            let transaction_id = TransactionId::generate();
+            PgPendingLinkStore
+                .put(
+                    unit.as_mut(),
+                    &PendingLink {
+                        transaction_id,
+                        provider_id: provider.id(),
+                        subject: Subject::parse("subject-of-ana").expect("subject"),
+                        user_id: UserId::generate(),
+                        expires_at,
+                    },
+                )
+                .await
+                .expect("put");
+            if expires_at > now {
+                kept.push((tenant.clone(), transaction_id));
+            }
+        }
+        unit.commit().await.expect("commit");
+    }
+
+    let kind = ExpiredKind::PendingLinks;
+    assert_eq!(
+        (kind.name(), kind.default_retention_days()),
+        ("pending_links", 0)
+    );
+    let cleanup = ExpiredRowCleanup::new(
+        kind,
+        kind.default_retention_days(),
+        database.platform().clone(),
+        database.app().clone(),
+    );
+    let report = cleanup.run(now, 10).await.expect("cleanup");
+    assert_eq!(report.removed, 2, "one expired in each tenant");
+
+    for (tenant, transaction_id) in kept {
+        let mut unit = UnitOfWorkFactory::begin(database.app(), &tenant)
+            .await
+            .expect("begin");
+        assert!(
+            PgPendingLinkStore
+                .find(unit.as_mut(), transaction_id)
+                .await
+                .expect("find")
+                .is_some()
+        );
+    }
 }
 
 fn service(database: &TestDatabase) -> FederationService {
@@ -62,10 +332,14 @@ fn create(alias: &str) -> CreateProvider {
             scopes: ProviderSettings::default_scopes(),
             creates_users: true,
             trusts_email: false,
+            automatic_linking_domains: Vec::new(),
             directory: None,
             apple: None,
             microsoft: None,
             custom_attributes: Default::default(),
+            precedence: Default::default(),
+            group_mappings: Vec::new(),
+            on_disable: Default::default(),
         },
         client_secret: Secret::from(SECRET.to_owned()),
     }
@@ -257,10 +531,48 @@ async fn the_database_itself_refuses_what_the_rules_forbid() {
         "UPDATE federation.identity_provider SET issuer = 'ftp://files.example.com'",
         "UPDATE federation.identity_provider SET issuer = 'accounts.example.com'",
         "UPDATE federation.identity_provider SET client_secret = ''",
+        // The lifecycle: a policy, a precedence and mappings of their shapes,
+        // and a run only whole and only while disabled.
+        "UPDATE federation.identity_provider SET on_disable = 'forget'",
+        "UPDATE federation.identity_provider SET precedence = '{\"name\": \"always\"}'",
+        "UPDATE federation.identity_provider SET precedence = '[]'",
+        "UPDATE federation.identity_provider SET precedence = (SELECT jsonb_object_agg(
+             'custom_attributes.a' || i, 'person') FROM generate_series(1, 65) AS i)",
+        "UPDATE federation.identity_provider SET group_mappings = '{}'",
+        "UPDATE federation.identity_provider SET group_mappings = (SELECT jsonb_agg(
+             jsonb_build_object('claim', 'groups', 'value', i::text,
+                                'group_id', gen_random_uuid())) FROM generate_series(1, 51) AS i)",
+        "UPDATE federation.identity_provider SET policy_run = 'end_sessions',
+             policy_run_people = 0, policy_run_started_at = now()",
+        "UPDATE federation.identity_provider SET status = 'disabled', policy_run = 'keep',
+             policy_run_people = 0, policy_run_started_at = now()",
+        "UPDATE federation.identity_provider SET status = 'disabled', policy_run = 'unlink'",
+        "UPDATE federation.identity_provider SET status = 'disabled',
+             policy_run_after = gen_random_uuid()",
     ] {
         let refused = sqlx::query(statement).execute(database.owner()).await;
         assert!(refused.is_err(), "{statement}");
     }
+    // What the rules allow, the database allows.
+    for statement in [
+        "UPDATE federation.identity_provider SET precedence = '{\"name\": \"once\"}',
+             group_mappings = '[{\"claim\": \"groups\", \"value\": \"staff\",
+                 \"group_id\": \"0b8e8a52-5d0e-4c0e-9d43-7e4d8f6a2c11\"}]'",
+        "UPDATE federation.identity_provider SET status = 'disabled', policy_run = 'unlink',
+             policy_run_people = 0, policy_run_started_at = now()",
+    ] {
+        sqlx::query(statement)
+            .execute(database.owner())
+            .await
+            .unwrap_or_else(|error| panic!("{statement}: {error}"));
+    }
+    sqlx::query(
+        "UPDATE federation.identity_provider SET status = 'enabled', policy_run = NULL,
+             policy_run_people = NULL, policy_run_started_at = NULL",
+    )
+    .execute(database.owner())
+    .await
+    .expect("enabled again");
     // A provider that has links cannot be deleted from under them.
     let mut uow = UnitOfWorkFactory::begin(database.app(), &tenant)
         .await
@@ -314,10 +626,14 @@ async fn a_directory_comes_back_with_its_own_settings() {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email: true,
+                    automatic_linking_domains: Vec::new(),
                     directory: Some(settings.clone()),
                     apple: None,
                     microsoft: None,
                     custom_attributes: Default::default(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                 },
                 client_secret: Secret::from("the bind password".to_owned()),
             },
@@ -360,6 +676,12 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
         "https://idp.corp.example/sso",
         identity_provider.certificate_pem(),
     );
+    saml.single_logout_address = Some("https://idp.corp.example/slo".to_owned());
+    saml.additional_certificates.push(
+        hodor_saml::testing::TestIdentityProvider::ecdsa("urn:corp:idp")
+            .certificate_pem()
+            .to_owned(),
+    );
     saml.email_attribute =
         "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress".to_owned();
     saml.claim_attributes.insert(
@@ -379,11 +701,15 @@ async fn a_saml_provider_comes_back_with_its_own_settings() {
                     scopes: Vec::new(),
                     creates_users: true,
                     trusts_email: true,
+                    automatic_linking_domains: Vec::new(),
                     directory: None,
                     saml: Some(saml),
                     apple: None,
                     microsoft: None,
                     custom_attributes: Default::default(),
+                    precedence: Default::default(),
+                    group_mappings: Vec::new(),
+                    on_disable: Default::default(),
                 },
                 client_secret: Secret::from(String::new()),
             },
@@ -454,6 +780,7 @@ async fn expired_pending_authorizations_are_removed_in_every_tenant_and_no_other
                         nonce: "nonce".to_owned(),
                         code_verifier: SealedSecret::from_stored(vec![1]),
                         redirect_uri: "https://hodor.example/callback".to_owned(),
+                        host: None,
                         expires_at,
                         kept_answer: None,
                         receipt_hash: None,
@@ -708,4 +1035,62 @@ async fn apples_key_is_held_by_the_key_provider_and_nowhere_in_the_database() {
 
 fn command_settings_of(provider: &hodor_federation::api::IdentityProvider) -> ProviderSettings {
     provider.snapshot().settings.clone()
+}
+
+#[tokio::test]
+async fn facebook_and_linkedin_come_back_and_the_database_holds_them_to_their_word() {
+    let database = TestDatabase::start().await;
+    let service = service(&database);
+    let tenant = TenantContext::assume(TenantId::generate());
+    for (alias, kind, issuer) in [
+        (
+            "facebook",
+            ProviderKind::Facebook,
+            "https://www.facebook.com",
+        ),
+        (
+            "linkedin",
+            ProviderKind::LinkedIn,
+            "https://www.linkedin.com/oauth",
+        ),
+    ] {
+        let mut command = create(alias);
+        command.kind = kind;
+        command.settings.issuer = issuer.to_owned();
+        command.settings.scopes = ProviderSettings::default_scopes_for(kind);
+        command.settings.creates_users = ProviderSettings::creates_users_by_default(kind);
+        if kind == ProviderKind::Facebook {
+            command.settings.custom_attributes =
+                [("birthday".to_owned(), "birthday".to_owned())].into();
+        }
+        let created = service
+            .create_provider(&tenant, command, Caller::system())
+            .await
+            .expect("create");
+        let read = service.provider(&tenant, created.id()).await.expect("read");
+        assert_eq!(read.snapshot().kind, kind);
+        assert_eq!(read.snapshot().settings, created.snapshot().settings);
+    }
+
+    // What the rules forbid, the database refuses too.
+    for statement in [
+        "UPDATE federation.identity_provider SET creates_users = true WHERE kind = 'facebook'",
+        "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'facebook'",
+        "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'linkedin'",
+        "UPDATE federation.identity_provider SET kind = 'instagram' WHERE kind = 'facebook'",
+        // Neither vouches for a group.
+        "UPDATE federation.identity_provider SET group_mappings = '[{\"claim\": \"groups\",
+             \"value\": \"staff\", \"group_id\": \"0b8e8a52-5d0e-4c0e-9d43-7e4d8f6a2c11\"}]'
+         WHERE kind IN ('facebook', 'linkedin')",
+    ] {
+        let refused = sqlx::query(statement).execute(database.owner()).await;
+        assert!(refused.is_err(), "{statement}");
+    }
+    // An OpenID Connect provider may still be trusted with addresses.
+    let trusted = sqlx::query(
+        "UPDATE federation.identity_provider SET trusts_email = true WHERE kind = 'openid_connect'",
+    )
+    .execute(database.owner())
+    .await;
+    assert!(trusted.is_ok(), "{trusted:?}");
 }

@@ -6,10 +6,10 @@
 use crate::uow::{connection, database_error};
 use hodor_kernel::{DomainError, OrganizationId, Timestamp, UnitOfWork, UserId};
 use hodor_oauth::api::{
-    AuthorizationCode, AuthorizationCodeStore, AuthorizationRequest, AuthorizationRequestStore,
-    ClientId, CodeHash, ConsentAnswer, ConsentWait, Grant, GrantClaims, GrantId, GrantStatus,
-    GrantStore, KeyThumbprint, PendingAuthorization, PendingAuthorizationId, PushedAuthorization,
-    ReferenceHash, TakenReference,
+    AuthorizationCode, AuthorizationCodeStore, AuthorizationDetails, AuthorizationRequest,
+    AuthorizationRequestStore, ClientId, CodeHash, ConsentAnswer, ConsentWait, Grant, GrantClaims,
+    GrantId, GrantStatus, GrantStore, KeyThumbprint, PendingAuthorization, PendingAuthorizationId,
+    PushedAuthorization, ReferenceHash, TakenReference,
 };
 use hodor_session::api::SessionId;
 use sqlx::Row as _;
@@ -71,8 +71,8 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         sqlx::query(
             "INSERT INTO oauth.authorization_request
                  (tenant_id, id, secret_hash, client_id, request, received_at, expires_at,
-                  consent_user_id, consent_session_id, consent_answer)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                  consent_user_id, consent_session_id, consent_answer, host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(tenant.as_uuid())
         .bind(pending.id.as_uuid())
@@ -89,6 +89,7 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
                 .and_then(|wait| wait.answer)
                 .map(ConsentAnswer::as_str),
         )
+        .bind(uow.tenant().host().map(str::to_owned))
         .execute(connection(uow)?)
         .await
         .map_err(|e| refused(e, REQUEST_CLIENT_CONSTRAINT, client_not_found))?;
@@ -105,10 +106,12 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
             "SELECT id, secret_hash, request, received_at, expires_at, consent_user_id,
                     consent_session_id, consent_answer
              FROM oauth.authorization_request
-             WHERE tenant_id = $1 AND id = $2 AND secret_hash IS NOT NULL",
+             WHERE tenant_id = $1 AND id = $2 AND secret_hash IS NOT NULL
+               AND host IS NOT DISTINCT FROM $3",
         )
         .bind(tenant.as_uuid())
         .bind(id.as_uuid())
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;
@@ -187,6 +190,7 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
     ) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
         let client = pushed.request.client_id;
+        let host = uow.tenant().host().map(str::to_owned);
         let connection = connection(uow)?;
         // The client's row is locked first, so that two pushes of one
         // client at the same moment count each other's requests; it also
@@ -222,8 +226,9 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         .map_err(get)?;
         sqlx::query(
             "INSERT INTO oauth.authorization_request
-                 (tenant_id, id, reference_hash, client_id, request, received_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                 (tenant_id, id, reference_hash, client_id, request, received_at, expires_at,
+                  host)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
         .bind(tenant.as_uuid())
         .bind(pushed.id.as_uuid())
@@ -232,6 +237,7 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         .bind(Json(&pushed.request))
         .bind(pushed.received_at)
         .bind(pushed.expires_at)
+        .bind(host.as_deref())
         .execute(&mut *connection)
         .await
         .map_err(|e| refused(e, REQUEST_CLIENT_CONSTRAINT, client_not_found))?;
@@ -246,19 +252,22 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
         now: Timestamp,
     ) -> Result<Option<TakenReference>, DomainError> {
         let tenant = uow.tenant().tenant_id();
+        // Pushed at the other address, it is unknown here.
+        let host = uow.tenant().host().map(str::to_owned);
         // One conditional change finds it and marks it taken: of two takes
         // at the same moment, the second waits for the first, finds it
         // taken, and reads it as taken before.
         let first = sqlx::query(
             "UPDATE oauth.authorization_request SET taken_at = $4
              WHERE tenant_id = $1 AND reference_hash = $2 AND client_id = $3
-               AND taken_at IS NULL
+               AND taken_at IS NULL AND host IS NOT DISTINCT FROM $5
              RETURNING id, reference_hash, request, received_at, expires_at",
         )
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
         .bind(client.as_uuid())
         .bind(now)
+        .bind(host.as_deref())
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;
@@ -269,11 +278,12 @@ impl AuthorizationRequestStore for PgAuthorizationRequestStore {
             "SELECT id, reference_hash, request, received_at, expires_at
              FROM oauth.authorization_request
              WHERE tenant_id = $1 AND reference_hash = $2 AND client_id = $3
-               AND taken_at IS NOT NULL",
+               AND taken_at IS NOT NULL AND host IS NOT DISTINCT FROM $4",
         )
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
         .bind(client.as_uuid())
+        .bind(host.as_deref())
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?;
@@ -315,6 +325,9 @@ fn grant_from(row: &PgRow) -> Result<Grant, DomainError> {
             id_token: row.try_get("id_token_claims").map_err(get)?,
             userinfo: row.try_get("userinfo_claims").map_err(get)?,
         },
+        authorization_details: AuthorizationDetails::from_optional_value(
+            row.try_get("authorization_details").map_err(get)?,
+        ),
         status: GrantStatus::from_stored(&status)?,
         created_at: row.try_get("created_at").map_err(get)?,
         revoked_at: row.try_get("revoked_at").map_err(get)?,
@@ -330,8 +343,8 @@ impl GrantStore for PgGrantStore {
             "INSERT INTO oauth.authorization_grant
                  (tenant_id, id, client_id, user_id, session_id, scopes, audiences, organization,
                   status, created_at, revoked_at, revocation_reason, id_token_claims,
-                  userinfo_claims)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                  userinfo_claims, authorization_details)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
         )
         .bind(tenant.as_uuid())
         .bind(grant.id.as_uuid())
@@ -351,6 +364,7 @@ impl GrantStore for PgGrantStore {
         .bind(grant.revocation_reason.as_deref())
         .bind(&grant.claims.id_token)
         .bind(&grant.claims.userinfo)
+        .bind(grant.authorization_details.to_optional_value())
         .execute(connection(uow)?)
         .await
         .map_err(|e| refused(e, GRANT_CLIENT_CONSTRAINT, client_not_found))?;
@@ -365,7 +379,8 @@ impl GrantStore for PgGrantStore {
         let tenant = uow.tenant().tenant_id();
         sqlx::query(
             "SELECT id, client_id, user_id, session_id, scopes, audiences, organization, status,
-                    created_at, revoked_at, revocation_reason, id_token_claims, userinfo_claims
+                    created_at, revoked_at, revocation_reason, id_token_claims, userinfo_claims,
+                    authorization_details
              FROM oauth.authorization_grant
              WHERE tenant_id = $1 AND id = $2",
         )
@@ -410,7 +425,8 @@ impl GrantStore for PgGrantStore {
         let tenant = uow.tenant().tenant_id();
         sqlx::query(
             "SELECT id, client_id, user_id, session_id, scopes, audiences, organization, status,
-                    created_at, revoked_at, revocation_reason, id_token_claims, userinfo_claims
+                    created_at, revoked_at, revocation_reason, id_token_claims, userinfo_claims,
+                    authorization_details
              FROM oauth.authorization_grant
              WHERE tenant_id = $1 AND user_id = $2 AND client_id = $3 AND status = 'active'
              ORDER BY created_at, id",
@@ -434,7 +450,8 @@ impl GrantStore for PgGrantStore {
         let tenant = uow.tenant().tenant_id();
         sqlx::query(
             "SELECT id, client_id, user_id, session_id, scopes, audiences, organization, status,
-                    created_at, revoked_at, revocation_reason, id_token_claims, userinfo_claims
+                    created_at, revoked_at, revocation_reason, id_token_claims, userinfo_claims,
+                    authorization_details
              FROM oauth.authorization_grant
              WHERE tenant_id = $1 AND user_id = $2 AND status = 'active'
              ORDER BY created_at, id",
@@ -493,13 +510,14 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
         code: &AuthorizationCode,
     ) -> Result<(), DomainError> {
         let tenant = uow.tenant().tenant_id();
+        let host = uow.tenant().host().map(str::to_owned);
         sqlx::query(
             "INSERT INTO oauth.authorization_code
                  (tenant_id, code_hash, grant_id, client_id, redirect_uri, scopes, audiences,
                   code_challenge, nonce, session_id, user_id, signed_in_at, methods, issued_at,
-                  expires_at, redeemed_at, acr, dpop_key_thumbprint)
+                  expires_at, redeemed_at, acr, dpop_key_thumbprint, host)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                     $18)",
+                     $18, $19)",
         )
         .bind(tenant.as_uuid())
         .bind(code.hash.as_bytes().as_slice())
@@ -523,6 +541,7 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
                 .as_ref()
                 .map(|thumbprint| thumbprint.as_bytes().as_slice()),
         )
+        .bind(host.as_deref())
         .execute(connection(uow)?)
         .await
         .map_err(|e| refused(e, CODE_GRANT_CONSTRAINT, grant_not_found))?;
@@ -540,10 +559,11 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
                     code_challenge, nonce, session_id, user_id, signed_in_at, methods,
                     issued_at, expires_at, redeemed_at, acr, dpop_key_thumbprint
              FROM oauth.authorization_code
-             WHERE tenant_id = $1 AND code_hash = $2",
+             WHERE tenant_id = $1 AND code_hash = $2 AND host IS NOT DISTINCT FROM $3",
         )
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
+        .bind(uow.tenant().host().map(str::to_owned))
         .fetch_optional(connection(uow)?)
         .await
         .map_err(get)?
@@ -561,11 +581,13 @@ impl AuthorizationCodeStore for PgAuthorizationCodeStore {
         let tenant = uow.tenant().tenant_id();
         let updated = sqlx::query(
             "UPDATE oauth.authorization_code SET redeemed_at = $3
-             WHERE tenant_id = $1 AND code_hash = $2 AND redeemed_at IS NULL",
+             WHERE tenant_id = $1 AND code_hash = $2 AND redeemed_at IS NULL
+               AND host IS NOT DISTINCT FROM $4",
         )
         .bind(tenant.as_uuid())
         .bind(hash.as_bytes().as_slice())
         .bind(at)
+        .bind(uow.tenant().host().map(str::to_owned))
         .execute(connection(uow)?)
         .await
         .map_err(get)?;
