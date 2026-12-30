@@ -172,7 +172,7 @@ def istio(cluster):
     namespace(cluster, "istio-system")
     released(cluster, "istio-base", "istio-system", f"{ISTIO_CHARTS}/base-{ISTIO_VERSION}.tgz")
     released(cluster, "istiod", "istio-system", f"{ISTIO_CHARTS}/istiod-{ISTIO_VERSION}.tgz",
-             "--values", str(HERE / "istiod-values.yaml"))
+             "--set", "global.hub=docker.io/istio", "--values", str(HERE / "istiod-values.yaml"))
     released(cluster, "istio-ingressgateway", "istio-system", f"{ISTIO_CHARTS}/gateway-{ISTIO_VERSION}.tgz",
              "--values", str(HERE / "istio-gateway-values.yaml"))
     account = cluster.kubectl("get", "deployment", "--namespace", "istio-system", "istio-ingressgateway",
