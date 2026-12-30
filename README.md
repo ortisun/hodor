@@ -11,7 +11,7 @@ People sign in through Hodor's hosted pages. Applications use OAuth 2.0 and Open
 [Read the documentation site](https://ortisun.github.io/hodor/), start with the [user guide](docs/guide/README.md), or use the [documentation index](docs/README.md).
 
 > [!WARNING]
-> Hodor 0.8.0 is a pre-release. **Upgrading from 0.7.0 changes tenant URLs and OAuth issuers.** Follow the [migration guide](docs/operations/tenant-endpoints.md) before switching traffic. Review the [release notes](CHANGELOG.md#080---2026-12-28), [implementation progress](docs/product/progress.md) and [threat model](docs/security/threat-model.md) before real accounts depend on it.
+> Hodor 0.8.0 is a pre-release. **Upgrading from 0.7.0 changes tenant URLs and OAuth issuers.** Follow the [migration guide](docs/operations/tenant-endpoints.md) and [prepare SPIFFE identities](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before upgrading. Migration 0209 revokes active API keys and outstanding workload access tokens. Review the [release notes](CHANGELOG.md#080---2026-12-30), [implementation progress](docs/product/progress.md) and [threat model](docs/security/threat-model.md) before real accounts depend on it.
 
 ## Hodor at a glance
 
