@@ -428,7 +428,7 @@ What Milestones 20 and 21 had built by 2026-12-04 shipped in 0.6.0, ahead of 0.7
 
 0.7.0 was released on 2026-12-05, as a pre-release, with Milestones 20 to 23 whole and the work of 0.8.0 built by then, Issue-179, Issue-180 and Issue-182 of Milestone 24; [its section of the changelog](https://github.com/ortisun/hodor/blob/main/CHANGELOG.md#070---2026-12-05) says what it holds and what still stands between it and general availability.
 
-All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a [change of tenant endpoints and issuers](../operations/tenant-endpoints.md). Work on [the SAML identity provider](epics.md#milestone-28-the-saml-identity-provider) continues with Issue-202, [preparing the external review](../security/saml-review.md).
+All 20 issues in Milestones 24 to 27 are done. The 0.8.0 pre-release includes a [change of tenant endpoints and issuers](../operations/tenant-endpoints.md), [mandatory SPIFFE identities for workloads](../operations/service-mesh.md#moving-existing-workloads-to-spiffe), updates to the account pages and console, and the SAML features built so far. Work on [the SAML identity provider](epics.md#milestone-28-the-saml-identity-provider) continues with Issue-202, [preparing the external review](../security/saml-review.md).
 
 | Version | Milestone | Slices | Done | Total |
 |---|---|---|---|---|

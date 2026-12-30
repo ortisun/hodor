@@ -4,6 +4,18 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+This pre-release completes [Milestones 24 to 27](docs/product/progress.md#milestone-24--every-provider-and-the-way-to-the-right-one). It also includes the SAML identity provider from Milestone 28, updated sign-in and account pages, console filters and mandatory SPIFFE identities for service accounts and agents. Tenants can route people to their identity provider, serve sign-in pages on their own domain, customize messages and change the sign-in flow. Applications can sign people in on devices, exchange a trusted issuer's assertion for a token and ask for consent to specific actions. Verified domains, Apple, Microsoft accounts across organizations and domain routing first shipped in [0.7.0](#070---2026-12-05).
+
+**Upgrading from 0.7.0 breaks existing URLs and issuers.** Follow the [tenant endpoint migration](docs/operations/tenant-endpoints.md) before sending traffic to 0.8.0. The old paths have no redirects. Plan a maintenance window, back up the database, apply the 35 new database migrations through 0218, switch clients and services together, and have users sign in again. Deployments using the authorization adapter should also review the bearer token changes below.
+
+**Prepare workloads before migration 0209.** [Inventory clients and keys and register SPIFFE identities](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before stopping old instances. Migration 0209 revokes all active API keys and outstanding workload access tokens, including exchanged tokens. Offline JWT verifiers may still accept those tokens until expiry. Update client bindings and obtain fresh tokens before resuming traffic.
+
+**SAML interoperability.** SimpleSAMLphp 2.5.6 worked with signed, unencrypted assertions. Its legacy service provider rejected the XML Encryption 1.1 RSA-OAEP key transport used by Hodor. The independent xmlsec1 checks passed. [Test your peer](docs/development/test-environments.md#demonstrating-the-saml-flows) before enabling encryption.
+
+**Before general availability** the project still needs adversarial SAML fuzzing, independent SAML review, a penetration test, real-provider trials and published performance results. The [66 plans on tenant hosts](https://github.com/ortisun/hodor/actions/runs/52362337681) met the expected results, including warnings, skips and cases for review. Hodor has no OpenID certification. See [the release criteria](docs/decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules) and [remaining milestones](docs/product/progress.md#milestones-20-to-36-what-070-to-100-hold).
+
 ### Added
 
 - Hodor can act as a [SAML identity provider](docs/architecture/contexts/federation.md#hodor-as-an-identity-provider) for an active browser session. Register a service provider manually or from metadata. Applications can request a pairwise, transient or explicitly enabled verified email identifier and receive configured attributes. People confirm third-party requests and launches from Hodor. Issuance stops when the session would expire in the same whole second as the assertion is issued. Apply migrations 0210 through 0212 before enabling this profile.
@@ -13,22 +25,6 @@ Every release of Hodor, newest first. The rules for versions and releases are in
 - [SAML single logout](docs/architecture/contexts/federation.md#saml-single-logout) is available in both roles. Configure an HTTPS logout endpoint and signing keys to participate. Signed HTTP-Redirect requests end the browser session shared with OpenID Connect. The browser notifies other participants on a best-effort basis. Apply migrations 0215 through 0217 before upgrading.
 
 - [SAML encryption](docs/architecture/contexts/federation.md#saml-encryption) supports signed assertions encrypted for registered applications and inbound encrypted assertions, NameIDs and attributes. Apply migration 0218 before upgrading. Existing applications keep their signing behavior unless an administrator sets `encryption_certificate`.
-
-### Changed
-
-- **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.
-
-- Updated sign-in and account navigation in English and Brazilian Portuguese. The admin console adds filters for loaded users and date and time controls for audit records.
-
-## [0.8.0] - 2026-12-28
-
-This pre-release completes [Milestones 24 to 27](docs/product/progress.md#milestone-24--every-provider-and-the-way-to-the-right-one). Tenants can route people to their identity provider, serve sign-in pages on their own domain, customize messages and change the sign-in flow. Applications can sign people in on devices, exchange a trusted issuer's assertion for a token and ask for consent to specific actions. Verified domains, Apple, Microsoft accounts across organizations and domain routing first shipped in [0.7.0](#070---2026-12-05).
-
-**Upgrading from 0.7.0 breaks existing URLs and issuers.** Follow the [tenant endpoint migration](docs/operations/tenant-endpoints.md) before sending traffic to 0.8.0. The old paths have no redirects. Plan a maintenance window, apply the 25 new database migrations through 0208, switch clients and services together, and have users sign in again. Deployments using the authorization adapter should also review the bearer token changes below.
-
-**Before general availability** the project still needs independent SAML review, a penetration test, real-provider trials and published performance results. The [66 plans on tenant hosts](https://github.com/ortisun/hodor/actions/runs/52362337681) met the expected results, including warnings, skips and cases for review. Hodor has no OpenID certification. See [the release criteria](docs/decisions/0097-what-0.7.0-to-1.0.0-hold.md#the-release-rules) and [remaining milestones](docs/product/progress.md#milestones-20-to-36-what-070-to-100-hold).
-
-### Added
 
 - [Recognized browsers](docs/api/interaction-api.md#recognized-browsers) with explicit, expiring trust after fresh multifactor proof. People and administrators can list and forget browsers. Sign-in flows can use `new_device` and `trusted_device`.
 
@@ -76,6 +72,10 @@ This pre-release completes [Milestones 24 to 27](docs/product/progress.md#milest
 - **Rich authorization requests** (Issue-197, [Decision 0136](docs/decisions/0136-rich-authorization-requests.md)): a client asks for exactly what it needs, one payment of 45 euros, one file, one tool, with `authorization_details` (RFC 9396). An administrator registers each type of detail on the resource server it is for, unique in the tenant, at most 20 a resource server and 200 a tenant, with a JSON Schema of Hodor's closed profile of draft 2020-12, which Hodor's own checker reads without fetching anything and with patterns that match in linear time, and a name and summary in English and Brazilian Portuguese; a client asks only for the types in its `authorization_details_types`. The parameter is read at the authorization endpoint, in request objects, pushed requests and request objects at a client's address, at the device authorization and backchannel authentication endpoints, and at the token endpoint with a code, a refresh and token exchange; it is refused with client credentials, the JWT bearer grant and at polls, and a detail that fails a check is `invalid_authorization_details`. A request with details always asks the person, first party included, and the consent, device and account pages show each detail in the tenant's words, the client's values only as values. The access token carries the details of its audiences' types, the token response carries them, introspection answers each caller its own, and a refresh or an exchange may narrow them, never widen them. Discovery names `authorization_details_types_supported`; the registration endpoint refuses `authorization_details_types`; `authorization_details` is a name a claim mapper may not use. Managed through six operations under `/resource-servers/{resource_server_id}/authorization-details-types`, `:check` among them, `hodor-cli resource-server` and the console's page of a resource server. Events carry the types' names, never a detail's values; erasing a person empties the details of their grants and refresh token families; migrations 0202 and 0203. A guide: [ask for exactly what an application needs](docs/guide/applications/ask-for-authorization-details.md).
 
 ### Changed
+
+- **Breaking change for service accounts and agents.** Existing and new client bindings require a verified SPIFFE identity. Review [workload migration](docs/operations/service-mesh.md#moving-existing-workloads-to-spiffe) before applying migration 0209.
+
+- Updated sign-in and account navigation in English and Brazilian Portuguese. The admin console adds filters for loaded users and date and time controls for audit records.
 
 - The built-in flow is named `built-in`, no longer `sign-in`, and the sign-ins in progress are renamed with it (Issue-191, migration 0200).
 - The security posture has seventeen checks, and a support grant's scope may hold 1 to 22 permissions (Issue-191).
