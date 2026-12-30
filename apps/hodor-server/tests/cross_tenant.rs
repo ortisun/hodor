@@ -16260,25 +16260,79 @@ async fn saml_browser_sign_on_with_simplesamlphp_as_service_provider() {
     .await;
 }
 
-async fn saml_browser_sign_on(peer: &str, acs: &str) {
-    use std::process::{Command, Stdio};
-    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+async fn register_books(world: &World, acs: &str) {
     let tenant = &world.acme;
     let app = created(
-        &world,
+        world,
         tenant,
         "/applications",
         serde_json::json!({"name":"Books","first_party":false}),
     )
     .await;
     created(
-        &world,
+        world,
         tenant,
         &format!("/applications/{app}/saml-clients"),
         serde_json::json!({"entity_id":"urn:test:books","assertion_consumer_service":acs,
             "attributes":{"team":{"kind":"constant","value":"Sales"}}}),
     )
     .await;
+}
+
+// Keep the same server and registrations available for local inspection.
+// The advertised issuer is fixed, while the HTTP listener is ephemeral.
+#[tokio::test]
+#[ignore = "disposable deployment for docs/security/saml-review.md"]
+#[expect(
+    clippy::print_stderr,
+    reason = "tell the reviewer the ephemeral local URLs and inspection window"
+)]
+async fn saml_review_deployment() {
+    let seconds = std::env::var("SAML_REVIEW_SECONDS")
+        .map_or(0, |s| s.parse::<u64>().expect("whole seconds"));
+    assert!(seconds <= 3600, "review window exceeds one hour");
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    register_books(&world, "https://books.example.org/acs").await;
+    let _provider = register_saml_provider(&world).await;
+    let mut browser = Browser::not_following(&world.server);
+    for (path, descriptor, usage) in [
+        (
+            "/tenants/acme/saml/idp/metadata",
+            "IDPSSODescriptor",
+            "signing",
+        ),
+        (
+            "/tenants/acme/interaction/sign-in/providers/corp/saml/metadata",
+            "SPSSODescriptor",
+            "encryption",
+        ),
+    ] {
+        let (status, _, xml) = browser.navigate(Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(xml.contains(descriptor));
+        assert!(xml.contains(&format!(r#"entityID="http://localhost:8080{path}""#)));
+        assert!(xml.contains(&format!(r#"KeyDescriptor use="{usage}""#)));
+        eprintln!("{descriptor} {}{path}", world.server.base);
+    }
+    browser.sign_in(world.acme.slug, EMAIL, PASSWORD).await;
+    let (status, _, prompt) = browser
+        .navigate(
+            Method::GET,
+            "/tenants/acme/saml/idp/launch?entity_id=urn:test:books",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(prompt.contains("team") && !prompt.contains("SAMLResponse"));
+    eprintln!("Review server ready for {seconds} seconds");
+    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+}
+
+async fn saml_browser_sign_on(peer: &str, acs: &str) {
+    use std::process::{Command, Stdio};
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    register_books(&world, acs).await;
+    let tenant = &world.acme;
     let mut browser = Browser::not_following(&world.server);
     browser.sign_in(tenant.slug, EMAIL, PASSWORD).await;
     let mut child = Command::new("node")
@@ -16567,16 +16621,10 @@ enum Protection {
     OtherTenant,
 }
 
-async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
-    use base64::Engine as _;
-    use hodor_saml::{
-        LogoutRedirect, LogoutRequest,
-        testing::{ResponseDraft, TestIdentityProvider, encode},
-    };
-    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
-    let provider = TestIdentityProvider::rsa("urn:test:corp");
+async fn register_saml_provider(world: &World) -> hodor_saml::testing::TestIdentityProvider {
+    let provider = hodor_saml::testing::TestIdentityProvider::rsa("urn:test:corp");
     created(
-        &world,
+        world,
         &world.acme,
         "/identity-providers",
         serde_json::json!({
@@ -16590,6 +16638,17 @@ async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
         }),
     )
     .await;
+    provider
+}
+
+async fn saml_upstream_round_trip(from_provider: bool, protect: Protection) {
+    use base64::Engine as _;
+    use hodor_saml::{
+        LogoutRedirect, LogoutRequest,
+        testing::{ResponseDraft, encode},
+    };
+    let world = world_with(&[("HODOR_SECRET_KEYS", ROOT_KEY)]).await;
+    let provider = register_saml_provider(&world).await;
     let mut browser = Browser::not_following(&world.server);
     let base = "/tenants/acme/interaction/sign-in";
     let path = format!("{base}/providers/corp");
