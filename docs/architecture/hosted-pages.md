@@ -118,7 +118,7 @@ When the tenant [offers identity providers](contexts/federation.md#signing-in-th
 
 Choosing one asks the server for the address at the provider and sends the browser there. The page refuses to go anywhere that is not an HTTP or HTTPS address.
 
-A [directory](contexts/federation.md#signing-in-through-a-directory) is different: nobody leaves for it. Choosing one shows a form on the same page, "Username at" and the directory's name, and a password, with a way back to the other ways of signing in. What it answers is shown like the answer to a password of Hodor's own: "that did not work", or how long to wait after too many attempts.
+A [directory](contexts/federation.md#signing-in-through-a-directory) is different: nobody leaves for it. Choosing one shows a form on the same page, "Username at" and the directory's name, and a password, with a way back to the other ways of signing in. If the page is still fetching a passkey challenge, it waits for that request to settle before sending the directory password once. Both requests update the same sign-in. The page does not wait for the authenticator. The page shows the same messages for a directory password as for a Hodor password, "that did not work", or how long to wait after too many attempts.
 
 The provider sends the person back to `/account/providers/{alias}/callback`. That page:
 

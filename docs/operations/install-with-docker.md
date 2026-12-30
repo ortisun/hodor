@@ -168,20 +168,20 @@ A tenant can be answered on a host of its own, such as `login.example.com`, one 
 
    ```text
    {
-   	on_demand_tls {
-   		ask http://server:9090/tenant-hosts
-   	}
+       on_demand_tls {
+           ask http://server:9090/tenant-hosts
+       }
    }
 
    {$HODOR_PUBLIC_URL} {
-   	reverse_proxy server:8080
+       reverse_proxy server:8080
    }
 
    https:// {
-   	tls {
-   		on_demand
-   	}
-   	reverse_proxy server:8080
+       tls {
+           on_demand
+       }
+       reverse_proxy server:8080
    }
    ```
 
