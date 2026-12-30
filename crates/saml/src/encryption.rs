@@ -1,8 +1,9 @@
 //! XML Encryption 1.1, restricted to one inline content key and an entire element.
 //! https://www.w3.org/TR/xmlenc-core1/#sec-Alg-AES-GCM
 use crate::{
-    IdentityProviderKey,
-    names::{SHA256, SIGNATURE},
+    IdentityProviderKey, Reason, Refusal,
+    names::{ASSERTION, PROTOCOL, SHA256, SIGNATURE},
+    response::is,
 };
 use aws_lc_rs::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
@@ -10,13 +11,15 @@ use aws_lc_rs::{
     rsa::{OAEP_SHA256_MGF1SHA256, OaepPublicEncryptingKey, PublicEncryptingKey},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::ops::Range;
+use xml_sec::{DocumentView, Node};
 use zeroize::Zeroizing;
 
 const ENC: &str = "http://www.w3.org/2001/04/xmlenc#";
-const ENC11: &str = "http://www.w3.org/2009/xmlenc11#";
+pub(crate) const ENC11: &str = "http://www.w3.org/2009/xmlenc11#";
 pub(crate) const GCM: &str = "http://www.w3.org/2009/xmlenc11#aes256-gcm";
 pub(crate) const OAEP: &str = "http://www.w3.org/2009/xmlenc11#rsa-oaep";
-const MGF: &str = "http://www.w3.org/2009/xmlenc11#mgf1sha256";
+pub(crate) const MGF: &str = "http://www.w3.org/2009/xmlenc11#mgf1sha256";
 const ELEMENT: &str = "http://www.w3.org/2001/04/xmlenc#Element";
 
 /// An explicitly configured recipient, independent of request signing keys.
@@ -66,14 +69,6 @@ impl EncryptionKey {
         ))
     }
 }
-
-use crate::{
-    Reason, Refusal,
-    names::{ASSERTION, PROTOCOL},
-    response::is,
-};
-use std::ops::Range;
-use xml_sec::{DocumentView, Node};
 
 /// Bounded, inline XML Encryption data. The client never chooses an algorithm,
 /// a tenant or a private key. The data includes the GCM nonce and tag.
@@ -174,31 +169,27 @@ pub(crate) fn inspect(view: DocumentView<'_>) -> Result<Vec<Part>, Refusal> {
         if is(n, ENC, "EncryptedData") {
             count += 1;
         }
-        let Some(kind) = n
-            .tag_name()
-            .namespace()
-            .filter(|ns| *ns == ASSERTION)
-            .map(|_| n.tag_name().name())
-        else {
+        if n.tag_name().namespace() != Some(ASSERTION) {
             continue;
-        };
-        let (name, parent, depth) = match kind {
-            "EncryptedAssertion" => ("Assertion", "Response", 1),
-            "EncryptedID" => ("NameID", "Subject", 3),
-            "EncryptedAttribute" => ("Attribute", "AttributeStatement", 3),
+        }
+        let (name, parent) = match n.tag_name().name() {
+            "EncryptedAssertion" => ("Assertion", None),
+            "EncryptedID" => ("NameID", Some("Subject")),
+            "EncryptedAttribute" => ("Attribute", Some("AttributeStatement")),
             _ => continue,
         };
         let p = n.parent_element().ok_or(Reason::Encrypted)?;
-        if result.len() >= 16
-            || !is(root, PROTOCOL, "Response")
-            || !is(p, if depth == 1 { PROTOCOL } else { ASSERTION }, parent)
-            || (depth == 1 && p.id() != root.id())
-            || (depth == 3
-                && p.parent_element().is_none_or(|a| {
-                    !is(a, ASSERTION, "Assertion")
-                        || a.parent_element().is_none_or(|r| r.id() != root.id())
-                }))
-        {
+        let in_slot = match parent {
+            None => p.id() == root.id(),
+            Some(expected) => {
+                is(p, ASSERTION, expected)
+                    && p.parent_element().is_some_and(|a| {
+                        is(a, ASSERTION, "Assertion")
+                            && a.parent_element().is_some_and(|r| r.id() == root.id())
+                    })
+            }
+        };
+        if result.len() >= 16 || !is(root, PROTOCOL, "Response") || !in_slot {
             return Err(Reason::Encrypted.into());
         }
         result.push(Part {

@@ -46,13 +46,27 @@ pub fn metadata_with_encryption(
     encryption: Option<crate::RsaKey<'_>>,
 ) -> String {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let descriptor = encryption.map_or_else(String::new, |key| format!(concat!(
-        r#"<md:KeyDescriptor use="encryption"><ds:KeyInfo xmlns:ds="{}"><ds:KeyValue><ds:RSAKeyValue>"#,
-        "<ds:Modulus>{}</ds:Modulus><ds:Exponent>{}</ds:Exponent>",
-        r#"</ds:RSAKeyValue></ds:KeyValue></ds:KeyInfo><md:EncryptionMethod Algorithm="{}"/>"#,
-        r#"<md:EncryptionMethod Algorithm="{}"/></md:KeyDescriptor>"#
-    ),crate::names::SIGNATURE, STANDARD.encode(key.modulus), STANDARD.encode(key.exponent),
-    crate::encryption::GCM,crate::encryption::OAEP));
+    let descriptor = encryption.map_or_else(String::new, |key| {
+        format!(
+            concat!(
+                r#"<md:KeyDescriptor use="encryption" xmlns:ds="{}" xmlns:e="{}">"#,
+                "<ds:KeyInfo><ds:KeyValue><ds:RSAKeyValue>",
+                "<ds:Modulus>{}</ds:Modulus><ds:Exponent>{}</ds:Exponent>",
+                "</ds:RSAKeyValue></ds:KeyValue></ds:KeyInfo>",
+                r#"<md:EncryptionMethod Algorithm="{}"/>"#,
+                r#"<md:EncryptionMethod Algorithm="{}"><ds:DigestMethod Algorithm="{}"/>"#,
+                r#"<e:MGF Algorithm="{}"/></md:EncryptionMethod></md:KeyDescriptor>"#
+            ),
+            crate::names::SIGNATURE,
+            crate::encryption::ENC11,
+            STANDARD.encode(key.modulus),
+            STANDARD.encode(key.exponent),
+            crate::encryption::GCM,
+            crate::encryption::OAEP,
+            crate::names::SHA256,
+            crate::encryption::MGF,
+        )
+    });
     let logout: String = logout_addresses.iter().map(|location| format!(
         r#"<md:SingleLogoutService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="{}"/>"#,
         escape(location)

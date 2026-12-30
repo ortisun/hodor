@@ -369,6 +369,67 @@ mod encryption {
     }
 
     #[tokio::test]
+    async fn encryption_does_not_replace_a_valid_signature_or_audience() {
+        let target = key();
+        for draft in [
+            ResponseDraft {
+                signed: Signed::Nothing,
+                ..good()
+            },
+            ResponseDraft {
+                signed: Signed::Both,
+                ..good()
+            },
+            ResponseDraft {
+                audiences: vec!["urn:another".into()],
+                ..good()
+            },
+            ResponseDraft {
+                not_on_or_after: Some(now() - Duration::hours(1)),
+                ..good()
+            },
+            ResponseDraft {
+                in_response_to: Some("_other".into()),
+                ..good()
+            },
+        ] {
+            let xml = target.protect(&signed(&draft), "Assertion");
+            assert_eq!(
+                open(&xml, recipient()).await.expect_err("refused"),
+                Reason::Encrypted
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn too_many_fields_are_refused_before_opening_any_key() {
+        let xml = key().protect(&signed(&good()), "Attribute");
+        let field = element(
+            &xml,
+            "<saml:EncryptedAttribute>",
+            "</saml:EncryptedAttribute>",
+        );
+        let oversized = xml.replace(&field, &field.repeat(17));
+        let result = check_response_with_decryption(
+            &encode(&oversized),
+            &Expected {
+                service_provider: &service_provider(),
+                issuer: ISSUER,
+                key: &identity_provider().key(),
+                request_id: REQUEST,
+                now: now(),
+            },
+            &[],
+            |_| async { panic!("no private-key operation") },
+        )
+        .await;
+        assert_eq!(
+            result.expect_err("bounded work").reason(),
+            Reason::Encrypted
+        );
+    }
+
+    #[tokio::test]
     async fn only_the_encrypted_profile_is_accepted() {
         let signed = signed(&good());
         let target = key();
@@ -381,9 +442,21 @@ mod encryption {
             xml.replace("xmlenc11#rsa-oaep", "xmlenc#rsa-1_5"),
             xml.replace("xmlenc11#aes256-gcm", "xmlenc#aes256-cbc"),
             xml.replace("mgf1sha256", "mgf1sha1"),
+            xml.replace("xmlenc11#aes256-gcm", "xmlenc11#aes128-gcm"),
+            xml.replace(
+                "<ds:KeyInfo>",
+                "<ds:KeyInfo><ds:RetrievalMethod URI='#other'/>",
+            ),
+            xml.replace("</x:CipherValue>", "AAAA</x:CipherValue>"),
             xml.replace("EncryptedAssertion", "EncryptedID"),
             xml.replace("x:CipherValue", "x:CipherReference"),
             flip_a_bit(&xml, "<x:CipherValue>", "</x:CipherValue>"),
+            flip_a_bit(
+                &xml,
+                "</ds:KeyInfo><x:CipherData><x:CipherValue>",
+                "</x:CipherValue>",
+            ),
+            target.protect(&target.protect(&signed, "NameID"), "Assertion"),
             xml.replace(
                 "</samlp:Response>",
                 &format!("{}</samlp:Response>", assertion_of(&signed)),
